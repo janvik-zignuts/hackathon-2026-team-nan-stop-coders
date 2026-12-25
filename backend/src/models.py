@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import Boolean, Computed, DateTime, MetaData, String, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -57,3 +57,15 @@ class AuditedBase(Base):
         nullable=False,
         comment="Set by the database from deleted_at; never write to it",
     )
+
+    # The database sets created_at, and onupdate sets updated_at.
+    # The actor is None only for system actions with no logged-in user.
+    def mark_created(self, actor_id: str | None) -> None:
+        self.created_by = self.updated_by = actor_id
+
+    def mark_updated(self, actor_id: str | None) -> None:
+        self.updated_by = actor_id
+
+    def mark_deleted(self, actor_id: str | None) -> None:
+        self.deleted_at = datetime.now(UTC)
+        self.deleted_by = self.updated_by = actor_id

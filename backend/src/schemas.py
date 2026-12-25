@@ -1,5 +1,5 @@
 import uuid
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, GetCoreSchemaHandler
 from pydantic_core import core_schema
@@ -11,6 +11,22 @@ class ApiResponse(BaseModel, Generic[T]):
     status_code: int
     message: str
     data: T
+
+
+class EmptyData(BaseModel):
+    pass
+
+
+def success(message: str, data: T, status_code: int = 200) -> ApiResponse[T]:
+    return ApiResponse(status_code=status_code, message=message, data=data)
+
+
+def error_responses(descriptions: dict[int, str]) -> dict[int | str, dict[str, Any]]:
+    """OpenAPI entries for the errors an endpoint can return."""
+    return {
+        status_code: {"model": ApiResponse[dict], "description": description}
+        for status_code, description in descriptions.items()
+    }
 
 
 class IdStr(str):

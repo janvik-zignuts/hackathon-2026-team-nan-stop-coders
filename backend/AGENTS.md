@@ -74,6 +74,6 @@ Change the last line only if the developer asked for tests and they actually ran
 ## Project structure
 
 - Layout: domain-based, for every module
-- Reference module: not recorded yet (name the first complete module here)
+- Reference module: `src/auth`
 - New code goes in the matching role file; endpoints live only in routers.
 - Approved exceptions: none

@@ -60,6 +60,12 @@ class UserSession(AuditedBase):
     token_hash: Mapped[str] = mapped_column(
         String(200), unique=True, comment="Hash of the cookie value"
     )
+    previous_token_hash: Mapped[str | None] = mapped_column(
+        String(200), comment="Hash of the refresh token replaced by the current one"
+    )
+    rotated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="When the refresh token was last replaced"
+    )
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), comment="Login ends at this time"
     )
