@@ -65,6 +65,12 @@ class ChangePasswordRequest(BaseModel):
     new_password: NewPassword
 
 
+class ProfileUpdate(BaseModel):
+    """The only thing people can change about themselves here."""
+
+    name: PersonName = Field(description="Full name", examples=["Asha Example"])
+
+
 class ForgotPasswordRequest(BaseModel):
     email: EmailAddress
 

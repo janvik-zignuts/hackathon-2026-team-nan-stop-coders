@@ -41,6 +41,7 @@ from src.organisations.exceptions import (
     InviteExpiredError,
     InviteNotPendingError,
     InviteNotValidError,
+    MemberHasMoreAccessError,
     NameRequiredError,
     NewOwnerError,
     NotSetUpError,
@@ -204,16 +205,16 @@ async def _disabled_modules(
     return disabled
 
 
-async def _check_can_give(
+async def _has_all_access(
     session: AsyncSession,
     context: AuthContext,
     role_ids: Collection[str],
     disabled_module_ids: Collection[str],
-) -> None:
-    """Nobody can give access they do not have.
+) -> bool:
+    """Whether the logged-in person has everything these roles allow.
 
-    Modules that are off for the organisation count too. Otherwise a role could give
-    more than the giver has as soon as such a module is switched on.
+    Modules that are off for the organisation count too. Otherwise a role could allow
+    more than this person has as soon as such a module is switched on.
     """
     own_disabled = await _disabled_modules(session, [context.membership_id])
     own_roles = await _role_access(session, [role.id for role in context.roles])
@@ -222,12 +223,22 @@ async def _check_can_give(
         for _, module_id, code in own_roles
         if module_id not in own_disabled.get(context.membership_id, {})
     }
-    given = {
+    allowed = {
         code
         for _, module_id, code in await _role_access(session, role_ids)
         if module_id not in disabled_module_ids
     }
-    if not given <= held:
+    return allowed <= held
+
+
+async def _check_can_give(
+    session: AsyncSession,
+    context: AuthContext,
+    role_ids: Collection[str],
+    disabled_module_ids: Collection[str],
+) -> None:
+    """Nobody can give access they do not have."""
+    if not await _has_all_access(session, context, role_ids, disabled_module_ids):
         raise AccessNotHeldError
 
 
@@ -329,7 +340,7 @@ async def create_organisation(
         organisation_id=organisation.id,
         code=RoleCode.RECRUITER,
         name="Recruiter",
-        description="Runs hiring, without access to the team and settings",
+        description="Runs hiring and can view settings, without access to the team",
         is_system=True,
     )
     admin_role.mark_created(actor_id)
@@ -948,7 +959,10 @@ async def _read_member(
 async def _get_member(
     session: AsyncSession, context: AuthContext, membership_id: str
 ) -> Membership:
-    """Find a member to change, and lock the row. The owner is refused."""
+    """Find a member to change, and lock the row.
+
+    The owner is refused, and so is anyone who has more access than the logged-in person.
+    """
     # populate_existing: the person may be changing themselves, already read before the lock
     membership = await session.scalar(
         select(Membership)
@@ -964,6 +978,13 @@ async def _get_member(
         raise NotFoundError
     if membership.is_owner:
         raise OwnerProtectedError
+    if not await _has_all_access(
+        session,
+        context,
+        list(await _member_roles(session, membership.id)),
+        list(await _member_modules(session, membership.id)),
+    ):
+        raise MemberHasMoreAccessError
     return membership
 
 
@@ -1000,15 +1021,7 @@ async def update_member_status(
     membership = await _get_member(session, context, membership_id)
     before = membership.status
     if before != status:
-        if status == MembershipStatus.ACTIVE:
-            # Reactivating gives the person their access back
-            await _check_can_give(
-                session,
-                context,
-                list(await _member_roles(session, membership.id)),
-                list(await _member_modules(session, membership.id)),
-            )
-        else:
+        if status == MembershipStatus.INACTIVE:
             await auth_service.revoke_sessions(
                 session, membership.user_id, actor_id=context.user.id
             )

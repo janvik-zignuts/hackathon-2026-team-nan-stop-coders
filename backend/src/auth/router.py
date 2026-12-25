@@ -10,6 +10,7 @@ from src.auth.schemas import (
     CurrentUserRead,
     ForgotPasswordRequest,
     LoginRequest,
+    ProfileUpdate,
     ResetPasswordRequest,
 )
 from src.auth.utils import clear_session_cookies, set_session_cookies
@@ -231,6 +232,35 @@ async def get_current_user(context: ActiveUser) -> ApiResponse[CurrentUserRead]:
     try:
         return success(
             AuthMessage.CURRENT_USER, CurrentUserRead.model_validate(context)
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.patch(
+    "/me",
+    operation_id="update_profile",
+    summary="Change my name",
+    description=(
+        "Requires login; no permission needed. Changes only the person's own full name. "
+        "The email, roles, modules and ownership cannot be changed here."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: "The account or organisation is not active; or the request did not come "
+            "from the frontend",
+            422: "Validation failed",
+        }
+    ),
+)
+async def update_profile(
+    data: ProfileUpdate, context: ActiveUser, session: DbSession
+) -> ApiResponse[CurrentUserRead]:
+    try:
+        await service.update_profile(session, context, data.name)
+        return success(
+            AuthMessage.PROFILE_UPDATED, CurrentUserRead.model_validate(context)
         )
     except Exception as exc:
         raise_api_error(exc)

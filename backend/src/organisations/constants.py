@@ -45,13 +45,17 @@ RECRUITER_PERMISSIONS = frozenset(
         "campaigns.read",
         "campaigns.create",
         "campaigns.update",
+        "campaigns.delete",
         "candidates.read",
         "candidates.create",
         "candidates.update",
+        "candidates.delete",
         "candidates.invite",
         "templates.read",
         "templates.create",
         "templates.update",
+        "templates.delete",
+        "templates.approve",
         "interviews.read",
         "practicals.read",
         "group_discussions.read",
@@ -60,6 +64,7 @@ RECRUITER_PERMISSIONS = frozenset(
         "reports.read",
         "reports.create",
         "reports.decide",
+        "settings.read",
     }
 )
 
@@ -124,6 +129,7 @@ class OrganisationMessage:
     NAME_REQUIRED = "Please enter your name."
     WRONG_PASSWORD = "This email already has an account. Enter its existing password."
     OWNER_PROTECTED = "The owner's access cannot be changed. Transfer ownership first."
+    MEMBER_HAS_MORE_ACCESS = "You cannot change a member who has more access than you."
     ACCESS_NOT_HELD = "You cannot give access that you do not have."
     UNKNOWN_MODULE = "One or more modules do not exist."
     UNKNOWN_PERMISSION = "One or more permissions do not exist."

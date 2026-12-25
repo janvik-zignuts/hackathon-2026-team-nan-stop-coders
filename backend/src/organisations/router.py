@@ -193,7 +193,7 @@ async def list_members(
     summary="Deactivate or reactivate a member",
     description=(
         "Requires the `team.update` permission. Deactivating logs the person out at "
-        "once. Reactivating is refused if it gives access that you do not have."
+        "once. Refused if the member has more access than you."
     ),
     responses=error_responses(
         {
@@ -223,7 +223,8 @@ async def update_member(
     summary="Remove a member",
     description=(
         "Requires the `team.update` permission. Logs the person out at once. Their "
-        "account stays, so they can be invited again."
+        "account stays, so they can be invited again. Refused if the member has more "
+        "access than you."
     ),
     responses=error_responses(
         {
@@ -251,7 +252,7 @@ async def remove_member(
     summary="Switch modules off or on for a member",
     description=(
         "Requires the `team.update` permission. Can only take away access that the "
-        "roles give, or give it back."
+        "roles give, or give it back. Refused if the member has more access than you."
     ),
     responses=error_responses(
         {
@@ -282,7 +283,8 @@ async def set_member_modules(
     summary="Change a member's roles",
     description=(
         "Requires the `team.manage_roles` permission. Replaces the full list. You "
-        "cannot give access that you do not have."
+        "cannot give access that you do not have, or change a member who has more "
+        "access than you."
     ),
     responses=error_responses(
         {

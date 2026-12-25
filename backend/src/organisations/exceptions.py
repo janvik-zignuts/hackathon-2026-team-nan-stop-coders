@@ -49,6 +49,10 @@ class OwnerProtectedError(ConflictError):
     message = OrganisationMessage.OWNER_PROTECTED
 
 
+class MemberHasMoreAccessError(PermissionDeniedError):
+    message = OrganisationMessage.MEMBER_HAS_MORE_ACCESS
+
+
 class AccessNotHeldError(PermissionDeniedError):
     message = OrganisationMessage.ACCESS_NOT_HELD
 
