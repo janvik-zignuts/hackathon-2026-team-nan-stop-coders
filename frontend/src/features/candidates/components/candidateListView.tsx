@@ -5,19 +5,19 @@ import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
 import { RowActions, RowActionsSkeleton } from '@/components/rowActions';
+import type { SelectOption } from '@/components/selectBox';
 import { TextInput } from '@/components/textInput';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
-import { candidateStageDisplay } from '../display';
+import { candidateStageDisplay, SOURCE_LABELS } from '../display';
 import { CANDIDATE_STAGE_FILTERS, type CandidateFilters } from '../searchParams';
 import type { CandidateListItem } from '../types';
+import { CandidateFilterBar } from './candidateFilterBar';
 
 const STAGE_LABELS: Record<(typeof CANDIDATE_STAGE_FILTERS)[number], string> = {
   all: 'All',
-  applied: 'Added',
-  test: 'Test',
   interview: 'Interview',
   selected: 'Shortlisted',
   rejected: 'Rejected',
@@ -52,10 +52,16 @@ function getColumns(): DataTableColumn<CandidateListItem>[] {
       skeleton: <Skeleton className="ml-auto h-4 w-10" />,
     },
     {
+      id: 'source',
+      header: 'Source',
+      cell: ({ source }) => SOURCE_LABELS[source],
+      skeleton: <Skeleton className="h-4 w-20" />,
+    },
+    {
       id: 'status',
       header: 'Status',
-      cell: ({ stage, on_hold }) => {
-        const { label, variant } = candidateStageDisplay(stage, on_hold);
+      cell: (candidate) => {
+        const { label, variant } = candidateStageDisplay(candidate);
         return <Badge variant={variant}>{label}</Badge>;
       },
       skeleton: <Skeleton className="h-6 w-24 rounded-full" />,
@@ -90,6 +96,7 @@ export type CandidateListViewProps = {
   error?: { message: string } | null;
   onRetry?: () => void;
   filters: CandidateFilters;
+  positions: readonly SelectOption[];
   onFiltersChange: (patch: Partial<CandidateFilters>) => void;
   onReset: () => void;
 };
@@ -98,17 +105,18 @@ export function CandidateListView({
   candidates,
   total,
   filters,
+  positions,
   onFiltersChange,
   onReset,
   ...tableProps
 }: CandidateListViewProps) {
-  const isFiltered = !!filters.q || filters.stage !== 'all';
+  const isFiltered = !!filters.q || filters.stage !== 'all' || !!filters.job_id || filters.type !== 'all';
 
   return (
     <section aria-label="Candidates" className="flex flex-col gap-4">
       <TextInput
         type="search"
-        label="Search by name or position"
+        label="Search by name or email"
         placeholder="Search candidates"
         startIcon={<SearchIcon />}
         maxLength={200}
@@ -123,6 +131,7 @@ export function CandidateListView({
         value={filters.stage}
         onValueChange={(stage) => onFiltersChange({ stage })}
       />
+      <CandidateFilterBar positions={positions} filters={filters} onFiltersChange={onFiltersChange} />
       <p role="status" className="sr-only">
         {total !== undefined && `${total} ${total === 1 ? 'candidate' : 'candidates'}.`}
       </p>
@@ -137,7 +146,7 @@ export function CandidateListView({
             <EmptyState
               icon={<SearchXIcon />}
               title="No candidates match"
-              description="Try another search or status."
+              description="Try another search, status or position."
               actions={
                 <Button type="button" variant="outline" onClick={onReset}>
                   Show everyone

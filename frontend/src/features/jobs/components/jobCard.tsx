@@ -49,7 +49,10 @@ export function JobCard({ job }: { job: JobListItem }) {
               Edit opening<span className="sr-only"> {job.title}</span>
             </Button>
           </Can>
-          <Button nativeButton={false} render={<Link href={`/candidates?${new URLSearchParams({ q: job.title })}`} />}>
+          <Button
+            nativeButton={false}
+            render={<Link href={`/candidates?${new URLSearchParams({ job_id: job.id })}`} />}
+          >
             View candidates<span className="sr-only"> for {job.title}</span>
           </Button>
         </div>

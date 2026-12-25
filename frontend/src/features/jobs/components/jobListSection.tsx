@@ -1,7 +1,9 @@
 'use client';
 
 import { AsyncContent } from '@/components/asyncContent';
-import { MAX_PAGE_SIZE } from '@/lib/pagination';
+import { PageControls } from '@/components/pageControls';
+import { useClampPage } from '@/lib/hooks/useClampPage';
+import { usePagination } from '@/lib/hooks/usePagination';
 
 import { useJobs } from '../api/hooks/useJobs';
 import { useJobFilters } from '../useJobFilters';
@@ -9,14 +11,15 @@ import { JobListSkeleton, JobListView } from './jobListView';
 
 export function JobListSection() {
   const { filters, setFilters, reset } = useJobFilters();
+  const { page, pageSize, setPage, setPageSize, resetPage } = usePagination();
   // The search field only commits its value after it stops changing, so this needs no debounce of its own.
-  // No page control yet: an organisation's openings are expected to stay well under one page.
   const jobs = useJobs({
     search: filters.search,
     status: filters.status === 'all' ? undefined : filters.status,
-    page: 1,
-    page_size: MAX_PAGE_SIZE,
+    page,
+    page_size: pageSize,
   });
+  useClampPage(jobs.isPlaceholderData ? undefined : jobs.data?.total);
 
   return (
     <AsyncContent
@@ -27,14 +30,29 @@ export function JobListSection() {
       skeleton={<JobListSkeleton />}
     >
       {(list) => (
-        <JobListView
-          jobs={list.items}
-          total={list.total}
-          isRefreshing={jobs.isPlaceholderData}
-          filters={filters}
-          onFiltersChange={setFilters}
-          onReset={reset}
-        />
+        <>
+          <JobListView
+            jobs={list.items}
+            total={list.total}
+            isRefreshing={jobs.isPlaceholderData}
+            filters={filters}
+            onFiltersChange={(patch) => {
+              void setFilters(patch);
+              resetPage();
+            }}
+            onReset={() => {
+              void reset();
+              resetPage();
+            }}
+          />
+          <PageControls
+            page={page}
+            pageSize={pageSize}
+            total={list.total}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
+        </>
       )}
     </AsyncContent>
   );

@@ -7,19 +7,19 @@ export const JOB_STATUSES = ['draft', 'active', 'closed'] as const;
 
 const toNumber = (value: string) => (value.trim() === '' ? undefined : Number(value));
 
-/** A whole number of years, or left empty. */
+/** Years, such as 2 or 2.5, or left empty. The API rounds to one decimal. */
 function yearsField(max: number) {
   return z
     .string()
     .trim()
-    .refine((value) => value === '' || /^\d{1,2}$/.test(value), { error: 'Enter a whole number of years.' })
+    .refine((value) => value === '' || /^\d{1,2}(\.\d+)?$/.test(value), {
+      error: 'Enter a number of years, such as 2 or 2.5.',
+    })
     .transform(toNumber)
     .refine((value) => value === undefined || value <= max, { error: `Use a number from 0 to ${max}.` });
 }
 
-const employmentTypeField = z
-  .enum([...EMPLOYMENT_TYPES, ''])
-  .transform((value) => (value === '' ? undefined : value));
+const employmentTypeField = z.enum([...EMPLOYMENT_TYPES, '']).transform((value) => (value === '' ? undefined : value));
 
 const jobSkillSchema = z.object({
   name: z.string().trim().min(1, 'Enter a skill name.').max(120, 'Use 120 characters or fewer.'),

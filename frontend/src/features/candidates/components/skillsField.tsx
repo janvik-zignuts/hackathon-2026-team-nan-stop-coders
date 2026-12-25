@@ -12,23 +12,22 @@ import { Input } from '@/components/ui/input';
 
 import { getMatch, isSameSkill, splitSkills } from '../match';
 import type { CandidateInput } from '../schema';
-import type { OpenJob } from '../types';
+import type { NeededSkill } from '../types';
 
 /** The candidate's skills, with the ones the job needs offered to add. Use inside FormProvider. */
-export function SkillsField({ jobs }: { jobs: OpenJob[] }) {
+export function SkillsField({ neededSkills }: { neededSkills: readonly NeededSkill[] }) {
   const id = useId();
   const { setValue } = useFormContext<CandidateInput>();
-  const { errors, isSubmitted } = useFormState<CandidateInput>({ name: 'skills' });
-  const [job, skills] = useWatch<CandidateInput, ['job', 'skills']>({ name: ['job', 'skills'] });
+  const { errors } = useFormState<CandidateInput>({ name: 'skills' });
+  const skills = useWatch<CandidateInput, 'skills'>({ name: 'skills' });
   const [typed, setTyped] = useState('');
   const [message, setMessage] = useState('');
 
-  const needed = jobs.find(({ title }) => title === job)?.skills ?? [];
-  const gaps = getMatch(needed, skills).items.filter(({ skill }) => !skill);
+  const gaps = getMatch(neededSkills, skills).items.filter(({ skill }) => !skill);
   const error = errors.skills?.root ?? errors.skills;
 
   const change = (next: CandidateInput['skills']) =>
-    setValue('skills', next, { shouldDirty: true, shouldValidate: isSubmitted });
+    setValue('skills', next, { shouldDirty: true, shouldValidate: true });
 
   const add = (text: string) => {
     const next = [...skills];
@@ -37,7 +36,7 @@ export function SkillsField({ jobs }: { jobs: OpenJob[] }) {
     for (const name of splitSkills(text)) {
       if (next.some((skill) => isSameSkill(skill.name, name))) repeated.push(name);
       else {
-        next.push({ name, isFromResume: false });
+        next.push({ name, from_resume: false });
         added.push(name);
       }
     }
@@ -67,8 +66,8 @@ export function SkillsField({ jobs }: { jobs: OpenJob[] }) {
           {skills.map((skill) => (
             <li key={skill.name} className="max-w-full">
               <Chip
-                tone={skill.isFromResume ? 'default' : 'sun'}
-                note={!skill.isFromResume && 'Added by you'}
+                tone={skill.from_resume ? 'default' : 'sun'}
+                note={!skill.from_resume && 'Added by you'}
                 removeLabel={`Remove ${skill.name}`}
                 onRemove={() => {
                   change(skills.filter((item) => item !== skill));

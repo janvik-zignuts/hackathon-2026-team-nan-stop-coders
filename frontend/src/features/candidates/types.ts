@@ -1,64 +1,4 @@
 import type { IllustrationName } from '@/components/illustration';
-import type { CandidateStatus } from '@/lib/candidateStatus';
-
-export type CandidateSkill = {
-  name: string;
-  /** False when a person added it. */
-  isFromResume: boolean;
-};
-
-/** The details that reading a resume can fill in. */
-export type ResumeDetails = {
-  name: string;
-  email: string;
-  phone: string;
-  city: string;
-  experience: string;
-  role: string;
-  company: string;
-};
-
-export type ResumeResult = { fileName: string; details: ResumeDetails; skills: string[] };
-
-/** One skill the job needs, and what the resume says about it. */
-export type SkillMatch = { skill: string; isFound: boolean; evidence: string };
-
-/** Empty text means the detail is not known. */
-export type Candidate = ResumeDetails & {
-  id: string;
-  /** Title of the job they apply for. */
-  job: string;
-  notice: string;
-  source: string;
-  linkedin: string;
-  site: string;
-  note: string;
-  resumeFile: string | null;
-  /** What the resume said, to mark the details that still match it. */
-  resumeDetails: ResumeDetails | null;
-  skills: CandidateSkill[];
-  /** 0 to 100 */
-  matchPercent: number;
-  skillMatches: SkillMatch[];
-  /** Out of 100. null until the interview is scored. */
-  score: number | null;
-  status: CandidateStatus;
-  /** ISO time */
-  addedAt: string;
-  addedBy: string;
-};
-
-export type CandidateList = {
-  items: Candidate[];
-  /** How many recent candidates the search and the status choose from. */
-  recentCount: number;
-  /** Everyone in the organisation. */
-  total: number;
-  openJobCount: number;
-};
-
-/** A job that takes candidates, with the skills it needs. */
-export type OpenJob = { title: string; skills: string[] };
 
 /** One row of an imported file. Every value is text, and may be empty or wrong. */
 export type ImportRow = {
@@ -76,12 +16,21 @@ export type ImportRow = {
   skills: string;
 };
 
-export type ImportFile = {
-  fileName: string;
-  rows: ImportRow[];
-  /** Lower case. A row with one of these is already in the list. */
-  existingEmails: string[];
+export type ImportFile = { fileName: string; rows: ImportRow[] };
+
+/** One row of `POST /candidates/imports/check`. */
+export type ImportRowResult = {
+  /** Position in the list that was sent, from 1. */
+  row: number;
+  ready: boolean;
+  /** Ready to show, such as "Needs email". */
+  problems: string[];
 };
+
+/** A row that was ready when it was checked, but could not be added any more. */
+export type SkippedImportRow = Pick<ImportRow, 'name' | 'email'> & { problems: string[] };
+
+export type ImportResult = { added: number; skipped: SkippedImportRow[] };
 
 export type InterviewMode = 'one_screen' | 'three_computers';
 
@@ -116,6 +65,10 @@ export type ScreenSetup = {
 /** Where an application is in the hiring flow, in the real API. */
 export type CandidateStage = 'applied' | 'test' | 'interview' | 'selected' | 'rejected';
 
+/** How the candidate came in. */
+export type CandidateSource =
+  'HR_MANUAL' | 'PUBLIC_LINK' | 'CSV_IMPORT' | 'REFERRAL' | 'LINKEDIN' | 'JOB_PORTAL' | 'ATS_IMPORT' | 'OTHER';
+
 /** One row of `GET /candidates`. */
 export type CandidateListItem = {
   application_id: string;
@@ -123,7 +76,7 @@ export type CandidateListItem = {
   name: string;
   email: string;
   type: 'NORMAL' | 'CAMPAIGN';
-  source: string;
+  source: CandidateSource;
   /** Swagger has this as always present; kept nullable here in case a record is missing one. */
   job: { id: string; name: string } | null;
   campaign: { id: string; name: string } | null;
@@ -159,11 +112,14 @@ export type FoundVia = 'job_site' | 'referral' | 'campus' | 'company_website' | 
 /** One skill on a real candidate. `from_resume` is false once a person added it by hand. */
 export type SkillItem = { name: string; from_resume: boolean };
 
-/** An open job for the position picker. Kept separate from the demo `OpenJob` above. */
+/** An open job for the position picker. */
 export type JobOption = { id: string; title: string };
 
-/** A job's skill names, for the match preview while adding a candidate. */
-export type JobSkills = { id: string; title: string; skills: string[] };
+/** A skill the job asks for. A required one counts twice in the match. */
+export type NeededSkill = { name: string; need: 'required' | 'preferred' };
+
+/** A job's skills, for the match preview while adding a candidate. */
+export type JobSkills = { id: string; title: string; skills: NeededSkill[] };
 
 export type ReadingStatus = 'waiting' | 'ready' | 'unreadable' | 'failed';
 
@@ -192,9 +148,28 @@ export type Reading = {
   used: boolean;
 };
 
+export type ReadResumeInput = {
+  file: File;
+  /** Stops the upload and the waiting, for example when the file is removed. */
+  signal: AbortSignal;
+  /** Called once when the reading takes longer than usual. */
+  onSlow: () => void;
+};
+
+/** `GET /resume-readings/{id}/preview`. A DOCX comes as `text`, because browsers cannot show the file. */
+export type ReadingPreview = {
+  reading_id: string;
+  filename: string;
+  kind: 'pdf' | 'text' | 'none';
+  /** Only for `pdf`. Works until `expires_at`, 5 minutes after it was made. */
+  url: string | null;
+  expires_at: string | null;
+  text: string;
+};
+
 export type CandidateCreateInput = {
   job_id: string;
-  resume_reading_id?: string;
+  resume_reading_id?: string | null;
   linkedin_url?: string;
   portfolio_url?: string;
   name: string;
@@ -204,15 +179,28 @@ export type CandidateCreateInput = {
   experience_band: ExperienceBand;
   current_role?: string;
   current_company?: string;
-  notice_period?: NoticePeriod;
-  found_via?: FoundVia;
+  notice_period?: NoticePeriod | null;
+  found_via?: FoundVia | null;
   skills: SkillItem[];
   team_note?: string;
   consent: true;
 };
 
+/** `POST /candidates/bulk`: up to 50 people for one job. */
+export type CandidateBulkInput = { job_id: string; items: Omit<CandidateCreateInput, 'job_id'>[] };
+
+export type CandidateBulkResult = {
+  /** `index` is the position in the items that were sent, from 0. `problem` is ready to show. */
+  items: { index: number; added: boolean; application_id: string | null; problem: string }[];
+  added: number;
+  skipped: number;
+};
+
+/** Work that the server does later. `done` and `failed` are final. */
+export type BackgroundJobStatus = 'queued' | 'running' | 'done' | 'failed';
+
 /** `PATCH /candidates/{application_id}`. Send only what changed; `job_id` may also change. */
-export type CandidateUpdateInput = Partial<Omit<CandidateCreateInput, 'consent'>>;
+export type CandidateUpdateInput = Partial<Omit<CandidateCreateInput, 'consent' | 'resume_reading_id'>>;
 
 export type Ref = { id: string; name: string };
 
@@ -243,6 +231,7 @@ export type ResumeMatchItem = { skill_id: string; skill_name: string; result: Re
 
 /** `GET /applications/{application_id}/resume`: the saved match, with evidence. */
 export type ResumeMatch = {
+  filename: string;
   match_status: ReadingStatus;
   match_score: number | null;
   items: ResumeMatchItem[];

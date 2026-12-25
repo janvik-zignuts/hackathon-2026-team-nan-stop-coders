@@ -1,12 +1,8 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 
-import { candidateQueries } from '../candidatesQueries';
 import { candidatesService } from '../candidatesService';
+import { useReloadJobs } from './useReloadJobs';
+import { useStoreCandidate } from './useStoreCandidate';
 
-export function useCreateCandidate() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: candidatesService.create,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: candidateQueries.lists() }),
-  });
-}
+export const useCreateCandidate = () =>
+  useMutation({ mutationFn: candidatesService.create, onSuccess: useStoreCandidate(), onError: useReloadJobs() });

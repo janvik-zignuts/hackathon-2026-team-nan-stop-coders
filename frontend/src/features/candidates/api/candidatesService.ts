@@ -1,217 +1,228 @@
-import {
-  DEMO_CANDIDATES,
-  DEMO_IMPORT_ROWS,
-  DEMO_INVITE,
-  DEMO_OPEN_JOBS,
-  DEMO_RESUME,
-  DEMO_SCREEN_SETUP,
-} from '@/constants/demo/candidates';
-import { DEMO_ORGANISATION } from '@/constants/demo/organisation';
 import { api } from '@/lib/api/client';
 import { ApiError } from '@/lib/api/errors';
 import { urls } from '@/lib/api/urls';
-import { demoResponse } from '@/lib/demo/demoResponse';
 
-import { getMatch, splitSkills } from '../match';
-import type { CandidateInput } from '../schema';
 import type {
-  Candidate,
+  BackgroundJobStatus,
+  CandidateBulkInput,
+  CandidateBulkResult,
+  CandidateCreateInput,
   CandidateListQuery,
   CandidateListResponse,
-  ImportFile,
+  CandidateProfile,
+  CandidateUpdateInput,
+  FileLink,
+  ImportResult,
   ImportRow,
-  InterviewMode,
-  InviteSetup,
-  OpenJob,
-  ResumeResult,
-  ScreenSetup,
-  SkillMatch,
+  ImportRowResult,
+  JobOption,
+  JobSkills,
+  Reading,
+  ReadingPreview,
+  ReadResumeInput,
+  ResumeMatch,
+  SkippedImportRow,
 } from '../types';
 
 type RequestOptions = { signal?: AbortSignal };
 
-export type SendInviteVariables = { id: string; templateId: string; mode: InterviewMode };
+/** For sending or loading a whole file. */
+const FILE_TIMEOUT_MS = 60_000;
+const READING_IS_SLOW_MS = 30_000;
+/** A failed try is repeated by the server, so a slow reading may still succeed. */
+const STOP_READING_MS = 15 * 60_000;
+const MATCH_POLL_MS = 3_000;
+const STOP_FOLLOWING_MATCH_MS = 120_000;
+const JOBS_PER_PAGE = 100;
+/** The most rows the API takes in one request. */
+const IMPORT_BATCH = 1000;
 
-// Demo data until the API is ready. Changes last until the page is reloaded.
-let candidates = DEMO_CANDIDATES;
-/** Candidates whose third computer is connected. */
-const connected = new Set<string>();
+/** Rejects as soon as the signal aborts. */
+const wait = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop);
+      resolve();
+    }, ms);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
+  });
 
-const creditsLeft = DEMO_ORGANISATION.credits.total - DEMO_ORGANISATION.credits.used;
-const isSameEmail = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** A lost connection or a busy server. Asking again may work. */
+const isTemporary = (error: unknown) => error instanceof ApiError && (error.status === 0 || error.status >= 500);
 
-function find(id: string): Candidate {
-  const candidate = candidates.find((item) => item.id === id);
-  if (!candidate) throw new ApiError(404, 'This candidate was not found.');
-  return candidate;
+/** Uploads the file. The AI reads it later, and nobody is added yet. */
+async function uploadResume(file: File, options?: RequestOptions): Promise<string> {
+  const body = new FormData();
+  body.append('file', file);
+  const { reading_id } = await api.post<{ reading_id: string }>(urls.RESUME_READINGS.CREATE, body, {
+    ...options,
+    timeoutMs: FILE_TIMEOUT_MS,
+  });
+  return reading_id;
 }
 
-function update(id: string, patch: Partial<Candidate>): Candidate {
-  const candidate = { ...find(id), ...patch };
-  candidates = candidates.map((item) => (item.id === id ? candidate : item));
-  return candidate;
-}
+const toImportBody = (rows: readonly ImportRow[]) => ({
+  rows: rows.map(({ name, email, job, phone, city, experience, role, company, notice, skills }) => ({
+    name,
+    email,
+    job,
+    phone,
+    city,
+    experience,
+    current_role: role,
+    current_company: company,
+    can_start_in: notice,
+    skills,
+  })),
+});
 
-function createId(name: string): string {
-  const slug =
-    name
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'candidate';
-  let id = slug;
-  for (let copy = 2; id === 'new' || candidates.some((item) => item.id === id); copy += 1) id = `${slug}-${copy}`;
-  return id;
+function toBatches(rows: readonly ImportRow[]): ImportRow[][] {
+  const batches: ImportRow[][] = [];
+  for (let start = 0; start < rows.length; start += IMPORT_BATCH) batches.push(rows.slice(start, start + IMPORT_BATCH));
+  return batches;
 }
-
-function assertNewEmail(email: string, ownId?: string) {
-  if (candidates.some((item) => item.id !== ownId && isSameEmail(item.email, email))) {
-    throw new ApiError(422, 'Please check the highlighted fields.', {
-      email: 'A candidate with this email is already added.',
-    });
-  }
-}
-
-function matchWithJob(job: string, skills: Candidate['skills'], known: readonly SkillMatch[], otherwise: string) {
-  const { items, percent } = getMatch(DEMO_OPEN_JOBS.find(({ title }) => title === job)?.skills ?? [], skills);
-  return {
-    matchPercent: percent,
-    skillMatches: items.map(({ name, skill }): SkillMatch => {
-      if (!skill) return { skill: name, isFound: false, evidence: 'Not mentioned. Kabir will ask about it' };
-      const before = known.find((item) => item.isFound && item.skill === name);
-      return {
-        skill: name,
-        isFound: true,
-        evidence: before?.evidence ?? (skill.isFromResume ? 'Listed in the resume' : otherwise),
-      };
-    }),
-  };
-}
-
-const newCandidate = { score: null, status: 'added', addedBy: 'Meera Joshi' } as const;
 
 export const candidatesService = {
   list: (
-    { search, stage, sort, page, page_size }: CandidateListQuery,
+    { search, job_id, campaign_id, type, stage, include_closed, sort, page, page_size }: CandidateListQuery,
     options?: RequestOptions,
-  ): Promise<CandidateListResponse> => {
+  ) => {
     const params = new URLSearchParams();
     if (search) params.set('search', search);
+    if (job_id) params.set('job_id', job_id);
+    if (campaign_id) params.set('campaign_id', campaign_id);
+    if (type) params.set('type', type);
     if (stage) params.set('stage', stage);
+    if (include_closed) params.set('include_closed', 'true');
     params.set('sort', sort ?? 'newest');
     if (page) params.set('page', String(page));
     if (page_size) params.set('page_size', String(page_size));
     return api.get<CandidateListResponse>(`${urls.CANDIDATES.LIST}?${params}`, options);
   },
 
-  detail: async (id: string, options?: RequestOptions): Promise<Candidate> => demoResponse(find(id), options),
+  detail: (id: string, options?: RequestOptions) => api.get<CandidateProfile>(urls.CANDIDATES.DETAIL(id), options),
+  create: (input: CandidateCreateInput) => api.post<CandidateProfile>(urls.CANDIDATES.CREATE, input),
+  /** Adds each person who can be added. The answer says why the others were not. */
+  createMany: (input: CandidateBulkInput) =>
+    api.post<CandidateBulkResult>(urls.CANDIDATES.BULK, input, { timeoutMs: FILE_TIMEOUT_MS }),
+  update: (id: string, patch: CandidateUpdateInput) => api.patch<CandidateProfile>(urls.CANDIDATES.UPDATE(id), patch),
 
-  openJobs: (options?: RequestOptions): Promise<OpenJob[]> => demoResponse(DEMO_OPEN_JOBS, options),
-
-  /** The demo does not open the file: it always finds the same person. */
-  readResume: (file: File): Promise<ResumeResult> =>
-    demoResponse({ ...DEMO_RESUME, fileName: file.name }, { delayMs: 1400 }),
-
-  create: async (input: CandidateInput): Promise<Candidate> => {
-    assertNewEmail(input.email);
-    const candidate: Candidate = {
-      ...input,
-      ...newCandidate,
-      ...matchWithJob(input.job, input.skills, [], 'Added by your team'),
-      id: createId(input.name),
-      addedAt: new Date().toISOString(),
-    };
-    candidates = [candidate, ...candidates];
-    return demoResponse(candidate);
-  },
-
-  update: async (id: string, input: CandidateInput): Promise<Candidate> => {
-    assertNewEmail(input.email, id);
-    const { skillMatches } = find(id);
-    return demoResponse(
-      update(id, { ...input, ...matchWithJob(input.job, input.skills, skillMatches, 'Added by your team') }),
-    );
-  },
-
-  /** The demo does not open the file: it always finds the same rows. */
-  readImportFile: (file: File): Promise<ImportFile> =>
-    demoResponse(
-      {
-        fileName: file.name,
-        rows: DEMO_IMPORT_ROWS,
-        existingEmails: candidates.map(({ email }) => email.toLowerCase()),
-      },
-      { delayMs: 1200 },
-    ),
-
-  importRows: (rows: ImportRow[]): Promise<{ savedCount: number }> => {
-    const added: Candidate[] = [];
-    for (const row of rows) {
-      const skills = splitSkills(row.skills).map((name) => ({ name, isFromResume: false }));
-      let id = createId(row.name);
-      while (added.some((item) => item.id === id)) id = `${id}-2`;
-      added.push({
-        ...row,
-        ...newCandidate,
-        ...matchWithJob(row.job, skills, [], 'Listed in the imported file'),
-        id,
-        name: row.name.trim(),
-        email: row.email.trim(),
-        skills,
-        source: '',
-        linkedin: '',
-        site: '',
-        note: '',
-        resumeFile: null,
-        resumeDetails: null,
-        addedAt: new Date().toISOString(),
-      });
+  /** Every job that takes candidates. */
+  openJobs: async (options?: RequestOptions): Promise<JobOption[]> => {
+    const jobs: JobOption[] = [];
+    for (let page = 1; ; page += 1) {
+      const params = new URLSearchParams({ status: 'active', page: String(page), page_size: String(JOBS_PER_PAGE) });
+      const { items, total } = await api.get<{ items: JobOption[]; total: number }>(
+        `${urls.JOBS.LIST}?${params}`,
+        options,
+      );
+      jobs.push(...items.map(({ id, title }) => ({ id, title })));
+      if (!items.length || jobs.length >= total) return jobs;
     }
-    candidates = [...added, ...candidates];
-    return demoResponse({ savedCount: added.length });
   },
 
-  inviteSetup: async (id: string, options?: RequestOptions): Promise<InviteSetup> => {
-    const { name, job } = find(id);
-    const { templates, worksUntil } = DEMO_INVITE;
-    return demoResponse(
-      {
-        link: `verviq.example/i/${name.split(' ')[0].toLowerCase()}-7k2m`,
-        worksUntil,
-        templates: templates.map(({ id: templateId, label }) => ({ id: templateId, label })),
-        suggestedTemplateId: (templates.find((template) => template.job === job) ?? templates[0]).id,
-        creditsLeft,
-      },
-      options,
-    );
+  jobSkills: async (id: string, options?: RequestOptions): Promise<JobSkills> => {
+    const { title, skills } = await api.get<Pick<JobSkills, 'title' | 'skills'>>(urls.JOBS.DETAIL(id), options);
+    return { id, title, skills: skills.map(({ name, need }) => ({ name, need })) };
   },
 
-  /** An invite does not move back someone who has already started. */
-  sendInvite: async ({ id }: SendInviteVariables): Promise<Candidate> => {
-    const { status } = find(id);
-    return demoResponse(update(id, { status: status === 'added' ? 'invited' : status }));
+  uploadResume,
+
+  /** Uploads the file, then asks until the AI has read it: often at first, then less. Nobody is added yet. */
+  readResume: async ({ file, signal, onSlow }: ReadResumeInput): Promise<Reading> => {
+    const readingId = await uploadResume(file, { signal });
+    const startedAt = Date.now();
+    let isSlow = false;
+    for (let waited = 0; waited < STOP_READING_MS; waited = Date.now() - startedAt) {
+      if (!isSlow && waited >= READING_IS_SLOW_MS) {
+        isSlow = true;
+        onSlow();
+      }
+      await wait(waited < READING_IS_SLOW_MS ? 2_000 : waited < 120_000 ? 5_000 : 15_000, signal);
+      try {
+        const reading = await api.get<Reading>(urls.RESUME_READINGS.DETAIL(readingId), { signal });
+        if (reading.status !== 'waiting') return reading;
+      } catch (error) {
+        // The file is already uploaded, so a short problem must not lose it.
+        if (!isTemporary(error)) throw error;
+      }
+    }
+    throw new Error('The resume is still not read. Add a profile link and type the details, or try again later.');
   },
 
-  screenSetup: async (id: string, options?: RequestOptions): Promise<ScreenSetup> => {
-    find(id);
-    const { stations, ...setup } = DEMO_SCREEN_SETUP;
-    return demoResponse(
-      {
-        ...setup,
-        creditsLeft,
-        stations: stations.map((station) =>
-          station.isReady || !connected.has(id) ? station : { ...station, isReady: true, detail: 'Sound works' },
-        ),
-      },
-      options,
-    );
+  /** Several readings with one request, 50 at most. Ones that are not found are left out. */
+  readings: async (ids: readonly string[], options?: RequestOptions): Promise<Reading[]> => {
+    const params = new URLSearchParams(ids.map((id) => ['ids', id]));
+    const { items } = await api.get<{ items: Reading[] }>(`${urls.RESUME_READINGS.LIST}?${params}`, options);
+    return items;
   },
 
-  /** The demo connects the last computer on the first check. */
-  checkScreens: async (id: string): Promise<ScreenSetup> => {
-    connected.add(id);
-    return candidatesService.screenSetup(id);
+  /** The server records who opened which file, so ask only for a file that is on the screen. */
+  readingPreview: (id: string, options?: RequestOptions) =>
+    api.get<ReadingPreview>(urls.RESUME_READINGS.PREVIEW(id), options),
+
+  resumeMatch: (id: string, options?: RequestOptions) => api.get<ResumeMatch>(urls.APPLICATIONS.RESUME(id), options),
+  /** Compares the resume with the job again, and waits for the answer. The old result is gone at once. */
+  matchAgain: async (id: string): Promise<void> => {
+    const { job_id } = await api.post<{ job_id: string }>(urls.APPLICATIONS.RESUME_MATCH(id));
+    const stopAt = Date.now() + STOP_FOLLOWING_MATCH_MS;
+    while (Date.now() < stopAt) {
+      await wait(MATCH_POLL_MS);
+      try {
+        const { status } = await api.get<{ status: BackgroundJobStatus }>(urls.BACKGROUND_JOBS.DETAIL(job_id));
+        if (status === 'done' || status === 'failed') return;
+      } catch (error) {
+        // The match has started. The saved result, read after this, says how it ended.
+        if (!isTemporary(error)) return;
+      }
+    }
+  },
+  /**
+   * The link always downloads, so the content is loaded here to show it on the page. `null` when that is not possible:
+   * a Word file, or a file storage that does not allow it.
+   */
+  resumePdf: async (id: string): Promise<Blob | null> => {
+    const { url } = await api.get<FileLink>(urls.APPLICATIONS.RESUME_LINK(id));
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(FILE_TIMEOUT_MS) });
+      const isPdf = response.ok && response.headers.get('content-type')?.startsWith('application/pdf');
+      return isPdf ? new Blob([await response.arrayBuffer()], { type: 'application/pdf' }) : null;
+    } catch {
+      return null;
+    }
   },
 
-  startInterview: async (id: string): Promise<Candidate> => demoResponse(update(id, { status: 'in_progress' })),
+  /** Saves nothing. The answer has one result for each row, in the same order. */
+  checkImport: async (rows: readonly ImportRow[], options?: RequestOptions): Promise<ImportRowResult[]> => {
+    const results: ImportRowResult[] = [];
+    for (const batch of toBatches(rows)) {
+      const { rows: checked } = await api.post<{ rows: ImportRowResult[] }>(
+        urls.CANDIDATES.IMPORT_CHECK,
+        toImportBody(batch),
+        { ...options, timeoutMs: FILE_TIMEOUT_MS },
+      );
+      results.push(...checked);
+    }
+    return results;
+  },
+
+  /** The API checks the rows again, and leaves out the ones that are no longer ready. */
+  importRows: async (rows: readonly ImportRow[]): Promise<ImportResult> => {
+    const result: ImportResult = { added: 0, skipped: [] };
+    for (const batch of toBatches(rows)) {
+      const { added, skipped_rows } = await api.post<{ added: number; skipped_rows: SkippedImportRow[] }>(
+        urls.CANDIDATES.IMPORT_CONFIRM,
+        toImportBody(batch),
+        { timeoutMs: FILE_TIMEOUT_MS },
+      );
+      result.added += added;
+      result.skipped.push(...skipped_rows.map(({ name, email, problems }) => ({ name, email, problems })));
+    }
+    return result;
+  },
 };

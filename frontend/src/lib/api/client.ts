@@ -1,15 +1,23 @@
 import { toApiError, toNetworkError } from './errors';
 import { urls } from './urls';
 
-type Options = { body?: unknown; signal?: AbortSignal };
+type Options = {
+  body?: unknown;
+  signal?: AbortSignal;
+  /** For slow requests, such as an upload. */ timeoutMs?: number;
+};
 
 const TIMEOUT_MS = 15_000;
 
 // A 401 from these is the answer itself, not an expired session.
 const NEVER_REFRESH: readonly string[] = [urls.AUTH.LOGIN, urls.AUTH.REFRESH];
 
-async function sendJson(method: string, path: string, { body, signal }: Options = {}): Promise<Response> {
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+async function sendJson(
+  method: string,
+  path: string,
+  { body, signal, timeoutMs = TIMEOUT_MS }: Options = {},
+): Promise<Response> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   // A FormData body (file upload) keeps its own boundary header: the browser sets it, we must not.
   const isFormData = body instanceof FormData;
   try {
@@ -65,7 +73,7 @@ async function request<T>(method: string, path: string, options?: Options): Prom
 
 export const api = {
   get: <T>(path: string, options?: Pick<Options, 'signal'>) => request<T>('GET', path, options),
-  post: <T>(path: string, body?: unknown, options?: Pick<Options, 'signal'>) =>
+  post: <T>(path: string, body?: unknown, options?: Omit<Options, 'body'>) =>
     request<T>('POST', path, { ...options, body }),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, { body }),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, { body }),

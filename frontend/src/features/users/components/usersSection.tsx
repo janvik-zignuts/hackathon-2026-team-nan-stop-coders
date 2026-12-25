@@ -12,7 +12,6 @@ import { copyLink } from '@/lib/copyLink';
 import { useClampPage } from '@/lib/hooks/useClampPage';
 import { usePagination } from '@/lib/hooks/usePagination';
 import { notify } from '@/lib/notify';
-import { getPageCount } from '@/lib/pagination';
 import { useAuth } from '@/lib/auth/useAuth';
 import { Can } from '@/lib/rbac/can';
 import { usePermissions } from '@/lib/rbac/usePermissions';
@@ -26,7 +25,7 @@ import { UsersTableView } from './usersTableView';
 
 // The only file here that knows about both the data and the view.
 export function UsersSection() {
-  const { page, pageSize, setPage } = usePagination();
+  const { page, pageSize, setPage, setPageSize } = usePagination();
   const { data, error, isPending, isPlaceholderData, refetch } = useMembers({ page, page_size: pageSize });
   useClampPage(isPlaceholderData ? undefined : data?.total);
   const setStatus = useSetMemberStatus();
@@ -37,8 +36,6 @@ export function UsersSection() {
   const [isInviting, setIsInviting] = useState(false);
   const [invite, setInvite] = useState<InviteLink | null>(null);
   const [removing, setRemoving] = useState<Member | null>(null);
-
-  const pageCount = data ? getPageCount(data.total, pageSize) : 1;
 
   const closeInvite = () => {
     setIsInviting(false);
@@ -84,7 +81,13 @@ export function UsersSection() {
         }
       />
 
-      <PageControls page={page} pageCount={pageCount} onPageChange={setPage} />
+      <PageControls
+        page={page}
+        pageSize={pageSize}
+        total={data?.total}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+      />
 
       <Modal
         open={isInviting}

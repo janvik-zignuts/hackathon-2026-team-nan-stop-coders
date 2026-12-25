@@ -43,7 +43,15 @@ function getDefaultValues(job: Job | undefined): JobInput {
 
 /** A new opening, or changes to an existing one depending on whether `can_edit_details` allows them. */
 function toPatch(job: Job, values: JobOutput) {
-  if (job.can_edit_details) return values;
+  if (job.can_edit_details) {
+    // An empty value clears the detail only as `null`. As `undefined` it would not be sent at all.
+    return {
+      ...values,
+      employment_type: values.employment_type ?? null,
+      experience_min: values.experience_min ?? null,
+      experience_max: values.experience_max ?? null,
+    };
+  }
   // Status, openings and skills can always change; the rest is locked while a campaign uses this job.
   return { status: values.status, openings: values.openings, skills: values.skills };
 }
@@ -80,13 +88,7 @@ export function JobFormSection() {
   return <EditJobForm jobId={jobId} onSave={save} />;
 }
 
-function EditJobForm({
-  jobId,
-  onSave,
-}: {
-  jobId: string;
-  onSave: (job: Job, values: JobOutput) => Promise<void>;
-}) {
+function EditJobForm({ jobId, onSave }: { jobId: string; onSave: (job: Job, values: JobOutput) => Promise<void> }) {
   const job = useJob(jobId);
 
   return (

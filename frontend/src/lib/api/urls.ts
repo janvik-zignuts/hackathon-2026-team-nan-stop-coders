@@ -24,16 +24,28 @@ export const urls = {
     CREATE: '/candidates',
     DETAIL: (id: string) => `/candidates/${encodeURIComponent(id)}`,
     UPDATE: (id: string) => `/candidates/${encodeURIComponent(id)}`,
+    /** Several people for one job. */
+    BULK: '/candidates/bulk',
+    IMPORT_CHECK: '/candidates/imports/check',
+    IMPORT_CONFIRM: '/candidates/imports/confirm',
   },
   RESUME_READINGS: {
     /** Upload one resume; the backend reads it and fills the candidate form. */
     CREATE: '/resume-readings',
+    /** Several at once: repeat `ids`. */
+    LIST: '/resume-readings',
     DETAIL: (id: string) => `/resume-readings/${encodeURIComponent(id)}`,
+    PREVIEW: (id: string) => `/resume-readings/${encodeURIComponent(id)}/preview`,
   },
   /** The resume evidence already on a saved candidate ("application"), not the upload-time reading. */
   APPLICATIONS: {
     RESUME: (id: string) => `/applications/${encodeURIComponent(id)}/resume`,
     RESUME_LINK: (id: string) => `/applications/${encodeURIComponent(id)}/resume/link`,
+    /** Compares the resume with the job again. */
+    RESUME_MATCH: (id: string) => `/applications/${encodeURIComponent(id)}/resume/match`,
+  },
+  BACKGROUND_JOBS: {
+    DETAIL: (id: string) => `/background-jobs/${encodeURIComponent(id)}`,
   },
   INVITES: {
     /** A candidate's interview link. */

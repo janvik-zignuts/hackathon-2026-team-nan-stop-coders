@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-import { EXPERIENCE_LEVELS, NOTICE_PERIODS } from '../schema';
+import { EXPERIENCE_BAND_LABELS, NOTICE_PERIOD_LABELS } from '../display';
 import type { ImportRow } from '../types';
 
 type TextColumn = Exclude<keyof ImportRow, 'key'>;
@@ -29,6 +29,7 @@ export function ImportRowFields({ row, title, jobTitles, onChange, onClose }: Im
       <Input
         id={`${id}-${column}`}
         type={type}
+        maxLength={2000}
         autoComplete="off"
         value={row[column]}
         onChange={(event) => onChange({ [column]: event.target.value })}
@@ -36,14 +37,14 @@ export function ImportRowFields({ row, title, jobTitles, onChange, onClose }: Im
     </div>
   );
 
+  // The file may spell a value in its own way, such as "3" years, so that is offered too.
   const select = (column: TextColumn, label: string, choices: readonly string[]) => (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={`${id}-${column}`}>{label}</Label>
       <SelectBox
         id={`${id}-${column}`}
-        options={toOptions(choices)}
-        // A value the file spelled differently counts as not chosen.
-        value={choices.includes(row[column]) ? row[column] : ''}
+        options={toOptions(!row[column] || choices.includes(row[column]) ? choices : [row[column], ...choices])}
+        value={row[column]}
         onValueChange={(value) => onChange({ [column]: value })}
       />
     </div>
@@ -57,10 +58,10 @@ export function ImportRowFields({ row, title, jobTitles, onChange, onClose }: Im
         {text('phone', 'Phone', 'tel')}
         {text('city', 'City')}
         {select('job', 'Position', jobTitles)}
-        {select('experience', 'Experience', EXPERIENCE_LEVELS)}
+        {select('experience', 'Experience', Object.values(EXPERIENCE_BAND_LABELS))}
         {text('role', 'Current role')}
         {text('company', 'Current company')}
-        {select('notice', 'Can start in', NOTICE_PERIODS)}
+        {select('notice', 'Can start in', Object.values(NOTICE_PERIOD_LABELS))}
       </div>
       {text('skills', 'Skills, with commas between them')}
       <Button type="button" variant="outline" className="self-start" onClick={onClose}>

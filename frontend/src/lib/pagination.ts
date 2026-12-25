@@ -1,6 +1,8 @@
 import { createParser } from 'nuqs/server'; // this entry works on the server and the client
 
 export const DEFAULT_PAGE_SIZE = 20;
+/** The choices for "Rows per page". */
+export const PAGE_SIZES = [10, 20, 30, 40] as const;
 /** The backend refuses a larger page with a 422. */
 export const MAX_PAGE_SIZE = 100;
 const MAX_PAGE = 999_999;

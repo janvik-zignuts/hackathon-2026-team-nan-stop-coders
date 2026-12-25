@@ -15,7 +15,6 @@ import { copyLink } from '@/lib/copyLink';
 import { useClampPage } from '@/lib/hooks/useClampPage';
 import { usePagination } from '@/lib/hooks/usePagination';
 import { notify } from '@/lib/notify';
-import { getPageCount } from '@/lib/pagination';
 
 import { useOrganisations } from '../api/hooks/useOrganisations';
 import { useRemoveOrganisation } from '../api/hooks/useRemoveOrganisation';
@@ -39,7 +38,7 @@ const describeLink = ({ email_sent, expires_at }: OwnerInviteLink) =>
 
 // The only file here that knows about both the data and the view.
 export function OrganisationsSection() {
-  const { page, pageSize, setPage, resetPage } = usePagination();
+  const { page, pageSize, setPage, setPageSize, resetPage } = usePagination();
   const [{ search, status }, setFilters] = useQueryStates(organisationSearchParams);
   const { data, error, isPending, isPlaceholderData, refetch } = useOrganisations({
     page,
@@ -131,7 +130,13 @@ export function OrganisationsSection() {
           onCancelInvite={(organisation) => setInviteAction({ action: 'cancel', organisation })}
         />
 
-        <PageControls page={page} pageCount={data ? getPageCount(data.total, pageSize) : 1} onPageChange={setPage} />
+        <PageControls
+          page={page}
+          pageSize={pageSize}
+          total={data?.total}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
       </div>
 
       <Modal
