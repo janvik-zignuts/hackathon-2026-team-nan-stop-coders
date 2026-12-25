@@ -1,22 +1,52 @@
+import { api } from '@/lib/api/client';
 import { notConnected } from '@/lib/api/notConnected';
+import { urls } from '@/lib/api/urls';
 
-import type { DecisionInput } from '../schema';
-import type { Report, Transcript } from '../types';
+import type {
+  Answers,
+  CheckReview,
+  Decision,
+  DecisionEmail,
+  DecisionRequest,
+  Discussion,
+  Report,
+  ReportCheck,
+  TimeWindow,
+  Transcript,
+} from '../types';
 
 type RequestOptions = { signal?: AbortSignal };
 
-export type SaveDecisionVariables = { candidateId: string; input: DecisionInput };
+const { APPLICATIONS, REVIEW, VOICE_INTERVIEWS } = urls;
 
-type ReportsService = {
-  detail: (candidateId: string, options?: RequestOptions) => Promise<Report>;
-  /** null when the report exists but its transcript does not. */
-  transcript: (candidateId: string, options?: RequestOptions) => Promise<Transcript | null>;
-  saveDecision: (variables: SaveDecisionVariables) => Promise<Report>;
-};
+/** Every `id` is the application's. */
+export const reportsService = {
+  detail: (id: string, options?: RequestOptions) => api.get<Report>(APPLICATIONS.PART(id, 'report'), options),
+  /** Also marks first when marking failed. The new report is ready some time later. */
+  makeAgain: (id: string) => api.post<{ job_id: string }>(APPLICATIONS.PART(id, 'recommendation')),
+  markReviewed: (id: string) => api.put<unknown>(APPLICATIONS.PART(id, 'reviewed'), { reviewed: true }),
 
-// The backend has no endpoints for this yet. Answers, marks and decisions are on the candidate's campaign profile.
-export const reportsService: ReportsService = {
-  detail: notConnected,
-  transcript: notConnected,
-  saveDecision: notConnected,
+  /** Each read is saved in the application's history. */
+  answers: (id: string, options?: RequestOptions) => api.get<Answers>(APPLICATIONS.PART(id, 'answers'), options),
+
+  /** Newest first. */
+  decisions: (id: string, options?: RequestOptions) =>
+    api.get<{ items: Decision[] }>(APPLICATIONS.PART(id, 'decisions'), options),
+  decide: (id: string, decision: DecisionRequest) =>
+    api.post<{ message_queued: boolean }>(APPLICATIONS.PART(id, 'decisions'), decision),
+  previewEmail: (id: string, template: DecisionEmail, window?: TimeWindow) =>
+    api.post<{ subject: string; body: string }>(APPLICATIONS.PART(id, 'message-preview'), { template, ...window }),
+
+  reviewWarning: (warningId: string, review: CheckReview, note: string) =>
+    api.post<unknown>(REVIEW.WARNING(warningId), { review, note }),
+  reviewVoiceEvent: (sessionId: string, eventId: ReportCheck['id'], review: CheckReview, note: string) =>
+    api.put<unknown>(VOICE_INTERVIEWS.EVENT_REVIEW(sessionId, eventId), { review, note }),
+
+  voiceInterviews: (id: string, options?: RequestOptions) =>
+    api.get<{ items: { id: string }[] }>(APPLICATIONS.PART(id, 'voice-interviews'), options),
+  discussion: (sessionId: string, options?: RequestOptions) =>
+    api.get<Discussion>(VOICE_INTERVIEWS.DISCUSSION(sessionId), options),
+
+  /** The transcript page is not connected yet. null when the report exists but its transcript does not. */
+  transcript: notConnected as (id: string, options?: RequestOptions) => Promise<Transcript | null>,
 };

@@ -1,24 +1,22 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { Suspense } from 'react';
 
-import { ComingSoon } from '@/components/comingSoon';
-import { Button } from '@/components/ui/button';
-import { Can } from '@/lib/rbac/can';
+import { ReportSection } from '@/features/reports/components/reportSection';
 
 export const metadata: Metadata = { title: 'Report' };
 
-export default function ReportPage() {
+type PageParams = Pick<PageProps<'/reports/[candidateId]'>, 'params'>;
+
+export default function ReportPage({ params }: PageParams) {
   return (
-    <ComingSoon
-      title="Report"
-      description="Full reports will open here. Until then, the score and answers are on the profile in the campaign."
-      actions={
-        <Can anyPermission={['campaigns.read', 'candidates.review']}>
-          <Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>
-            See campaigns
-          </Button>
-        </Can>
-      }
-    />
+    <Suspense fallback={<p role="status">Loading…</p>}>
+      <ReportEntry params={params} />
+    </Suspense>
   );
+}
+
+/** `candidateId` is the application's ID, as on the other candidate pages. */
+async function ReportEntry({ params }: PageParams) {
+  const { candidateId } = await params;
+  return <ReportSection candidateId={candidateId} />;
 }
