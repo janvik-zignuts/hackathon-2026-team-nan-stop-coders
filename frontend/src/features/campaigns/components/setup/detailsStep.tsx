@@ -292,6 +292,7 @@ function JobFields({ index, title, onRemove }: { index: number; title: string; o
         required
         description="At least 40 characters to publish. Skills are suggested from it."
         rows={5}
+        className="field-sizing-fixed resize-none"
         readOnly={!canEdit}
       />
       <div className={PAIR}>

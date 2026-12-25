@@ -15,5 +15,6 @@ export const getAccountType = (session: Session): AccountType =>
 /** Role names come from the backend, because an organisation can create its own roles. */
 export function getRoleLabel(session: Session): string {
   if (session.user.is_platform_admin) return 'Super admin';
-  return session.roles.map(({ name }) => name).join(', ') || 'No role';
+  // The owner has full access without any role.
+  return session.roles.map(({ name }) => name).join(', ') || (session.is_owner ? 'Owner' : 'No role');
 }

@@ -27,6 +27,7 @@ export const authService = {
   previewInvite: (token: string, options?: RequestOptions) =>
     api.post<InvitePreview>(urls.INVITES.PREVIEW, { token }, options),
   /** Uses up the invite. It does not log the person in. */
-  acceptInvite: (body: AcceptInviteBody) => api.post<void>(urls.INVITES.ACCEPT, body),
+  // Given more time than usual: a sleeping server is slow, and giving up does not stop it using the invite.
+  acceptInvite: (body: AcceptInviteBody) => api.post<void>(urls.INVITES.ACCEPT, body, { timeoutMs: 60_000 }),
   renameOrganisation: (name: string) => api.patch<void>(urls.ORGANISATION.CURRENT, { name }),
 };

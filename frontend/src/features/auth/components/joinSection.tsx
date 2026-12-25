@@ -21,7 +21,7 @@ import { JoinStatusView, type JoinStatus } from './joinStatusView';
 export function JoinSection({ hasSessionCookie }: { hasSessionCookie: boolean }) {
   const router = useRouter();
   const token = useHashParam('token');
-  const [joined, setJoined] = useState<Extract<JoinStatus, 'opening' | 'ready'> | null>(null);
+  const [joined, setJoined] = useState<Extract<JoinStatus, 'opening' | 'ready' | 'invalid' | 'expired'> | null>(null);
   // An accepted invite is used up, so checking it again would report a problem that is not there.
   const { data: invite, error, isFetching, refetch } = useInvitePreview(joined ? null : (token ?? null));
   // Accepting logs in as the invited person, which replaces whoever is signed in here.
@@ -51,7 +51,7 @@ export function JoinSection({ hasSessionCookie }: { hasSessionCookie: boolean })
           </Note>
         </div>
       )}
-      <JoinForm key={token} token={token} invite={invite} onJoined={handleJoined} />
+      <JoinForm key={token} token={token} invite={invite} onJoined={handleJoined} onUnusable={setJoined} />
       {invite.is_owner && (
         <p className="text-sm text-muted-foreground">
           You become the organisation admin. You can invite recruiters later.

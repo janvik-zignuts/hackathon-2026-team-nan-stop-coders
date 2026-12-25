@@ -16,10 +16,16 @@ import { useAcceptInvite, type JoinResult } from '../api/hooks/useAcceptInvite';
 import { createJoinSchema, joinFields, NEW_PASSWORD_MIN_LENGTH, type JoinInput } from '../schema';
 import type { InvitePreview } from '../types';
 
-type JoinFormProps = { token: string; invite: InvitePreview; onJoined: (result: JoinResult) => void };
+type JoinFormProps = {
+  token: string;
+  invite: InvitePreview;
+  onJoined: (result: JoinResult) => void;
+  /** The link stopped working while the form was open, so sending the form again cannot succeed. */
+  onUnusable: (reason: 'invalid' | 'expired') => void;
+};
 
 /** Asks only for what this invite needs: an existing account, or a name already given, is not asked again. */
-export function JoinForm({ token, invite, onJoined }: JoinFormProps) {
+export function JoinForm({ token, invite, onJoined, onUnusable }: JoinFormProps) {
   const acceptInvite = useAcceptInvite();
   const form = useForm<JoinInput>({
     resolver: zodResolver(createJoinSchema(invite)),
@@ -31,6 +37,10 @@ export function JoinForm({ token, invite, onJoined }: JoinFormProps) {
     try {
       onJoined(await acceptInvite.mutateAsync({ token, invite, values }));
     } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 410)) {
+        onUnusable(error.status === 410 ? 'expired' : 'invalid');
+        return;
+      }
       // The API answers 400, without a field, when the existing password is wrong.
       if (invite.has_account && error instanceof ApiError && error.status === 400) {
         form.setError('password', { type: 'server', message: error.message }, { shouldFocus: true });

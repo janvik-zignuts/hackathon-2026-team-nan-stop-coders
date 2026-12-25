@@ -104,6 +104,7 @@ export function JobForm({ defaultValues, canEditDetails, isEditing, onSubmit }: 
                 name="description"
                 label="Description"
                 rows={6}
+                className="field-sizing-fixed resize-none"
                 isOptional
                 disabled={!canEditDetails}
               />
