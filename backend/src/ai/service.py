@@ -22,17 +22,21 @@ async def generate[T: BaseModel](
     feature: str,
     prompt_version: str,
     organisation_id: str | None,
+    model: str | None = None,
+    file: client.InputFile | None = None,
 ) -> T:
     """Ask the AI for an answer in a fixed shape, and record what the call used.
 
     Call it from a background job, with no database session open. Text from users and
-    files goes in `content`, never in `instructions`. Raises AIError.
+    files goes in `content`, never in `instructions`. `model` defaults to
+    OPEN_AI_MODEL; `file` is only for a file with no readable text. Raises AIError.
     """
+    model = model or ai_settings.OPEN_AI_MODEL
     event = AIUsageEvent(
         organisation_id=organisation_id,
         feature=feature,
         provider=PROVIDER,
-        model=ai_settings.OPEN_AI_MODEL,
+        model=model,
         prompt_version=prompt_version,
         status=UsageStatus.FAILED,
     )
@@ -40,9 +44,10 @@ async def generate[T: BaseModel](
     try:
         answer = await client.generate(
             output_type,
-            model=ai_settings.OPEN_AI_MODEL,
+            model=model,
             instructions=f"{instructions}\n\n{CONTENT_RULE}",
             content=content,
+            file=file,
         )
         event.input_units = answer.input_tokens
         event.output_units = answer.output_tokens

@@ -17,6 +17,7 @@ from src.candidates.router import router as candidates_router
 from src.config import settings
 from src.constants import ResponseMessage
 from src.database import check_database_connection, engine
+from src.direct_candidates.router import router as direct_candidates_router
 from src.email import client as email_client
 from src.exceptions import (
     AppError,
@@ -27,6 +28,7 @@ from src.exceptions import (
 )
 from src.files.router import router as files_router
 from src.interviews.router import router as interviews_router
+from src.jobs.router import router as jobs_router
 from src.messages.router import router as messages_router
 from src.organisations.router import router as organisations_router
 from src.platform_admin.router import router as platform_admin_router
@@ -97,8 +99,10 @@ api_v1.include_router(platform_admin_router)
 api_v1.include_router(files_router)
 api_v1.include_router(background_jobs_router)
 api_v1.include_router(campaigns_router)
+api_v1.include_router(jobs_router)
 api_v1.include_router(questions_router)
 api_v1.include_router(candidates_router)
+api_v1.include_router(direct_candidates_router)
 api_v1.include_router(reports_router)
 api_v1.include_router(reviews_router)
 api_v1.include_router(messages_router)

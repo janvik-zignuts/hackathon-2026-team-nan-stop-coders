@@ -113,12 +113,12 @@ async def get_public_campaign(
     description=(
         "Public. Send `multipart/form-data`. A new person gets 201 with "
         "`status: created` and the candidate cookie: open the candidate's page. An "
-        "email that already applied for this job gets 200 with `status: check_email` and "
-        "no cookie: "
-        "show `Check your email`. Someone who does not meet a rule can still apply. "
-        "Send the fields of `details.fields`; others are ignored. The same person can "
-        "apply for each job once. A refused resume "
-        "(413, 415) saves nothing."
+        "email that already applied in this campaign, or that has another application "
+        "in progress with this organisation, gets 200 with `status: check_email` and "
+        "no cookie: show `Check your email`. The answer is the same in both cases, so "
+        "nobody learns where an email applied. Someone who does not meet a rule can "
+        "still apply. Send the fields of `details.fields`; others are ignored. A person "
+        "applies for one job in a campaign. A refused resume (413, 415) saves nothing."
     ),
     dependencies=[Depends(limit_requests(APPLY_LIMIT))],
     responses={

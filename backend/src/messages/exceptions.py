@@ -17,3 +17,10 @@ class MessageNotResendableError(AppError):
 class MessageBeingSentError(AppError):
     status_code = status.HTTP_409_CONFLICT
     message = MessageText.BEING_SENT
+
+
+class NoCampaignError(AppError):
+    """Messages are written for a campaign. People added directly have none yet."""
+
+    status_code = status.HTTP_409_CONFLICT
+    message = MessageText.NO_CAMPAIGN
