@@ -28,8 +28,24 @@ class SkillNeed(StrEnum):
 
 
 class StepKind(StrEnum):
+    """The only kinds of round there are. AI and people choose from this list."""
+
     TEST = "test"
     INTERVIEW = "interview"
+    ROLEPLAY = "roleplay"
+    WORK_TASK = "work_task"
+    # Happens outside Verviq. The team enters the scores
+    EXTERNAL = "external"
+
+
+class Proof(StrEnum):
+    """How a person can prove a skill. Each one leads to a kind of round."""
+
+    KNOW = "know"
+    EXPLAIN = "explain"
+    HANDLE_PERSON = "handle_person"
+    MAKE = "make"
+    DO_PHYSICALLY = "do_physically"
 
 
 class Monitoring(StrEnum):
@@ -48,7 +64,9 @@ class SetupStep(StrEnum):
 
     JOB = "job"
     SUGGESTIONS = "suggestions"
+    ROUNDS = "rounds"
     QUESTIONS = "questions"
+    REVIEW = "review"
 
 
 class CampaignSort(StrEnum):
@@ -74,6 +92,7 @@ class AuditAction(StrEnum):
     APPROVAL_REMOVED = "campaign.approval_removed"
     MONITORING_CHANGED = "campaign.monitoring_changed"
     REVIEWERS_CHANGED = "campaign.reviewers_changed"
+    SKILLS_SUGGESTED = "campaign.skills_suggested"
 
 
 # Handled by src/campaigns/tasks.py
@@ -83,6 +102,13 @@ NAME_MIN_LENGTH = 2
 NAME_MAX_LENGTH = 120
 DESCRIPTION_MAX_LENGTH = 20_000
 MAX_SKILLS = 20
+MAX_TOPICS = 10
+MAX_ROUNDS = 4
+MIN_MINUTES = 5
+MAX_MINUTES = 90
+# A round outside Verviq can take a whole working day
+MAX_EXTERNAL_MINUTES = 480
+LAST_SETUP_STEP = 4
 FULL_SHARE = 100
 
 DEFAULT_LENGTH = timedelta(days=30)
@@ -189,7 +215,7 @@ class CampaignMessage:
     CREATED = "Campaign created successfully."
     FETCHED = "Campaign fetched successfully."
     SAVED = "Campaign saved successfully."
-    SUGGESTIONS_STARTED = "AI is preparing suggestions."
+    SUGGESTIONS_STARTED = "AI is preparing the skills."
     PART_APPROVED = "Approved successfully."
     APPROVAL_REMOVED = "This part is open again."
     NOTICE_FETCHED = "Notice fetched successfully."
@@ -206,11 +232,17 @@ class CampaignMessage:
     SETUP_MUST_STAY_COMPLETE = (
         "This campaign is already published, so its setup must stay complete."
     )
-    STEP_IN_USE = "Someone is at this step, so it cannot be removed."
+    STEP_IN_USE = "Someone is at this round, so it cannot be removed."
+    FINALISED = "This job is finalised. Reopen it to make changes."
+    EDITS_WOULD_BE_LOST = (
+        "Your own changes would be replaced by new suggestions. Confirm to continue."
+    )
+    STEP_UNKNOWN = "This round does not belong to this job."
+    STEP_REPEATED = "This round is already in the list."
     ONLY_DRAFT = "This is only possible while the campaign is a draft."
     NOT_PUBLISHED = "Publish the campaign first."
     STATUS_CHANGE_NOT_ALLOWED = "This is not possible in the campaign's status."
-    NO_STEPS = "Add a hiring step first."
+    NO_STEPS = "Add a round first."
     NO_SUGGESTIONS = (
         "AI can only prepare a job of a draft, or an inactive job that nobody applied "
         "for."
@@ -227,5 +259,4 @@ class CampaignMessage:
     SKILL_REPEATED = "This skill is already in the list."
     SKILL_UNKNOWN = "This skill does not belong to this job."
     SKILLS_MISSING = "Add at least one skill."
-    STEPS_MISSING = "Add at least one step."
     REVIEWER_UNKNOWN = "One or more people cannot rate candidates."

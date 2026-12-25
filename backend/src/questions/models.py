@@ -46,6 +46,12 @@ class TestQuestion(AuditedBase):
     campaign_job_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), comment="Job of the campaign"
     )
+    step_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("campaign_step.id"),
+        index=True,
+        comment="Round it belongs to. Empty only for old questions without a round",
+    )
     skill_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("campaign_skill.id"), index=True, comment="Skill"
     )
@@ -86,7 +92,7 @@ class TestQuestion(AuditedBase):
 
 
 class InterviewQuestion(AuditedBase):
-    """A question of the AI interview, approved by publishing."""
+    """A question of an AI interview, approved together with its round."""
 
     __tablename__ = "interview_question"
     __table_args__ = (
@@ -111,6 +117,12 @@ class InterviewQuestion(AuditedBase):
     )
     campaign_job_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), comment="Job of the campaign"
+    )
+    step_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("campaign_step.id"),
+        index=True,
+        comment="Round it belongs to. Empty only for old questions without a round",
     )
     skill_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("campaign_skill.id"), index=True, comment="Skill"

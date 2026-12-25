@@ -17,13 +17,20 @@ from pydantic import (
 from src.background_jobs import schemas as job_schemas
 from src.campaigns.constants import (
     DESCRIPTION_MAX_LENGTH,
+    LAST_SETUP_STEP,
+    MAX_EXTERNAL_MINUTES,
+    MAX_MINUTES,
+    MAX_ROUNDS,
     MAX_SKILLS,
+    MAX_TOPICS,
+    MIN_MINUTES,
     NAME_MAX_LENGTH,
     ApprovalPart,
     CampaignStatus,
     CampaignTemplate,
     FirstStepAccess,
     Monitoring,
+    Proof,
     SetupStep,
     SkillNeed,
     StepKind,
@@ -54,6 +61,12 @@ GuideText = Annotated[
     StringConstraints(strip_whitespace=True, max_length=1000),
     BeforeValidator(_remove_null_characters),
 ]
+Topic = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    BeforeValidator(_remove_null_characters),
+]
+Topics = Annotated[list[Topic], Field(max_length=MAX_TOPICS)]
 Year = Annotated[int, Field(ge=1950, le=2100)]
 Percent = Annotated[int, Field(ge=0, le=100)]
 LoadedVersion = Annotated[
@@ -130,7 +143,7 @@ class CampaignListItem(BaseModel):
     opens_on: date | None = Field(description="In the organisation's timezone")
     closes_on: date | None = Field(description="In the organisation's timezone")
     status: CampaignStatus
-    setup_step: int = Field(description="Setup screen a draft reopens at, 0 to 3")
+    setup_step: int = Field(description="Setup screen a draft reopens at, 0 to 4")
     candidate_count: int = Field(
         description="Applications, without those whose data was deleted. Someone who "
         "applied for two jobs counts twice"
@@ -142,11 +155,20 @@ class CampaignListItem(BaseModel):
 
 
 class StepRead(BaseModel):
+    """One round of a job."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: str
     kind: StepKind
-    position: int = Field(description="0 for the first step")
+    name: str
+    reason: str = Field(description="Why AI suggested it. Empty when a person added it")
+    skill_ids: list[str] = Field(description="Skills of this job that it checks")
+    topics: list[str]
+    approved_at: datetime | None = Field(
+        description="When a person approved its content, or null"
+    )
+    position: int = Field(description="0 for the first round")
     minutes: int
     weight: int = Field(description="Share of the overall score in percent")
     pass_mark: int = Field(description="Only adds a label. It never moves anyone")
@@ -170,6 +192,12 @@ class SkillRead(BaseModel):
     need: SkillNeed
     weight: int = Field(description="Share in percent. All skills together make 100")
     reason: str = Field(description="Why AI suggested it. Empty when a person added it")
+    topics: list[str] = Field(description="What the skill covers")
+    proof: Proof | None = Field(
+        description="How to prove it, which decides the kind of round. `know`: test, "
+        "`explain`: interview, `handle_person`: roleplay, `make`: work_task, "
+        "`do_physically`: external. Null when nobody chose"
+    )
     score_guide: ScoreGuide
     position: int
 
@@ -214,14 +242,17 @@ class JobSetup(BaseModel):
         description="The last suggestions came from a prepared template, not from AI"
     )
     suggestion_job: job_schemas.JobRead | None = Field(
-        description="The latest request for suggestions for this job, or null"
+        description="The latest request for skills for this job, or null"
+    )
+    finalised_at: datetime | None = Field(
+        description="A person confirmed the whole setup. It is read only until reopened"
     )
 
 
 class CampaignSetup(BaseModel):
     """Everything for the setup and settings screens."""
 
-    setup_step: int = Field(description="Setup screen to reopen, 0 to 3")
+    setup_step: int = Field(description="Setup screen to reopen, 0 to 4")
     first_step_access: FirstStepAccess = Field(
         description="`open`: start at once. `approval`: wait for a person"
     )
@@ -306,13 +337,13 @@ class CampaignUpdate(BaseModel):
         default=None,
         description="Replaces the whole list, in this order. A job that is left out "
         "leaves the campaign with its setup, which is refused when someone applied for "
-        "it here. A new job gets the steps of the template. After publishing, add it as "
-        "`inactive`, prepare it, and then make it `active`",
+        "it here. A new job has no skills and rounds yet. After publishing, add it as "
+        "`inactive`, prepare and finalise it, and then make it `active`",
     )
     registration_enabled: bool | None = None
     opens_on: date | None = Field(default=None, description="Null only in a draft")
     closes_on: date | None = Field(default=None, description="Null only in a draft")
-    setup_step: Annotated[int, Field(ge=0, le=3)] | None = Field(
+    setup_step: Annotated[int, Field(ge=0, le=LAST_SETUP_STEP)] | None = Field(
         default=None, description="Can be saved in every status"
     )
     first_step_access: FirstStepAccess | None = None
@@ -338,6 +369,12 @@ class SkillInput(BaseModel):
     name: SkillName
     need: SkillNeed
     weight: Percent
+    topics: Topics | None = Field(
+        default=None, description="Left out or null keeps the saved list"
+    )
+    proof: Proof | None = Field(
+        default=None, description="Left out or null keeps the saved choice"
+    )
     score_guide: ScoreGuide | None = Field(
         default=None, description="Left out or null keeps the saved text"
     )
@@ -385,25 +422,40 @@ class RulesUpdate(BaseModel):
 
 
 class StepInput(BaseModel):
-    kind: StepKind
-    minutes: Annotated[int, Field(ge=5, le=90)]
-    weight: Percent = Field(description="With one step this is always saved as 100")
+    """One round. A field that is left out keeps its saved value."""
+
+    id: IdStr | None = Field(default=None, description="Left out for a new round")
+    kind: StepKind = Field(
+        description="Changing the kind of a saved round removes its content"
+    )
+    name: SkillName | None = Field(
+        default=None, description="A new round without a name gets the name of its kind"
+    )
+    skill_ids: Annotated[list[IdStr], Field(max_length=MAX_SKILLS)] | None = Field(
+        default=None, description="Skills of this job that the round checks"
+    )
+    topics: Topics | None = None
+    minutes: Annotated[int, Field(ge=MIN_MINUTES, le=MAX_EXTERNAL_MINUTES)] = Field(
+        description="5 to 90. Only `external` can take longer, up to 480"
+    )
+    weight: Percent = Field(description="With one round this is always saved as 100")
     pass_mark: Percent
+
+    @model_validator(mode="after")
+    def _check_minutes(self) -> Self:
+        if self.kind != StepKind.EXTERNAL and self.minutes > MAX_MINUTES:
+            raise ValueError(f"This round can take {MAX_MINUTES} minutes at most.")
+        return self
 
 
 class StepsUpdate(BaseModel):
     updated_at: LoadedVersion
     steps: list[StepInput] = Field(
         min_length=1,
-        max_length=2,
-        description="The full list. The online test always comes first",
+        max_length=MAX_ROUNDS,
+        description="The full list, in the order candidates take them. A saved round "
+        "that is not in it is removed, together with its content",
     )
-
-    @model_validator(mode="after")
-    def _one_of_each(self) -> Self:
-        if len({step.kind for step in self.steps}) < len(self.steps):
-            raise ValueError("Each kind of step can be used once.")
-        return self
 
 
 class ApprovalCreate(BaseModel):

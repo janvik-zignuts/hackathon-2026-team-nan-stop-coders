@@ -62,7 +62,8 @@ class QuestionMessage:
 
     LIST_CHANGED = "The questions have changed. Load them again and try once more."
     LIMIT = "This job has too many questions. Remove some first."
+    CHOOSE_ROUND = "Choose a round of this job for the question."
     LAST_QUESTION = (
-        "A published campaign needs at least one question in each step. Add another "
+        "A published campaign needs at least one question in each round. Add another "
         "question first."
     )

@@ -41,6 +41,13 @@ from src.models import generate_id
 from src.organisations import models as organisations_models  # noqa: F401
 from src.questions import models as question_models  # noqa: F401
 from src.reviews import models as review_models  # noqa: F401
+from src.rounds import tasks as round_tasks
+from src.rounds.constants import (
+    MATCH_ROUND_JOB,
+    REWRITE_QUESTION_JOB,
+    SUGGEST_ROUNDS_JOB,
+    WRITE_ROUND_JOB,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +60,10 @@ CLOSE_EXPIRED_SECONDS = 60
 # See docs/backend/files-jobs-ai.md
 HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {
     SUGGEST_SETUP_JOB: campaign_tasks.suggest_setup,
+    SUGGEST_ROUNDS_JOB: round_tasks.suggest_rounds,
+    WRITE_ROUND_JOB: round_tasks.write_round,
+    REWRITE_QUESTION_JOB: round_tasks.rewrite_question,
+    MATCH_ROUND_JOB: round_tasks.match_round_request,
     "match_resume": candidate_tasks.match_resume,
     "mark_attempt": attempt_tasks.mark_attempt,
     "send_message": message_tasks.send_message,

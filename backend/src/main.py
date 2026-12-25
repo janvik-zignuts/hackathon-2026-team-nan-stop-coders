@@ -44,6 +44,7 @@ from src.questions.router import router as questions_router
 from src.razorpay import client as razorpay_client
 from src.reports.router import router as reports_router
 from src.reviews.router import router as reviews_router
+from src.rounds.router import router as rounds_router
 from src.schemas import ApiResponse
 
 logging.basicConfig(level=logging.INFO)
@@ -116,6 +117,7 @@ api_v1.include_router(analytics_router)
 api_v1.include_router(files_router)
 api_v1.include_router(background_jobs_router)
 api_v1.include_router(campaigns_router)
+api_v1.include_router(rounds_router)
 api_v1.include_router(jobs_router)
 api_v1.include_router(questions_router)
 api_v1.include_router(candidates_router)

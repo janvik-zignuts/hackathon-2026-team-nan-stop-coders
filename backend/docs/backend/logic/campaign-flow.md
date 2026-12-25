@@ -26,11 +26,12 @@
 
 ## Setup and locking
 
+- The setup of a job goes in order: skills, rounds, content of each round, finalise. See [round-pipeline.md](round-pipeline.md).
 - Skill shares and step shares must each total 100 before approval. An edit removes the approval of that part.
 - After the first attempt for a job starts, the skills, steps and questions of that job are locked. Its other jobs stay open. Rules, monitoring, dates and reviewers can still change.
-- A new job starts with the steps of the template and the monitoring of the campaign. Removing a job removes its setup too.
-- Publishing checks every active job. A job added after publishing must be `inactive` until its setup is complete and approved. Making it `active` runs the same checks.
-- AI suggestions prepare one job: in a draft, or an inactive job that nobody applied for. They fill in who can apply only in a draft, when it is empty or the campaign has one job.
+- A new job starts without skills and rounds. New rounds get the monitoring of the campaign. Removing a job removes its setup too.
+- Publishing checks every active job: it must be finalised, and candidates must be able to take each of its rounds. A job added after publishing must be `inactive` until its setup is complete and approved. Making it `active` runs the same checks.
+- AI prepares one job at a time: in a draft, or an inactive job that nobody applied for. They fill in who can apply only in a draft, when it is empty or the campaign has one job.
 - `draft` -> `published` <-> `paused` -> `closed`. A closed campaign is copied, never reopened.
 
 ## Scores
@@ -59,7 +60,11 @@
 
 | Job | Does |
 |---|---|
-| `suggest_setup` | Drafts skills, steps and questions for one job, and who can apply when that is empty |
+| `suggest_setup` | Drafts the skills of one job, and who can apply when that is empty |
+| `suggest_rounds` | Drafts the rounds of one job, without their content |
+| `write_round` | Writes the content of one round |
+| `rewrite_question` | Replaces one question |
+| `match_round_request` | Finds the closest round for HR's own words |
 | `match_resume` | Reads a resume without personal details and compares it with the skills |
 | `mark_attempt` | Marks written, case and interview answers |
 | `send_message` | Creates the personal link and sends one email |

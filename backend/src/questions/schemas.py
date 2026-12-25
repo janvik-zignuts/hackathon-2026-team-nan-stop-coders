@@ -10,7 +10,7 @@ from pydantic import (
     field_validator,
 )
 
-from src.campaigns.constants import SkillNeed, StepKind
+from src.campaigns.constants import Proof, SkillNeed
 from src.questions.constants import (
     DEFAULT_FOLLOW_UP,
     MAX_EXPECTED_POINTS,
@@ -61,6 +61,7 @@ QuestionIds = Annotated[list[IdStr], Field(min_length=1, max_length=MAX_TEST_QUE
 OPTIONS_HELP = "Only for `choice`: 2 to 6 different options"
 CORRECT_HELP = "Only for `choice`: index of the correct option, starting at 0"
 POINTS_HELP = "What a good answer covers. Not used for `choice`"
+STEP_HELP = "The round it belongs to. It can be left out when the job has one round of this kind"
 VERSION_HELP = (
     "The campaign's new `updated_at`. Send this one with the next change of the setup"
 )
@@ -111,6 +112,7 @@ class TestQuestionContent(BaseModel):
 
 
 class TestQuestionCreate(TestQuestionContent):
+    step_id: IdStr | None = Field(default=None, description=STEP_HELP)
     skill_id: IdStr = Field(
         description="A skill of one of the jobs. The question belongs to that job"
     )
@@ -149,7 +151,7 @@ class ApproveAllRequest(BaseModel):
 
 class OrderRequest(BaseModel):
     ids: QuestionIds = Field(
-        description="Every test question of the job, drafts too, in the new order"
+        description="Every test question of one round, drafts too, in the new order"
     )
 
 
@@ -172,6 +174,7 @@ class QuestionContentRead(BaseModel):
 
 class TestQuestionRead(QuestionContentRead):
     id: str
+    step_id: str | None = Field(description="The round it belongs to")
     skill_id: str
     source: QuestionSource = Field(
         description="`ai`: suggested, `person`: written here, `bank`: a saved question"
@@ -184,6 +187,7 @@ class TestQuestionRead(QuestionContentRead):
 
 
 class InterviewQuestionCreate(BaseModel):
+    step_id: IdStr | None = Field(default=None, description=STEP_HELP)
     skill_id: IdStr = Field(
         description="A skill of one of the jobs. The question belongs to that job"
     )
@@ -213,6 +217,7 @@ class InterviewQuestionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    step_id: str | None = Field(description="The round it belongs to")
     skill_id: str
     asked_by: InterviewerRole
     body: str
@@ -273,6 +278,7 @@ class FromSavedRequest(BaseModel):
         default=None,
         description="Used for questions whose skill name this job does not have",
     )
+    step_id: IdStr | None = Field(default=None, description=STEP_HELP)
 
 
 class SavedQuestionRead(QuestionContentRead):
@@ -296,6 +302,8 @@ class SuggestedSkill(BaseModel):
     need: SkillNeed
     weight: int
     reason: str
+    topics: list[str]
+    proof: Proof
     score_guide: SuggestedScoreGuide
 
 
@@ -308,17 +316,9 @@ class SuggestedRules(BaseModel):
     locations: list[str]
 
 
-class SuggestedStep(BaseModel):
-    kind: StepKind
-    minutes: int
-    weight: int
-    pass_mark: int
-
-
 class SuggestedSetup(BaseModel):
     skills: list[SuggestedSkill]
     rules: SuggestedRules
-    steps: list[SuggestedStep]
 
 
 class SuggestedStarter(BaseModel):
@@ -356,6 +356,16 @@ class SuggestedInterviewQuestion(BaseModel):
     expected_points: list[str]
 
 
+class SuggestedTest(BaseModel):
+    questions: list[SuggestedTestQuestion]
+
+
+class SuggestedInterview(BaseModel):
+    questions: list[SuggestedInterviewQuestion]
+
+
 class SuggestedQuestions(BaseModel):
+    """Only for the prepared suggestions of the demo mode."""
+
     test_questions: list[SuggestedTestQuestion]
     interview_questions: list[SuggestedInterviewQuestion]

@@ -53,6 +53,8 @@ from src.pagination import PaginationParams
 JOB_FIELDS = (
     "title",
     "description",
+    "industry",
+    "requirements",
     "department",
     "employment_type",
     "experience_min",
@@ -161,6 +163,8 @@ def read_details(linked: LinkedJob) -> JobDetails:
         job_id=job.id,
         title=job.title,
         description=job.description,
+        industry=job.industry,
+        requirements=job.requirements,
         department=job.department,
         employment_type=(
             EmploymentType(job.employment_type) if job.employment_type else None
@@ -579,6 +583,8 @@ async def get_job(session: AsyncSession, context: AuthContext, job_id: str) -> J
     return JobRead(
         **item.model_dump(),
         description=job.description,
+        industry=job.industry,
+        requirements=job.requirements,
         skills=[JobSkillRead.model_validate(skill) for skill in skills],
         campaign_count=campaigns or 0,
         can_edit_details=not campaigns and not has_applications,
@@ -646,6 +652,7 @@ def _audit(
 def _snapshot(job: Job) -> dict:
     return {
         "title": job.title,
+        "industry": job.industry,
         "status": job.status,
         "openings": job.openings,
         "employment_type": job.employment_type,

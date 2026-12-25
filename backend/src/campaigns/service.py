@@ -1,6 +1,7 @@
 import secrets
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime
+from typing import Any
 
 from sqlalchemy import Select, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +15,6 @@ from src.background_jobs import schemas as job_schemas
 from src.background_jobs import service as job_service
 from src.background_jobs.models import BackgroundJob
 from src.campaigns.constants import (
-    CAMPAIGN_TEMPLATES,
     COPY_PREFIX,
     DEFAULT_LENGTH,
     FULL_SHARE,
@@ -40,10 +40,12 @@ from src.campaigns.exceptions import (
     CampaignClosedError,
     CampaignLockedError,
     DetailsLockedError,
+    EditsWouldBeLostError,
     NoStepsError,
     NotDraftError,
     NotPublishedError,
     SetupFieldError,
+    SetupFinalisedError,
     SetupIncompleteError,
     StatusChangeError,
     StepInUseError,
@@ -78,6 +80,7 @@ from src.campaigns.schemas import (
     SkillRead,
     SkillsUpdate,
     StageCounts,
+    StepInput,
     StepNotice,
     StepRead,
     StepsUpdate,
@@ -96,6 +99,7 @@ from src.candidates.models import Application
 from src.exceptions import NotFoundError
 from src.jobs import service as campaign_job_service
 from src.jobs.constants import CampaignJobStatus, JobMessage
+from src.jobs.models import Job
 from src.jobs.schemas import CampaignJobInput, JobCount
 from src.jobs.service import LinkedJob
 from src.messages.constants import MessageTemplate
@@ -105,6 +109,7 @@ from src.organisations.models import (
     Membership,
     MembershipModule,
     MembershipRole,
+    Organisation,
     OrganisationRole,
     OrganisationSettings,
     Permission,
@@ -113,6 +118,8 @@ from src.organisations.models import (
 from src.pagination import PaginationParams, fetch_page
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.reviews.models import StepLeftOut
+from src.rounds import utils as round_utils
+from src.rounds.constants import KIND_NAMES, QUESTION_KINDS
 
 # Lookups that other modules use
 
@@ -167,7 +174,7 @@ async def list_job_skills(
 async def list_job_steps(
     session: AsyncSession, campaign_job_id: str
 ) -> list[CampaignStep]:
-    """The hiring steps of one job. The test, when there is one, comes first."""
+    """The rounds of one job, in the order candidates take them."""
     rows = await session.scalars(
         select(CampaignStep)
         .where(
@@ -271,11 +278,12 @@ async def prepare_setup_change(
     *,
     job_id: str | None,
     updated_at: datetime | None,
+    allow_finalised: bool = False,
 ) -> tuple[Campaign, LinkedJob]:
     """Lock the campaign for a change of the skills, steps or questions of one job.
 
-    Refused when someone else saved first, when the campaign is closed, and when the
-    first candidate of this job has started. Does not commit.
+    Refused when someone else saved first, when the campaign is closed, when the job is
+    finalised, and when its first candidate has started. Does not commit.
     """
     campaign = await _prepare_change(
         session, context, campaign_id, updated_at=updated_at
@@ -283,6 +291,13 @@ async def prepare_setup_change(
     linked = await campaign_job_service.find_job(session, campaign.id, job_id)
     if linked.link.scoring_locked_at is not None:
         raise CampaignLockedError
+    if (
+        linked.link.finalised_at is not None
+        and not allow_finalised
+        # A published job has its own checks, and could not be reopened
+        and not await must_stay_complete(session, campaign, linked.link)
+    ):
+        raise SetupFinalisedError
     return campaign, linked
 
 
@@ -310,6 +325,119 @@ async def remove_approval(
     approval = await _get_approval(session, campaign_id, campaign_job_id, part)
     if approval is not None:
         approval.mark_deleted(actor_id)
+
+
+async def describe_job(
+    session: AsyncSession, campaign: Campaign, job: Job
+) -> dict[str, object]:
+    """What AI reads about a job. Never anything about a candidate."""
+    industry = job.industry or await session.scalar(
+        select(Organisation.industry).where(Organisation.id == campaign.organisation_id)
+    )
+    return {
+        "industry": industry or "",
+        "title": job.title,
+        "description": job.description,
+        "must_have_requirements": job.requirements,
+        "years_of_experience": {
+            "from": None if job.experience_min is None else float(job.experience_min),
+            "to": None if job.experience_max is None else float(job.experience_max),
+        },
+        "kind_of_campaign": campaign.template,
+    }
+
+
+async def is_approved(
+    session: AsyncSession, link: CampaignJob, part: ApprovalPart
+) -> bool:
+    approval = await _get_approval(session, link.campaign_id, link.id, part)
+    return approval is not None
+
+
+async def reopen_round(
+    session: AsyncSession,
+    campaign: Campaign,
+    link: CampaignJob,
+    step: CampaignStep,
+    actor_id: str,
+) -> None:
+    """A person changed the content of a round, so it must be approved again.
+
+    A published round keeps its approval, because people can already take it.
+    """
+    step.content_edited_at = datetime.now(UTC)
+    step.mark_updated(actor_id)
+    if not await must_stay_complete(session, campaign, link):
+        step.approved_at = step.approved_by = None
+
+
+async def apply_skill_changes(
+    session: AsyncSession,
+    campaign: Campaign,
+    link: CampaignJob,
+    *,
+    changed_ids: Collection[str],
+    removed_ids: Collection[str],
+    actor_id: str | None,
+) -> None:
+    """Only the rounds that use a changed skill need approval again.
+
+    The plan itself needs it only when it no longer fits the skills, for example when a
+    must-have skill is in no round.
+    """
+    is_live = await must_stay_complete(session, campaign, link)
+    steps = await list_job_steps(session, link.id)
+    affected = set(changed_ids) | set(removed_ids)
+    for step in steps:
+        if not affected & set(step.skill_ids):
+            continue
+        step.skill_ids = [row for row in step.skill_ids if row not in removed_ids]
+        if not is_live:
+            step.approved_at = step.approved_by = None
+        step.mark_updated(actor_id)
+    await session.flush()
+    if round_utils.find_plan_problems(steps, await list_job_skills(session, link.id)):
+        await remove_approval(
+            session, campaign.id, link.id, ApprovalPart.STEPS, actor_id
+        )
+
+
+async def remove_round_content(
+    session: AsyncSession, step_ids: Collection[str], actor_id: str | None
+) -> None:
+    """Remove the questions of rounds that are removed or written again."""
+    if not step_ids:
+        return
+    for question in (TestQuestion, InterviewQuestion):
+        await session.execute(
+            update(question)
+            .where(question.step_id.in_(step_ids), question.deleted_at.is_(None))
+            .values(
+                deleted_at=datetime.now(UTC), deleted_by=actor_id, updated_by=actor_id
+            )
+            .execution_options(synchronize_session=False)
+        )
+
+
+async def list_background_jobs(
+    session: AsyncSession,
+    organisation_id: str,
+    kind: str,
+    subject_ids: Collection[str],
+) -> dict[str, BackgroundJob]:
+    """The latest background job of this kind for each subject."""
+    rows = await session.scalars(
+        select(BackgroundJob)
+        .distinct(BackgroundJob.subject_id)
+        .where(
+            BackgroundJob.kind == kind,
+            BackgroundJob.subject_id.in_(subject_ids),
+            BackgroundJob.organisation_id == organisation_id,
+            BackgroundJob.deleted_at.is_(None),
+        )
+        .order_by(BackgroundJob.subject_id, BackgroundJob.created_at.desc())
+    )
+    return {job.subject_id: job for job in rows}
 
 
 # Shared parts of this module
@@ -515,24 +643,6 @@ async def read_campaign(
     )
 
 
-async def _list_suggestion_jobs(
-    session: AsyncSession, campaign: Campaign, jobs: Sequence[LinkedJob]
-) -> dict[str, BackgroundJob]:
-    """The latest request for suggestions, by the ID of the campaign job."""
-    rows = await session.scalars(
-        select(BackgroundJob)
-        .distinct(BackgroundJob.subject_id)
-        .where(
-            BackgroundJob.kind == SUGGEST_SETUP_JOB,
-            BackgroundJob.subject_id.in_([linked.link.id for linked in jobs]),
-            BackgroundJob.organisation_id == campaign.organisation_id,
-            BackgroundJob.deleted_at.is_(None),
-        )
-        .order_by(BackgroundJob.subject_id, BackgroundJob.created_at.desc())
-    )
-    return {job.subject_id: job for job in rows}
-
-
 async def _read_setup(
     session: AsyncSession,
     campaign: Campaign,
@@ -558,7 +668,12 @@ async def _read_setup(
                 approved_at=approval.approved_at,
             )
         )
-    suggestion_jobs = await _list_suggestion_jobs(session, campaign, jobs)
+    suggestion_jobs = await list_background_jobs(
+        session,
+        campaign.organisation_id,
+        SUGGEST_SETUP_JOB,
+        [linked.link.id for linked in jobs],
+    )
     reviewers = await session.execute(
         select(AppUser.id, AppUser.name)
         .join(CampaignReviewer, CampaignReviewer.user_id == AppUser.id)
@@ -592,6 +707,7 @@ async def _read_setup(
                     if (job := suggestion_jobs.get(linked.link.id)) is not None
                     else None
                 ),
+                finalised_at=linked.link.finalised_at,
             )
             for linked in jobs
         ],
@@ -690,19 +806,12 @@ async def _save_jobs(
 ) -> None:
     """Save the jobs, and keep the setup of each one with it."""
     before = await campaign_job_service.list_jobs_of(session, campaign.id)
-    known_ids = {linked.link.id for linked in before}
     active_ids = {linked.link.id for linked in before if linked.is_active}
     removed = await campaign_job_service.save_campaign_jobs(
         session, campaign, items, actor_id
     )
     await _remove_job_setups(session, removed, actor_id)
     jobs = await campaign_job_service.list_jobs_of(session, campaign.id)
-    await _add_default_steps(
-        session,
-        campaign,
-        [linked.link for linked in jobs if linked.link.id not in known_ids],
-        actor_id,
-    )
     if campaign.status == CampaignStatus.DRAFT:
         return
     active = [linked for linked in jobs if linked.is_active]
@@ -713,45 +822,12 @@ async def _save_jobs(
         missing += _find_missing_details(linked)
         # The setup of the others is checked whenever it changes
         if linked.link.id not in active_ids:
-            missing += await _find_missing_approvals(session, linked)
-            missing += await _find_missing_content(session, linked)
+            missing += await _find_publish_problems(session, linked)
     if missing:
-        raise SetupIncompleteError(data=_missing_data(missing))
+        raise SetupIncompleteError(data=missing_data(missing))
 
 
-async def _add_default_steps(
-    session: AsyncSession,
-    campaign: Campaign,
-    links: Sequence[CampaignJob],
-    actor_id: str,
-) -> None:
-    """Start each new job with the steps of the campaign's template."""
-    if not links:
-        return
-    template = next(row for row in CAMPAIGN_TEMPLATES if row.code == campaign.template)
-    # One choice for the whole campaign, so a new job gets it too
-    monitoring = await _get_monitoring(session, campaign.id)
-    for link in links:
-        for position, step in enumerate(template.steps):
-            _add(
-                session,
-                CampaignStep(
-                    campaign_id=campaign.id,
-                    campaign_job_id=link.id,
-                    kind=step.kind,
-                    position=position,
-                    minutes=step.minutes,
-                    weight=step.weight,
-                    pass_mark=step.pass_mark,
-                    monitoring=monitoring,
-                    notice_version=1,
-                ),
-                actor_id,
-            )
-    await session.flush()
-
-
-async def _get_monitoring(session: AsyncSession, campaign_id: str) -> str:
+async def get_monitoring(session: AsyncSession, campaign_id: str) -> str:
     steps = await list_campaign_steps(session, [campaign_id])
     return steps[0].monitoring if steps else Monitoring.SCREEN
 
@@ -807,9 +883,14 @@ async def _check_published_details(
 
 
 async def request_suggestions(
-    session: AsyncSession, context: AuthContext, campaign_id: str, job_id: str | None
+    session: AsyncSession,
+    context: AuthContext,
+    campaign_id: str,
+    job_id: str | None,
+    *,
+    replace_edits: bool,
 ) -> BackgroundJob:
-    """Queue the AI suggestions. They replace the skills, steps and questions."""
+    """Queue the AI's skills. A skill that is suggested again keeps its rounds."""
     campaign, linked = await prepare_setup_change(
         session, context, campaign_id, job_id=job_id, updated_at=None
     )
@@ -818,6 +899,10 @@ async def request_suggestions(
     problems = campaign_job_service.find_problems(linked.job)
     if problems:
         raise SetupFieldError("jobs", f"{problems[0]}.")
+    skills = await list_job_skills(session, linked.link.id)
+    # Only a person leaves a name there
+    if not replace_edits and any(skill.updated_by for skill in skills):
+        raise EditsWouldBeLostError
     job = await job_service.add_job(
         session,
         kind=SUGGEST_SETUP_JOB,
@@ -837,6 +922,7 @@ async def can_suggest(
     return (
         campaign.status != CampaignStatus.CLOSED
         and link.scoring_locked_at is None
+        and link.finalised_at is None
         and not await must_stay_complete(session, campaign, link)
     )
 
@@ -859,10 +945,11 @@ async def save_skills(
     saved = {skill.id: skill for skill in await list_job_skills(session, link.id)}
     _check_skills(data.skills, saved.keys())
     before = [_skill_values(skill) for skill in saved.values()]
+    old_content = {skill.id: _skill_content(skill) for skill in saved.values()}
 
     kept_ids = {row.id for row in data.skills if row.id is not None}
     removed = [skill for skill in saved.values() if skill.id not in kept_ids]
-    await _remove_skills(session, removed, actor_id)
+    await remove_skills(session, removed, actor_id)
     # A free name for each renamed skill first, so that two skills can swap names
     for row in data.skills:
         if row.id and saved[row.id].name.lower() != row.name.lower():
@@ -879,6 +966,7 @@ async def save_skills(
                 campaign_id=campaign.id,
                 campaign_job_id=link.id,
                 reason="",
+                topics=[],
                 score_guide=ScoreGuide().model_dump(),
             )
             _add(session, skill, actor_id)
@@ -888,6 +976,10 @@ async def save_skills(
         skill.need = row.need
         skill.weight = row.weight
         skill.position = position
+        if row.topics is not None:
+            skill.topics = row.topics
+        if row.proof is not None:
+            skill.proof = row.proof
         if row.score_guide is not None:
             skill.score_guide = row.score_guide.model_dump()
         after.append(skill)
@@ -897,6 +989,19 @@ async def save_skills(
         await remove_approval(
             session, campaign.id, link.id, ApprovalPart.SKILLS, actor_id
         )
+        await apply_skill_changes(
+            session,
+            campaign,
+            link,
+            changed_ids={
+                skill.id
+                for skill in after
+                if skill.id in old_content
+                and _skill_content(skill) != old_content[skill.id]
+            },
+            removed_ids={skill.id for skill in removed},
+            actor_id=actor_id,
+        )
     await _check_published_setup(session, campaign, linked)
     touch_campaign(campaign, actor_id)
     await session.commit()
@@ -905,8 +1010,14 @@ async def save_skills(
 
 def _skill_values(skill: CampaignSkill) -> tuple[object, ...]:
     """What a person approves. A difference removes the approval."""
+    return skill.id, str(skill.need), skill.weight, _skill_content(skill)
+
+
+def _skill_content(skill: CampaignSkill) -> tuple[object, ...]:
+    """What the content of a round is based on."""
     guide = ScoreGuide.model_validate(skill.score_guide or {})
-    return skill.id, skill.name, str(skill.need), skill.weight, guide
+    proof = str(skill.proof) if skill.proof else None
+    return skill.name, tuple(skill.topics), proof, guide
 
 
 def _check_skills(skills: Sequence[SkillInput], saved_ids: Collection[str]) -> None:
@@ -927,8 +1038,8 @@ def _check_skills(skills: Sequence[SkillInput], saved_ids: Collection[str]) -> N
         names.add(row.name.lower())
 
 
-async def _remove_skills(
-    session: AsyncSession, skills: Sequence[CampaignSkill], actor_id: str
+async def remove_skills(
+    session: AsyncSession, skills: Sequence[CampaignSkill], actor_id: str | None
 ) -> None:
     """Remove skills together with the questions that are scored on them."""
     if not skills:
@@ -946,6 +1057,8 @@ async def _remove_skills(
         )
     for skill in skills:
         skill.mark_deleted(actor_id)
+    # A new skill may get the name of a removed one
+    await session.flush()
 
 
 async def save_rules(
@@ -995,40 +1108,72 @@ async def save_steps(
         session, context, campaign_id, job_id=job_id, updated_at=data.updated_at
     )
     link = linked.link
-    saved = {step.kind: step for step in await list_job_steps(session, link.id)}
-    before = {_step_values(step) for step in saved.values()}
-    # One choice for the whole campaign, so a new step gets it too
-    monitoring = await _get_monitoring(session, campaign.id)
+    saved = await list_job_steps(session, link.id)
+    skills = await list_job_skills(session, link.id)
+    matches = _match_steps(data.steps, saved, {skill.id for skill in skills})
+    before = [_step_values(step) for step in saved]
+    # One choice for the whole campaign, so a new round gets it too
+    monitoring = await get_monitoring(session, campaign.id)
+    is_live = await must_stay_complete(session, campaign, link)
 
-    wanted = sorted(data.steps, key=lambda step: step.kind != StepKind.TEST)
     after: list[CampaignStep] = []
-    for position, row in enumerate(wanted):
-        step = saved.get(row.kind)
+    emptied: list[str] = []
+    for position, (row, step) in enumerate(zip(data.steps, matches, strict=True)):
         if step is None:
             step = CampaignStep(
                 id=generate_id(),
                 campaign_id=campaign.id,
                 campaign_job_id=link.id,
                 kind=row.kind,
+                name=KIND_NAMES[row.kind],
+                reason="",
+                skill_ids=[],
+                topics=[],
+                content={},
+                edited_at=datetime.now(UTC),
+                position=position,
+                minutes=row.minutes,
+                weight=row.weight,
+                pass_mark=row.pass_mark,
                 monitoring=monitoring,
                 notice_version=1,
             )
             _add(session, step, actor_id)
-        else:
-            step.mark_updated(actor_id)
+        elif step.kind != row.kind:
+            await _check_step_unused(session, step)
+            emptied.append(step.id)
+            step.kind = row.kind
+            step.content = {}
+            step.content_edited_at = None
+            step.reason = ""
+        old = _step_values(step)
+        old_content = _step_content(step)
+        if row.name is not None:
+            step.name = row.name
+        if row.skill_ids is not None:
+            step.skill_ids = list(dict.fromkeys(row.skill_ids))
+        if row.topics is not None:
+            step.topics = row.topics
         step.position = position
         step.minutes = row.minutes
-        step.weight = FULL_SHARE if len(wanted) == 1 else row.weight
+        step.weight = FULL_SHARE if len(data.steps) == 1 else row.weight
         step.pass_mark = row.pass_mark
+        if step.id in emptied or (_step_content(step) != old_content and not is_live):
+            step.approved_at = step.approved_by = None
+        if step.id in emptied or _step_values(step) != old:
+            step.edited_at = datetime.now(UTC)
+            step.mark_updated(actor_id)
         after.append(step)
-    kinds = {row.kind for row in wanted}
-    for step in saved.values():
-        if step.kind not in kinds:
+    kept_ids = {step.id for step in after}
+    for step in saved:
+        if step.id not in kept_ids:
             await _check_step_unused(session, step)
+            emptied.append(step.id)
             step.mark_deleted(actor_id)
+    await remove_round_content(session, emptied, actor_id)
     await session.flush()
 
-    if {_step_values(step) for step in after} != before:
+    if [_step_values(step) for step in after] != before:
         await remove_approval(
             session, campaign.id, link.id, ApprovalPart.STEPS, actor_id
         )
@@ -1038,9 +1183,54 @@ async def save_steps(
     return campaign
 
 
+def _match_steps(
+    rows: Sequence[StepInput], saved: Sequence[CampaignStep], skill_ids: Collection[str]
+) -> list[CampaignStep | None]:
+    """The saved round of each sent one, or None for a new round."""
+    by_id = {step.id: step for step in saved}
+    used = {row.id for row in rows if row.id is not None}
+    matches: list[CampaignStep | None] = []
+    seen: set[str] = set()
+    for index, row in enumerate(rows):
+        field = f"body.steps.{index}"
+        for number, skill_id in enumerate(row.skill_ids or []):
+            if skill_id not in skill_ids:
+                raise SetupFieldError(
+                    f"{field}.skill_ids.{number}", CampaignMessage.SKILL_UNKNOWN
+                )
+        if row.id is not None:
+            if row.id not in by_id:
+                raise SetupFieldError(f"{field}.id", CampaignMessage.STEP_UNKNOWN)
+            if row.id in seen:
+                raise SetupFieldError(f"{field}.id", CampaignMessage.STEP_REPEATED)
+            seen.add(row.id)
+            matches.append(by_id[row.id])
+            continue
+        # A client that sends neither ID nor name means the saved round of this kind
+        same_kind = [step for step in saved if step.kind == row.kind]
+        if row.name is None and len(same_kind) == 1 and same_kind[0].id not in used:
+            used.add(same_kind[0].id)
+            matches.append(same_kind[0])
+        else:
+            matches.append(None)
+    return matches
+
+
+def _step_content(step: CampaignStep) -> tuple[object, ...]:
+    """What the content of a round is based on."""
+    return str(step.kind), step.name, tuple(step.skill_ids), tuple(step.topics)
+
+
 def _step_values(step: CampaignStep) -> tuple[object, ...]:
-    """What a person approves. A difference removes the approval."""
-    return str(step.kind), step.minutes, step.weight, step.pass_mark
+    """What a person approves in the plan. A difference removes the approval."""
+    return (
+        step.id,
+        step.position,
+        step.minutes,
+        step.weight,
+        step.pass_mark,
+        _step_content(step),
+    )
 
 
 async def _check_step_unused(session: AsyncSession, step: CampaignStep) -> None:
@@ -1105,8 +1295,12 @@ async def approve_part(
         weights = [row.weight for row in await list_job_skills(session, link_id)]
         _check_shares(part, weights, CampaignMessage.SKILLS_MISSING)
     elif link_id is not None:
-        weights = [row.weight for row in await list_job_steps(session, link_id)]
-        _check_shares(part, weights, CampaignMessage.STEPS_MISSING)
+        problems = round_utils.find_plan_problems(
+            await list_job_steps(session, link_id),
+            await list_job_skills(session, link_id),
+        )
+        if problems:
+            raise SetupFieldError(part, f"{problems[0]}.")
 
     # A second click keeps the first approval
     if await _get_approval(session, campaign.id, link_id, part) is None:
@@ -1225,6 +1419,8 @@ async def read_notice(
                 ),
             )
             for step in steps
+            # Verviq checks nothing in a round that happens somewhere else
+            if step.kind != StepKind.EXTERNAL
         ],
     )
 
@@ -1367,9 +1563,7 @@ async def find_missing(session: AsyncSession, campaign: Campaign) -> list[Missin
 
     # An inactive job can wait until it is made active
     for linked in jobs:
-        missing += _find_missing_details(linked)
-        missing += await _find_missing_approvals(session, linked)
-        missing += await _find_missing_content(session, linked)
+        missing += await _find_publish_problems(session, linked)
     return missing
 
 
@@ -1385,31 +1579,114 @@ def _find_missing_details(linked: LinkedJob) -> list[MissingItem]:
     ]
 
 
-async def _find_missing_approvals(
+async def _find_publish_problems(
     session: AsyncSession, linked: LinkedJob
 ) -> list[MissingItem]:
-    approved = set(
+    """What stops one job from being opened to candidates."""
+    if linked.link.finalised_at is not None:
+        missing = _find_missing_details(linked)
+    else:
+        missing = await find_missing_setup(session, linked) or [
+            _missing_for(linked, SetupStep.REVIEW, "Finalise this job")
+        ]
+    steps = await list_job_steps(session, linked.link.id)
+    return missing + [
+        _missing_for(linked, SetupStep.ROUNDS, problem)
+        for problem in round_utils.find_run_problems(steps)
+    ]
+
+
+async def find_missing_setup(
+    session: AsyncSession, linked: LinkedJob
+) -> list[MissingItem]:
+    """Everything that still blocks finalising one job, in the order of the screens."""
+    link_id = linked.link.id
+    skills = await list_job_skills(session, link_id)
+    steps = await list_job_steps(session, link_id)
+    approved = await _list_approved_parts(session, link_id)
+    missing = _find_missing_details(linked)
+
+    total = sum(skill.weight for skill in skills)
+    if not skills:
+        missing.append(
+            _missing_for(linked, SetupStep.SUGGESTIONS, "Add at least one skill")
+        )
+    elif total != FULL_SHARE:
+        text = f"Make the shares of the skills {FULL_SHARE}%"
+        missing.append(_missing_for(linked, SetupStep.SUGGESTIONS, text))
+    elif ApprovalPart.SKILLS not in approved:
+        missing.append(
+            _missing_for(linked, SetupStep.SUGGESTIONS, "Approve the skills")
+        )
+
+    plan_problems = round_utils.find_plan_problems(steps, skills)
+    if not plan_problems and ApprovalPart.STEPS not in approved:
+        plan_problems = ["Approve the rounds"]
+    missing += [
+        _missing_for(linked, SetupStep.ROUNDS, problem) for problem in plan_problems
+    ]
+
+    round_problems = await find_round_problems(session, link_id, steps, skills)
+    for step in steps:
+        problems = round_problems[step.id]
+        if not problems and step.approved_at is None:
+            problems = ["Approve this round"]
+        name = round_utils.quote_name(step)
+        missing += [
+            _missing_for(linked, SetupStep.QUESTIONS, f"{name}: {problem}")
+            for problem in problems
+        ]
+    return missing
+
+
+async def find_round_problems(
+    session: AsyncSession,
+    campaign_job_id: str,
+    steps: Sequence[CampaignStep],
+    skills: Sequence[CampaignSkill],
+) -> dict[str, list[str]]:
+    """What the content of each round still needs, by the ID of the round."""
+    scored: dict[str, set[str]] = {step.id: set() for step in steps}
+    for question in (TestQuestion, InterviewQuestion):
+        rows = await session.execute(
+            select(question.step_id, question.skill_id)
+            .where(
+                question.campaign_job_id == campaign_job_id,
+                question.step_id.in_(scored),
+                question.deleted_at.is_(None),
+            )
+            .distinct()
+        )
+        for step_id, skill_id in rows:
+            scored[step_id].add(skill_id)
+    problems: dict[str, list[str]] = {}
+    for step in steps:
+        if step.kind not in QUESTION_KINDS:
+            problems[step.id] = round_utils.find_content_problems(step, skills)
+        elif not scored[step.id]:
+            problems[step.id] = ["Add at least one question"]
+        else:
+            problems[step.id] = round_utils.find_uncovered(
+                step, skills, scored[step.id]
+            )
+    return problems
+
+
+async def _list_approved_parts(session: AsyncSession, campaign_job_id: str) -> set[str]:
+    return set(
         await session.scalars(
             select(CampaignApproval.part).where(
-                CampaignApproval.campaign_job_id == linked.link.id,
+                CampaignApproval.campaign_job_id == campaign_job_id,
                 CampaignApproval.deleted_at.is_(None),
             )
         )
     )
-    return [
-        _missing_for(linked, SetupStep.SUGGESTIONS, text)
-        for part, text in (
-            (ApprovalPart.SKILLS, "Approve the skills"),
-            (ApprovalPart.STEPS, "Approve what candidates will do"),
-        )
-        if part not in approved
-    ]
 
 
 async def _find_missing_content(
     session: AsyncSession, linked: LinkedJob
 ) -> list[MissingItem]:
-    """What a candidate for this job would miss: skills, steps and questions."""
+    """What a candidate of a published job would miss after an edit."""
     missing: list[MissingItem] = []
 
     def add(step: SetupStep, text: str) -> None:
@@ -1422,16 +1699,18 @@ async def _find_missing_content(
     elif sum(skill.weight for skill in skills) != FULL_SHARE:
         add(SetupStep.SUGGESTIONS, f"Make the shares of the skills {FULL_SHARE}%")
     if not steps:
-        add(SetupStep.SUGGESTIONS, "Add an online test or an AI interview")
+        add(SetupStep.ROUNDS, "Add at least one round")
     elif sum(step.weight for step in steps) != FULL_SHARE:
-        add(SetupStep.SUGGESTIONS, f"Make the shares of the steps {FULL_SHARE}%")
+        add(SetupStep.ROUNDS, f"Make the shares of the rounds {FULL_SHARE}%")
+    for problem in round_utils.find_run_problems(steps):
+        add(SetupStep.ROUNDS, problem)
 
-    kinds = {step.kind for step in steps}
-    if StepKind.TEST in kinds:
+    test_ids = [step.id for step in steps if step.kind == StepKind.TEST]
+    if test_ids:
         total, approved = (
             await session.execute(
                 select(func.count(), func.count(TestQuestion.approved_at)).where(
-                    TestQuestion.campaign_job_id == linked.link.id,
+                    TestQuestion.step_id.in_(test_ids),
                     TestQuestion.deleted_at.is_(None),
                 )
             )
@@ -1442,11 +1721,12 @@ async def _find_missing_content(
         elif drafts:
             noun = "question" if drafts == 1 else "questions"
             add(SetupStep.QUESTIONS, f"Approve or discard {drafts} {noun}")
-    if StepKind.INTERVIEW in kinds:
+    interview_ids = [step.id for step in steps if step.kind == StepKind.INTERVIEW]
+    if interview_ids:
         has_question = await session.scalar(
             select(
                 exists().where(
-                    InterviewQuestion.campaign_job_id == linked.link.id,
+                    InterviewQuestion.step_id.in_(interview_ids),
                     InterviewQuestion.deleted_at.is_(None),
                 )
             )
@@ -1456,7 +1736,7 @@ async def _find_missing_content(
     return missing
 
 
-def _missing_data(missing: Sequence[MissingItem]) -> dict[str, object]:
+def missing_data(missing: Sequence[MissingItem]) -> dict[str, object]:
     return {"missing": [item.model_dump(mode="json") for item in missing]}
 
 
@@ -1468,7 +1748,7 @@ async def _check_published_setup(
         return
     missing = await _find_missing_content(session, linked)
     if missing:
-        raise SetupIncompleteError(data=_missing_data(missing))
+        raise SetupIncompleteError(data=missing_data(missing))
 
 
 async def read_missing(
@@ -1484,7 +1764,7 @@ async def read_missing(
 async def publish_campaign(
     session: AsyncSession, context: AuthContext, campaign_id: str
 ) -> Campaign:
-    """Open the campaign. This also approves its interview questions."""
+    """Open the campaign. Every active job must be finalised and able to run."""
     # The lock keeps the setup unchanged between the check and the commit
     campaign = await get_campaign(session, context, campaign_id, for_update=True)
     if campaign.status != CampaignStatus.DRAFT:
@@ -1494,7 +1774,7 @@ async def publish_campaign(
         things = "thing" if len(missing) == 1 else "things"
         raise SetupIncompleteError(
             f"{len(missing)} {things} left before you can publish.",
-            data=_missing_data(missing),
+            data=missing_data(missing),
         )
     campaign.status = CampaignStatus.PUBLISHED
     campaign.public_slug = secrets.token_urlsafe(SLUG_BYTES)
@@ -1652,9 +1932,9 @@ async def copy_campaign(
     await session.flush()
     await _copy_rule(session, source, campaign, actor_id)
     for old_link_id, link in links.items():
-        skill_ids = await _copy_setup(session, old_link_id, link, actor_id)
+        skill_ids, step_ids = await _copy_setup(session, old_link_id, link, actor_id)
         await session.flush()
-        await _copy_questions(session, old_link_id, link, skill_ids, actor_id)
+        await _copy_questions(session, old_link_id, link, skill_ids, step_ids, actor_id)
     await _copy_reviewers(session, source, campaign, actor_id)
     _record(
         session,
@@ -1669,9 +1949,10 @@ async def copy_campaign(
 
 async def _copy_setup(
     session: AsyncSession, old_link_id: str, link: CampaignJob, actor_id: str
-) -> dict[str, str]:
-    """Copy the skills and steps of a job. Returns the new skill ID for each old one."""
+) -> tuple[dict[str, str], dict[str | None, str]]:
+    """Copy the skills and rounds of a job. Returns the new ID for each old one."""
     skill_ids: dict[str, str] = {}
+    step_ids: dict[str | None, str] = {}
     for skill in await list_job_skills(session, old_link_id):
         skill_ids[skill.id] = generate_id()
         _add(
@@ -1684,18 +1965,31 @@ async def _copy_setup(
                 need=skill.need,
                 weight=skill.weight,
                 reason=skill.reason,
+                topics=skill.topics,
+                proof=skill.proof,
                 score_guide=skill.score_guide,
                 position=skill.position,
             ),
             actor_id,
         )
     for step in await list_job_steps(session, old_link_id):
+        step_ids[step.id] = generate_id()
         _add(
             session,
             CampaignStep(
+                id=step_ids[step.id],
                 campaign_id=link.campaign_id,
                 campaign_job_id=link.id,
                 kind=step.kind,
+                name=step.name,
+                reason=step.reason,
+                skill_ids=[
+                    skill_ids[row] for row in step.skill_ids if row in skill_ids
+                ],
+                topics=step.topics,
+                content=_copy_content(step, skill_ids),
+                edited_at=step.edited_at,
+                content_edited_at=step.content_edited_at,
                 position=step.position,
                 minutes=step.minutes,
                 weight=step.weight,
@@ -1705,7 +1999,19 @@ async def _copy_setup(
             ),
             actor_id,
         )
-    return skill_ids
+    return skill_ids, step_ids
+
+
+def _copy_content(step: CampaignStep, skill_ids: Mapping[str, str]) -> dict[str, Any]:
+    """The content of a round, with its scoring guide on the copied skills."""
+    if not step.content:
+        return {}
+    criteria = [
+        {**row, "skill_id": skill_ids[row["skill_id"]]}
+        for row in step.content["criteria"]
+        if row["skill_id"] in skill_ids
+    ]
+    return {**step.content, "criteria": criteria}
 
 
 async def _copy_rule(
@@ -1732,6 +2038,7 @@ async def _copy_questions(
     old_link_id: str,
     link: CampaignJob,
     skill_ids: dict[str, str],
+    step_ids: dict[str | None, str],
     actor_id: str,
 ) -> None:
     """Copy the questions. Test questions that a person approved stay approved."""
@@ -1739,6 +2046,7 @@ async def _copy_questions(
         select(TestQuestion).where(
             TestQuestion.campaign_job_id == old_link_id,
             TestQuestion.skill_id.in_(skill_ids),
+            TestQuestion.step_id.in_(step_ids),
             TestQuestion.deleted_at.is_(None),
         )
     )
@@ -1749,6 +2057,7 @@ async def _copy_questions(
                 campaign_id=link.campaign_id,
                 campaign_job_id=link.id,
                 skill_id=skill_ids[question.skill_id],
+                step_id=step_ids[question.step_id],
                 type=question.type,
                 body=question.body,
                 marks=question.marks,
@@ -1767,6 +2076,7 @@ async def _copy_questions(
         select(InterviewQuestion).where(
             InterviewQuestion.campaign_job_id == old_link_id,
             InterviewQuestion.skill_id.in_(skill_ids),
+            InterviewQuestion.step_id.in_(step_ids),
             InterviewQuestion.deleted_at.is_(None),
         )
     )
@@ -1777,6 +2087,7 @@ async def _copy_questions(
                 campaign_id=link.campaign_id,
                 campaign_job_id=link.id,
                 skill_id=skill_ids[question.skill_id],
+                step_id=step_ids[question.step_id],
                 asked_by=question.asked_by,
                 body=question.body,
                 follow_up=question.follow_up,

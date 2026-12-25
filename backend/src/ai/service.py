@@ -1,12 +1,21 @@
+import json
 import logging
 import time
+from collections.abc import Callable, Mapping
 
 from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.ai import client
 from src.ai.config import ai_settings
-from src.ai.constants import CONTENT_RULE, PROVIDER, AIErrorCode, UsageStatus
+from src.ai.constants import (
+    CONTENT_RULE,
+    CORRECTION_RULE,
+    MAX_CORRECTIONS,
+    PROVIDER,
+    AIErrorCode,
+    UsageStatus,
+)
 from src.ai.exceptions import AIError
 from src.ai.models import AIUsageEvent
 from src.database import async_session_factory
@@ -58,6 +67,41 @@ async def generate[T: BaseModel](
     finally:
         event.latency_ms = round((time.monotonic() - started) * 1000)
         await _save_usage(event)
+
+
+async def generate_checked[T: BaseModel](
+    output_type: type[T],
+    *,
+    find_problems: Callable[[T], list[str]],
+    instructions: str,
+    content: Mapping[str, object],
+    feature: str,
+    prompt_version: str,
+    organisation_id: str | None,
+) -> T:
+    """Ask again when code finds problems in the answer, up to MAX_CORRECTIONS times.
+
+    The last answer is returned even when it still has problems, so the caller must
+    handle those. Raises AIError.
+    """
+    problems: list[str] = []
+    for attempt in range(MAX_CORRECTIONS + 1):
+        # In the content and not the instructions, because it can repeat outside text
+        message = {**content, "problems_to_fix": problems} if problems else content
+        answer = await generate(
+            output_type,
+            instructions=f"{instructions}\n\n{CORRECTION_RULE}",
+            # JSON marks where each text starts and ends, whatever it contains
+            content=json.dumps(message, ensure_ascii=False),
+            feature=feature,
+            prompt_version=prompt_version,
+            organisation_id=organisation_id,
+        )
+        problems = find_problems(answer)
+        if not problems:
+            break
+        logger.info("%s: try %s had %s problems", feature, attempt + 1, len(problems))
+    return answer
 
 
 async def _save_usage(event: AIUsageEvent) -> None:

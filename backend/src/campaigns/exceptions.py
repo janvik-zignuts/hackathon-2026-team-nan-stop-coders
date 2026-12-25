@@ -14,6 +14,21 @@ class CampaignLockedError(AppError):
     message = "This is locked because someone has started."
 
 
+class SetupFinalisedError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = CampaignMessage.FINALISED
+
+
+class EditsWouldBeLostError(AppError):
+    """Send the request again with `replace_edits=true` after the person confirms."""
+
+    status_code = status.HTTP_409_CONFLICT
+    message = CampaignMessage.EDITS_WOULD_BE_LOST
+
+    def __init__(self) -> None:
+        super().__init__(data={"needs_confirmation": True})
+
+
 class CampaignClosedError(AppError):
     status_code = status.HTTP_409_CONFLICT
     message = CampaignMessage.CLOSED

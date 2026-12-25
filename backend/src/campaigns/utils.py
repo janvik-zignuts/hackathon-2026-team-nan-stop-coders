@@ -20,6 +20,14 @@ from src.campaigns.schemas import Notice, NoticeSection
 # Raise it when the text of the data notice changes
 DATA_NOTICE_VERSION = 1
 
+STEP_WORDS = {
+    StepKind.TEST: "online test",
+    StepKind.INTERVIEW: "AI interview",
+    StepKind.ROLEPLAY: "roleplay",
+    StepKind.WORK_TASK: "work task",
+    StepKind.EXTERNAL: "round with the team",
+}
+
 _BLOCKED_PATTERNS = {
     word: re.compile(rf"\b(?:{pattern})\b", re.IGNORECASE)
     for word, pattern in BLOCKED_SKILL_WORDS.items()
@@ -185,7 +193,7 @@ def build_monitoring_notice(
 
     For a person with approved `camera_off`, pass `Monitoring.SCREEN`.
     """
-    step = "online test" if kind == StepKind.TEST else "AI interview"
+    step = STEP_WORDS[kind]
     checked = [
         "Leaving the screen, and for how long.",
         "Using another window for 2 seconds or more.",
@@ -199,7 +207,7 @@ def build_monitoring_notice(
             "This is checked on your own computer."
         )
         not_saved.insert(0, "The camera picture never leaves your computer.")
-    if kind == StepKind.INTERVIEW:
+    if kind in (StepKind.INTERVIEW, StepKind.ROLEPLAY):
         not_saved.append(
             "If you answer by voice, only the text of your answer is saved."
         )

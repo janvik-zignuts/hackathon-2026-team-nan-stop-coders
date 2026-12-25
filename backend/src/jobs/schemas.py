@@ -18,9 +18,12 @@ from src.campaigns.constants import SkillNeed
 from src.jobs.constants import (
     DEPARTMENT_MAX_LENGTH,
     DESCRIPTION_MAX_LENGTH,
+    INDUSTRY_MAX_LENGTH,
     MAX_EXPERIENCE,
     MAX_JOB_SKILLS,
     MAX_OPENINGS,
+    MAX_REQUIREMENTS,
+    REQUIREMENT_MAX_LENGTH,
     SKILL_NAME_MAX_LENGTH,
     TITLE_MAX_LENGTH,
     TITLE_MIN_LENGTH,
@@ -55,6 +58,27 @@ SetupJobId = Annotated[
 ]
 
 
+Industry = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=INDUSTRY_MAX_LENGTH),
+    BeforeValidator(_remove_null_characters),
+]
+Requirement = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=REQUIREMENT_MAX_LENGTH
+    ),
+    BeforeValidator(_remove_null_characters),
+]
+Requirements = Annotated[
+    list[Requirement],
+    Field(
+        max_length=MAX_REQUIREMENTS,
+        description="What a person must have. AI makes these must-have skills",
+    ),
+]
+
+
 class JobBrief(BaseModel):
     job_id: str
     title: str = Field(description="Can be empty while a draft")
@@ -62,6 +86,8 @@ class JobBrief(BaseModel):
 
 class JobDetails(JobBrief):
     description: str = Field(description="Plain text. Never show it as HTML")
+    industry: str = Field(description="Can be empty")
+    requirements: list[str] = Field(description="What a person must have")
     department: str
     employment_type: EmploymentType | None
     experience_min: float | None = Field(description="Years")
@@ -102,6 +128,10 @@ class CampaignJobInput(BaseModel):
         StringConstraints(max_length=DESCRIPTION_MAX_LENGTH),
         BeforeValidator(_remove_null_characters),
     ] = ""
+    industry: Industry = Field(
+        default="", description="AI uses the organisation's industry when it is empty"
+    )
+    requirements: Requirements = []
     department: Annotated[
         str,
         StringConstraints(strip_whitespace=True, max_length=DEPARTMENT_MAX_LENGTH),
@@ -181,6 +211,10 @@ class JobCreate(BaseModel):
         StringConstraints(max_length=DESCRIPTION_MAX_LENGTH),
         BeforeValidator(_remove_null_characters),
     ] = ""
+    industry: Industry = Field(
+        default="", description="AI uses the organisation's industry when it is empty"
+    )
+    requirements: Requirements = []
     department: Annotated[
         str,
         StringConstraints(strip_whitespace=True, max_length=DEPARTMENT_MAX_LENGTH),
@@ -230,6 +264,8 @@ class JobUpdate(BaseModel):
         ]
         | None
     ) = None
+    industry: Industry | None = None
+    requirements: Requirements | None = None
     department: (
         Annotated[
             str,
@@ -252,7 +288,15 @@ class JobUpdate(BaseModel):
     @model_validator(mode="after")
     def _check(self) -> Self:
         # These columns cannot be empty, so an explicit null is refused
-        for name in ("title", "description", "department", "openings", "status"):
+        for name in (
+            "title",
+            "description",
+            "industry",
+            "requirements",
+            "department",
+            "openings",
+            "status",
+        ):
             if name in self.model_fields_set and getattr(self, name) is None:
                 raise ValueError(f"{name}: {JobInputMessage.NOT_NULL}")
         if "skills" in self.model_fields_set:
@@ -283,6 +327,8 @@ class JobListItem(BaseModel):
 
 class JobRead(JobListItem):
     description: str = Field(description="Plain text. Never show it as HTML")
+    industry: str = Field(description="Can be empty")
+    requirements: list[str] = Field(description="What a person must have")
     skills: list[JobSkillRead]
     campaign_count: int = Field(description="Campaigns that hire for this job")
     can_edit_details: bool = Field(
