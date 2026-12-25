@@ -5,6 +5,7 @@ import { MailIcon } from 'lucide-react';
 import { useQueryStates } from 'nuqs';
 import { useState } from 'react';
 
+import { AsyncContent } from '@/components/asyncContent';
 import { ConfirmDialog } from '@/components/confirmDialog';
 import { InviteLinkView } from '@/components/inviteLinkView';
 import { Modal } from '@/components/modal';
@@ -17,11 +18,13 @@ import { usePagination } from '@/lib/hooks/usePagination';
 import { notify } from '@/lib/notify';
 import { getPageCount } from '@/lib/pagination';
 
+import { useOrganisation } from '../api/hooks/useOrganisation';
 import { useOrganisations } from '../api/hooks/useOrganisations';
 import { useRemoveOrganisation } from '../api/hooks/useRemoveOrganisation';
 import { useRenewOrganisationInvite } from '../api/hooks/useRenewOrganisationInvite';
 import { organisationSearchParams } from '../searchParams';
 import type { Organisation, OrganisationInvite, OwnerInviteLink } from '../types';
+import { EditOrganisationForm } from './editOrganisationForm';
 import { InviteOrganisationForm } from './inviteOrganisationForm';
 import { OrganisationFilters } from './organisationFilters';
 import { OrganisationsHeader } from './organisationsHeader';
@@ -61,6 +64,9 @@ export function OrganisationsSection() {
   const removeOrganisation = useRemoveOrganisation();
   const [inviteAction, setInviteAction] = useState<InviteAction | null>(null);
   const [renewed, setRenewed] = useState<OwnerInviteLink | null>(null);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = useOrganisation(editingId);
 
   // 404 and 409: it changed elsewhere, so asking again cannot work. Other failures can be retried.
   const failInviteAction = (failure: Error) => {
@@ -127,6 +133,7 @@ export function OrganisationsSection() {
           isFiltered={!!search || !!status}
           error={error}
           onRetry={() => void refetch()}
+          onEdit={(organisation) => setEditingId(organisation.id)}
           onResendInvite={(organisation) => setInviteAction({ action: 'resend', organisation })}
           onCancelInvite={(organisation) => setInviteAction({ action: 'cancel', organisation })}
         />
@@ -195,6 +202,20 @@ export function OrganisationsSection() {
             onDone={() => setRenewed(null)}
           />
         )}
+      </Modal>
+
+      <Modal open={!!editingId} onOpenChange={(open) => !open && setEditingId(null)} title="Edit organisation">
+        <AsyncContent data={editing.data} error={editing.error} onRetry={() => void editing.refetch()}>
+          {(organisation) => (
+            <EditOrganisationForm
+              organisation={organisation}
+              onUpdated={() => {
+                notify.success('Organisation updated.');
+                setEditingId(null);
+              }}
+            />
+          )}
+        </AsyncContent>
       </Modal>
     </>
   );

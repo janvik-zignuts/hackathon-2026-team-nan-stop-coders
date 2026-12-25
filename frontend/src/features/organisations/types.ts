@@ -25,3 +25,22 @@ export type OwnerInviteLink = {
 
 /** Answer of `POST /platform/organisations/invite`. */
 export type OrganisationInvite = OwnerInviteLink & { organisation_id: string };
+
+/** The fields of `GET` and `PATCH /platform/organisations/{id}` that the edit form uses. */
+export type OrganisationProfile = {
+  id: string;
+  name: string;
+  industry: string;
+  website: string | null;
+  phone: string | null;
+  email: string | null;
+};
+
+/** Body of `PATCH /platform/organisations/{id}`. `null` clears `website`, `phone` or `email`. */
+export type OrganisationUpdate = {
+  name: string;
+  industry: string;
+  website: string | null;
+  phone: string | null;
+  email: string | null;
+};
