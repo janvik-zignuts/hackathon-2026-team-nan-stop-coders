@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 
-import { LinearProgress } from '@/components/linearProgress';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -26,7 +25,7 @@ type DataTableProps<Row> = {
   getRowId: (row: Row) => string;
   /** Shows the shimmer rows. */
   isPending?: boolean;
-  /** Shows a progress bar and dims the current rows while the next ones load. */
+  /** Shows the shimmer rows again while the next ones load, in place of the current rows. */
   isRefreshing?: boolean;
   error?: { message: string } | null;
   onRetry?: () => void;
@@ -50,7 +49,9 @@ export function DataTable<Row>({
   emptyState,
   skeletonRows = 6,
 }: DataTableProps<Row>) {
-  if (!isPending && error) {
+  const showSkeleton = isPending || isRefreshing;
+
+  if (!showSkeleton && error) {
     return (
       <div role="alert" className="flex flex-col items-start gap-2">
         <p>{error.message}</p>
@@ -63,31 +64,22 @@ export function DataTable<Row>({
     );
   }
 
-  const progress = isRefreshing && <LinearProgress label={`Updating ${caption.toLowerCase()}…`} />;
-
   // The last answer can be an empty one, so the wait for the next shows here too.
-  if (!isPending && !data?.length) {
-    return (
-      <div className="relative overflow-hidden rounded-xl">
-        {progress}
-        {emptyState}
-      </div>
-    );
+  if (!showSkeleton && !data?.length) {
+    return <div className="relative overflow-hidden rounded-xl">{emptyState}</div>;
   }
+
+  const rowCount = data?.length || skeletonRows;
 
   return (
     <>
-      {isPending && (
+      {showSkeleton && (
         <p role="status" className="sr-only">
-          Loading {caption.toLowerCase()}…
+          {isPending ? 'Loading' : 'Updating'} {caption.toLowerCase()}…
         </p>
       )}
-      <div aria-hidden={isPending || undefined} className="relative overflow-hidden rounded-xl border bg-card">
-        {progress}
-        <Table
-          aria-busy={isRefreshing}
-          className="transition-opacity aria-busy:opacity-60 [&_td]:px-5 [&_td]:py-3 [&_th]:px-5"
-        >
+      <div aria-hidden={showSkeleton || undefined} className="relative overflow-hidden rounded-xl border bg-card">
+        <Table className="[&_td]:px-5 [&_td]:py-3 [&_th]:px-5">
           <TableCaption className="sr-only">{caption}</TableCaption>
           <TableHeader className="bg-muted">
             <TableRow>
@@ -99,8 +91,8 @@ export function DataTable<Row>({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isPending
-              ? Array.from({ length: skeletonRows }, (_, index) => (
+            {showSkeleton
+              ? Array.from({ length: rowCount }, (_, index) => (
                   <TableRow key={index} className="h-17">
                     {columns.map(({ id, align, skeleton }) => (
                       <TableCell key={id}>

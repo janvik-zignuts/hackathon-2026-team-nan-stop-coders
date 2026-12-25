@@ -11,6 +11,30 @@ export const urls = {
     REFRESH: '/auth/refresh',
     RESET_PASSWORD: '/auth/reset-password',
   },
+  /** Shown to users as "Openings". The backend calls them jobs. */
+  JOBS: {
+    LIST: '/jobs',
+    CREATE: '/jobs',
+    DETAIL: (id: string) => `/jobs/${encodeURIComponent(id)}`,
+    UPDATE: (id: string) => `/jobs/${encodeURIComponent(id)}`,
+  },
+  /** Shown to users as "Candidates". Covers both direct ("NORMAL") and campaign candidates. */
+  CANDIDATES: {
+    LIST: '/candidates',
+    CREATE: '/candidates',
+    DETAIL: (id: string) => `/candidates/${encodeURIComponent(id)}`,
+    UPDATE: (id: string) => `/candidates/${encodeURIComponent(id)}`,
+  },
+  RESUME_READINGS: {
+    /** Upload one resume; the backend reads it and fills the candidate form. */
+    CREATE: '/resume-readings',
+    DETAIL: (id: string) => `/resume-readings/${encodeURIComponent(id)}`,
+  },
+  /** The resume evidence already on a saved candidate ("application"), not the upload-time reading. */
+  APPLICATIONS: {
+    RESUME: (id: string) => `/applications/${encodeURIComponent(id)}/resume`,
+    RESUME_LINK: (id: string) => `/applications/${encodeURIComponent(id)}/resume/link`,
+  },
   INVITES: {
     /** A candidate's interview link. */
     BY_TOKEN: (token: string) => `/invites/${encodeURIComponent(token)}`,

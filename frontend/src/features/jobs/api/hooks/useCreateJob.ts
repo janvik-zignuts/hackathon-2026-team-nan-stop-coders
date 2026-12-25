@@ -3,10 +3,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { jobQueries } from '../jobsQueries';
 import { jobsService } from '../jobsService';
 
-export function useSaveJob() {
+export function useCreateJob() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: jobsService.save,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: jobQueries.all() }),
+    mutationFn: jobsService.create,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: jobQueries.lists() }),
   });
 }

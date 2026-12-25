@@ -2,60 +2,107 @@
 
 import { useRouter } from 'next/navigation';
 import { useQueryStates } from 'nuqs';
-import { toast } from 'sonner';
 
 import { AsyncContent } from '@/components/asyncContent';
+import { notify } from '@/lib/notify';
 
+import { useCreateJob } from '../api/hooks/useCreateJob';
 import { useJob } from '../api/hooks/useJob';
-import { useJobFields } from '../api/hooks/useJobFields';
-import { useReadJobDescription } from '../api/hooks/useReadJobDescription';
-import { useSaveJob } from '../api/hooks/useSaveJob';
-import { jobDraftSchema, type JobInput } from '../schema';
+import { useUpdateJob } from '../api/hooks/useUpdateJob';
+import type { JobInput, JobOutput } from '../schema';
 import { jobFormSearchParams } from '../searchParams';
-import type { Job, JobField } from '../types';
+import type { Job } from '../types';
 import { JobForm } from './jobForm';
 
-function getDefaultValues(fields: JobField[], draft: Job | undefined): JobInput {
-  const saved = jobDraftSchema.safeParse(draft);
-  if (saved.success) return saved.data;
+function getDefaultValues(job: Job | undefined): JobInput {
+  if (!job) {
+    return {
+      title: '',
+      description: '',
+      department: '',
+      employment_type: '',
+      experience_min: '',
+      experience_max: '',
+      openings: '1',
+      status: 'active',
+      skills: [],
+    };
+  }
   return {
-    title: '',
-    field: 'it',
-    experience: '2 to 4 years',
-    descriptionFile: null,
-    descriptionText: '',
-    skills: fields.find(({ code }) => code === 'it')?.skills ?? [],
+    title: job.title,
+    description: job.description,
+    department: job.department ?? '',
+    employment_type: job.employment_type ?? '',
+    experience_min: job.experience_min === null ? '' : String(job.experience_min),
+    experience_max: job.experience_max === null ? '' : String(job.experience_max),
+    openings: String(job.openings),
+    status: job.status,
+    skills: job.skills.map(({ name, need }) => ({ name, need })),
   };
+}
+
+/** A new opening, or changes to an existing one depending on whether `can_edit_details` allows them. */
+function toPatch(job: Job, values: JobOutput) {
+  if (job.can_edit_details) return values;
+  // Status, openings and skills can always change; the rest is locked while a campaign uses this job.
+  return { status: values.status, openings: values.openings, skills: values.skills };
 }
 
 export function JobFormSection() {
   const router = useRouter();
-  const [{ draft: draftId }] = useQueryStates(jobFormSearchParams);
-  const fields = useJobFields();
-  const draft = useJob(draftId);
-  const readDescription = useReadJobDescription();
-  const saveJob = useSaveJob();
+  const [{ id: jobId }] = useQueryStates(jobFormSearchParams);
+  const createJob = useCreateJob();
+  const updateJob = useUpdateJob();
 
-  const isReady = fields.data && (!draftId || draft.data);
+  const save = async (job: Job | undefined, values: JobOutput) => {
+    if (job) {
+      await updateJob.mutateAsync({ id: job.id, patch: toPatch(job, values) });
+      notify.success('Opening updated.');
+    } else {
+      // The form only offers "Closed" while editing, so status here is always "draft" or "active".
+      await createJob.mutateAsync({ ...values, status: values.status as 'draft' | 'active' });
+      notify.success('Opening created.');
+    }
+    router.push('/openings');
+  };
+
+  if (!jobId) {
+    return (
+      <JobForm
+        defaultValues={getDefaultValues(undefined)}
+        canEditDetails
+        isEditing={false}
+        onSubmit={(values) => save(undefined, values)}
+      />
+    );
+  }
+
+  return <EditJobForm jobId={jobId} onSave={save} />;
+}
+
+function EditJobForm({
+  jobId,
+  onSave,
+}: {
+  jobId: string;
+  onSave: (job: Job, values: JobOutput) => Promise<void>;
+}) {
+  const job = useJob(jobId);
 
   return (
     <AsyncContent
-      data={isReady ? { fields: fields.data, draft: draft.data } : undefined}
-      error={fields.error ?? draft.error}
-      onRetry={() => void Promise.all([fields.refetch(), draftId && draft.refetch()])}
-      loadingLabel="Loading the form…"
+      data={job.data}
+      error={job.error}
+      onRetry={() => void job.refetch()}
+      loadingLabel="Loading the opening…"
     >
       {(data) => (
         <JobForm
-          fields={data.fields}
-          defaultValues={getDefaultValues(data.fields, data.draft)}
-          file={{ isReading: readDescription.isPending, pages: readDescription.data?.pages }}
-          onReadFile={readDescription.mutateAsync}
-          onSubmit={async (input, status) => {
-            await saveJob.mutateAsync({ input, status, id: draftId ?? undefined });
-            toast.success(status === 'draft' ? 'Saved as a draft.' : 'Position saved. Now set up its interview.');
-            router.push(status === 'draft' ? '/positions' : '/templates');
-          }}
+          key={data.id}
+          defaultValues={getDefaultValues(data)}
+          canEditDetails={data.can_edit_details}
+          isEditing
+          onSubmit={(values) => onSave(data, values)}
         />
       )}
     </AsyncContent>

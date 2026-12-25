@@ -6,12 +6,14 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { AsyncContent } from '@/components/asyncContent';
+import { PageControls } from '@/components/pageControls';
 import { PageHeader } from '@/components/pageHeader';
 import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
-import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
+import { useClampPage } from '@/lib/hooks/useClampPage';
+import { usePagination } from '@/lib/hooks/usePagination';
+import { getPageCount } from '@/lib/pagination';
 import { Can } from '@/lib/rbac/can';
-import { usePermissions } from '@/lib/rbac/usePermissions';
 
 import { useCandidates } from '../api/hooks/useCandidates';
 import { useImportCandidates } from '../api/hooks/useImportCandidates';
@@ -25,11 +27,17 @@ import { ImportReview } from './importReview';
 
 export function CandidateListSection() {
   const { filters, setFilters, reset } = useCandidateFilters();
-  const q = useDebouncedValue(filters.q);
-  const candidates = useCandidates({ ...filters, q });
+  const { page, pageSize, setPage, resetPage } = usePagination();
+  // The search field only commits its value after it stops changing, so this needs no debounce of its own.
+  const candidates = useCandidates({
+    search: filters.q.trim().slice(0, 200),
+    stage: filters.stage === 'all' ? undefined : filters.stage,
+    page,
+    page_size: pageSize,
+  });
+  useClampPage(candidates.isPlaceholderData ? undefined : candidates.data?.total);
   const jobs = useOpenJobs();
   const importCandidates = useImportCandidates();
-  const { canAccessModule } = usePermissions();
 
   const [isChoosingFile, setIsChoosingFile] = useState(false);
   const [importFile, setImportFile] = useState<ImportFile | null>(null);
@@ -64,14 +72,12 @@ export function CandidateListSection() {
     );
   }
 
-  const { data } = candidates;
   return (
     <>
       <PageHeader
         title="Candidates"
         description={
-          data &&
-          `${data.total} people across ${data.openJobCount} open ${data.openJobCount === 1 ? 'position' : 'positions'}.`
+          candidates.data && `${candidates.data.total} ${candidates.data.total === 1 ? 'candidate' : 'candidates'}.`
         }
         actions={
           <Can permissions={['candidates.create']}>
@@ -123,23 +129,29 @@ export function CandidateListSection() {
         </Panel>
       )}
 
-      <AsyncContent
-        data={data}
+      <CandidateListView
+        candidates={candidates.data?.items}
+        total={candidates.data?.total}
+        isPending={candidates.isPending}
+        isRefreshing={candidates.isPlaceholderData}
         error={candidates.error}
         onRetry={() => void candidates.refetch()}
-        loadingLabel="Loading candidates…"
-      >
-        {(list) => (
-          <CandidateListView
-            list={list}
-            isRefreshing={candidates.isPlaceholderData}
-            filters={filters}
-            onFiltersChange={(patch) => void setFilters(patch)}
-            onReset={() => void reset()}
-            canOpenReports={canAccessModule('reports')}
-          />
-        )}
-      </AsyncContent>
+        filters={filters}
+        onFiltersChange={(patch) => {
+          void setFilters(patch);
+          resetPage();
+        }}
+        onReset={() => {
+          void reset();
+          resetPage();
+        }}
+      />
+
+      <PageControls
+        page={page}
+        pageCount={candidates.data ? getPageCount(candidates.data.total, pageSize) : 1}
+        onPageChange={setPage}
+      />
 
       <ImportFileDialog
         open={isChoosingFile}

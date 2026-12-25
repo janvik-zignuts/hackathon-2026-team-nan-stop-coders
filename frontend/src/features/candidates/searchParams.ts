@@ -1,10 +1,10 @@
 import { parseAsString, parseAsStringLiteral, type inferParserType } from 'nuqs/server';
 
-import { CANDIDATE_STATUSES } from '@/lib/candidateStatus';
+export const CANDIDATE_STAGE_FILTERS = ['all', 'applied', 'test', 'interview', 'selected', 'rejected'] as const;
 
 export const candidateSearchParams = {
   q: parseAsString.withDefault(''),
-  status: parseAsStringLiteral(['all', ...CANDIDATE_STATUSES]).withDefault('all'),
+  stage: parseAsStringLiteral(CANDIDATE_STAGE_FILTERS).withDefault('all'),
 };
 
 export type CandidateFilters = inferParserType<typeof candidateSearchParams>;

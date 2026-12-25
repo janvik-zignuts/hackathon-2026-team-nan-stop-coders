@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "deploy:dev": "git push origin develop && vercel --prod"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",

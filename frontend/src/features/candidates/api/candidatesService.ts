@@ -1,5 +1,4 @@
 import {
-  DEMO_CANDIDATE_TOTAL,
   DEMO_CANDIDATES,
   DEMO_IMPORT_ROWS,
   DEMO_INVITE,
@@ -8,15 +7,17 @@ import {
   DEMO_SCREEN_SETUP,
 } from '@/constants/demo/candidates';
 import { DEMO_ORGANISATION } from '@/constants/demo/organisation';
+import { api } from '@/lib/api/client';
 import { ApiError } from '@/lib/api/errors';
+import { urls } from '@/lib/api/urls';
 import { demoResponse } from '@/lib/demo/demoResponse';
 
 import { getMatch, splitSkills } from '../match';
 import type { CandidateInput } from '../schema';
-import type { CandidateFilters } from '../searchParams';
 import type {
   Candidate,
-  CandidateList,
+  CandidateListQuery,
+  CandidateListResponse,
   ImportFile,
   ImportRow,
   InterviewMode,
@@ -90,20 +91,17 @@ function matchWithJob(job: string, skills: Candidate['skills'], known: readonly 
 const newCandidate = { score: null, status: 'added', addedBy: 'Meera Joshi' } as const;
 
 export const candidatesService = {
-  list: ({ q, status }: CandidateFilters, options?: RequestOptions): Promise<CandidateList> => {
-    const search = q.trim().toLowerCase();
-    return demoResponse(
-      {
-        items: candidates.filter(
-          (item) =>
-            (status === 'all' || item.status === status) && `${item.name} ${item.job}`.toLowerCase().includes(search),
-        ),
-        recentCount: candidates.length,
-        total: DEMO_CANDIDATE_TOTAL + candidates.length - DEMO_CANDIDATES.length,
-        openJobCount: DEMO_OPEN_JOBS.length,
-      },
-      options,
-    );
+  list: (
+    { search, stage, sort, page, page_size }: CandidateListQuery,
+    options?: RequestOptions,
+  ): Promise<CandidateListResponse> => {
+    const params = new URLSearchParams();
+    if (search) params.set('search', search);
+    if (stage) params.set('stage', stage);
+    params.set('sort', sort ?? 'newest');
+    if (page) params.set('page', String(page));
+    if (page_size) params.set('page_size', String(page_size));
+    return api.get<CandidateListResponse>(`${urls.CANDIDATES.LIST}?${params}`, options);
   },
 
   detail: async (id: string, options?: RequestOptions): Promise<Candidate> => demoResponse(find(id), options),

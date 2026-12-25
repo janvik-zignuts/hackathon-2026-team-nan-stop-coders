@@ -26,7 +26,7 @@ export function AuthenticatedShell({ children, organisationStatus, organisationB
   if (!session) return null;
 
   const navItems = getNavItems(session);
-  // The deepest menu entry above this page, so /positions/new marks Positions.
+  // The deepest menu entry above this page, so /openings/new marks Openings.
   const currentHref = navItems
     .filter(({ href, alsoCovers }) =>
       [href, ...(alsoCovers ?? [])].some((path) => pathname === path || pathname.startsWith(`${path}/`)),

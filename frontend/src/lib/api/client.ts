@@ -10,12 +10,14 @@ const NEVER_REFRESH: readonly string[] = [urls.AUTH.LOGIN, urls.AUTH.REFRESH];
 
 async function sendJson(method: string, path: string, { body, signal }: Options = {}): Promise<Response> {
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  // A FormData body (file upload) keeps its own boundary header: the browser sets it, we must not.
+  const isFormData = body instanceof FormData;
   try {
     return await fetch(`/api/v1${path}`, {
       method,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined || isFormData ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
     });
   } catch (error) {
     // The caller's own signal (unmount, query cancellation) aborted this: let TanStack Query see

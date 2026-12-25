@@ -1,25 +1,41 @@
 'use client';
 
 import { AsyncContent } from '@/components/asyncContent';
+import { MAX_PAGE_SIZE } from '@/lib/pagination';
 
-import { useJobFields } from '../api/hooks/useJobFields';
 import { useJobs } from '../api/hooks/useJobs';
 import { useJobFilters } from '../useJobFilters';
-import { JobListView } from './jobListView';
+import { JobListSkeleton, JobListView } from './jobListView';
 
 export function JobListSection() {
-  const jobs = useJobs();
-  const fields = useJobFields();
-  const { filters, setField } = useJobFilters();
+  const { filters, setFilters, reset } = useJobFilters();
+  // The search field only commits its value after it stops changing, so this needs no debounce of its own.
+  // No page control yet: an organisation's openings are expected to stay well under one page.
+  const jobs = useJobs({
+    search: filters.search,
+    status: filters.status === 'all' ? undefined : filters.status,
+    page: 1,
+    page_size: MAX_PAGE_SIZE,
+  });
 
   return (
     <AsyncContent
-      data={jobs.data && fields.data && { jobs: jobs.data, fields: fields.data }}
-      error={jobs.error ?? fields.error}
-      onRetry={() => void Promise.all([jobs.refetch(), fields.refetch()])}
-      loadingLabel="Loading positions…"
+      data={jobs.data}
+      error={jobs.error}
+      onRetry={() => void jobs.refetch()}
+      loadingLabel="Loading openings…"
+      skeleton={<JobListSkeleton />}
     >
-      {(data) => <JobListView {...data} field={filters.field} onFieldChange={(field) => void setField(field)} />}
+      {(list) => (
+        <JobListView
+          jobs={list.items}
+          total={list.total}
+          isRefreshing={jobs.isPlaceholderData}
+          filters={filters}
+          onFiltersChange={setFilters}
+          onReset={reset}
+        />
+      )}
     </AsyncContent>
   );
 }

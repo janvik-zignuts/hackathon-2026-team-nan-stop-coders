@@ -8,25 +8,25 @@ import { Button } from '@/components/ui/button';
 import { JobListSection } from '@/features/jobs/components/jobListSection';
 import { Can } from '@/lib/rbac/can';
 
-export const metadata: Metadata = { title: 'Positions' };
+export const metadata: Metadata = { title: 'Openings' };
 
 export default function JobsPage() {
   return (
     <>
       <PageHeader
-        title="Positions"
-        description="Each position keeps one set of scoring criteria for every candidate."
+        title="Openings"
+        description="Each opening keeps one set of scoring criteria for every candidate."
         actions={
           <Can permissions={['campaigns.create']}>
-            <Button nativeButton={false} render={<Link href="/positions/new" />}>
+            <Button nativeButton={false} render={<Link href="/openings/new" />}>
               <PlusIcon aria-hidden />
-              Create a position
+              Create an opening
             </Button>
           </Can>
         }
       />
-      {/* The field filter is read from the URL. */}
-      <Suspense fallback={<p role="status">Loading positions…</p>}>
+      {/* The search and status filters are read from the URL. */}
+      <Suspense fallback={<p role="status">Loading openings…</p>}>
         <JobListSection />
       </Suspense>
     </>

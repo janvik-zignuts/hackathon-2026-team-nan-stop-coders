@@ -37,8 +37,10 @@ export const ROUTE_RULES: readonly RouteRule[] = [
 
   { path: '/account', accountType: 'organisation' },
   { path: '/dashboard', accountType: 'organisation', module: 'dashboard' },
-  { path: '/positions', accountType: 'organisation', module: 'campaigns' },
-  { path: '/positions/new', accountType: 'organisation', permissions: ['campaigns.create'] },
+  { path: '/openings', accountType: 'organisation', module: 'campaigns' },
+  // This same page creates an opening or edits one (?id=), so it needs module access only here: it
+  // adds campaigns.create or campaigns.update itself, depending on which one it is.
+  { path: '/openings/new', accountType: 'organisation', module: 'campaigns' },
   // Pages below a candidate have the ID in the middle, so the edit page adds its permission itself.
   { path: '/candidates', accountType: 'organisation', module: 'candidates' },
   { path: '/candidates/new', accountType: 'organisation', permissions: ['candidates.create'] },
@@ -55,7 +57,7 @@ const NAV_ITEMS = [
   { href: '/admin/organisations', label: 'Organisations' },
   { href: '/admin/users', label: 'Users' },
   { href: '/dashboard', label: 'Dashboard' },
-  { href: '/positions', label: 'Positions' },
+  { href: '/openings', label: 'Openings' },
   { href: '/candidates', label: 'Candidates', alsoCovers: ['/reports'] },
   { href: '/templates', label: 'Templates' },
   { href: '/discussions', label: 'Discussions' },

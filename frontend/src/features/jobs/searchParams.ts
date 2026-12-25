@@ -1,10 +1,13 @@
-import { parseAsString, parseAsStringLiteral } from 'nuqs/server';
+import { parseAsString, parseAsStringLiteral, type inferParserType } from 'nuqs/server';
 
-import { JOB_FIELDS } from './types';
+export const JOB_STATUS_FILTERS = ['all', 'draft', 'active', 'closed'] as const;
 
 export const jobSearchParams = {
-  field: parseAsStringLiteral(['all', ...JOB_FIELDS]).withDefault('all'),
+  search: parseAsString.withDefault(''),
+  status: parseAsStringLiteral(JOB_STATUS_FILTERS).withDefault('all'),
 };
 
-/** On the job form: the draft to continue. */
-export const jobFormSearchParams = { draft: parseAsString };
+export type JobFilters = inferParserType<typeof jobSearchParams>;
+
+/** On the job form: the opening to edit. */
+export const jobFormSearchParams = { id: parseAsString };
