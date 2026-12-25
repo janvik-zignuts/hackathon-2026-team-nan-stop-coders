@@ -1,13 +1,11 @@
 /** The login page a person uses. The API refuses an account that belongs to the other one. */
 export type LoginPortal = 'platform' | 'organisation';
 
-/** Answer of `POST /organisations/register`. */
-export type OrganisationRegistered = {
-  set_password_link: string;
-  /** ISO 8601, with a time zone. */
-  expires_at: string;
-  email_sent: boolean;
-};
+/**
+ * Answer of `POST /organisations/register`. It also holds the invite link, which is left out here on purpose:
+ * the admin gets it only by email, and it must not be shown on screen.
+ */
+export type OrganisationRegistered = { email_sent: boolean };
 
 /** Answer of `POST /invites/preview`. */
 export type InvitePreview = {

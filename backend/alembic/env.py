@@ -25,7 +25,9 @@ from src.messages import models as messages_models  # noqa: F401
 from src.models import Base
 from src.organisations import models as organisations_models  # noqa: F401
 from src.questions import models as questions_models  # noqa: F401
+from src.recordings import models as recordings_models  # noqa: F401
 from src.reviews import models as reviews_models  # noqa: F401
+from src.voice_interviews import models as voice_interviews_models  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)

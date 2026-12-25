@@ -14,9 +14,13 @@ import { EMPTY_ORGANISATION_AND_ADMIN, organisationAndAdminFields } from '@/lib/
 
 import { useRegisterOrganisation } from '../api/hooks/useRegisterOrganisation';
 import { registerSchema, type RegisterInput } from '../schema';
-import type { OrganisationRegistered } from '../types';
 
-export function RegisterForm({ onSuccess }: { onSuccess: (result: OrganisationRegistered) => void }) {
+type RegisterFormProps = {
+  /** Called with the admin's email, once the invite link is on its way there. */
+  onInviteSent: (email: string) => void;
+};
+
+export function RegisterForm({ onInviteSent }: RegisterFormProps) {
   const registerOrganisation = useRegisterOrganisation();
   const form = useForm<RegisterInput>({
     resolver: zodResolver(registerSchema),
@@ -26,7 +30,13 @@ export function RegisterForm({ onSuccess }: { onSuccess: (result: OrganisationRe
 
   const onSubmit = async (values: RegisterInput) => {
     try {
-      onSuccess(await registerOrganisation.mutateAsync(values));
+      const { email_sent } = await registerOrganisation.mutateAsync(values);
+      if (email_sent) return onInviteSent(values.admin.email);
+      // The form stays filled in: registering again replaces this registration and sends a new link.
+      form.setError('root.server', {
+        type: 'server',
+        message: `We couldn't send the invite link to ${values.admin.email}. Check the address and register again.`,
+      });
     } catch (error) {
       // The API answers 409, without a field, when the admin's email is already taken.
       if (error instanceof ApiError && error.status === 409) {

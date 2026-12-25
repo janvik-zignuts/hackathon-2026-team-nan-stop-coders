@@ -1,7 +1,9 @@
+import { cookies } from 'next/headers';
 import type { Metadata } from 'next';
 
 import { AuthLayout } from '@/features/auth/components/authLayout';
 import { ResetPasswordSection } from '@/features/auth/components/resetPasswordSection';
+import { SESSION_COOKIE } from '@/lib/auth/constants';
 
 export const metadata: Metadata = {
   title: 'Choose a new password',
@@ -11,13 +13,14 @@ export const metadata: Metadata = {
 };
 
 // Not in the (auth) group: its GuestGuard would send a signed-in person away from a link they just opened.
-export default function ResetPasswordPage() {
+export default async function ResetPasswordPage() {
+  const hasSessionCookie = (await cookies()).has(SESSION_COOKIE);
   return (
     <AuthLayout
       headline="Back to your candidates in a minute"
       text="We send a link to your work email. Nobody at Verviq AI can see your password."
     >
-      <ResetPasswordSection />
+      <ResetPasswordSection hasSessionCookie={hasSessionCookie} />
     </AuthLayout>
   );
 }

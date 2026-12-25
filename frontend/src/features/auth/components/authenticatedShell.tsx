@@ -51,12 +51,14 @@ export function AuthenticatedShell({ children, organisationStatus, organisationB
           )}
           <SidebarAccount
             name={session.user.name}
+            email={session.user.email}
             role={role === context ? undefined : role}
             accountType={accountType}
           />
         </>
       }
       topStatus={isOrganisation && organisationBadge}
+      hasEntrances={isOrganisation}
     >
       {children}
     </AppShell>

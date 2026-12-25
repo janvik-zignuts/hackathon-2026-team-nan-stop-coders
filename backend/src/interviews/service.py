@@ -124,7 +124,7 @@ async def _plan_own_answer(
     return None
 
 
-async def _build_plan(
+async def build_question_plan(
     session: AsyncSession, application: Application
 ) -> list[PlannedQuestion]:
     """HR, then domain, then the candidate's own answer, then the manager."""
@@ -258,7 +258,7 @@ async def start_interview(
     """Ask the first question of a new attempt. The caller commits."""
     # A new attempt gets its ID here
     await session.flush()
-    plan = await _build_plan(session, candidate.application)
+    plan = await build_question_plan(session, candidate.application)
     if not plan:
         raise NoInterviewQuestionsError
     await _add_question(session, attempt, plan[0], position=0)
@@ -282,9 +282,10 @@ async def get_interview(
     attempt, _ = await _lock_interview(session, candidate, attempt_id)
     now = datetime.now(UTC)
     if attempt.state != AttemptState.SUBMITTED:
+        await attempt_service.check_not_by_voice(session, attempt)
         attempt_service.note_contact(attempt, now)
     turns = await _list_turns(session, attempt.id)
-    plan = await _build_plan(session, candidate.application)
+    plan = await build_question_plan(session, candidate.application)
     await session.commit()
 
     current = None
@@ -323,6 +324,7 @@ async def answer_turn(
     The attempt stays locked, so two sends of one answer cannot both add a question.
     """
     attempt, step = await _lock_interview(session, candidate, attempt_id)
+    await attempt_service.check_not_by_voice(session, attempt)
     turns = await _list_turns(session, attempt.id)
     turn = next((turn for turn in turns if turn.id == turn_id), None)
     if turn is None:
@@ -333,7 +335,7 @@ async def answer_turn(
     if earlier is not None:
         if earlier.id != turn.id:
             raise RequestIdUsedError
-        plan = await _build_plan(session, candidate.application)
+        plan = await build_question_plan(session, candidate.application)
         until_next = turns[: turns.index(turn) + 2]
         return _build_result(
             attempt,
@@ -357,7 +359,7 @@ async def answer_turn(
     turn.request_id = data.request_id
     turn.mark_updated(None)
 
-    plan = await _build_plan(session, candidate.application)
+    plan = await build_question_plan(session, candidate.application)
     next_turn = None
     # After the deadline the current question is finished and no new one is asked
     if not attempt_service.is_time_up(attempt, now):

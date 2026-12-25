@@ -33,8 +33,10 @@ from src.exceptions import (
     validation_exception_handler,
 )
 from src.files.router import router as files_router
+from src.interview_agent.router import router as interview_agent_router
 from src.interviews.router import router as interviews_router
 from src.jobs.router import router as jobs_router
+from src.livekit import client as livekit_client
 from src.messages.router import router as messages_router
 from src.organisations.router import router as organisations_router
 from src.payments.router import router as payments_router
@@ -42,9 +44,15 @@ from src.payments.router import webhook_router
 from src.platform_admin.router import router as platform_admin_router
 from src.questions.router import router as questions_router
 from src.razorpay import client as razorpay_client
+from src.recordings.router import router as recordings_router
+from src.recordings.router import webhook_router as livekit_webhook_router
 from src.reports.router import router as reports_router
 from src.reviews.router import router as reviews_router
 from src.schemas import ApiResponse
+from src.voice_interviews.router import candidate_router as voice_candidate_router
+from src.voice_interviews.router import platform_router as voice_platform_router
+from src.voice_interviews.router import public_router as voice_public_router
+from src.voice_interviews.router import team_router as voice_team_router
 
 logging.basicConfig(level=logging.INFO)
 
@@ -54,6 +62,7 @@ async def lifespan(app: FastAPI):
     yield
     await email_client.close()
     await razorpay_client.close()
+    await livekit_client.close()
     await engine.dispose()
 
 
@@ -128,6 +137,14 @@ api_v1.include_router(public_router)
 api_v1.include_router(candidate_router)
 api_v1.include_router(attempts_router)
 api_v1.include_router(interviews_router)
+api_v1.include_router(voice_public_router)
+api_v1.include_router(voice_candidate_router)
+api_v1.include_router(voice_team_router)
+api_v1.include_router(voice_platform_router)
+api_v1.include_router(recordings_router)
 app.include_router(api_v1)
 # Razorpay sends no Origin header. Its signature proves who sent it
 app.include_router(webhook_router, prefix=settings.API_V1_PREFIX)
+# Neither do LiveKit, which signs its events, and our voice agent, which has a token
+app.include_router(livekit_webhook_router, prefix=settings.API_V1_PREFIX)
+app.include_router(interview_agent_router, prefix=settings.API_V1_PREFIX)

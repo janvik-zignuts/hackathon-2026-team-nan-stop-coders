@@ -16,6 +16,11 @@ export class ApiError extends Error {
     super(message);
     this.name = 'ApiError';
   }
+
+  /** A code from the backend that says why, such as `too_early`. Only some answers have one. */
+  get reason(): string | undefined {
+    return typeof this.data.reason === 'string' ? this.data.reason : undefined;
+  }
 }
 
 // The backend's error envelope (backend/src/exceptions.py). `field` starts with its location: "body.email".

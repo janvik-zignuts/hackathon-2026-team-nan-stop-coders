@@ -25,7 +25,7 @@ class AuditAction(StrEnum):
 # Used by scripts/seed.py: (name, role, voice, instructions). Added once and published
 STARTER_INTERVIEWERS = (
     (
-        "Asha",
+        "Anaya",
         "hr",
         Voice.WARM,
         (
@@ -34,7 +34,7 @@ STARTER_INTERVIEWERS = (
         ),
     ),
     (
-        "Vikram",
+        "Kabir",
         "domain",
         Voice.CLEAR,
         (
@@ -43,7 +43,7 @@ STARTER_INTERVIEWERS = (
         ),
     ),
     (
-        "Meera",
+        "Ritu",
         "manager",
         Voice.CALM,
         (

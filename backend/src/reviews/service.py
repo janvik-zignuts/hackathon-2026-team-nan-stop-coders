@@ -951,11 +951,13 @@ async def end_attempt(
     session: AsyncSession, context: AuthContext, attempt_id: str
 ) -> AttemptResult:
     """Finish a stopped session, so the answers given count."""
-    campaign, application, attempt = await _lock_attempt(session, context, attempt_id)
+    _, application, attempt = await _lock_attempt(session, context, attempt_id)
     _check_undecided(application)
     if attempt.state != AttemptState.NEEDS_TEAM:
         raise ReviewConflictError(ReviewMessage.NOT_STOPPED)
-    step = await _get_step(session, campaign.id, attempt.step_id)
+    if application.campaign_job_id is None:
+        raise NotFoundError
+    step = await _get_step(session, application.campaign_job_id, attempt.step_id)
     await attempt_service.finish_attempt(session, attempt, step, SubmittedBy.TEAM)
     _record(
         session,

@@ -1,7 +1,7 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
-.venv/
+.venv*/
 venv/
 .env
 .pytest_cache/
@@ -11,3 +11,6 @@ venv/
 
 # Built live docs page
 .live-docs/
+
+# Local records of the voice agent, which hold candidate answers
+.interview-records/

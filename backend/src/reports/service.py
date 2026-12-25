@@ -1104,10 +1104,12 @@ async def get_application_detail(
     row = (
         await session.execute(
             select(Campaign, Candidate, Job)
-            .join(Candidate, Candidate.id == application.candidate_id)
-            .join(Job, Job.id == application.job_id)
+            .select_from(Application)
+            .join(Campaign, Campaign.id == Application.campaign_id)
+            .join(Candidate, Candidate.id == Application.candidate_id)
+            .join(Job, Job.id == Application.job_id)
             .where(
-                Campaign.id == application.campaign_id,
+                Application.id == application.id,
                 Campaign.organisation_id == context.organisation_id,
                 Campaign.deleted_at.is_(None),
                 Candidate.deleted_at.is_(None),
@@ -1408,6 +1410,8 @@ async def get_answers(
                 turns=[read_turn(*entry) for entry in turns.get(attempt.id, [])],
             )
             for attempt in attempts
+            # Without a campaign there is no step. Those answers are in the transcript
+            if attempt.step_id is not None
         ],
     )
     audit_service.record_event(

@@ -7,6 +7,9 @@ export const PAGE_SIZES = [10, 20, 30, 40] as const;
 export const MAX_PAGE_SIZE = 100;
 const MAX_PAGE = 999_999;
 
+/** The rows per page an admin list starts with. */
+export const DEFAULT_ROWS = PAGE_SIZES[0];
+
 /** Whole numbers from 1 to `max`. Anything else in the URL ("-1", "abc", "1.5") gives the default. */
 const parseAsIntegerUpTo = (max: number) =>
   createParser({
@@ -15,10 +18,10 @@ const parseAsIntegerUpTo = (max: number) =>
   });
 
 /** Keys match the API's query parameters. Page changes are pushed so that Back returns to the previous page. */
-export const paginationSearchParams = {
+export const getPaginationSearchParams = (defaultPageSize = DEFAULT_PAGE_SIZE) => ({
   page: parseAsIntegerUpTo(MAX_PAGE).withDefault(1).withOptions({ history: 'push' }),
-  page_size: parseAsIntegerUpTo(MAX_PAGE_SIZE).withDefault(DEFAULT_PAGE_SIZE),
-};
+  page_size: parseAsIntegerUpTo(MAX_PAGE_SIZE).withDefault(defaultPageSize),
+});
 
 const clampInteger = (value: number, max: number, fallback: number) =>
   Number.isNaN(value) ? fallback : Math.min(Math.max(Math.trunc(value), 1), max);

@@ -1,12 +1,12 @@
 import asyncio
 import json
 import logging
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import ColumnElement, and_, exists, or_, select, update
-from sqlalchemy.orm import aliased
 
 from src.ai.config import ai_settings
 from src.ai.constants import AIErrorCode
@@ -39,6 +39,8 @@ from src.interviews.constants import TurnKind
 from src.interviews.models import InterviewTurn
 from src.questions.constants import QuestionType
 from src.questions.models import InterviewQuestion, TestQuestion
+from src.voice_interviews.constants import RUNNING_STATUSES
+from src.voice_interviews.models import VoiceSession
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +57,8 @@ class AnswerToMark:
     score_guide: Any
     expected_points: list[str]
     answer: str
-    follow_up: str | None = None
-    follow_up_answer: str = ""
+    # A voice interview can ask more than one
+    follow_ups: list[tuple[str, str]] = field(default_factory=list)
 
 
 # A person's mark, or an earlier suggestion, is never replaced
@@ -138,7 +140,6 @@ async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
             for mark_id, question, value, skill in test_rows
         ]
 
-        follow_up = aliased(InterviewTurn)
         turn_rows = await session.execute(
             select(
                 Mark.id,
@@ -146,7 +147,6 @@ async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
                 CampaignSkill,
                 InterviewQuestion.expected_points,
                 TestQuestion.expected_points,
-                follow_up,
             )
             .join(InterviewTurn, InterviewTurn.id == Mark.turn_id)
             .join(CampaignSkill, CampaignSkill.id == InterviewTurn.skill_id)
@@ -165,14 +165,6 @@ async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
                     TestQuestion.deleted_at.is_(None),
                 ),
             )
-            .outerjoin(
-                follow_up,
-                and_(
-                    follow_up.parent_id == InterviewTurn.id,
-                    follow_up.kind == TurnKind.FOLLOW_UP,
-                    follow_up.deleted_at.is_(None),
-                ),
-            )
             .where(
                 Mark.attempt_id == attempt_id,
                 UNTOUCHED,
@@ -180,7 +172,18 @@ async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
                 CampaignSkill.deleted_at.is_(None),
             )
         )
-        for mark_id, turn, skill, points, test_points, extra in turn_rows:
+        follow_ups: dict[str, list[tuple[str, str]]] = defaultdict(list)
+        for turn in await session.scalars(
+            select(InterviewTurn)
+            .where(
+                InterviewTurn.attempt_id == attempt_id,
+                InterviewTurn.kind == TurnKind.FOLLOW_UP,
+                InterviewTurn.deleted_at.is_(None),
+            )
+            .order_by(InterviewTurn.position)
+        ):
+            follow_ups[turn.parent_id or ""].append((turn.body, turn.answer))
+        for mark_id, turn, skill, points, test_points in turn_rows:
             answers.append(
                 AnswerToMark(
                     mark_id=mark_id,
@@ -189,8 +192,7 @@ async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
                     score_guide=skill.score_guide,
                     expected_points=points or test_points or [],
                     answer=turn.answer,
-                    follow_up=extra.body if extra else None,
-                    follow_up_answer=extra.answer if extra else "",
+                    follow_ups=follow_ups[turn.id],
                 )
             )
     # A skipped answer stays without a mark until a person decides
@@ -208,9 +210,15 @@ async def _mark_answer(
         "expected_points": answer.expected_points,
         "answer": answer.answer,
     }
-    if answer.follow_up is not None:
-        content["follow_up_question"] = answer.follow_up
-        content["follow_up_answer"] = answer.follow_up_answer
+    if len(answer.follow_ups) == 1:
+        question, reply = answer.follow_ups[0]
+        content["follow_up_question"] = question
+        content["follow_up_answer"] = reply
+    elif answer.follow_ups:
+        content["follow_ups"] = [
+            {"question": question, "answer": reply}
+            for question, reply in answer.follow_ups
+        ]
     async with limit:
         try:
             suggestion = await generate(
@@ -232,7 +240,10 @@ async def _mark_answer(
 def _is_usable(suggestion: SuggestedMark, answer: AnswerToMark) -> bool:
     return (
         0 <= suggestion.score <= 100
-        and is_quote_in(suggestion.quote, [answer.answer, answer.follow_up_answer])
+        and is_quote_in(
+            suggestion.quote,
+            [answer.answer, *(reply for _, reply in answer.follow_ups)],
+        )
         and not mentions_honesty(suggestion.reason)
     )
 
@@ -269,8 +280,15 @@ async def _save_suggestion(mark_id: str, suggestion: SuggestedMark) -> None:
 
 
 def _is_due(now: datetime) -> ColumnElement[bool]:
-    """Attempts that need a change now. Test and interview follow different rules."""
-    return or_(
+    """Attempts that need a change now. Test and interview follow different rules.
+
+    A live voice interview has its own clock: `src/voice_interviews/tasks.py`.
+    """
+    is_by_voice = exists().where(
+        VoiceSession.attempt_id == Attempt.id,
+        VoiceSession.status.in_(RUNNING_STATUSES),
+    )
+    return ~is_by_voice & or_(
         and_(
             CampaignStep.kind == StepKind.TEST,
             Attempt.state == AttemptState.OPEN,

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import { LoadingRegion } from '@/components/skeletons';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -10,16 +11,16 @@ type AsyncContentProps<T> = {
   onRetry?: () => void;
   /** What is being loaded, such as "Loading jobs…". */
   loadingLabel?: string;
-  /** The loading placeholder. Give it the shape of the real content, so nothing jumps when it arrives. */
+  /** The loading placeholder, shaped like the content. See `components/skeletons.tsx`. */
   skeleton?: ReactNode;
   children: (data: T) => ReactNode;
 };
 
 const DEFAULT_SKELETON = (
-  <>
+  <div className="flex flex-col gap-4">
     <Skeleton className="h-32 rounded-xl motion-reduce:animate-none" />
     <Skeleton className="h-48 rounded-xl motion-reduce:animate-none" />
-  </>
+  </div>
 );
 
 /** Loading and error states for a view. The view itself handles an empty result. */
@@ -46,10 +47,5 @@ export function AsyncContent<T>({
     );
   }
 
-  return (
-    <div role="status" className="flex flex-col gap-4">
-      <span className="sr-only">{loadingLabel}</span>
-      {skeleton}
-    </div>
-  );
+  return <LoadingRegion label={loadingLabel}>{skeleton}</LoadingRegion>;
 }

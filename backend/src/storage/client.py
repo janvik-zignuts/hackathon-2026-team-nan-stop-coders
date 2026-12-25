@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -84,6 +85,26 @@ async def download(key: str) -> bytes:
     )
 
 
+async def download_to(key: str, path: Path) -> None:
+    """For large files, which must not be held in memory."""
+    await _run(
+        lambda client: client.download_file(
+            storage_settings.B2_BUCKET, key, str(path)
+        )
+    )
+
+
+async def upload_from(key: str, path: Path, mime_type: str) -> None:
+    await _run(
+        lambda client: client.upload_file(
+            str(path),
+            storage_settings.B2_BUCKET,
+            key,
+            ExtraArgs={"ContentType": mime_type},
+        )
+    )
+
+
 async def delete(key: str) -> None:
     await _run(
         lambda client: client.delete_object(Bucket=storage_settings.B2_BUCKET, Key=key)
@@ -103,6 +124,23 @@ async def create_pdf_preview_link(key: str, *, filename: str) -> str:
                     f"inline; filename*=UTF-8''{quote(filename, safe='')}"
                 ),
                 "ResponseContentType": "application/pdf",
+            },
+            ExpiresIn=int(LINK_LIFETIME.total_seconds()),
+        )
+    )
+
+
+async def create_media_link(key: str, *, mime_type: str) -> str:
+    """Make a link that a player can use, and that stops after LINK_LIFETIME. Only for
+    recordings we made ourselves: the type is fixed, so no file opens as a page."""
+    return await _run(
+        lambda client: client.generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": storage_settings.B2_BUCKET,
+                "Key": key,
+                "ResponseContentDisposition": "inline",
+                "ResponseContentType": mime_type,
             },
             ExpiresIn=int(LINK_LIFETIME.total_seconds()),
         )

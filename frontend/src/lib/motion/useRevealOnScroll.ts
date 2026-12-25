@@ -22,10 +22,10 @@ function getTargets(element: HTMLElement): Element[] {
  * Uses IntersectionObserver and not ScrollTrigger: positions measured early are wrong after data loads,
  * which would leave blocks hidden.
  */
-export function useRevealOnScroll(ref: RefObject<HTMLElement | null>) {
+export function useRevealOnScroll(ref: RefObject<HTMLElement | null>, isEnabled = true) {
   useGSAP((_context, contextSafe) => {
     const container = ref.current;
-    if (!container || !contextSafe || prefersReducedMotion()) return;
+    if (!isEnabled || !container || !contextSafe || prefersReducedMotion()) return;
 
     const show = contextSafe((elements: Element[]) => {
       gsap.to(elements, {
