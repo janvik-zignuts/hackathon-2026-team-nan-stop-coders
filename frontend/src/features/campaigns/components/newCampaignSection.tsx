@@ -1,75 +1,62 @@
 'use client';
 
-import { LoaderCircleIcon } from 'lucide-react';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter } from 'next/navigation';
+import { FormProvider, useForm } from 'react-hook-form';
 
-import { AsyncContent } from '@/components/asyncContent';
-import { PageHeader } from '@/components/pageHeader';
-import { Panel } from '@/components/panel';
-import { Button } from '@/components/ui/button';
+import { FormError } from '@/components/form/formError';
+import { FormFields } from '@/components/form/formFields';
+import { SubmitButton } from '@/components/form/submitButton';
+import { TextField } from '@/components/form/textField';
+import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 import { notify } from '@/lib/notify';
 
 import { useCreateCampaign } from '../api/hooks/useCreateCampaign';
-import { useTemplates } from '../api/hooks/useTemplates';
-import { errorText, stepLabels } from '../display';
+import { newCampaignSchema, type NewCampaignInput } from '../schema';
+import { getSetupPath } from '../searchParams';
 
 export function NewCampaignSection() {
   const router = useRouter();
-  const templates = useTemplates();
   const create = useCreateCampaign();
+  const form = useForm<NewCampaignInput>({
+    resolver: zodResolver(newCampaignSchema),
+    defaultValues: { name: '' },
+    mode: 'all',
+  });
+
+  const submit = async ({ name }: NewCampaignInput) => {
+    try {
+      const { campaign, isComplete } = await create.mutateAsync({ name });
+      if (isComplete) notify.success('Draft created. Now set it up.');
+      else notify.warning('The draft was created, but its name was not saved. Add it in the setup.');
+      // Replaced, so that Back does not lead to this form and to a second draft.
+      router.replace(getSetupPath(campaign.id, 'details'));
+    } catch (error) {
+      applyServerErrors(error, ['name'], form.setError);
+    }
+  };
 
   return (
-    <>
-      <PageHeader
-        title="Create a campaign"
-        description="Start from a template. You can change everything before you publish."
-      />
-      <AsyncContent
-        data={templates.data}
-        error={templates.error}
-        onRetry={() => void templates.refetch()}
-        loadingLabel="Loading templates…"
-      >
-        {({ items }) => (
-          <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(18rem,100%),1fr))] gap-4">
-            {items.map((template) => {
-              const isChosen = create.variables === template.code && (create.isPending || create.isSuccess);
-              return (
-                <li key={template.code}>
-                  <Panel as="article" className="h-full">
-                    <h2>{template.title}</h2>
-                    <p>{template.notes}</p>
-                    <ul className="text-muted-foreground">
-                      {template.steps.map((step) => (
-                        <li key={step.kind}>
-                          {stepLabels[step.kind]}, {step.minutes} minutes, {step.weight}% of the score
-                        </li>
-                      ))}
-                    </ul>
-                    <Button
-                      type="button"
-                      className="mt-auto max-sm:w-full"
-                      // One draft only, however often the button is pressed.
-                      disabled={create.isPending || create.isSuccess}
-                      aria-busy={isChosen}
-                      onClick={() =>
-                        create.mutate(template.code, {
-                          onSuccess: (campaign) => router.replace(`/campaigns/${campaign.id}/setup`),
-                          onError: (error) => notify.danger(errorText(error)),
-                        })
-                      }
-                    >
-                      {isChosen && <LoaderCircleIcon aria-hidden className="animate-spin motion-reduce:animate-none" />}
-                      Use this template
-                      <span className="sr-only">: {template.title}</span>
-                    </Button>
-                  </Panel>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </AsyncContent>
-    </>
+    <FormProvider {...form}>
+      <form method="post" noValidate onSubmit={form.handleSubmit(submit)} className="max-w-xl">
+        <FormFields>
+          <div className="flex flex-col gap-6">
+            <TextField<NewCampaignInput>
+              name="name"
+              label="Campaign name"
+              placeholder="Campus drive 2027"
+              description="Candidates see this name."
+              autoComplete="off"
+              maxLength={120}
+              required
+            />
+            <FormError />
+            <SubmitButton pendingLabel="Creating…" className="self-start">
+              Create and set up
+            </SubmitButton>
+          </div>
+        </FormFields>
+      </form>
+    </FormProvider>
   );
 }

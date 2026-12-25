@@ -67,6 +67,7 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/templates', accountType: 'organisation', module: 'templates' },
   { path: '/discussions', accountType: 'organisation', module: 'group_discussions' },
   { path: '/reports', accountType: 'organisation', module: 'reports' },
+  { path: '/compare', accountType: 'organisation', permissions: ['candidates.read'] },
   { path: '/team', accountType: 'organisation', permissions: ['team.read'] },
   // Shown as "Payments". The API answers only the owner, and its emails link to this address.
   { path: '/billing', accountType: 'organisation', ownerOnly: true },
@@ -87,7 +88,7 @@ const NAV_ITEMS = [
   { href: '/dashboard', label: 'Dashboard' },
   { href: '/openings', label: 'Openings' },
   { href: '/campaigns', label: 'Campaigns' },
-  { href: '/candidates', label: 'Candidates', alsoCovers: ['/reports'] },
+  { href: '/candidates', label: 'Candidates', alsoCovers: ['/reports', '/compare'] },
   { href: '/templates', label: 'Templates' },
   { href: '/discussions', label: 'Discussions' },
   { href: '/team', label: 'Team & roles' },

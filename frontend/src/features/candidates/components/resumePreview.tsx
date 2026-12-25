@@ -1,20 +1,22 @@
 'use client';
 
 import { AsyncContent } from '@/components/asyncContent';
+import { PdfViewer } from '@/components/pdfViewer';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { useReadingPreview } from '../api/hooks/useReadingPreview';
-import { PdfFrame } from './pdfFrame';
 
 type ResumePreviewProps = {
   readingId: string;
   filename: string;
   /** A Word file has nothing to show before it is read. */
   isWaiting: boolean;
+  /** Sets the height of a PDF. */
+  className?: string;
 };
 
 /** An uploaded resume, before the person is saved. Render it only when someone opens the file. */
-export function ResumePreview({ readingId, filename, isWaiting }: ResumePreviewProps) {
+export function ResumePreview({ readingId, filename, isWaiting, className }: ResumePreviewProps) {
   const canShow = !isWaiting || /\.pdf$/i.test(filename);
   const preview = useReadingPreview(readingId, canShow);
 
@@ -30,7 +32,7 @@ export function ResumePreview({ readingId, filename, isWaiting }: ResumePreviewP
     >
       {({ kind, url, text }) => {
         if (kind === 'pdf' && url) {
-          return <PdfFrame url={url} title={`Resume ${filename}`} />;
+          return <PdfViewer url={url} title={`Resume ${filename}`} className={className} />;
         }
         if (kind === 'text') {
           return (

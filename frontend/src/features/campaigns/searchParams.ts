@@ -1,46 +1,44 @@
-import { parseAsBoolean, parseAsString, parseAsStringLiteral } from 'nuqs/server';
+import { parseAsString, parseAsStringLiteral, type inferParserType } from 'nuqs/server';
 
-import { CANDIDATE_SOURCES, STAGES } from '@/lib/candidateStage';
-import { paginationSearchParams } from '@/lib/pagination';
+import { CAMPAIGN_STATUSES } from './types';
 
-import { CAMPAIGN_STATUSES, MESSAGE_STATUSES } from './types';
+export const STATUS_FILTERS = ['all', ...CAMPAIGN_STATUSES] as const;
 
 export const campaignListSearchParams = {
-  status: parseAsStringLiteral(['all', ...CAMPAIGN_STATUSES]).withDefault('all'),
-  q: parseAsString.withDefault(''),
-  ...paginationSearchParams,
+  search: parseAsString.withDefault(''),
+  status: parseAsStringLiteral(STATUS_FILTERS).withDefault('published'),
 };
+export type CampaignFilters = inferParserType<typeof campaignListSearchParams>;
 
-export const candidateListSearchParams = {
-  q: parseAsString.withDefault(''),
-  job: parseAsString.withDefault('all'),
-  stage: parseAsStringLiteral(['all', ...STAGES]).withDefault('all'),
-  source: parseAsStringLiteral(['all', ...CANDIDATE_SOURCES]).withDefault('all'),
-  type: parseAsStringLiteral(['all', 'NORMAL', 'CAMPAIGN']).withDefault('all'),
-  sort: parseAsStringLiteral(['newest', 'score']).withDefault('newest'),
-  /** Only people who need the reader to do something. */
-  todo: parseAsBoolean.withDefault(false),
-  view: parseAsStringLiteral(['list', 'board']).withDefault('list'),
-  ...paginationSearchParams,
-};
+export const SETUP_STEPS = [
+  'details',
+  'skills',
+  'rounds',
+  'questions',
+  'review',
+  'rules',
+  'checks',
+  'reviewers',
+  'publish',
+] as const;
+export type SetupStep = (typeof SETUP_STEPS)[number];
 
-/** On "All candidates": whose candidates to show. */
-export const campaignChoiceSearchParams = { campaign: parseAsString };
-
-export const SETUP_STEPS = ['details', 'skills', 'questions', 'publish'] as const;
-export type SetupStepName = (typeof SETUP_STEPS)[number];
-
+/** `step` has no default: without one, the setup opens where it was left. */
 export const setupSearchParams = {
   step: parseAsStringLiteral(SETUP_STEPS),
-  job: parseAsString,
+  position: parseAsString,
+  /** On "Questions": the round that is open. */
+  round: parseAsString,
 };
 
-export const messageListSearchParams = {
-  status: parseAsStringLiteral(['all', ...MESSAGE_STATUSES]).withDefault('all'),
-  ...paginationSearchParams,
+export const CAMPAIGN_TABS = ['candidates', 'results'] as const;
+export type CampaignTab = (typeof CAMPAIGN_TABS)[number];
+export const campaignTabSearchParams = {
+  tab: parseAsStringLiteral(CAMPAIGN_TABS).withOptions({ history: 'push' }),
 };
 
-export const deletionListSearchParams = {
-  status: parseAsStringLiteral(['asked', 'done']).withDefault('asked'),
-  ...paginationSearchParams,
-};
+/** The address of one part of the setup. */
+export function getSetupPath(campaignId: string, step?: SetupStep, positionId?: string | null): string {
+  const query = new URLSearchParams({ ...(step && { step }), ...(positionId && { position: positionId }) }).toString();
+  return `/campaigns/${encodeURIComponent(campaignId)}/setup${query ? `?${query}` : ''}`;
+}

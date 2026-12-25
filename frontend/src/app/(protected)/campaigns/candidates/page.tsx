@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
-import { AllCandidatesSection } from '@/features/campaigns/components/allCandidatesSection';
-import { CampaignTabs } from '@/features/campaigns/components/campaignTabs';
+import { AllCandidatesSection } from '@/features/campaignOps/components/allCandidatesSection';
+import { CampaignTabs } from '@/features/campaignOps/components/campaignTabs';
 
 export const metadata: Metadata = { title: 'All candidates' };
 

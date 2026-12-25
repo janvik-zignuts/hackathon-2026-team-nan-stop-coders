@@ -1,111 +1,180 @@
 'use client';
 
-import { PlusIcon } from 'lucide-react';
-import Link from 'next/link';
-import { useQueryStates } from 'nuqs';
+import { MegaphoneIcon, SearchIcon } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { useRef } from 'react';
 
 import { AsyncContent } from '@/components/asyncContent';
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
 import { PageControls } from '@/components/pageControls';
-import { PageHeader } from '@/components/pageHeader';
-import { SearchInput } from '@/components/searchInput';
+import { TextInput } from '@/components/textInput';
 import { Button } from '@/components/ui/button';
+import { useClampPage } from '@/lib/hooks/useClampPage';
+import { usePagination } from '@/lib/hooks/usePagination';
+import { useFlip } from '@/lib/motion/useFlip';
 import { REVEAL_GROUP } from '@/lib/motion/useRevealOnScroll';
-import { Can } from '@/lib/rbac/can';
+import { notify } from '@/lib/notify';
+import { usePermissions } from '@/lib/rbac/usePermissions';
 
+import { CREATE_RULE } from '../access';
 import { useCampaigns } from '../api/hooks/useCampaigns';
-import { campaignStatusDisplay } from '../display';
-import { campaignListSearchParams } from '../searchParams';
-import { CAMPAIGN_STATUSES } from '../types';
+import { useCopyCampaign } from '../api/hooks/useCopyCampaign';
+import { getErrorText, STATUS_DISPLAY } from '../display';
+import { getSetupPath, STATUS_FILTERS, type CampaignFilters } from '../searchParams';
+import { useCampaignFilters } from '../useCampaignFilters';
 import { CampaignCard } from './campaignCard';
-import { CandidateTypes } from './candidateTypes';
+import { CreateCampaignButton } from './campaignListHeader';
+import { CampaignCardsSkeleton, CampaignListSkeleton, GRID_CLASSNAME } from './campaignListSkeleton';
 
-const FILTERS = [
-  { value: 'all', label: 'All campaigns' },
-  ...CAMPAIGN_STATUSES.map((status) => ({ value: status, label: campaignStatusDisplay[status].label })),
-] as const;
+const STATUS_OPTIONS = STATUS_FILTERS.map((value) => ({
+  value,
+  label: value === 'all' ? 'All campaigns' : STATUS_DISPLAY[value].label,
+}));
 
 export function CampaignListSection() {
-  const [{ status, q, page, page_size }, setParams] = useQueryStates(campaignListSearchParams);
-  const search = q.trim();
-  const campaigns = useCampaigns({ search, status: status === 'all' ? undefined : status, page, page_size });
-  const isFiltered = status !== 'all' || !!search;
+  const router = useRouter();
+  const { can, canAccess } = usePermissions();
+  const { filters, setFilters } = useCampaignFilters();
+  const { page, pageSize, setPage, setPageSize, resetPage } = usePagination();
+  const campaigns = useCampaigns({
+    search: filters.search,
+    status: filters.status === 'all' ? undefined : filters.status,
+    page,
+    page_size: pageSize,
+  });
+  const copy = useCopyCampaign();
+  const listRef = useRef<HTMLUListElement>(null);
+  const capture = useFlip(listRef, filters.status);
+  const isRefreshing = campaigns.isPlaceholderData;
+  useClampPage(isRefreshing ? undefined : campaigns.data?.total);
+
+  const canCopy = canAccess(CREATE_RULE);
+  const isFiltered = !!filters.search || filters.status !== 'all';
+  const change = (patch: Partial<CampaignFilters>) => {
+    setFilters(patch);
+    resetPage();
+  };
+  const makeCopy = (id: string) => {
+    if (copy.isPending) return;
+    copy.mutate(id, {
+      onSuccess: (campaign) => {
+        notify.success('Copied as a new draft. Check the name and dates.');
+        router.push(getSetupPath(campaign.id, 'details'));
+      },
+      onError: (error) => notify.danger(getErrorText(error)),
+    });
+  };
 
   return (
-    <>
-      <PageHeader
-        title="Campaigns"
-        description="Hire for one or more jobs with one link to apply."
-        actions={
-          <Can permissions={['campaigns.create']}>
-            <Button nativeButton={false} render={<Link href="/campaigns/new" />}>
-              <PlusIcon aria-hidden />
-              Create a campaign
-            </Button>
-          </Can>
-        }
-      />
-      <CandidateTypes />
-      <SearchInput
-        label="Search by name"
-        placeholder="Search campaigns"
-        value={q}
-        onValueChange={(next) => void setParams({ q: next, page: 1 }, { history: 'replace' })}
-      />
-      <FilterPills
-        label="Filter by status"
-        options={FILTERS}
-        value={status}
-        onValueChange={(next) => void setParams({ status: next, page: 1 }, { history: 'replace' })}
-      />
-      <AsyncContent
-        data={campaigns.data}
-        error={campaigns.error}
-        onRetry={() => void campaigns.refetch()}
-        loadingLabel="Loading campaigns…"
-      >
-        {({ items, total }) =>
-          items.length ? (
-            <>
-              <ul
-                {...REVEAL_GROUP}
-                aria-busy={campaigns.isPlaceholderData}
-                className="grid grid-cols-[repeat(auto-fit,minmax(min(26.25rem,100%),1fr))] gap-4 transition-opacity aria-busy:opacity-60"
-              >
+    <AsyncContent
+      data={campaigns.data}
+      error={campaigns.error}
+      onRetry={() => void campaigns.refetch()}
+      loadingLabel="Loading campaigns…"
+      skeleton={<CampaignListSkeleton />}
+    >
+      {({ items, total }) =>
+        !total && !isFiltered && !isRefreshing ? (
+          <FirstCampaign canReadAll={can('campaigns.read')} canCreate={canCopy} />
+        ) : (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <TextInput
+                type="search"
+                label="Search campaigns"
+                placeholder="Name of a campaign or position"
+                startIcon={<SearchIcon />}
+                maxLength={200}
+                value={filters.search}
+                debounceMs={300}
+                onValueChange={(search) => change({ search })}
+                containerClassName="min-w-0 flex-1 basis-64 sm:max-w-md"
+              />
+            </div>
+            <FilterPills
+              label="Filter by status"
+              value={filters.status}
+              options={STATUS_OPTIONS}
+              onValueChange={(status) => {
+                capture();
+                change({ status });
+              }}
+            />
+            <p role="status" className="text-muted-foreground">
+              {copy.isPending
+                ? 'Making a copy…'
+                : isRefreshing
+                  ? 'Updating campaigns…'
+                  : `Showing ${items.length} of ${total}`}
+            </p>
+            {isRefreshing ? (
+              <CampaignCardsSkeleton count={items.length || 6} />
+            ) : items.length ? (
+              <ul ref={listRef} {...REVEAL_GROUP} className={GRID_CLASSNAME}>
                 {items.map((campaign) => (
-                  <li key={campaign.id}>
-                    <CampaignCard campaign={campaign} />
+                  <li key={campaign.id} data-flip-id={campaign.id}>
+                    <CampaignCard
+                      campaign={campaign}
+                      canUpdate={can('campaigns.update')}
+                      onCopy={canCopy ? () => makeCopy(campaign.id) : undefined}
+                    />
                   </li>
                 ))}
               </ul>
-              <PageControls
-                page={page}
-                pageSize={page_size}
-                total={total}
-                onPageChange={(next) => void setParams((current) => ({ page: next(current.page) }))}
-                onPageSizeChange={(size) => void setParams({ page_size: size, page: 1 }, { history: 'replace' })}
-              />
-            </>
-          ) : (
-            <EmptyState
-              title={isFiltered || page > 1 ? 'No campaigns match' : 'No campaigns yet'}
-              description={
-                isFiltered || page > 1
-                  ? 'Try another word or status.'
-                  : 'Create one to get a link people can apply with.'
-              }
-              actions={
-                (isFiltered || page > 1) && (
-                  <Button type="button" variant="outline" onClick={() => void setParams(null)}>
-                    Show all campaigns
+            ) : (
+              <EmptyState
+                title="No matches"
+                description="Try another search or status."
+                actions={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      change({ search: '', status: 'all' });
+                      resetPage();
+                    }}
+                  >
+                    Clear filters
                   </Button>
-                )
-              }
+                }
+              />
+            )}
+            <PageControls
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
             />
-          )
-        }
-      </AsyncContent>
-    </>
+          </div>
+        )
+      }
+    </AsyncContent>
+  );
+}
+
+function FirstCampaign({ canReadAll, canCreate }: { canReadAll: boolean; canCreate: boolean }) {
+  // Without `campaigns.read` the API lists only the campaigns that this person reviews.
+  if (!canReadAll) {
+    return (
+      <EmptyState
+        icon={<MegaphoneIcon />}
+        title="No campaigns assigned to you yet"
+        description="When your team makes you a reviewer of a campaign, it shows here."
+      />
+    );
+  }
+  return (
+    <EmptyState
+      icon={<MegaphoneIcon />}
+      title="No campaigns yet"
+      description={
+        canCreate
+          ? 'Create the first one. You get one link that you can share anywhere.'
+          : 'Campaigns show here once someone in your team creates one.'
+      }
+      actions={<CreateCampaignButton />}
+    />
   );
 }

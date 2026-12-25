@@ -83,8 +83,8 @@ async function request<T>(method: string, path: string, options?: Options): Prom
 }
 
 export const api = {
-  get: <T>(path: string, options?: Pick<Options, 'signal'>) => request<T>('GET', path, options),
-  post: <T>(path: string, body?: unknown, options?: Pick<Options, 'signal' | 'timeoutMs'>) =>
+  get: <T>(path: string, options?: Omit<Options, 'body'>) => request<T>('GET', path, options),
+  post: <T>(path: string, body?: unknown, options?: Omit<Options, 'body'>) =>
     request<T>('POST', path, { ...options, body }),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, { body }),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, { body }),

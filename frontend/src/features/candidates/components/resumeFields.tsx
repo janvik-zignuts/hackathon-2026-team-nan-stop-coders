@@ -156,8 +156,13 @@ function ResumeUpload({
         }
       />
       {resume && (
-        <Modal open={isPreviewOpen} onOpenChange={setIsPreviewOpen} title={resume.filename} size="lg">
-          <ResumePreview readingId={resume.reading_id} filename={resume.filename} isWaiting={false} />
+        <Modal open={isPreviewOpen} onOpenChange={setIsPreviewOpen} title={resume.filename} size="xl">
+          <ResumePreview
+            readingId={resume.reading_id}
+            filename={resume.filename}
+            isWaiting={false}
+            className="h-[calc(100dvh-11rem)]"
+          />
         </Modal>
       )}
       <FieldError errors={[fileError ? { message: fileError } : undefined]} />

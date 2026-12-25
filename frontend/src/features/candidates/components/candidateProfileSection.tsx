@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 
 import { AsyncContent } from '@/components/asyncContent';
 import { Modal } from '@/components/modal';
+import { PdfViewer } from '@/components/pdfViewer';
 import { notify } from '@/lib/notify';
 import { usePermissions } from '@/lib/rbac/usePermissions';
 
@@ -14,7 +15,6 @@ import { useResumePdf } from '../api/hooks/useResumePdf';
 import { isWithdrawn } from '../display';
 import { CandidateProfileView } from './candidateProfileView';
 import { InterviewComingSoon } from './interviewComingSoon';
-import { PdfFrame } from './pdfFrame';
 
 export function CandidateProfileSection({ candidateId }: { candidateId: string }) {
   const { data, error, refetch } = useCandidate(candidateId);
@@ -61,8 +61,8 @@ export function CandidateProfileSection({ candidateId }: { candidateId: string }
             onOpenResume={openResume}
             aside={can('candidates.invite') && <InterviewComingSoon />}
           />
-          <Modal open={!!pdfUrl} onOpenChange={() => setPdfUrl('')} title={`Resume of ${candidate.name}`} size="lg">
-            <PdfFrame url={pdfUrl} title={`Resume of ${candidate.name}`} />
+          <Modal open={!!pdfUrl} onOpenChange={() => setPdfUrl('')} title={`Resume of ${candidate.name}`} size="xl">
+            <PdfViewer url={pdfUrl} title={`Resume of ${candidate.name}`} className="h-[calc(100dvh-11rem)]" />
           </Modal>
         </>
       )}

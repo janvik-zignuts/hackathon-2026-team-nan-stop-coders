@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
-import { CampaignTabs } from '@/features/campaigns/components/campaignTabs';
-import { MessagesSection } from '@/features/campaigns/components/messagesSection';
+import { CampaignTabs } from '@/features/campaignOps/components/campaignTabs';
+import { MessagesSection } from '@/features/campaignOps/components/messagesSection';
 
 export const metadata: Metadata = { title: 'Messages' };
 

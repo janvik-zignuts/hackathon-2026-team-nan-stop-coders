@@ -1,13 +1,6 @@
-import type { RulesInput } from '../../types';
+import type { Rules } from '../../types';
+import { useCampaignMutation } from '../campaignCache';
 import { campaignsService } from '../campaignsService';
-import { withApproval } from '../withApproval';
-import { useCampaignChange } from './useCampaignChange';
-import { useLatestVersion } from './useLatestVersion';
 
-export function useSaveRules(id: string, approvesOnSave: boolean) {
-  const latest = useLatestVersion(id);
-  return useCampaignChange((rules: RulesInput) => {
-    const save = campaignsService.saveRules(id, { ...rules, updated_at: latest(rules.updated_at) });
-    return approvesOnSave ? withApproval(save, 'rules') : save;
-  });
-}
+export const useSaveRules = (id: string) =>
+  useCampaignMutation(id, (rules: Rules, updated_at) => campaignsService.saveRules(id, { updated_at, ...rules }));

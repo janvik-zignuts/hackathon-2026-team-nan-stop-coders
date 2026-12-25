@@ -1,280 +1,394 @@
-// The limits are the backend's own: campaigns/schemas.py, jobs/schemas.py and candidates/schemas.py.
 import * as z from 'zod';
 
-import { CANDIDATE_SOURCES } from '@/lib/candidateStage';
-import { EMPLOYMENT_TYPES } from '@/lib/employmentType';
-import { emailField } from '@/lib/forms/emailField';
+import { EMPLOYMENT_TYPES, INTERVIEWER_ROLES, PROOFS, SKILL_NEEDS, STEP_KINDS } from './types';
+import type {
+  Campaign,
+  CampaignChanges,
+  EditableCampaign,
+  HiringStep,
+  Interviewer,
+  InterviewSetup,
+  Position,
+  PositionDetails,
+  RoundInput,
+  Rules,
+  Skill,
+  SkillInput,
+} from './types';
 
-const text = (max: number) =>
-  z
+// The limits are those of the backend: `campaigns/schemas.py` and `jobs/schemas.py`. A draft accepts an empty
+// name there, but publishing does not, so it is asked for at once.
+
+const nameField = z.string().trim().min(2, 'Use at least 2 characters.').max(120, 'Use 120 characters or fewer.');
+
+/** A whole number typed as text. */
+const wholeNumber = (min: number, max: number) => {
+  const message = `Use a whole number from ${min} to ${max.toLocaleString('en-IN')}.`;
+  return z
     .string()
     .trim()
-    .max(max, `Use ${max.toLocaleString('en')} characters or fewer.`);
-const required = (max: number, message: string) => text(max).min(1, message);
+    .refine((value) => /^\d{1,6}$/.test(value) && Number(value) >= min && Number(value) <= max, { error: message })
+    .transform(Number);
+};
 
-/** A number typed as text, where empty means "not set". */
-const optionalNumber = (min: number, max: number, message = `Add a number from ${min} to ${max}.`) =>
-  z
+/** A number typed as text, or empty for null. */
+const optionalNumber = (min: number, max: number, decimals: number) => {
+  const pattern = decimals ? new RegExp(`^\\d+(\\.\\d{1,${decimals}})?$`) : /^\d+$/;
+  const message = decimals
+    ? `Use a number from ${min} to ${max}, with ${decimals === 1 ? '1 decimal' : `${decimals} decimals`} or fewer.`
+    : `Use a whole number from ${min} to ${max}.`;
+  return z
     .string()
     .trim()
-    .refine((value) => !value || (Number(value) >= min && Number(value) <= max), message);
-const wholeNumber = (min: number, max: number) =>
-  z
-    .string()
-    .trim()
-    .refine(
-      (value) => /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max,
-      `Add a whole number from ${min} to ${max.toLocaleString('en')}.`,
-    );
+    .refine((value) => !value || (pattern.test(value) && Number(value) >= min && Number(value) <= max), {
+      error: message,
+    })
+    .transform((value) => (value ? Number(value) : null));
+};
 
-const jobRow = z
-  .object({
-    jobId: z.string(),
-    canEdit: z.boolean(),
-    title: text(255),
-    description: text(20_000),
-    department: text(100),
-    employmentType: z.enum(['none', ...EMPLOYMENT_TYPES]),
-    experienceMin: optionalNumber(0, 60),
-    experienceMax: optionalNumber(0, 60),
-    openings: wholeNumber(1, 100_000),
-    isActive: z.boolean(),
-  })
-  .superRefine(({ experienceMin, experienceMax }, context) => {
-    if (experienceMin && experienceMax && Number(experienceMax) < Number(experienceMin)) {
-      context.addIssue({ code: 'custom', path: ['experienceMax'], message: 'Use the same years or more.' });
-    }
-  });
+const toText = (value: number | null) => (value === null ? '' : String(value));
+
+// New campaign
+
+export const newCampaignSchema = z.object({ name: nameField });
+export type NewCampaignInput = z.input<typeof newCampaignSchema>;
+
+// Details
 
 export const detailsSchema = z
   .object({
-    name: text(120),
-    description: text(20_000),
-    opensOn: z.string(),
-    closesOn: z.string(),
-    jobs: z.array(jobRow).max(20, 'A campaign can have 20 jobs at most.'),
-    registrationEnabled: z.boolean(),
-    needsApproval: z.boolean(),
+    name: nameField,
+    description: z.string().max(20_000, 'Use 20,000 characters or fewer.'),
+    opens_on: z.string().min(1, 'Choose the first day to apply.'),
+    closes_on: z.string().min(1, 'Choose the last day to apply.'),
+    registration_enabled: z.boolean(),
+    first_step_access: z.enum(['open', 'approval']),
   })
-  .superRefine(({ opensOn, closesOn }, context) => {
-    if (opensOn && closesOn && closesOn < opensOn) {
-      context.addIssue({ code: 'custom', path: ['closesOn'], message: 'Choose a date after the opening date.' });
-    }
+  .refine(({ opens_on, closes_on }) => !opens_on || !closes_on || closes_on >= opens_on, {
+    path: ['closes_on'],
+    message: 'Choose the opening date or a later one.',
   });
-export type DetailsInput = z.infer<typeof detailsSchema>;
+export type DetailsInput = z.input<typeof detailsSchema>;
+export type DetailsOutput = z.output<typeof detailsSchema>;
+export const detailsFields = [
+  'name',
+  'description',
+  'opens_on',
+  'closes_on',
+  'registration_enabled',
+  'first_step_access',
+] as const satisfies readonly (keyof DetailsInput)[];
 
-/** Values with commas between them. */
-export const splitList = (value: string) => [
-  ...new Set(
-    value
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean),
-  ),
-];
-const listField = text(4000).refine((value) => {
-  const items = splitList(value);
-  return items.length <= 30 && items.every((item) => item.length <= 120);
-}, 'Add up to 30, each of 120 characters or fewer.');
-const year = optionalNumber(1950, 2100, 'Add a year from 1950 to 2100.').refine(
-  (value) => !value || /^\d{4}$/.test(value),
-  'Add a year with four digits.',
+export const toDetailsInput = (campaign: EditableCampaign): DetailsInput => ({
+  name: campaign.name,
+  description: campaign.description,
+  opens_on: campaign.opens_on ?? '',
+  closes_on: campaign.closes_on ?? '',
+  registration_enabled: campaign.registration_enabled,
+  first_step_access: campaign.setup.first_step_access,
+});
+
+/** Only what is different, because some fields are locked after publishing. */
+export function getDetailChanges(campaign: EditableCampaign, values: DetailsOutput): CampaignChanges {
+  const saved = toDetailsInput(campaign);
+  return Object.fromEntries(
+    Object.entries(values).filter(([name, value]) => saved[name as keyof DetailsInput] !== value),
+  );
+}
+
+/** A list of short texts, typed one by one. */
+const textList = (most: number, length: number) =>
+  z
+    .array(z.string().trim().min(1).max(length, `Use ${length} characters or fewer.`))
+    .max(most, `Keep ${most} or fewer.`);
+
+// One position
+
+const positionObject = z.object({
+  title: z.string().trim().min(2, 'Use at least 2 characters.').max(255, 'Use 255 characters or fewer.'),
+  description: z.string().max(20_000, 'Use 20,000 characters or fewer.'),
+  industry: z.string().trim().max(200, 'Use 200 characters or fewer.'),
+  requirements: textList(20, 300),
+  department: z.string().trim().max(100, 'Use 100 characters or fewer.'),
+  employment_type: z.enum([...EMPLOYMENT_TYPES, '']).transform((value) => (value === '' ? null : value)),
+  experience_min: optionalNumber(0, 60, 1),
+  experience_max: optionalNumber(0, 60, 1),
+  openings: wholeNumber(1, 100_000),
+});
+export const positionSchema = positionObject.refine(
+  ({ experience_min: min, experience_max: max }) => min === null || max === null || max >= min,
+  { path: ['experience_max'], message: 'Use the lowest experience or more.' },
 );
+/** For a position whose details are fixed: an old value must not block a change of the title or the openings. */
+export const fixedPositionSchema = z.object({ ...positionObject.shape, description: z.string() });
+export type PositionFormInput = z.input<typeof positionSchema>;
+export type PositionFormOutput = z.output<typeof positionSchema>;
+export const positionFields = positionObject.keyof().options;
+
+export const toPositionInput = (position: Position | null): PositionFormInput => ({
+  title: position?.title ?? '',
+  description: position?.description ?? '',
+  industry: position?.industry ?? '',
+  requirements: position?.requirements ?? [],
+  department: position?.department ?? '',
+  employment_type: position?.employment_type ?? '',
+  experience_min: toText(position?.experience_min ?? null),
+  experience_max: toText(position?.experience_max ?? null),
+  openings: String(position?.openings ?? 1),
+});
+
+const DETAIL_NAMES = [
+  'title',
+  'description',
+  'industry',
+  'requirements',
+  'department',
+  'employment_type',
+  'experience_min',
+  'experience_max',
+] as const satisfies readonly (keyof PositionDetails)[];
+
+/** The details that are different. The API refuses any change of them once they are fixed. */
+export function getPositionChanges(position: Position, values: PositionFormOutput): Partial<PositionDetails> {
+  const names = DETAIL_NAMES.filter((name) => position.can_edit || (name === 'title' && position.can_edit_title));
+  return Object.fromEntries(
+    names
+      .filter((name) => JSON.stringify(values[name]) !== JSON.stringify(position[name]))
+      .map((name) => [name, values[name]]),
+  );
+}
+
+// Who can apply
+
+const tagList = textList(30, 120);
 
 export const rulesSchema = z
   .object({
-    degrees: listField,
-    locations: listField,
-    yearFrom: year,
-    yearTo: year,
-    minMarks: optionalNumber(0, 100).refine((v) => /^\d*(\.\d{1,2})?$/.test(v), 'Use up to 2 decimals.'),
-    minExperience: optionalNumber(0, 60).refine((v) => /^\d*(\.\d)?$/.test(v), 'Use up to 1 decimal.'),
+    degrees: tagList,
+    year_from: optionalNumber(1950, 2100, 0),
+    year_to: optionalNumber(1950, 2100, 0),
+    min_marks: optionalNumber(0, 100, 2),
+    min_experience: optionalNumber(0, 60, 1),
+    locations: tagList,
   })
-  .superRefine(({ yearFrom, yearTo }, context) => {
-    if (yearFrom && yearTo && Number(yearTo) < Number(yearFrom)) {
-      context.addIssue({ code: 'custom', path: ['yearTo'], message: 'Choose the same year or a later one.' });
-    }
+  .refine(({ year_from: from, year_to: to }) => from === null || to === null || to >= from, {
+    path: ['year_to'],
+    message: 'Use the first year or a later one.',
   });
-export type RulesFormInput = z.infer<typeof rulesSchema>;
+export type RulesInput = z.input<typeof rulesSchema>;
+export type RulesOutput = z.output<typeof rulesSchema>;
+export const rulesFields = [
+  'degrees',
+  'year_from',
+  'year_to',
+  'min_marks',
+  'min_experience',
+  'locations',
+] as const satisfies readonly (keyof RulesInput)[];
+
+export const toRulesInput = (rules: Rules): RulesInput => ({
+  degrees: rules.degrees,
+  year_from: toText(rules.year_from),
+  year_to: toText(rules.year_to),
+  min_marks: toText(rules.min_marks),
+  min_experience: toText(rules.min_experience),
+  locations: rules.locations,
+});
+
+// Skills
+
+export const MAX_SKILLS = 20;
+export const FULL_SHARE = 100;
+const guideText = z.string().trim().max(1000, 'Use 1,000 characters or fewer.');
 
 export const skillsSchema = z.object({
   skills: z
     .array(
       z.object({
-        skillId: z.string(),
-        name: required(120, 'Name the skill.'),
-        need: z.enum(['required', 'preferred']),
+        /** Empty for a new skill. */
+        skill_id: z.string(),
+        name: z.string().trim().min(1, 'Name the skill.').max(120, 'Use 120 characters or fewer.'),
+        need: z.enum(SKILL_NEEDS),
         weight: wholeNumber(0, 100),
+        reason: z.string(),
+        topics: textList(10, 200),
+        proof: z.enum([...PROOFS, '']),
+        score_guide: z.object({ low: guideText, middle: guideText, high: guideText }),
       }),
     )
-    .max(20, 'A job can have 20 skills at most.'),
+    .max(MAX_SKILLS)
+    .superRefine((skills, context) => {
+      const seen = new Set<string>();
+      skills.forEach(({ name }, index) => {
+        const key = name.toLowerCase();
+        if (key && seen.has(key)) {
+          context.addIssue({ code: 'custom', path: [index, 'name'], message: 'This skill is already in the list.' });
+        }
+        seen.add(key);
+      });
+    }),
 });
-export type SkillsInput = z.infer<typeof skillsSchema>;
+export type SkillsInput = z.input<typeof skillsSchema>;
+export type SkillsOutput = z.output<typeof skillsSchema>;
 
-const stepRow = z.object({ isOn: z.boolean(), minutes: z.string(), weight: z.string(), passMark: z.string() });
-export const stepsSchema = z.object({ test: stepRow, interview: stepRow }).superRefine((values, context) => {
-  const add = (path: string[], message: string) => context.addIssue({ code: 'custom', path, message });
-  if (!values.test.isOn && !values.interview.isOn) add(['interview', 'isOn'], 'Keep at least one step.');
-  for (const kind of ['test', 'interview'] as const) {
-    const step = values[kind];
-    if (!step.isOn) continue;
-    for (const [field, min, max] of [
-      ['minutes', 5, 90],
-      ['weight', 0, 100],
-      ['passMark', 0, 100],
-    ] as const) {
-      const value = step[field].trim();
-      if (!/^\d+$/.test(value) || Number(value) < min || Number(value) > max) {
-        add([kind, field], `Add a whole number from ${min} to ${max}.`);
-      }
-    }
-  }
+export const toSkillsInput = (skills: readonly Skill[]): SkillsInput => ({
+  skills: skills.map(({ id, name, need, weight, reason, topics, proof, score_guide: { low, middle, high } }) => ({
+    skill_id: id,
+    name,
+    need,
+    weight: String(weight),
+    reason,
+    topics,
+    proof: proof ?? '',
+    score_guide: { low, middle, high },
+  })),
 });
-export type StepsInput = z.infer<typeof stepsSchema>;
 
-export const testQuestionSchema = z
-  .object({
-    type: z.enum(['choice', 'written', 'case']),
-    skillId: z.string().min(1, 'Choose a skill.'),
-    body: required(5000, 'Write the question.'),
-    marks: wholeNumber(1, 100),
-    options: z.array(z.object({ text: z.string().trim().max(500, 'Use 500 characters or fewer.') })),
-    correct: z.string(),
-    expected: z.string().max(5000, 'Use 5,000 characters or fewer.'),
-  })
-  .superRefine(({ type, options, correct, expected }, context) => {
-    const add = (path: (string | number)[], message: string) => context.addIssue({ code: 'custom', path, message });
-    if (expected.split('\n').filter((line) => line.trim()).length > 10) add(['expected'], 'Add 10 points at most.');
-    if (type !== 'choice') return;
-    const seen = new Set<string>();
-    options.forEach((option, index) => {
-      const value = option.text.trim().toLowerCase();
-      if (!value) add(['options', index, 'text'], 'Write the answer or remove it.');
-      else if (seen.has(value)) add(['options', index, 'text'], 'Each answer must be different.');
-      seen.add(value);
-    });
-    if (!correct) add(['correct'], 'Choose the right answer.');
-  });
-export type TestQuestionFormInput = z.infer<typeof testQuestionSchema>;
+export const toSkillsPayload = ({ skills }: SkillsOutput): SkillInput[] =>
+  skills.map(({ skill_id, name, need, weight, topics, proof, score_guide }) => ({
+    ...(skill_id && { id: skill_id }),
+    name,
+    need,
+    weight,
+    topics,
+    ...(proof && { proof }),
+    score_guide,
+  }));
 
-export const interviewQuestionSchema = z.object({
-  skillId: z.string().min(1, 'Choose a skill.'),
-  askedBy: z.enum(['hr', 'domain', 'manager']),
-  body: required(5000, 'Write the question.'),
-  followUp: text(1000),
+/** Whole shares that total 100: 34, 33, 33. */
+export const splitEvenly = (parts: number): number[] =>
+  Array.from({ length: parts }, (_, index) => Math.floor(FULL_SHARE / parts) + (index < FULL_SHARE % parts ? 1 : 0));
+
+/** The total of shares that are still being typed. */
+export const sumShares = (shares: readonly string[]) => shares.reduce((sum, share) => sum + (Number(share) || 0), 0);
+
+// Rounds
+
+export const MAX_ROUNDS = 4;
+
+export const roundsSchema = z.object({
+  rounds: z
+    .array(
+      z
+        .object({
+          /** Empty for a new round. */
+          round_id: z.string(),
+          kind: z.enum(STEP_KINDS),
+          name: z.string().trim().min(1, 'Name the round.').max(120, 'Use 120 characters or fewer.'),
+          reason: z.string(),
+          skill_ids: z.array(z.string()),
+          topics: textList(10, 200),
+          minutes: wholeNumber(5, 480),
+          weight: wholeNumber(0, 100),
+          pass_mark: wholeNumber(0, 100),
+        })
+        .refine(({ kind, minutes }) => kind === 'external' || minutes <= 90, {
+          path: ['minutes'],
+          message: 'This round can take 90 minutes at most.',
+        }),
+    )
+    .min(1, 'Add at least one round.')
+    .max(MAX_ROUNDS),
 });
-export type InterviewQuestionFormInput = z.infer<typeof interviewQuestionSchema>;
+export type RoundsInput = z.input<typeof roundsSchema>;
+export type RoundsOutput = z.output<typeof roundsSchema>;
 
-export const personSchema = z.object({
-  jobId: z.string().min(1, 'Choose a job.'),
-  name: required(200, 'Add a full name.'),
-  email: emailField('Add an email.'),
-  phone: text(40),
-  degree: text(120),
-  year: year,
-  marks: optionalNumber(0, 100),
-  experience: optionalNumber(0, 60),
-  location: text(120),
-  source: z.enum(CANDIDATE_SOURCES),
+/** A skill that was removed in the meantime is left out, because the API refuses it. */
+export const toRoundsInput = (rounds: readonly HiringStep[], skills: readonly Skill[]): RoundsInput => ({
+  rounds: rounds.map((round) => ({
+    round_id: round.id,
+    kind: round.kind,
+    name: round.name,
+    reason: round.reason,
+    skill_ids: skills.filter(({ id }) => round.skill_ids.includes(id)).map(({ id }) => id),
+    topics: round.topics,
+    minutes: String(round.minutes),
+    weight: String(round.weight),
+    pass_mark: String(round.pass_mark),
+  })),
 });
-export type PersonInput = z.infer<typeof personSchema>;
 
-type AddIssue = (path: string, message: string) => void;
+export const toRoundsPayload = ({ rounds }: RoundsOutput): RoundInput[] =>
+  rounds.map(({ round_id, kind, name, skill_ids, topics, minutes, weight, pass_mark }) => ({
+    ...(round_id && { id: round_id }),
+    kind,
+    name,
+    skill_ids,
+    topics,
+    minutes,
+    weight,
+    pass_mark,
+  }));
 
-/** A date and time as the browser's `datetime-local` input gives it, in the reader's own time zone. */
-const windowFields = { startsAt: z.string(), endsAt: z.string() };
-function checkWindow({ startsAt, endsAt }: { startsAt: string; endsAt: string }, add: AddIssue) {
-  if (!startsAt) add('startsAt', 'Choose when it opens.');
-  if (!endsAt) add('endsAt', 'Choose when it closes.');
-  else if (new Date(endsAt).getTime() <= Date.now()) add('endsAt', 'Choose a time in the future.');
-  else if (startsAt) {
-    const length = new Date(endsAt).getTime() - new Date(startsAt).getTime();
-    if (length <= 0) add('endsAt', 'Choose a time after it opens.');
-    else if (length > 60 * 24 * 60 * 60 * 1000) add('endsAt', 'Choose at most 60 days after it opens.');
-  }
+// Interviewers
+
+export const MAX_INTERVIEWERS = INTERVIEWER_ROLES.length;
+
+export const interviewersSchema = z.object({
+  resume_percent: z.number().min(0).max(50),
+  interviewers: z
+    .array(
+      z.object({
+        /** The role that it was saved with, to find its other settings. Empty for a new one. */
+        saved_role: z.string(),
+        role: z.enum(INTERVIEWER_ROLES),
+        section: z.string().trim().min(1, 'Name this part.').max(120, 'Use 120 characters or fewer.'),
+      }),
+    )
+    .min(1, 'Add at least one interviewer.')
+    .max(MAX_INTERVIEWERS)
+    .superRefine((interviewers, context) =>
+      interviewers.forEach(({ role }, index) => {
+        if (interviewers.findIndex((other) => other.role === role) < index)
+          context.addIssue({ code: 'custom', path: [index, 'role'], message: 'This one is already in the list.' });
+      }),
+    ),
+});
+export type InterviewersInput = z.input<typeof interviewersSchema>;
+
+export const toInterviewersInput = ({ interviewers, resume_percent }: InterviewSetup): InterviewersInput => ({
+  resume_percent,
+  interviewers: interviewers.map(({ role, section }) => ({ saved_role: role, role, section })),
+});
+
+const NEW_INTERVIEWER: Omit<Interviewer, 'role' | 'section'> = {
+  focus: '',
+  minutes: null,
+  weight: null,
+  max_questions: null,
+  max_follow_ups: 1,
+  name: '',
+  voice: null,
+  tone: null,
+  strictness: 'medium',
+  extra_question_skill: '',
+};
+
+/** Saving replaces everything, so the settings that the screen does not show are sent back as they were. */
+export function toInterviewersPayload(values: InterviewersInput, saved: InterviewSetup): InterviewSetup {
+  const isSameGroup =
+    values.interviewers.length === saved.interviewers.length &&
+    values.interviewers.every(({ saved_role }) => saved_role);
+  return {
+    resume_percent: values.resume_percent,
+    interviewers: values.interviewers.map(({ saved_role, role, section }) => {
+      const before = saved.interviewers.find((lead) => lead.role === saved_role) ?? NEW_INTERVIEWER;
+      // The weights must total 100, which they no longer do for another group. Null: the skills decide.
+      return { ...before, role, section, weight: isSameGroup ? before.weight : null };
+    }),
+  };
 }
 
-const reason = text(2000).min(5, 'Write at least 5 characters. The candidate never sees it.');
-/** Empty: the server sends its standard text. */
-const message = text(5000);
+// Reviewers
 
-export const decisionSchema = z
-  .object({
-    needsReason: z.boolean(),
-    needsWindow: z.boolean(),
-    reason: text(2000),
-    message,
-    ...windowFields,
-  })
-  .superRefine((values, context) => {
-    const add: AddIssue = (path, text) => context.addIssue({ code: 'custom', path: [path], message: text });
-    if (values.needsReason && values.reason.length < 5) {
-      add('reason', 'Write at least 5 characters. The candidate never sees it.');
-    }
-    if (values.needsWindow) checkWindow(values, add);
-  });
-export type DecisionFormInput = z.infer<typeof decisionSchema>;
+export const reviewersSchema = z.object({ user_ids: z.array(z.string()).max(200, 'Choose 200 people or fewer.') });
+export type ReviewersInput = z.input<typeof reviewersSchema>;
 
-export const bulkSchema = z
-  .object({ action: z.enum(['move_forward', 'hold', 'reject']), hasWindow: z.boolean(), reason, ...windowFields })
-  .superRefine((values, context) => {
-    if (values.action !== 'move_forward' || !values.hasWindow) return;
-    checkWindow(values, (path, text) => context.addIssue({ code: 'custom', path: [path], message: text }));
-  });
-export type BulkFormInput = z.infer<typeof bulkSchema>;
+// Which parts are finished
 
-export const windowSchema = z
-  .object({ ...windowFields, notify: z.boolean(), message })
-  .superRefine((values, context) =>
-    checkWindow(values, (path, text) => context.addIssue({ code: 'custom', path: [path], message: text })),
-  );
-export type WindowFormInput = z.infer<typeof windowSchema>;
+export const MIN_DESCRIPTION = 40;
 
-export const secondTrySchema = z
-  .object({ needsWindow: z.boolean(), ...windowFields })
-  .superRefine((values, context) => {
-    if (!values.needsWindow) return;
-    checkWindow(values, (path, text) => context.addIssue({ code: 'custom', path: [path], message: text }));
-  });
-export type SecondTryInput = z.infer<typeof secondTrySchema>;
+export const hasPositionDetails = ({ title, description }: Pick<Position, 'title' | 'description'>) =>
+  title.trim().length >= 2 && description.trim().length >= MIN_DESCRIPTION;
 
-export const reasonSchema = z.object({ reason });
-export type ReasonInput = z.infer<typeof reasonSchema>;
-
-export const markSchema = z.object({ score: wholeNumber(0, 100), reason });
-export type MarkInput = z.infer<typeof markSchema>;
-
-export const noteSchema = z.object({ body: required(5000, 'Write the note.') });
-export type NoteInput = z.infer<typeof noteSchema>;
-
-export const warningReviewSchema = z
-  .object({
-    review: z.enum(['', 'concern', 'no_problem', 'not_sure']).refine((value): boolean => !!value, 'Choose one.'),
-    note: text(2000),
-  })
-  .refine(({ review, note }) => review !== 'concern' || !!note, {
-    path: ['note'],
-    message: 'Say what worries you.',
-  });
-export type WarningReviewInput = z.infer<typeof warningReviewSchema>;
-
-export const ratingsSchema = z.object({
-  ratings: z.array(
-    z.object({
-      skillId: z.string(),
-      value: z.string().min(1, 'Choose 1 to 5.'),
-      note: text(2000),
-    }),
-  ),
-});
-export type RatingsInput = z.infer<typeof ratingsSchema>;
-
-export const helpReplySchema = z
-  .object({ action: z.enum(['approve', 'talk', 'arrange']), reply: text(2000), meetingUrl: text(500) })
-  .superRefine(({ action, reply, meetingUrl }, context) => {
-    const add: AddIssue = (path, text) => context.addIssue({ code: 'custom', path: [path], message: text });
-    if (action === 'talk' && !reply) add('reply', 'Write your answer.');
-    if (action !== 'arrange') return;
-    if (!/^https:\/\/[^\s/]+\S*$/.test(meetingUrl)) add('meetingUrl', 'Add a link that starts with https://.');
-  });
-export type HelpReplyInput = z.infer<typeof helpReplySchema>;
+export const getActivePositions = ({ jobs }: Campaign) => jobs.filter(({ status }) => status === 'active');

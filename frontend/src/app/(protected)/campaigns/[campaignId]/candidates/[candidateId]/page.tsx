@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
-import { ApplicationProfileSection } from '@/features/campaigns/components/applicationProfileSection';
+import { ApplicationProfileSection } from '@/features/campaignOps/components/applicationProfileSection';
 import { RouteGuard } from '@/lib/rbac/routeGuard';
 
 export const metadata: Metadata = { title: 'Campaign candidate' };
