@@ -1,7 +1,7 @@
 # Login and sessions: initial note
 
 - **Date:** 2026-12-25
-- **Status:** implemented on `feat/api-auth`; not deployed or tested yet
+- **Status:** implemented on `feat/api-auth`; not deployed yet; APIs tested on 2026-12-25, but not real emails or the frontend
 - **Base path:** `<API_ORIGIN>/api/v1`
 - **OpenAPI tag:** `auth`
 
@@ -106,4 +106,4 @@ It checks the session, person, membership, organisation, module and role. The qu
 ## Known limits
 
 - There is no forgotten-password flow yet.
-- Checked by reading the code and static checks only. No tests were run.
+- The APIs were tested on 2026-12-25. Real emails, simultaneous requests and the frontend were not.

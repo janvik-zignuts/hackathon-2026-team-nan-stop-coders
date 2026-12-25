@@ -1,7 +1,7 @@
 # Organisations, team and platform admin: change 01
 
 - **Date:** 2026-12-25
-- **Status:** implemented on `feat/api-auth`; not deployed or tested yet
+- **Status:** implemented on `feat/api-auth`; not deployed yet; APIs tested on 2026-12-25, but not real emails or the frontend
 - **Adds to:** [initial note](2026-12-25-organisations-initial.md)
 - **Breaking changes:** none
 

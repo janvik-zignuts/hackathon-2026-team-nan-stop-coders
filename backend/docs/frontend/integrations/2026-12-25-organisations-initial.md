@@ -1,7 +1,7 @@
 # Organisations, team and platform admin: initial note
 
 - **Date:** 2026-12-25
-- **Status:** implemented on `feat/api-auth`; not deployed or tested yet
+- **Status:** implemented on `feat/api-auth`; not deployed yet; APIs tested on 2026-12-25, but not real emails or the frontend
 - **Base path:** `<API_ORIGIN>/api/v1`
 - **OpenAPI tags:** `joining`, `team`, `organisation`, `platform`. The exact fields of every request and answer are in `/docs`.
 - **Login, cookies, refresh and the `Origin` rule:** see the [login note](2026-12-25-auth-initial.md)
@@ -120,4 +120,4 @@ The wrapper is the same as in the login note. Show `message` to the user.
 - Nothing limits repeated sign-ups from one address.
 - A person removed from an organisation can join another by invite, but cannot register a new company with the same email.
 - Starter roles are filled when an organisation is created. Permissions added to the seed script later are not added to existing organisations.
-- Checked by reading the code and static checks only. No tests were run.
+- The APIs were tested on 2026-12-25. Real emails, simultaneous requests and the frontend were not.
