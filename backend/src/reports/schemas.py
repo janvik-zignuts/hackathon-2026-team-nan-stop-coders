@@ -46,6 +46,16 @@ CANDIDATE_TYPE = "How the person was first added. Later applications do not chan
 CANDIDATE_SOURCE = "Where the person first came from. It does not change either"
 
 
+class ScoreParts(BaseModel):
+    """What the score of an interview round is made of."""
+
+    interview: int | None = Field(description="0 to 100, without the discussion")
+    discussion: int | None = Field(
+        description="0 to 100. Null while it is scored, or when that failed"
+    )
+    discussion_weight: int = Field(description="Percent of the score of the round")
+
+
 class StepScore(BaseModel):
     step_id: str
     kind: StepKind
@@ -57,6 +67,10 @@ class StepScore(BaseModel):
         default=0,
         description="Must-ask questions that were never asked, because the time was over "
         "or the candidate ended early. Above 0 there is no score: it is not a zero",
+    )
+    parts: ScoreParts | None = Field(
+        default=None,
+        description="Only when a group discussion counts in this interview round",
     )
 
 
@@ -150,6 +164,11 @@ class StepResult(BaseModel):
     pass_mark: int
     score: int | None = Field(description="Null when hidden, not finished or unmarked")
     below_pass_mark: bool = Field(description="False while marks are hidden")
+    parts: ScoreParts | None = Field(
+        default=None,
+        description="Only when a group discussion counts in this interview round. "
+        "Null while marks are hidden",
+    )
     finished: bool
     answers_to_mark: int = Field(description="Answers of the counted try without mark")
     not_asked: int = Field(

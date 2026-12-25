@@ -8,8 +8,10 @@ import hashlib
 import json
 import logging
 import math
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -41,7 +43,15 @@ from src.candidate_portal.dependencies import CandidateContext
 from src.candidates import service as candidate_service
 from src.candidates.constants import FINAL_STAGES, Stage
 from src.candidates.models import Application
+from src.discussion_topics import service as topic_service
 from src.exceptions import AppError, NotFoundError
+from src.gd_evaluations import service as discussion_score_service
+from src.group_discussions.constants import (
+    MAX_BRIEF_LENGTH,
+    MIN_INTERVIEW_MINUTES,
+    TopicSource,
+)
+from src.group_discussions.schemas import DiscussionIntro, DiscussionSetup
 from src.interview_plans import service as plan_service
 from src.interview_plans.constants import NEXT_STEPS
 from src.interview_plans.schemas import OwnQuestion, PlanRequest
@@ -55,7 +65,10 @@ from src.models import generate_id
 from src.organisations.constants import OrganisationStatus
 from src.organisations.models import Organisation, OrganisationSettings
 from src.recordings import service as recording_service
+from src.recordings import utils as recording_utils
+from src.recordings.models import InterviewRecording
 from src.reports import service as report_service
+from src.rounds import utils as round_utils
 from src.voice_interviews.constants import (
     CODE_TRIES,
     CONSENT_VERSION,
@@ -70,7 +83,9 @@ from src.voice_interviews.constants import (
     SESSION_SUBJECT,
     AuditAction,
     BrowserEvent,
+    DiscussionChoice,
     EvaluationStatus,
+    ExportFormat,
     InvitationState,
     RecordingMode,
     SessionStatus,
@@ -96,6 +111,7 @@ from src.voice_interviews.schemas import (
     ChatRead,
     ConsentCreate,
     ConsentRead,
+    DiscussionResult,
     ErrorList,
     ErrorRead,
     EvaluationRead,
@@ -103,22 +119,34 @@ from src.voice_interviews.schemas import (
     EventList,
     EventRead,
     EventReview,
+    ExportedEntry,
+    ExportedTranscript,
     InterviewerIntro,
     InterviewInfo,
     InvitationCreate,
     InvitationCreated,
+    InvitationDiscussion,
     InvitationQuestion,
     InvitationRead,
     InvitationResult,
     JoinDetails,
     QuestionRead,
+    RecordedMoment,
     SessionList,
     SessionRead,
     SessionState,
+    TranscriptExport,
     TranscriptLineRead,
     TranscriptRead,
 )
-from src.voice_interviews.utils import build_consent_notice, create_code, hash_code
+from src.voice_interviews.utils import (
+    build_consent_notice,
+    create_code,
+    describe_event,
+    format_clock,
+    hash_code,
+    write_transcript,
+)
 from voice_agent import contract as live_contract
 
 logger = logging.getLogger(__name__)
@@ -282,6 +310,7 @@ async def _read_invitation(
         minutes=times.minutes,
         recording_mode=RecordingMode(invitation.recording_mode),
         questions=[InvitationQuestion.model_validate(q) for q in invitation.questions],
+        group_discussion=_read_discussion(invitation),
         consented_at=invitation.consent_at,
         # A later time from the team makes the invitation usable again
         is_no_show=invitation.no_show_at is not None and state is None,
@@ -342,6 +371,60 @@ async def _check_questions(
         raise VoiceConflictError(VoiceMessage.UNKNOWN_SKILL, "unknown_skill")
 
 
+def _read_discussion(invitation: InterviewInvitation) -> DiscussionSetup | None:
+    if invitation.group_discussion is None:
+        return None
+    return DiscussionSetup.model_validate(invitation.group_discussion)
+
+
+async def _choose_discussion(
+    session: AsyncSession,
+    application: Application,
+    step: CampaignStep | None,
+    choice: InvitationDiscussion,
+    minutes: int,
+) -> DiscussionSetup | None:
+    """The discussion with its topic, so that later changes cannot reach the call."""
+    setup = choice.setup
+    if choice.choice is DiscussionChoice.OFF:
+        return None
+    if choice.choice is DiscussionChoice.USE_ROUND and step is not None:
+        setup = round_utils.read_interview_setup(step).group_discussion
+    if setup is None:
+        return None
+    if minutes - setup.minutes < MIN_INTERVIEW_MINUTES:
+        raise VoiceConflictError(
+            VoiceMessage.DISCUSSION_TOO_LONG, "discussion_too_long"
+        )
+    title, brief, category = setup.topic, setup.brief, setup.category
+    topic_id = choice.topic_id
+    if choice.topic:
+        title, brief = choice.topic, choice.brief
+    elif topic_id is None and setup.topic_source is TopicSource.BANK:
+        topic_id = setup.topic_id
+    elif topic_id is None and setup.topic_source is TopicSource.CHOOSE_AT_PLAN:
+        raise VoiceConflictError(VoiceMessage.TOPIC_NEEDED, "topic_needed")
+    if topic_id is not None:
+        topic = await topic_service.find_topic(
+            session, application.organisation_id, topic_id
+        )
+        if topic is None:
+            raise VoiceConflictError(VoiceMessage.TOPIC_NOT_FOUND, "topic_not_found")
+        title, brief = topic.title, topic.description[:MAX_BRIEF_LENGTH]
+        if topic.category:
+            category = live_contract.TopicCategory(topic.category)
+    return DiscussionSetup.model_validate(
+        setup.model_dump()
+        | {
+            "topic_source": TopicSource.FIXED,
+            "topic_id": topic_id,
+            "topic": title,
+            "brief": brief,
+            "category": category,
+        }
+    )
+
+
 async def create_invitation(
     session: AsyncSession,
     context: AuthContext,
@@ -361,6 +444,9 @@ async def create_invitation(
         raise VoiceConflictError(VoiceMessage.RUNNING, "running")
     step, times = await _choose_times(session, application, data)
     await _check_questions(session, application, data)
+    discussion = await _choose_discussion(
+        session, application, step, data.group_discussion, times.minutes
+    )
 
     now = datetime.now(UTC)
     actor_id = context.user.id
@@ -387,6 +473,7 @@ async def create_invitation(
         minutes=times.minutes,
         recording_mode=data.recording_mode,
         questions=[question.model_dump(mode="json") for question in data.questions],
+        group_discussion=discussion.model_dump(mode="json") if discussion else None,
     )
     invitation.mark_created(actor_id)
     code = await _save_with_code(session, invitation)
@@ -398,7 +485,11 @@ async def create_invitation(
         organisation_id=application.organisation_id,
         actor_id=actor_id,
         actor_label=context.user.name,
-        after={"invitation_id": invitation.id, "recording": data.recording_mode},
+        after={
+            "invitation_id": invitation.id,
+            "recording": data.recording_mode,
+            "has_group_discussion": discussion is not None,
+        },
     )
     url = auth_utils.build_link(INVITATION_PATH, token)
     result = InvitationCreated(
@@ -558,6 +649,7 @@ async def get_info(session: AsyncSession, candidate: VoiceCandidate) -> Intervie
     mode = _get_recording_mode(invitation, application)
     title = await session.scalar(select(Job.title).where(Job.id == application.job_id))
     personas = await plan_service.load_personas(session, candidate.step)
+    discussion = await _describe_discussion(session, candidate, times)
     if latest is not None and latest[0].status in RUNNING_STATUSES:
         # What they agreed to does not change any more
         mode = RecordingMode(latest[0].recording_mode)
@@ -577,13 +669,36 @@ async def get_info(session: AsyncSession, candidate: VoiceCandidate) -> Intervie
             InterviewerIntro(name=persona.name, role=persona.role)
             for persona in personas
         ],
-        consent=await _read_consent(session, candidate, mode),
+        discussion=discussion,
+        consent=await _read_consent(
+            session, candidate, mode, has_discussion=discussion is not None
+        ),
         next_steps=NEXT_STEPS,
     )
 
 
+async def _describe_discussion(
+    session: AsyncSession, candidate: VoiceCandidate, times: _Times
+) -> DiscussionIntro | None:
+    setup = _read_discussion(candidate.invitation)
+    if setup is None:
+        return None
+    return await plan_service.describe_discussion(
+        session,
+        candidate.application,
+        candidate.step,
+        setup,
+        minutes=times.minutes,
+        seed=candidate.invitation.id,
+    )
+
+
 async def _read_consent(
-    session: AsyncSession, candidate: VoiceCandidate, mode: RecordingMode
+    session: AsyncSession,
+    candidate: VoiceCandidate,
+    mode: RecordingMode,
+    *,
+    has_discussion: bool,
 ) -> ConsentRead:
     data_notice = monitoring_notice = None
     context = _campaign_context(candidate)
@@ -608,7 +723,7 @@ async def _read_consent(
         or data_notice is not None
         or monitoring_notice is not None,
         version=CONSENT_VERSION,
-        notice=build_consent_notice(mode),
+        notice=build_consent_notice(mode, has_discussion=has_discussion),
         data_notice=data_notice,
         monitoring_notice=monitoring_notice,
     )
@@ -861,6 +976,8 @@ async def _create_session(
                 )
                 for question in candidate.invitation.questions
             ],
+            discussion=_read_discussion(candidate.invitation),
+            discussion_seed=candidate.invitation.id,
         ),
     )
     values = plan.model_dump(mode="json")
@@ -892,7 +1009,10 @@ async def _create_session(
 
 
 def _names(voice: VoiceSession) -> dict[str, str]:
-    return {agent["agent_id"]: agent["display_name"] for agent in voice.plan["agents"]}
+    return {
+        **{agent["agent_id"]: agent["display_name"] for agent in voice.plan["agents"]},
+        **live_contract.names_in_discussion(voice.plan),
+    }
 
 
 async def _list_turns(session: AsyncSession, attempt_id: str) -> list[InterviewTurn]:
@@ -1067,6 +1187,8 @@ async def end_session(
     voice.lease_expires_at = None
     voice.mark_updated(None)
     await recording_service.request_stop(session, voice.id)
+    # Also after an early end: what was said until then can be enough
+    await discussion_score_service.queue_first(session, voice)
     attempt = await session.get(
         Attempt, voice.attempt_id, with_for_update=True, populate_existing=True
     )
@@ -1202,18 +1324,42 @@ async def list_sessions(
     return SessionList(items=[SessionRead.model_validate(row) for row in rows])
 
 
+def _count_discussion_lines(
+    voice: VoiceSession, lines: Sequence[TranscriptLine]
+) -> int:
+    """How many lines at the start belong to the group discussion."""
+    if not live_contract.names_in_discussion(voice.plan):
+        return 0
+    interviewers = {agent["agent_id"] for agent in voice.plan["agents"]}
+    # An interviewer always speaks first in the interview
+    return next(
+        (n for n, line in enumerate(lines) if line.speaker_id in interviewers),
+        len(lines),
+    )
+
+
+async def _list_lines(
+    session: AsyncSession, session_id: str
+) -> Sequence[TranscriptLine]:
+    rows = await session.scalars(
+        select(TranscriptLine)
+        .where(
+            TranscriptLine.session_id == session_id,
+            TranscriptLine.deleted_at.is_(None),
+        )
+        .order_by(TranscriptLine.started_at, TranscriptLine.seq)
+    )
+    return rows.all()
+
+
 async def read_transcript(
     session: AsyncSession, context: AuthContext, session_id: str
 ) -> TranscriptRead:
     voice = await _get_session(session, context, session_id)
     names = _names(voice)
-    lines = await session.scalars(
-        select(TranscriptLine)
-        .where(
-            TranscriptLine.session_id == voice.id, TranscriptLine.deleted_at.is_(None)
-        )
-        .order_by(TranscriptLine.started_at, TranscriptLine.seq)
-    )
+    lines = await _list_lines(session, voice.id)
+    parts = (await recording_service.list_parts(session, voice.id)).playable
+    in_discussion = _count_discussion_lines(voice, lines)
     result = TranscriptRead(
         session=SessionRead.model_validate(voice),
         questions=[
@@ -1237,14 +1383,31 @@ async def read_transcript(
                 id=line.id,
                 speaker=line.speaker,
                 name=line.agent_name,
+                part="discussion" if number < in_discussion else "interview",
+                speaker_id=line.speaker_id,
                 text=line.body,
                 was_interrupted=line.was_interrupted,
+                interrupted_by=(
+                    names.get(line.interrupted_by, "") if line.interrupted_by else None
+                ),
                 started_at=line.started_at,
                 ended_at=line.ended_at,
+                round_id=line.round_id,
+                phase=line.phase,
+                is_fixed_line=line.is_fixed_line,
+                moment=_find_moment(parts, line.started_at),
             )
-            for line in lines
+            for number, line in enumerate(lines)
         ],
         chat=await _list_chat(session, voice.id),
+        discussion=(
+            DiscussionResult(
+                **voice.discussion_summary,
+                is_scored=await discussion_score_service.is_scored(session, voice.id),
+            )
+            if voice.discussion_summary
+            else None
+        ),
     )
     record_event(
         session,
@@ -1258,6 +1421,124 @@ async def read_transcript(
     )
     await session.commit()
     return result
+
+
+def _find_moment(
+    parts: Sequence[InterviewRecording], at: datetime
+) -> RecordedMoment | None:
+    moment = recording_utils.find_moment(parts, at)
+    return RecordedMoment(**asdict(moment)) if moment is not None else None
+
+
+async def export_transcript(
+    session: AsyncSession, context: AuthContext, session_id: str, format: ExportFormat
+) -> TranscriptExport:
+    voice = await _get_session(session, context, session_id)
+    transcript = await _build_export(session, voice)
+    record_event(
+        session,
+        action=AuditAction.TRANSCRIPT_EXPORTED,
+        entity_type="application",
+        entity_id=voice.application_id,
+        organisation_id=voice.organisation_id,
+        actor_id=context.user.id,
+        actor_label=context.user.name,
+        after={"session_id": voice.id, "format": format},
+    )
+    await session.commit()
+    # Without the name of the candidate, because file names end up in many places
+    name = f"interview-transcript-{session_id[:8]}"
+    if format is ExportFormat.JSON:
+        return TranscriptExport(
+            filename=f"{name}.json",
+            mime_type="application/json",
+            content=transcript.model_dump_json(indent=2),
+        )
+    return TranscriptExport(
+        filename=f"{name}.txt",
+        mime_type="text/plain",
+        content=write_transcript(transcript),
+    )
+
+
+async def _build_export(
+    session: AsyncSession, voice: VoiceSession
+) -> ExportedTranscript:
+    """Words, typed messages and events in one list, on one clock."""
+    discussion = discussion_score_service.find_round(voice)
+    moderator_id = ((discussion or {}).get("moderator") or {}).get("participant_id")
+    interviewers = {agent["agent_id"] for agent in voice.plan["agents"]}
+    candidate = (voice.plan.get("candidate") or {}).get("first_name") or "Candidate"
+    names = {**_names(voice), "candidate": candidate}
+    lines = await _list_lines(session, voice.id)
+    parts = (await recording_service.list_parts(session, voice.id)).playable
+    chat = await _list_chat(session, voice.id)
+    events = await session.scalars(
+        select(InterviewEvent)
+        .where(
+            InterviewEvent.session_id == voice.id,
+            InterviewEvent.type.in_(["discussion", "control", "system"]),
+            InterviewEvent.deleted_at.is_(None),
+        )
+        .order_by(InterviewEvent.happened_at)
+    )
+    begins = [parts[0].started_at if parts else None, voice.started_at]
+    begins += [line.started_at for line in lines[:1]]
+    start = next((moment for moment in begins if moment is not None), None)
+
+    def entry(at: datetime, **values: Any) -> ExportedEntry:
+        moment = recording_utils.find_moment(parts, at)
+        return ExportedEntry(
+            at=at,
+            clock=format_clock((at - (start or at)).total_seconds()),
+            recording_id=moment.recording_id if moment else None,
+            offset_ms=moment.offset_ms if moment else None,
+            **values,
+        )
+
+    def role(speaker: str, speaker_id: str | None) -> str:
+        if speaker == "candidate":
+            return "candidate"
+        if speaker_id is None or speaker_id in interviewers:
+            return "interviewer"
+        return "moderator" if speaker_id == moderator_id else "participant"
+
+    entries = [
+        entry(
+            line.started_at,
+            type="line",
+            phase=line.phase,
+            role=role(line.speaker, line.speaker_id),
+            name=candidate if line.speaker == "candidate" else line.agent_name,
+            text=line.body,
+            was_interrupted=line.was_interrupted,
+            interrupted_by=names.get(line.interrupted_by or ""),
+        )
+        for line in lines
+    ]
+    entries += [
+        entry(
+            message.sent_at,
+            type="message",
+            role=role(message.sender, None),
+            name=candidate if message.sender == "candidate" else message.name,
+            text=message.text,
+        )
+        for message in chat
+    ]
+    entries += [
+        entry(event.happened_at, type="event", text=text)
+        for event in events
+        if (text := describe_event(event.category, event.detail, names)) is not None
+    ]
+    entries.sort(key=lambda one: one.at)
+    return ExportedTranscript(
+        session_id=voice.id,
+        started_at=voice.started_at,
+        ended_at=voice.ended_at,
+        discussion_topic=discussion["topic"] if discussion else None,
+        entries=entries,
+    )
 
 
 async def list_events(

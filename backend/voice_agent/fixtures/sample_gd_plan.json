@@ -1,0 +1,85 @@
+{
+  "contract_version": 4,
+  "interview_id": "1d2e2e2f-7a2a-5343-b0e3-91d54a9a64e6",
+  "mode": "hiring",
+  "language": "en",
+  "candidate": {
+    "first_name": "Rahul"
+  },
+  "job": {
+    "title": "Software developer",
+    "responsibilities": "",
+    "skills": []
+  },
+  "settings": {
+    "total_duration_s": 600,
+    "answer_time_limit_s": 240,
+    "closing_s": 60
+  },
+  "agents": [],
+  "rounds": [
+    {
+      "round_id": "10e4dcf3-3042-52e5-a033-e826c0e6fbd1",
+      "ord": 0,
+      "name": "Group discussion",
+      "type": "group_discussion",
+      "duration_s": 600,
+      "topic": "Should remote work be the default for tech companies?",
+      "brief": "Many tech companies let people work from anywhere, and others now ask them back to the office. Remote work can widen hiring and save travel time. Working in one place can help people learn from each other. Companies also have to think about cost, security and culture.",
+      "category": "business",
+      "format": "free_flow",
+      "conclusion": "candidate_summarises",
+      "moderator": {
+        "participant_id": "abb0a85e-9191-5325-ae37-be5f33299a92",
+        "display_name": "Ishaan",
+        "voice": "flux-naveen-en",
+        "tone": "neutral"
+      },
+      "candidate_stance": "free",
+      "target_share_min": 25,
+      "target_share_max": 35,
+      "invite_after_s": 45,
+      "may_interrupt_candidate": true,
+      "interrupt_candidate_after_s": 60,
+      "allow_one_sided": false,
+      "participants": [
+        {
+          "participant_id": "858c840b-c247-5be0-bbdc-fb8fca1db59a",
+          "display_name": "Nandini",
+          "voice": "flux-nandini-en",
+          "tone": "friendly",
+          "stance": "for",
+          "personality": "assertive",
+          "verbosity": "medium",
+          "interrupt_tendency": "high",
+          "knowledge": "informed",
+          "instructions": ""
+        },
+        {
+          "participant_id": "17628f98-0b1e-5338-9f71-460066657145",
+          "display_name": "Arjun",
+          "voice": "flux-rajesh-en",
+          "tone": "formal",
+          "stance": "against",
+          "personality": "analytical",
+          "verbosity": "medium",
+          "interrupt_tendency": "medium",
+          "knowledge": "expert",
+          "instructions": ""
+        },
+        {
+          "participant_id": "49acb2fc-73d2-56a0-9aba-422587ae4845",
+          "display_name": "Riya",
+          "voice": "flux-riya-en",
+          "tone": "passionate",
+          "stance": "devils_advocate",
+          "personality": "balanced",
+          "verbosity": "short",
+          "interrupt_tendency": "medium",
+          "knowledge": "informed",
+          "instructions": ""
+        }
+      ]
+    }
+  ]
+}

@@ -86,6 +86,10 @@ class RoundMessage:
     REOPENED = "Round opened again."
     FINALISED = "Job finalised successfully."
     JOB_REOPENED = "Job opened again."
+    DISCUSSION_TOO_LONG = (
+        "The group discussion must leave at least 5 minutes for the interview."
+    )
+    TOPIC_NOT_FOUND = "This topic does not exist any more. Choose another one."
 
     INTERVIEW_SETUP_SAVED = "Interviewers saved successfully."
 

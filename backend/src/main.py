@@ -24,6 +24,7 @@ from src.constants import ResponseMessage
 from src.database import check_database_connection, engine
 from src.direct_candidates.router import router as direct_candidates_router
 from src.discussion_topics.router import router as discussion_topics_router
+from src.discussion_topics.router import team_router as own_topics_router
 from src.email import client as email_client
 from src.exceptions import (
     AppError,
@@ -33,6 +34,8 @@ from src.exceptions import (
     validation_exception_handler,
 )
 from src.files.router import router as files_router
+from src.gd_evaluations.router import router as gd_evaluations_router
+from src.group_discussions.router import router as group_discussions_router
 from src.interview_agent.router import router as interview_agent_router
 from src.interviews.router import router as interviews_router
 from src.jobs.router import router as jobs_router
@@ -123,6 +126,9 @@ api_v1.include_router(platform_admin_router)
 api_v1.include_router(platform_billing_router)
 api_v1.include_router(ai_interviewers_router)
 api_v1.include_router(discussion_topics_router)
+api_v1.include_router(own_topics_router)
+api_v1.include_router(group_discussions_router)
+api_v1.include_router(gd_evaluations_router)
 api_v1.include_router(analytics_router)
 api_v1.include_router(files_router)
 api_v1.include_router(background_jobs_router)

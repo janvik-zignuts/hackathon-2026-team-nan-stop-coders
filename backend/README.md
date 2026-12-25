@@ -52,6 +52,7 @@ The agent is a separate process in `voice_agent/`. It never opens the database, 
 | `agents.py` | The interviewers: voice, tone and personality |
 | `prompts.py` | Everything the model is told, in one file |
 | `timeline.py`, `report.py` | Measure every step of a reply, and show where the time went |
+| `discussion/`, `call.py` | The group discussion before the interview, and the change to the interview. See [group discussions](docs/backend/logic/group-discussions.md) |
 | `openai_client.py`, `speech_to_text.py` | The OpenAI and Flux clients, with that measuring added |
 | `recorder.py`, `plan_source.py` | Write to and read from the internal API |
 | `main.py`, `config.py`, `contract.py` | Process, settings, and the models of the contract |
@@ -72,6 +73,7 @@ Put them in `.env`. `.env.example` lists all of them.
 | `BACKEND_INTERNAL_URL` | Where the agent finds the API |
 | `PLAN_SOURCE` | `http` (default), or `fixture` to use the sample plan for every interview |
 | `RECORDER` | `http` (default), or `local` to write only to `.interview-records/` |
+| `GD_FIXTURE` | `true` uses the sample group discussion in console mode and with `PLAN_SOURCE=fixture` |
 
 ### Run it
 
@@ -92,6 +94,13 @@ python -m voice_agent.main console --list-devices
 python -m voice_agent.main console --input-device 1
 ```
 
+The sample **group discussion** has a moderator and three participants. Use headphones:
+
+```bash
+GD_FIXTURE=true python -m voice_agent.main console
+python -m voice_agent.report
+```
+
 **Development mode** joins LiveKit rooms. Start the agent before you open a room:
 
 ```bash
@@ -109,14 +118,24 @@ The sample interview is always saved to `.interview-records/`, never to the data
 ```bash
 pytest                                                 # no network, no costs
 pytest -m network -s tests/voice_agent/test_turn_call.py   # red-team set; uses OpenAI and costs money
+SIM_RUNS=1 pytest -m network tests/voice_agent/test_gd_simulation.py   # simulated candidates; uses OpenAI and costs money
+pytest -m network -s tests/gd_evaluations/test_golden_set.py   # scores of six invented discussions; uses OpenAI and costs money
 ruff check voice_agent tests && mypy voice_agent
 ```
+
+`SIM_RUNS` is the number of discussions for each of the 5 types of candidate. Start with 1; 10 is the full check. It uses no voices.
 
 Tests of the internal API need an empty local database with `test` in its name. Without it, they are skipped:
 
 ```bash
 TEST_DATABASE_URL=postgresql+asyncpg://user@localhost/agent_test pytest
 ```
+
+The tests of discussion scores, `tests/gd_evaluations`, need the tables from the migrations. Run `DATABASE_URL=<the same address> alembic upgrade head` on that database first.
+
+### Score of the group discussion
+
+The worker scores a group discussion after the call. `GD_SCORING_MODEL` chooses another model than `OPEN_AI_MODEL`. Run the golden set after every change of the instructions, the rubric or the limits. Rules: [scores of group discussions](docs/backend/logic/group-discussion-scores.md).
 
 ### Latency
 
@@ -135,7 +154,7 @@ Every interview writes a timeline to `.interview-records/`. It holds times and l
 python -m voice_agent.report            # the latest interview, or pass a file or a server log
 ```
 
-The report compares the run with the targets: a reply within 1.0 s (median) and 1.6 s (p95) after the end of the turn, and handovers within 1.2 s.
+The report compares the run with the targets: a reply within 1.0 s (median) and 1.6 s (p95) after the end of the turn, and handovers within 1.2 s. A group discussion has its own part with its own targets: silence between AI turns 500 ms (median) and 900 ms (p95), an answer to the candidate within 1.0 s (median), an AI that stops within 300 ms, and at least half of the turns prepared. It also shows how long everyone spoke.
 
 **Tuning.** These use paid services:
 
@@ -152,6 +171,10 @@ python -m voice_agent.tune_turns        # which Flux settings cut off people who
 | `FLUX_EOT_TIMEOUT_MS` | The longest silence before a turn ends, whatever the threshold says |
 | `FLUX_EAGER_EOT_THRESHOLD` | Lower starts the model earlier, but makes more calls that are not used. `0` turns it off |
 | `NOISE_LIMIT_S` | How long steady noise can keep the silence timer from running |
+| `GD_INTERRUPTION_MIN_DURATION_S` | Group discussion: how long a sound must last before an AI stops. Lower stops sooner, but also for a cough |
+| `GD_FALSE_INTERRUPTION_S` | Group discussion: after a sound without words, the AI goes on after this time |
+| `GD_UTTERANCE_TIMEOUT_MS` | Group discussion: how long to wait for the words of a turn before a fixed line is said |
+| `GD_WARM_VOICES` | Group discussion: voices with an open connection. Fewer uses fewer Deepgram streams, but the first word can come later |
 | `UNCLEAR_SPEECH_S` | Sound without a word for this long makes the agent say that it cannot hear the candidate clearly, once per question. `0` turns it off |
 
 The silence steps are in the live plan. See the full guide.

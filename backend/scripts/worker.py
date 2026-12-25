@@ -35,6 +35,8 @@ from src.direct_candidates import tasks as direct_candidate_tasks
 from src.direct_candidates.constants import READ_RESUME_JOB
 from src.email import client as email_client
 from src.exceptions import ExternalServiceError
+from src.gd_evaluations import constants as discussion_score_constants
+from src.gd_evaluations import tasks as discussion_score_tasks
 from src.interviews import tasks as interview_tasks
 from src.interviews.constants import PREPARE_QUESTIONS_JOB
 from src.livekit import client as livekit_client
@@ -80,6 +82,7 @@ HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {
     "send_message": message_tasks.send_message,
     READ_RESUME_JOB: direct_candidate_tasks.read_resume,
     EVALUATE_JOB: voice_tasks.evaluate_interview,
+    discussion_score_constants.EVALUATE_JOB: discussion_score_tasks.evaluate_discussion,
     recording_constants.STOP_JOB: recording_tasks.stop_recording,
     recording_constants.PROCESS_JOB: recording_tasks.process_recording,
     recording_constants.ANALYSE_JOB: recording_tasks.analyse_speakers,

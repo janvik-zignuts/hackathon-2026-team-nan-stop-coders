@@ -222,7 +222,9 @@ class Orchestrator:
         self._lines = picker or LinePicker()
         self._agents = {agent.agent_id: agent for agent in plan.agents}
 
-        first = next(r for r in plan.rounds if r.type is RoundType.CONVERSATION)
+        first = next(
+            r for r in plan.interview_rounds if r.type is RoundType.CONVERSATION
+        )
         self._floor = first.lead_agent_id
         self._introduced: set[str] = set()
 
@@ -268,6 +270,10 @@ class Orchestrator:
     @property
     def current_agent(self) -> PlanAgent:
         return self._agents[self._floor]
+
+    @property
+    def current_round_id(self) -> str:
+        return self._current_round.round_id
 
     @property
     def current_question(self) -> Question | None:
@@ -459,7 +465,7 @@ class Orchestrator:
         if state["v"] != SNAPSHOT_VERSION:
             raise ValueError("The saved state has another version.")
         now = self._clock()
-        items = {i.plan_item_id: i for r in self.plan.rounds for i in r.items}
+        items = {i.plan_item_id: i for r in self.plan.interview_rounds for i in r.items}
         floor = state["floor"]
         if floor not in self._agents:
             raise ValueError("The saved state has an unknown interviewer.")
@@ -803,7 +809,9 @@ class Orchestrator:
 
     def _is_known_skill(self, skill: str | None) -> bool:
         known = [skill.name for skill in self.plan.job.skills]
-        known += [item.skill for round_ in self.plan.rounds for item in round_.items]
+        known += [
+            item.skill for round_ in self.plan.interview_rounds for item in round_.items
+        ]
         known += [name for agent in self.plan.agents for name in agent.focus_skills]
         return relevance.is_known_skill(skill, known)
 
@@ -1005,16 +1013,18 @@ class Orchestrator:
 
     @property
     def _current_round(self) -> PlanRound:
-        return self.plan.rounds[self._round_index]
+        return self.plan.interview_rounds[self._round_index]
 
     def _next_round(self) -> None:
-        if self._total_time_is_up() and self._round_index + 1 < len(self.plan.rounds):
+        if self._total_time_is_up() and self._round_index + 1 < len(
+            self.plan.interview_rounds
+        ):
             self._time_up = True
             self._skip_remaining_items()
             self._open_closing()
             return
         self._round_index += 1
-        if self._round_index >= len(self.plan.rounds):
+        if self._round_index >= len(self.plan.interview_rounds):
             self._open_closing()
             return
         round_ = self._current_round
@@ -1154,7 +1164,7 @@ class Orchestrator:
         # From the plan and not from the call, so the question can be written in advance
         planned = [
             item.text
-            for round_ in self.plan.rounds
+            for round_ in self.plan.interview_rounds
             for item in round_.items
             if item.skill.casefold() == skill.casefold()
         ]
@@ -1214,7 +1224,7 @@ class Orchestrator:
         here = sum(item.is_mandatory for item in self._queue)
         later = sum(
             item.is_mandatory
-            for round_ in self.plan.rounds[self._round_index + 1 :]
+            for round_ in self.plan.interview_rounds[self._round_index + 1 :]
             if round_.type is not RoundType.CODING
             for item in round_.items
         )
@@ -1309,12 +1319,12 @@ class Orchestrator:
 
     def _skip_remaining_items(self) -> None:
         missed = [item for item in self._queue if item.is_mandatory]
-        for round_ in self.plan.rounds[self._round_index + 1 :]:
+        for round_ in self.plan.interview_rounds[self._round_index + 1 :]:
             missed += [item for item in round_.items if item.is_mandatory]
         if missed:
             self._system_event("mandatory_items_skipped", f"{len(missed)} in total")
         self._queue = []
-        self._round_index = len(self.plan.rounds)
+        self._round_index = len(self.plan.interview_rounds)
 
     def _require_topic(self) -> _Topic:
         if self._topic is None:

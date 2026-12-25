@@ -39,6 +39,7 @@ from voice_agent.contract import (
     QuestionRecord,
     RoomEventType,
     Speaker,
+    TranscriptPhase,
     TurnRecord,
 )
 from voice_agent.errors import describe_error
@@ -293,6 +294,8 @@ class InterviewRunner:
         if saved is not None:
             self._seq = saved["seq"]
             self._pause_used_s = saved["pause_used_s"]
+            # The backend keeps only a higher one than before
+            self._checkpoints = saved.get("checkpoints", 0)
             self._last_asked_id = saved["last_asked_id"]
             if self._last_asked_id is not None:
                 self._asked_ids.add(self._last_asked_id)
@@ -1368,6 +1371,8 @@ class InterviewRunner:
                 interrupted=interrupted,
                 started_at=datetime.fromtimestamp(started_at, UTC),
                 ended_at=datetime.fromtimestamp(max(started_at, ended_at), UTC),
+                round_id=self._flow.current_round_id,
+                phase=TranscriptPhase.INTERVIEW,
             )
         )
         self._seq += 1

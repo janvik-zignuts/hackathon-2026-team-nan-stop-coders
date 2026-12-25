@@ -94,6 +94,7 @@ from src.organisations.schemas import (
 )
 from src.organisations.utils import slugify
 from src.pagination import PaginationParams, fetch_page
+from src.recordings.config import recording_settings
 
 # Shared helpers
 
@@ -1579,6 +1580,8 @@ def _organisation_read(
         brand_colour=organisation.brand_colour,
         timezone=settings.timezone,
         locale=settings.locale,
+        recording_retention_days=settings.recording_retention_days
+        or recording_settings.RECORDING_RETENTION_DAYS,
     )
 
 
@@ -1619,7 +1622,7 @@ async def update_organisation(
             include=set(changes)
         )
         for name, value in changes.items():
-            if name in ("timezone", "locale"):
+            if name in ("timezone", "locale", "recording_retention_days"):
                 setattr(settings, name, value)
                 settings.updated_by_membership_id = context.membership_id
                 settings.mark_updated(context.user.id)

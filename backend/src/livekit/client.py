@@ -22,10 +22,12 @@ from src.livekit.constants import (
     SCREEN_SHARE_AUDIO,
     START_TIMEOUT_SECONDS,
     TOKEN_LIFETIME,
+    TOO_MANY_REQUESTS,
     WEBHOOK_MAX_AGE,
     EgressState,
 )
 from src.livekit.exceptions import (
+    LiveKitLimitError,
     LiveKitNotConfiguredError,
     LiveKitUnavailableError,
     LiveKitWebhookNotValidError,
@@ -85,6 +87,8 @@ async def _calling() -> AsyncIterator[None]:
     except (api.ServerError, aiohttp.ClientError, TimeoutError) as exc:
         reason = exc.code if isinstance(exc, api.ServerError) else type(exc).__name__
         logger.warning("LiveKit request failed: %s", reason)
+        if reason == TOO_MANY_REQUESTS:
+            raise LiveKitLimitError from exc
         raise LiveKitUnavailableError from exc
 
 
@@ -141,7 +145,8 @@ def _read_egress(info: api.EgressInfo) -> EgressReport:
         key=file.filename if file else None,
         duration_ms=file.duration // 1_000_000 if file else None,
         size=file.size if file else None,
-        started_at=_to_time(info.started_at),
+        # The file starts a moment after the request, and offsets count from the file
+        started_at=_to_time((file.started_at if file else 0) or info.started_at),
         ended_at=_to_time(info.ended_at),
     )
 

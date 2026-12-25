@@ -15,6 +15,9 @@ DEPARTURE_TIMEOUT_SECONDS = 210
 # The candidate, the agent, the recorder, and one spare place while someone reconnects
 MAX_PARTICIPANTS = 4
 
+# Error code of LiveKit when a limit of the plan is reached
+TOO_MANY_REQUESTS = "resource_exhausted"
+
 MICROPHONE = "microphone"
 CAMERA = "camera"
 SCREEN_SHARE = "screen_share"
