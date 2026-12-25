@@ -21,6 +21,7 @@ from src.direct_candidates import models as direct_candidates_models  # noqa: F4
 from src.discussion_topics import models as discussion_topics_models  # noqa: F401
 from src.files import models as files_models  # noqa: F401
 from src.gd_evaluations import models as gd_evaluations_models  # noqa: F401
+from src.interview_stations import models as interview_stations_models  # noqa: F401
 from src.interviews import models as interviews_models  # noqa: F401
 from src.jobs import models as jobs_models  # noqa: F401
 from src.live_view import models as live_view_models  # noqa: F401

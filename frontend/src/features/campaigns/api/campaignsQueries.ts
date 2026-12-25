@@ -34,15 +34,6 @@ export const campaignQueries = {
     queryOptions({
       queryKey: [...campaignQueries.all(), 'detail', id],
       queryFn: ({ signal }) => campaignsService.detail(id, { signal }),
-      // Read again while AI prepares a job, so the screen shows when it is ready.
-      refetchInterval: ({ state }) =>
-        state.data?.setup?.jobs.some((job) => job.preparation === 'working') ? POLL_MS : false,
-    }),
-
-  openings: () =>
-    queryOptions({
-      queryKey: [...campaignQueries.all(), 'openings'],
-      queryFn: ({ signal }) => campaignsService.openings({ signal }),
     }),
 
   backgroundJob: (id: string | null) =>
@@ -55,10 +46,9 @@ export const campaignQueries = {
       },
     }),
 
-  /** With `version`, it is read again when the campaign changes, such as when AI finishes a job. */
-  missing: (id: string, version?: string) =>
+  missing: (id: string) =>
     queryOptions({
-      queryKey: [...campaignQueries.all(), 'missing', id, ...(version ? [version] : [])],
+      queryKey: [...campaignQueries.all(), 'missing', id],
       queryFn: ({ signal }) => campaignsService.missing(id, { signal }),
       // Every other change can add or remove a line.
       staleTime: 0,

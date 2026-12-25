@@ -3,6 +3,7 @@ class AgentMessage:
     ALIVE = "Noted."
     SAVED = "Records handled. See the status of each one."
     RECORDING = "Recording state."
+    MICROPHONE = "Microphone checked."
 
     ENDED = "This interview has ended."
     TAKEN = "Another agent runs this interview."

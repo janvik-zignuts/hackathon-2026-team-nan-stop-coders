@@ -84,8 +84,6 @@ class JobErrorCode(StrEnum):
     SETUP_CHANGED = "setup_changed"
     NOT_FOUND = "round_not_found"
     LOCKED = "campaign_locked"
-    NOT_COMPLETE = "setup_incomplete"
-    NO_PERSON = "requested_by_nobody"
 
 
 class RoundMessage:

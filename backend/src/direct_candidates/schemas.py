@@ -215,6 +215,10 @@ class CandidateFields(BaseModel):
 
 class CandidateCreate(CandidateFields):
     job_id: IdStr = Field(description="An active job, from `GET /jobs`")
+    send_email: bool = Field(
+        default=False,
+        description="Email the person now that they were added",
+    )
 
 
 class BulkCreate(BaseModel):
@@ -378,6 +382,10 @@ class CandidateRead(CandidateListItem):
     can_change_job: bool = Field(
         description="Only for `NORMAL`, at `applied` and before any round"
     )
+
+
+class CandidateAdded(CandidateRead):
+    email_queued: bool = Field(description="An email to the person is on its way")
 
 
 class CandidateUpdate(BaseModel):

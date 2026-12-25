@@ -11,7 +11,7 @@ A voice interview is a way to do an attempt (`attempt.mode = voice`), next to th
 | When | The interview time the team offered |
 | Length | Minutes of the interview step, with approved extra time |
 | Start | The candidate's personal page. No link is copied by hand; the link and the code still work |
-| Recording | Camera and voice, always. Only voice for a person with approved help without camera (`camera_off`) |
+| Recording | Camera and voice, always. Only voice at the company, or for a person with approved help without camera (`camera_off`) |
 | In writing | Only a person with approved `text_only`. They get no invitation and nothing is recorded |
 
 An interview without a round cannot be made or started any more. One that had already started can still be finished, and old results stay readable.
@@ -30,6 +30,31 @@ An interview without a round cannot be made or started any more. One that had al
 6. **End.** The answers are handed in and a job writes the assessment. A person decides.
 
 A call can begin with a [group discussion with AI participants](group-discussions.md), which has [its own score](group-discussion-scores.md). The interview after it does not change.
+
+## In person
+
+`place: in_person` holds the interview at the company, on one computer for each interviewer, at most three. Code: `src/interview_stations`, `voice_agent/stations.py`.
+
+1. HR creates the invitation with an address. The candidate gets time and place, never the code.
+2. From 30 minutes before, someone types the code on each computer and picks an interviewer. A row in `interview_station` belongs to the role, because agent IDs do not exist before Start.
+3. Each computer sends the levels of one spoken sentence. The largest difference between voice and background is suggested. With less than 3 dB between the best two, or a missing value, it is the middle computer. HR chooses.
+4. The candidate agrees on the microphone computer, and HR presses Start. This creates the session and uses the credit.
+
+**One microphone.** A partial unique index allows one per invitation, LiveKit lets only that computer publish, and the agent listens to one participant. During the call only the agent moves it, through `POST /internal/interviews/{id}/microphone`: for HR's wish when nobody speaks, or after 10 seconds without a track. The old permission is taken away before the new one is given.
+
+**Echo.** A browser removes only the sound of its own computer. So the agent does not listen while an interviewer speaks and for a short tail after it (`ECHO_TAIL_S`). Nobody can interrupt an interviewer by voice.
+
+**Never on one screen by mistake.** The virtual entry refuses an in-person code, and the personal page refuses the interview step while such an invitation is active.
+
+**Not possible in person:** group discussions, camera checks and video.
+
+To tune on real computers: `ECHO_TAIL_S` (0.4 s) and `SPEAKER_DELAY_S` (0.2 s) in `voice_agent/runner.py`, and `SAME_LEVEL_DB` (3) in `src/interview_stations/constants.py`.
+
+## Emails about an invitation
+
+`voice_interview_virtual` has time, link and code; `voice_interview_in_person` has time, address and room. The message saves placeholders, and the worker fills in the link and the code. A message about a withdrawn invitation fails instead of going out.
+
+While an in-person invitation is active, `interview_invite` and `new_time` become `voice_interview_in_person`, because they ask people to join online. This cannot help before the invitation exists: then offer the time with `notify: false`.
 
 ## Who decides what
 
@@ -71,6 +96,7 @@ Old interviews without a round have no sections: one panel of three interviewers
 | Problem | What happens |
 |---|---|
 | Candidate loses the connection | The clock stops. The agent waits 180 s, then the team decides |
+| In person: a computer or the microphone is lost | The clock stops. HR can let another computer speak for it. After 10 minutes the team decides |
 | Agent process stops | Its lease ends after 30 s. The worker sends another agent, which goes on from the last checkpoint. After 6 agents or 10 minutes the team decides |
 | API not reachable | Records wait in a file and are sent in order later |
 | Speech or model fails | Tried again, then the planned question is used |
@@ -131,7 +157,9 @@ Set up once:
 
 **The agent's disk.** `RECORDER_DIR` should be on a disk that survives a restart. LiveKit Cloud has none, so there an agent that dies while the API is also down can lose the last unsent records.
 
-**Migration.** `b7d4e1f9a2c6` adds 8 tables and optional columns. It deletes nothing.
+**Order.** Deploy the voice agent before the API: an older agent refuses plans with `place`.
+
+**Migrations.** `b7e4a2c9d615` adds the table `interview_station` and columns for interviews in person. `b7d4e1f9a2c6` adds 8 tables and optional columns. It deletes nothing.
 
 ## Not possible today
 

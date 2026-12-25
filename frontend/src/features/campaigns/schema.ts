@@ -31,8 +31,6 @@ const wholeNumber = (min: number, max: number) =>
 const jobRow = z
   .object({
     jobId: z.string(),
-    /** Picked from Openings and not saved yet: its details are read only here. */
-    isOpening: z.boolean(),
     canEdit: z.boolean(),
     title: text(255),
     description: text(20_000),
@@ -43,9 +41,9 @@ const jobRow = z
     openings: wholeNumber(1, 100_000),
     isActive: z.boolean(),
   })
-  .superRefine(({ isOpening, canEdit, title, description, experienceMin, experienceMax }, context) => {
+  .superRefine(({ canEdit, title, description, experienceMin, experienceMax }, context) => {
     // A locked job cannot be corrected here, so it must not stop the rest.
-    if (canEdit && !isOpening) {
+    if (canEdit) {
       if (title.length < 2) {
         const message = title ? 'Use at least 2 characters.' : 'Add the job title.';
         context.addIssue({ code: 'custom', path: ['title'], message });
@@ -57,6 +55,23 @@ const jobRow = z
       context.addIssue({ code: 'custom', path: ['experienceMax'], message: 'Use the same years or more.' });
     }
   });
+
+export const detailsSchema = z
+  .object({
+    name: required(120, 'Add the campaign name.'),
+    description: text(20_000),
+    opensOn: z.string().min(1, 'Choose the opening date.'),
+    closesOn: z.string().min(1, 'Choose the closing date.'),
+    jobs: z.array(jobRow).min(1, 'Add at least one job.').max(20, 'A campaign can have 20 jobs at most.'),
+    registrationEnabled: z.boolean(),
+    needsApproval: z.boolean(),
+  })
+  .superRefine(({ opensOn, closesOn }, context) => {
+    if (opensOn && closesOn && closesOn < opensOn) {
+      context.addIssue({ code: 'custom', path: ['closesOn'], message: 'Choose a date after the opening date.' });
+    }
+  });
+export type DetailsInput = z.infer<typeof detailsSchema>;
 
 /** Values with commas between them. */
 export const splitList = (value: string) => [
@@ -91,23 +106,6 @@ export const rulesSchema = z
     }
   });
 export type RulesFormInput = z.infer<typeof rulesSchema>;
-
-export const detailsSchema = z
-  .object({
-    name: required(120, 'Add the campaign name.'),
-    description: text(20_000),
-    opensOn: z.string().min(1, 'Choose the opening date.'),
-    closesOn: z.string().min(1, 'Choose the closing date.'),
-    jobs: z.array(jobRow).min(1, 'Add at least one job.').max(20, 'A campaign can have 20 jobs at most.'),
-    registrationEnabled: z.boolean(),
-    rules: rulesSchema,
-  })
-  .superRefine(({ opensOn, closesOn }, context) => {
-    if (opensOn && closesOn && closesOn < opensOn) {
-      context.addIssue({ code: 'custom', path: ['closesOn'], message: 'Choose a date after the opening date.' });
-    }
-  });
-export type DetailsInput = z.infer<typeof detailsSchema>;
 
 export const skillsSchema = z.object({
   skills: z

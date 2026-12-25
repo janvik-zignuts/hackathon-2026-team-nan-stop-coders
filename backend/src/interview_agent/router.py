@@ -102,3 +102,26 @@ async def start_interview_recording(
         return success(AgentMessage.RECORDING, RecordingState(recording=state))
     except Exception as exc:
         raise_api_error(exc)
+
+
+@router.post(
+    "/{interview_id}/microphone",
+    operation_id="move_interview_microphone",
+    summary="Choose the next microphone of an in-person interview",
+    description=(
+        INTERNAL + "When the current microphone has been gone for 10 seconds, or when "
+        "nobody speaks and the team asked for another one. LiveKit then lets only that "
+        "computer speak. `role` is null when no microphone is left."
+    ),
+    responses=error_responses(
+        {**ERRORS, 503: "LiveKit is not available. Asking again is safe"}
+    ),
+)
+async def move_interview_microphone(
+    interview_id: IdStr, data: live_contract.MicrophoneRequest, session: DbSession
+) -> ApiResponse[live_contract.MicrophoneResult]:
+    try:
+        result = await service.move_microphone(session, interview_id, data)
+        return success(AgentMessage.MICROPHONE, result)
+    except Exception as exc:
+        raise_api_error(exc)

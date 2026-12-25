@@ -35,7 +35,6 @@ from src.campaigns.constants import (
     FirstStepAccess,
     InterviewerVoice,
     Monitoring,
-    Preparation,
     Proof,
     SetupStep,
     SkillNeed,
@@ -374,12 +373,6 @@ class JobSetup(BaseModel):
         description="Only in a draft: the setup of the job itself is newer. Offer "
         "`POST /campaigns/{campaign_id}/jobs/{job_id}/sync`"
     )
-    preparation: Preparation = Field(
-        description="Of `suggestions?prepare_all=true`. `none`: ask for it. `working`: "
-        "load the campaign again in a few seconds. `ready`: only the final review is left, "
-        "or it is done, see `finalised_at`. "
-        "`failed`: ask again"
-    )
 
 
 class CampaignSetup(BaseModel):
@@ -392,8 +385,7 @@ class CampaignSetup(BaseModel):
     jobs: list[JobSetup] = Field(description="In the order of `jobs`")
     rules: RuleRead = Field(description="Who can apply, the same for every job")
     rules_approval: ApprovalRead | None = Field(
-        description="Saving who can apply approves it. Null while nobody saved it, or "
-        "after AI suggested it"
+        description="Null while who can apply still needs approval"
     )
     monitoring: Monitoring | None = Field(
         description="The choice for every step. Null when there is no step"

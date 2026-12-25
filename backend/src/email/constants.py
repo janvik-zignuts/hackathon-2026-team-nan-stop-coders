@@ -26,6 +26,7 @@ CREDIT_NOTE = "One credit is one candidate's interview."
 CANDIDATE_BUTTONS = {
     "Open your personal page here:": "Open your page",
     "Join the meeting here:": "Join the meeting",
+    "Open your interview here:": "Open your interview",
     "": "Open your page",
 }
 

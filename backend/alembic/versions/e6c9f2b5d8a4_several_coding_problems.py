@@ -1,7 +1,7 @@
 """allow several coding problems in one work task
 
 Revision ID: e6c9f2b5d8a4
-Revises: d5b8e1a4c7f3
+Revises: b7e4a2c9d615
 Create Date: 2026-12-26 23:00:00.000000
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "e6c9f2b5d8a4"
-down_revision = "d5b8e1a4c7f3"
+down_revision = "b7e4a2c9d615"
 branch_labels = None
 depends_on = None
 

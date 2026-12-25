@@ -27,7 +27,6 @@ from src.interviews.models import (
     InterviewTurn,
     InterviewWindow,
 )
-from src.livekit import client as livekit_client
 from src.models import generate_id
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.reviews.models import StepLeftOut
@@ -371,14 +370,13 @@ async def _recover_one(session_id: str, room: str, status: str) -> None:
                 status=SessionStatus.FAILED,
                 end_reason=live_contract.EndReason.ERROR,
             )
+        plan = voice.plan
         await session.commit()
     if is_over:
         await service.close_room(room)
         return
     try:
-        await livekit_client.open_room_with_agent(
-            room, json.dumps({"interview_id": session_id})
-        )
+        await service.send_agent(session_id, room, plan)
     except AppError as exc:
         logger.warning("Agent not sent again: %s", type(exc).__name__)
 

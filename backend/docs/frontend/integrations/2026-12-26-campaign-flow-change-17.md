@@ -5,7 +5,7 @@
 - **Migration and environment variables:** none for this change
 - **Breaking changes:** yes. A campaign can no longer make a job, or change its details, skills, rounds or questions
 
-A job is made and set up once, in Openings. A campaign picks jobs that are ready and gets its own copy of their setup. People can also be added to the job directly, see [direct candidates change 02](2026-12-26-direct-candidates-change-02.md).
+A job is made and set up once, in Openings. A campaign picks jobs that are ready and gets its own copy of their setup. People can also be added to the job directly, see [direct candidates change 03](2026-12-26-direct-candidates-change-03.md).
 
 ## `/openings/new`
 
@@ -39,7 +39,7 @@ Finalising makes the job ready **and opens it for people who are added directly*
 | 409 | Someone else saved first, the campaign is closed, or the job is closed, not ready or already there. Show `message` |
 | 422 | Validation failed, or the campaign already has 20 jobs |
 
-The approvals are copied too, so nothing is reviewed twice. While nobody chose who can apply, that is filled in from the job. HR approves it by saving it. It also works in a published campaign: people can apply for the job at once.
+The approvals are copied too, so nothing is reviewed twice. While nobody chose who can apply, that is filled in from the job, and HR approves it as before. It also works in a published campaign: people can apply for the job at once.
 
 ## Later changes of the job
 
@@ -60,22 +60,6 @@ The approvals are copied too, so nothing is reviewed twice. While nobody chose w
 | `PATCH /campaigns/{id}` with `jobs` | Only `job_id` (now required), `openings` and `status`. It removes and orders the jobs. Other fields are ignored. An unknown `job_id` gives 422 |
 | `jobs[]` of a campaign | `can_edit` and `can_edit_title` are gone: always read only |
 | Skills, rounds, questions, `approvals/skills`, `approvals/steps`, `finalisation` of a normal campaign | 409, "Skills, rounds and questions change in Openings..." |
-
-## AI prepares the whole job
-
-This replaces parts of [change 15](2026-12-26-campaign-flow-change-15.md).
-
-| Part of change 15 | Now |
-|---|---|
-| `POST /campaigns/{id}/suggestions?prepare_all=true` | Only with the `id` of `POST /jobs/{job_id}/setup`. In a normal campaign it gives 409 |
-| Finalises the job | No. HR does the final review with `POST /campaigns/{id}/finalisation`. The job is ready after that |
-| `preparation` = `ready` | Everything is prepared. Show "Final review" while `finalised_at` is null |
-| `replace_edits` is ignored | 409 with `data.needs_confirmation` when AI would replace a round that a person changed. Ask, then send `replace_edits=true` |
-| New job details reset the preparation | No. The setup stays, and HR changes it in Openings |
-| `first_step_access` is removed | It stays: HR chooses `open` or `approval` in the campaign |
-| Saving who can apply also approves it | The same |
-
-The campaign page must no longer send `prepare_all`. Move this button to `/openings/new`.
 
 ## Older data
 

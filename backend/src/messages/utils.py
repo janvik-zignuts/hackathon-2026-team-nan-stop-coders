@@ -1,7 +1,21 @@
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from src.messages.constants import NO_NAME
+from src.messages.constants import LABELS, NO_NAME
+
+
+def hide_placeholders(text: str) -> str:
+    """For people: a label where the email gets a link or a code."""
+    for placeholder, label in LABELS.items():
+        text = text.replace(placeholder, label)
+    return text
+
+
+def restore_placeholders(text: str) -> str:
+    """The other way round, for a text that a person has edited."""
+    for placeholder, label in LABELS.items():
+        text = text.replace(label, placeholder)
+    return text
 
 
 def first_name(name: str) -> str:

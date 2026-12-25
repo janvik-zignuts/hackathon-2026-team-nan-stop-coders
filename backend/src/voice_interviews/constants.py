@@ -23,6 +23,13 @@ class RecordingMode(StrEnum):
     VIDEO = "video"
 
 
+class InterviewPlace(StrEnum):
+    # On the candidate's own computer
+    VIRTUAL = "virtual"
+    # At the company, on one computer for each interviewer
+    IN_PERSON = "in_person"
+
+
 class DiscussionChoice(StrEnum):
     # What the interview round of the campaign says
     USE_ROUND = "use_round"
@@ -59,6 +66,8 @@ class LinkUnavailableReason(StrEnum):
     CLOSED = "closed"
     # Made before links could be read again, or with another SECRET_KEY
     NOT_RECOVERABLE = "not_recoverable"
+    # Held at the company. Only the hiring team uses the code, so there is no link
+    IN_PERSON = "in_person"
 
 
 class BrowserEvent(StrEnum):
@@ -115,6 +124,10 @@ EARLY_ARRIVAL = timedelta(minutes=30)
 MIN_MINUTES = 5
 MAX_MINUTES = 90
 MAX_OWN_QUESTIONS = 10
+MAX_ADDRESS_LENGTH = 500
+MAX_ROOM_NAME_LENGTH = 100
+# In person, each interviewer needs a computer, and there are three
+MAX_STATIONS = 3
 MAX_EVENTS_PER_REQUEST = 50
 MAX_EVENTS_PER_SESSION = 1000
 
@@ -178,6 +191,8 @@ class VoiceMessage:
     LINK_FETCHED = "Interview link checked successfully."
     INVITATIONS_FETCHED = "Interview invitation fetched successfully."
     REVOKED = "Interview invitation withdrawn."
+    EMAIL_QUEUED = "The email is on its way."
+    EMAIL_REPEATED = "This email was already sent a moment ago."
     OPENED = "Welcome."
     FETCHED = "Interview fetched successfully."
     CONSENT_SAVED = "Your agreement is saved."
@@ -241,4 +256,37 @@ class VoiceMessage:
     DISCUSSION_TOO_LONG = (
         "The group discussion must leave at least 5 minutes for the interview."
     )
+    AT_COMPANY = (
+        "This interview takes place at the company. Please go there at your time. You "
+        "do not need a code or a device."
+    )
+    TOO_MANY_INTERVIEWERS = (
+        "An in-person interview can have at most 3 interviewers, one for each computer."
+    )
+    NO_DISCUSSION_IN_PERSON = (
+        "A group discussion is not possible in person. Turn it off for this candidate."
+    )
+    NO_PROCTORING_IN_PERSON = "Camera checks are not possible in person."
+    NOT_IN_PERSON = "This is an online interview. Use the link from the invitation."
+    STATIONS_TOO_EARLY = (
+        "The computers can be connected from 30 minutes before the interview."
+    )
+    CANDIDATE_CONSENT_NEEDED = (
+        "The candidate has not accepted the interview notice yet."
+    )
+    NO_INVITATION_TO_SEND = "Create an invitation first."
+    TIME_PASSED = "The time of this interview has passed."
+    LINK_NOT_RECOVERABLE = (
+        "The link of this invitation cannot be shown again. Create a new invitation."
+    )
     NOT_ENDED = "The assessment starts when the interview has ended."
+
+
+# Reasons why an in-person interview does not start, for the team
+TEAM_START_PROBLEMS = {
+    "too_early": "The interview can start from its start time.",
+    "not_open": "The interview time is over, or the candidate is on hold.",
+    "stopped": "The interview stopped. Let the candidate continue first.",
+    "finished": "This interview is already finished.",
+    "no_credits": "No interview credit is left.",
+}

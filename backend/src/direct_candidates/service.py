@@ -1,6 +1,7 @@
 """People added for a job without a campaign: by HR, from resumes or from a list.
 
-Nothing here sends a message. The first email goes out when HR moves them forward.
+Only adding one person can send an email, when HR asks for it. Everyone else gets the
+first one when HR moves them forward.
 """
 
 import logging
@@ -64,6 +65,7 @@ from src.direct_candidates.schemas import (
     BulkCreate,
     BulkItemResult,
     BulkResult,
+    CandidateAdded,
     CandidateCreate,
     CandidateFields,
     CandidateListItem,
@@ -97,6 +99,8 @@ from src.files.models import FileAsset
 from src.jobs import service as job_service
 from src.jobs.constants import JobStatus
 from src.jobs.models import Job
+from src.messages import service as message_service
+from src.messages.constants import MessageTemplate
 from src.models import generate_id
 from src.organisations import service as organisation_service
 from src.pagination import PaginationParams
@@ -725,14 +729,26 @@ def _audit_added(
 
 async def add_candidate(
     session: AsyncSession, context: AuthContext, data: CandidateCreate
-) -> CandidateRead:
+) -> CandidateAdded:
+    """Add one person, and in the same transaction the email that HR asked for."""
     job = await _load_open_job(
         session, context.organisation_id, data.job_id, "body.job_id"
     )
     application = await _add_person(session, context, job, NewPerson.from_form(data))
     _audit_added(session, context, job, AuditAction.ADDED, [application.id])
+    email_queued = False
+    if data.send_email:
+        message = await message_service.queue_message(
+            session,
+            application=application,
+            template=MessageTemplate.ADDED_DIRECT,
+            dedupe_key=f"added_direct:{application.id}",
+            actor_id=context.user.id,
+        )
+        email_queued = message is not None
     await session.commit()
-    return await get_candidate(session, context, application.id)
+    candidate = await get_candidate(session, context, application.id)
+    return CandidateAdded(**candidate.model_dump(), email_queued=email_queued)
 
 
 async def add_bulk(

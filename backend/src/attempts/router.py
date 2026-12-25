@@ -107,7 +107,8 @@ async def accept_step_notice(
                 409: "Cannot start now. `data.reason` is `campaign_not_active`, "
                 "`step_not_available`, `data_notice_needed`, "
                 "`monitoring_notice_needed`, `interview_not_open`, "
-                "`interview_limit_reached` or `already_finished`",
+                "`interview_limit_reached`, `already_finished` or `held_in_person` "
+                "(the interview takes place at the company)",
                 422: VALIDATION,
             }
         ),

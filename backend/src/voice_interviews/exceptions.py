@@ -5,7 +5,7 @@ from src.voice_interviews.constants import VoiceMessage
 
 
 class InvitationNotValidError(AppError):
-    """`data.reason` is not_found, revoked or expired."""
+    """`data.reason` is not_found, revoked, expired or in_person."""
 
     status_code = status.HTTP_404_NOT_FOUND
 

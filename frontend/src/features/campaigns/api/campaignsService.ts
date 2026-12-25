@@ -27,7 +27,6 @@ import type {
   InterviewQuestionInput,
   MissingItem,
   Monitoring,
-  Opening,
   PersonRow,
   Progress,
   Questions,
@@ -83,12 +82,6 @@ export const campaignsService = {
     api.post<{ job_id: string }>(
       `${CAMPAIGNS.PART(id, 'suggestions')}${toQuery({ job_id: jobId, replace_edits: replaceEdits })}`,
     ),
-  /** One background job writes and approves everything the job still needs. */
-  prepare: (id: string, jobId: string) =>
-    api.post<unknown>(`${CAMPAIGNS.PART(id, 'suggestions')}${toQuery({ job_id: jobId, prepare_all: true })}`),
-  /** The organisation's own jobs, to add one to a campaign. 100 is the most the API gives at once. */
-  openings: (options?: Options) =>
-    api.get<Paged<Opening>>(`${urls.JOBS.LIST}${toQuery({ page: 1, page_size: 100 })}`, options),
   backgroundJob: (id: string, options?: Options) => api.get<BackgroundJob>(CAMPAIGNS.BACKGROUND_JOB(id), options),
   saveSkills: (id: string, jobId: string, updatedAt: string, skills: SkillInput[]) =>
     api.put<Campaign>(part(id, 'skills', jobId), { updated_at: updatedAt, skills }),

@@ -328,13 +328,7 @@ async def update_job_from_opening(
         "Rounds come next, with `POST /campaigns/{campaign_id}/rounds/suggestions`. "
         "Follow the job with "
         "`GET /background-jobs/{job_id}`, then load the campaign again. A second request "
-        "while the job is unfinished returns the same job.\n\n"
-        "With `prepare_all=true` one background job does everything a job still needs: "
-        "skills, an online test and an AI interview with their questions. It approves "
-        "them in the name of the person who asked. Only the final review is left "
-        "(`POST /campaigns/{campaign_id}/finalisation`). Complete parts stay as they "
-        "are. When AI would replace a round that a person changed, the answer is 409 "
-        "with `data.needs_confirmation`. Follow `setup.jobs[].preparation`."
+        "while the job is unfinished returns the same job."
     ),
     responses=error_responses(
         {
@@ -355,24 +349,13 @@ async def suggest_campaign_setup(
     replace_edits: Annotated[
         bool, Query(description="True after the person agreed to lose their changes")
     ] = False,
-    prepare_all: Annotated[
-        bool,
-        Query(description="True to prepare everything before the final review"),
-    ] = False,
 ) -> ApiResponse[job_schemas.JobQueued]:
     try:
-        if prepare_all:
-            job = await service.request_preparation(
-                session, context, campaign_id, job_id, replace_edits=replace_edits
-            )
-        else:
-            job = await service.request_suggestions(
-                session, context, campaign_id, job_id, replace_edits=replace_edits
-            )
+        job = await service.request_suggestions(
+            session, context, campaign_id, job_id, replace_edits=replace_edits
+        )
         return success(
-            CampaignMessage.PREPARATION_STARTED
-            if prepare_all
-            else CampaignMessage.SUGGESTIONS_STARTED,
+            CampaignMessage.SUGGESTIONS_STARTED,
             job_schemas.JobQueued(job_id=job.id, status=JobStatus(job.status)),
             status.HTTP_202_ACCEPTED,
         )
