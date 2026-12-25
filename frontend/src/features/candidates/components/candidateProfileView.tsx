@@ -21,7 +21,8 @@ import {
   NOTICE_PERIOD_LABELS,
   SOURCE_LABELS,
 } from '../display';
-import type { CandidateProfile, ResumeMatch, ResumeMatchItem, ResumeMatchResult } from '../types';
+import type { BackgroundJobStatus, CandidateProfile, ResumeMatch, ResumeMatchItem, ResumeMatchResult } from '../types';
+import { MatchProgress } from './matchProgress';
 
 type CandidateProfileViewProps = {
   candidate: CandidateProfile;
@@ -31,10 +32,13 @@ type CandidateProfileViewProps = {
   onRetryMatch: () => void;
   /** Omit when the user may not start it. */
   onMatchAgain?: () => void;
-  isMatchingAgain: boolean;
+  /** Set while the resume is compared again. */
+  matchJobStatus?: BackgroundJobStatus;
   canEdit: boolean;
   isOpeningResume: boolean;
   onOpenResume: () => void;
+  /** Under the details. */
+  interviewResults?: ReactNode;
   /** The side column, such as the invite. */
   aside: ReactNode;
 };
@@ -74,15 +78,17 @@ export function CandidateProfileView({
   matchError,
   onRetryMatch,
   onMatchAgain,
-  isMatchingAgain,
+  matchJobStatus,
   canEdit,
   isOpeningResume,
   onOpenResume,
+  interviewResults,
   aside,
 }: CandidateProfileViewProps) {
   const { current_role, current_company, linkedin_url, portfolio_url, team_note } = candidate;
   const { experience_band, notice_period, found_via } = candidate;
   const status = candidateStageDisplay(candidate);
+  const isMatching = !!matchJobStatus || match?.match_status === 'waiting';
 
   return (
     <>
@@ -93,14 +99,11 @@ export function CandidateProfileView({
       />
       <SplitLayout>
         <div className="flex min-w-0 flex-col gap-6">
-          {candidate.has_resume ? (
+          {isMatching ? (
+            <MatchProgress jobStatus={matchJobStatus} />
+          ) : candidate.has_resume ? (
             <AsyncContent data={match} error={matchError} onRetry={onRetryMatch} loadingLabel="Loading the match…">
-              {(resumeMatch) => (
-                <MatchSummary
-                  match={isMatchingAgain ? { ...resumeMatch, match_status: 'waiting' } : resumeMatch}
-                  onMatchAgain={onMatchAgain}
-                />
-              )}
+              {(resumeMatch) => <MatchSummary match={resumeMatch} onMatchAgain={onMatchAgain} />}
             </AsyncContent>
           ) : (
             <Panel tone="mint" aria-label="Match with the position">
@@ -168,7 +171,9 @@ export function CandidateProfileView({
             )}
           </Panel>
 
-          {match?.match_status === 'ready' && !isMatchingAgain && (
+          {interviewResults}
+
+          {match?.match_status === 'ready' && !isMatching && (
             <section aria-labelledby="why-title" className="flex flex-col gap-4">
               <h2 id="why-title">Why we say this</h2>
               <DataTable
@@ -203,10 +208,6 @@ export function CandidateProfileView({
 }
 
 const UNREAD_MATCH = {
-  waiting: {
-    title: 'AI is reading the resume…',
-    text: 'The match shows here when it is ready. If this takes longer than usual, come back later.',
-  },
   unreadable: {
     title: 'The resume has no text to read',
     text: 'It may be a scan or a picture. Open the resume to read it yourself.',
@@ -224,6 +225,8 @@ function MatchSummary({ match, onMatchAgain }: { match: ResumeMatch; onMatchAgai
       Match again
     </Button>
   );
+  // `MatchProgress` shows instead.
+  if (match_status === 'waiting') return null;
   if (match_status !== 'ready') {
     return (
       <Panel tone="mint" role="status" aria-label="Match with the position">

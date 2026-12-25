@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
 import { ApplicationProfileSection } from '@/features/campaigns/components/applicationProfileSection';
+import { InterviewResults } from '@/features/voiceInterviews/components/interviewResults';
+import { InvitationPanel } from '@/features/voiceInterviews/components/invitationPanel';
 import { RouteGuard } from '@/lib/rbac/routeGuard';
 
 export const metadata: Metadata = { title: 'Campaign candidate' };
@@ -21,7 +23,11 @@ async function CandidateEntry({ params }: PageParams) {
   return (
     // The route's own rule is for campaigns. A person's details need this too: interviewers have only the second.
     <RouteGuard rule={{ anyPermission: ['candidates.read', 'candidates.review'] }}>
-      <ApplicationProfileSection applicationId={candidateId} />
+      <ApplicationProfileSection
+        applicationId={candidateId}
+        invitation={<InvitationPanel applicationId={candidateId} isCampaign />}
+        interviewResults={<InterviewResults applicationId={candidateId} />}
+      />
     </RouteGuard>
   );
 }

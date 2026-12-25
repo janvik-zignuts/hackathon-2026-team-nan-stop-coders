@@ -60,7 +60,6 @@ export type PageEvent =
   | { type: 'candidate.chat_message'; payload: { text: string; is_code: boolean; question_id: string | null } }
   | { type: 'candidate.typing_changed'; payload: { is_typing: boolean } }
   | { type: 'candidate.visibility_changed'; payload: { is_visible: boolean } }
-  | { type: 'candidate.pause_requested'; payload: Record<string, never> }
   | { type: 'candidate.resume_requested'; payload: Record<string, never> }
   | { type: 'candidate.end_requested'; payload: Record<string, never> };
 

@@ -6,7 +6,6 @@ import {
   MessageSquareIcon,
   MicIcon,
   MicOffIcon,
-  PauseIcon,
   ScreenShareIcon,
   ScreenShareOffIcon,
   VideoIcon,
@@ -18,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
-import type { RoomPhase, RoomToggle, RoomViewProps } from '../types';
+import type { RoomPhase, RoomToggle } from '../types';
 
 const NO_DEVICES: RoomPhase[] = ['connecting', 'reconnecting', 'paused', 'ending'];
 
@@ -33,8 +32,6 @@ type RoomControlsProps = {
   unread: number;
   onChat: () => void;
   chatRef: Ref<HTMLButtonElement>;
-  pause: RoomViewProps['pause'];
-  pauseRef: Ref<HTMLButtonElement>;
   onLeave: () => void;
   /** Off while the chat covers the page. */
   inert: boolean;
@@ -51,8 +48,6 @@ export function RoomControls({
   unread,
   onChat,
   chatRef,
-  pause,
-  pauseRef,
   onLeave,
   inert,
 }: RoomControlsProps) {
@@ -130,17 +125,6 @@ export function RoomControls({
                 {unread}
               </span>
             )}
-          </RoundButton>
-          <RoundButton
-            ref={pauseRef}
-            label="Pause"
-            tip={pause.canPause ? 'Pause the interview' : 'You cannot pause now'}
-            tone="off"
-            isUnavailable={phase !== 'live' || !pause.canPause || pause.isBusy}
-            aria-busy={pause.isBusy}
-            onClick={pause.onPause}
-          >
-            <PauseIcon aria-hidden />
           </RoundButton>
         </div>
         <Button

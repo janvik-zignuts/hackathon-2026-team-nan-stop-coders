@@ -131,7 +131,7 @@ export type MediaStore = {
   retry: (kind: MediaKind) => Promise<void>;
   /** Volume of the microphone now, from 0 to 1. Cheap: read it on every animation frame. */
   readLevel: () => number;
-  /** Three short notes, through the same audio context. Resolves when they were played. */
+  /** Three notes, through the same audio context. Resolves when they were played, and rejects when the browser did not. */
   playTestSound: () => Promise<void>;
   /** Stops every track and the audio context. The store can be opened again. */
   close: () => void;
@@ -175,7 +175,7 @@ export type RoomChat = {
   onDraft: (text: string) => void;
   canSend: boolean;
   /** False when the message is too long. */
-  onSend: (text: string, isCode: boolean) => boolean;
+  onSend: (text: string) => boolean;
   onRetry: (id: string) => void;
   onTyping: (isTyping: boolean) => void;
 };
@@ -203,12 +203,10 @@ export type RoomViewProps = {
   /** Collected since the page joined, the newest last. */
   captions: Caption[];
   chat: RoomChat;
+  /** Only the interviewers start a pause, when the candidate leaves the page. */
   pause: {
     reason: 'asked' | 'left_page' | null;
-    /** False when all pause time is used. */
-    canPause: boolean;
     isBusy: boolean;
-    onPause: () => void;
     onResume: () => void;
   };
   /** Ends the interview for good. The view asks for confirmation first. */

@@ -66,6 +66,21 @@ export const urls = {
     EVENTS: '/candidate/voice-interview/events',
     END: '/candidate/voice-interview/end',
   },
+  /** The hiring team's side of voice interviews. */
+  VOICE_INTERVIEWS: {
+    INVITATION: (applicationId: string) => `/applications/${encodeURIComponent(applicationId)}/voice-invitation`,
+    REVOKE_INVITATION: (applicationId: string) =>
+      `/applications/${encodeURIComponent(applicationId)}/voice-invitation/revoke`,
+    LIST: (applicationId: string) => `/applications/${encodeURIComponent(applicationId)}/voice-interviews`,
+    TRANSCRIPT: (id: string) => `/voice-interviews/${encodeURIComponent(id)}/transcript`,
+    EVENTS: (id: string) => `/voice-interviews/${encodeURIComponent(id)}/events`,
+    REVIEW_EVENT: (id: string, eventId: string) =>
+      `/voice-interviews/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}/review`,
+    EVALUATION: (id: string) => `/voice-interviews/${encodeURIComponent(id)}/evaluation`,
+    RECORDINGS: (applicationId: string) => `/applications/${encodeURIComponent(applicationId)}/recordings`,
+    RECORDING_LINK: (applicationId: string, id: string) =>
+      `/applications/${encodeURIComponent(applicationId)}/recordings/${encodeURIComponent(id)}/link`,
+  },
   ORGANISATION: {
     REGISTER: '/organisations/register',
     /** The organisation of the signed-in user. */

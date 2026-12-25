@@ -1,7 +1,7 @@
 'use client';
 
 import { PlusIcon } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { useFormContext, useFormState, useWatch } from 'react-hook-form';
 
 import { Chip } from '@/components/chip';
@@ -11,13 +11,22 @@ import { Input } from '@/components/ui/input';
 
 import type { JobInput } from '../schema';
 
+/** The skills with the typed one added, unless it is empty or already there. */
+export function addSkill(skills: JobInput['skills'], typed: string): JobInput['skills'] {
+  const name = typed.trim();
+  const isKnown = skills.some((skill) => skill.name.trim().toLowerCase() === name.toLowerCase());
+  return !name || isKnown ? skills : [...skills, { name, need: 'required' }];
+}
+
+/** `typed` is kept by the form, so that saving can add a skill that nobody pressed Add for. */
+type JobSkillsFieldProps = { typed: string; onTyped: (text: string) => void };
+
 /** The opening's skills, each required or preferred. Use inside FormProvider. */
-export function JobSkillsField() {
+export function JobSkillsField({ typed, onTyped }: JobSkillsFieldProps) {
   const id = useId();
   const { setValue } = useFormContext<JobInput>();
   const { errors, isSubmitted } = useFormState<JobInput>({ name: 'skills' });
   const skills = useWatch<JobInput, 'skills'>({ name: 'skills' });
-  const [typed, setTyped] = useState('');
 
   const error = errors.skills?.root ?? errors.skills;
 
@@ -25,14 +34,9 @@ export function JobSkillsField() {
     setValue('skills', next, { shouldDirty: true, shouldValidate: isSubmitted });
 
   const add = () => {
-    const name = typed.trim();
-    if (!name) return;
-    if (skills.some((skill) => skill.name.trim().toLowerCase() === name.toLowerCase())) {
-      setTyped('');
-      return;
-    }
-    change([...skills, { name, need: 'required' }]);
-    setTyped('');
+    const next = addSkill(skills, typed);
+    if (next !== skills) change(next);
+    onTyped('');
   };
 
   const toggleNeed = (index: number) =>
@@ -80,7 +84,7 @@ export function JobSkillsField() {
             value={typed}
             aria-invalid={!!error}
             aria-describedby={`${id}-help ${id}-error`}
-            onChange={(event) => setTyped(event.target.value)}
+            onChange={(event) => onTyped(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== 'Enter') return;
               event.preventDefault();
@@ -93,7 +97,8 @@ export function JobSkillsField() {
           </Button>
         </div>
         <FieldDescription id={`${id}-help`}>
-          Press Enter, or Add, after each skill. Click a skill&apos;s tag to switch it between Required and Preferred.
+          An AI interview needs at least one skill, because it asks about them. Press Enter, or Add, after each skill.
+          Click a skill&apos;s tag to switch it between Required and Preferred.
         </FieldDescription>
         <FieldError id={`${id}-error`} errors={[error]} />
       </Field>

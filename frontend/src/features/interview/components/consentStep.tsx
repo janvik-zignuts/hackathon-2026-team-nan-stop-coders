@@ -35,7 +35,7 @@ const getRules = (company: string): LobbyListItem[] => [
   { icon: CodeXmlIcon, text: 'For code or longer text, use the chat, or share your screen.' },
   {
     icon: ShieldCheckIcon,
-    text: 'You can mute yourself or pause for a moment. If you leave the page, the interview pauses and the hiring team sees a note.',
+    text: 'You can mute yourself at any time. If you leave the page, the interview pauses and the hiring team sees a note.',
   },
   {
     icon: UsersIcon,

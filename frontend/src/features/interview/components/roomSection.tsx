@@ -137,6 +137,17 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
   const isAsking = microphone.status === 'asking' || camera.status === 'asking';
   usePageAttention({ tell, note, isSharing, isChoosing: screen.isChoosing, isAsking });
 
+  const [hasMetInterviewer, setHasMetInterviewer] = useState(false);
+  if (interviewer.name && !hasMetInterviewer) setHasMetInterviewer(true);
+
+  const getPhase = (): RoomPhase => {
+    if (isOver) return 'ending';
+    if (!isConnected) return connection.hasConnected ? 'reconnecting' : 'connecting';
+    if (!interviewer.name) return hasMetInterviewer ? 'interviewer_lost' : 'waiting';
+    return isPaused ? 'paused' : 'live';
+  };
+  const phase = getPhase();
+
   const errorMessage = interviewer.error ?? events.errorMessage;
   const hasProblem = connection.problem !== null || Boolean(errorMessage);
   // To share a screen, people have to leave this page. In a pause there is nothing to hide.
@@ -149,7 +160,8 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
     warning,
   } = useLeaveLimit({
     id: details.session_id,
-    isOn: mustStay,
+    // Only while an interviewer is there. Nobody misses a question by looking away from an empty room.
+    isOn: mustStay && phase === 'live',
     isAsking,
     onLimit: ending.leave,
   });
@@ -158,17 +170,6 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
   const hasWarning = warning.isOpen && !isOver;
   useWakeLock(connection.hasConnected && !hasEnded);
   useLeaveWarning(isConnected && !isOver);
-
-  const [hasMetInterviewer, setHasMetInterviewer] = useState(false);
-  if (interviewer.name && !hasMetInterviewer) setHasMetInterviewer(true);
-
-  const getPhase = (): RoomPhase => {
-    if (isOver) return 'ending';
-    if (!isConnected) return connection.hasConnected ? 'reconnecting' : 'connecting';
-    if (!interviewer.name) return hasMetInterviewer ? 'interviewer_lost' : 'waiting';
-    return isPaused ? 'paused' : 'live';
-  };
-  const phase = getPhase();
 
   const isLongWait = useLasting(phase === 'waiting', LONG_WAIT_MS);
   const isLongReturn = useLasting(phase === 'interviewer_lost', LONG_RETURN_MS);
@@ -282,10 +283,7 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
         }}
         pause={{
           reason: isPaused ? events.pauseReason : null,
-          // The interviewers refuse a pause when less than a second is left.
-          canPause: (time?.pauseLeftS ?? 0) >= 1,
           isBusy: events.isPauseBusy,
-          onPause: events.askToPause,
           onResume: events.askToResume,
         }}
         onLeave={ending.leave}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { AsyncContent } from '@/components/asyncContent';
 import { Modal } from '@/components/modal';
@@ -12,19 +12,33 @@ import { useMatchAgain } from '../api/hooks/useMatchAgain';
 import { useResumeMatch } from '../api/hooks/useResumeMatch';
 import { useResumePdf } from '../api/hooks/useResumePdf';
 import { isWithdrawn } from '../display';
+import type { BackgroundJobStatus } from '../types';
 import { CandidateProfileView } from './candidateProfileView';
-import { InterviewComingSoon } from './interviewComingSoon';
 import { PdfFrame } from './pdfFrame';
 
-export function CandidateProfileSection({ candidateId }: { candidateId: string }) {
+type CandidateProfileSectionProps = {
+  candidateId: string;
+  /** Invites the person. Not shown for someone who withdrew. */
+  invitation?: ReactNode;
+  /** What came out of the interview. */
+  interviewResults?: ReactNode;
+};
+
+export function CandidateProfileSection({ candidateId, invitation, interviewResults }: CandidateProfileSectionProps) {
   const { data, error, refetch } = useCandidate(candidateId);
   const match = useResumeMatch(candidateId, !!data?.has_resume);
   const matchAgain = useMatchAgain(candidateId);
+  const [matchJobStatus, setMatchJobStatus] = useState<BackgroundJobStatus>('queued');
   const resumePdf = useResumePdf();
   const [pdfUrl, setPdfUrl] = useState('');
   // Frees the file when the pop-up closes, another one opens or the page is left.
   useEffect(() => () => URL.revokeObjectURL(pdfUrl), [pdfUrl]);
   const { can } = usePermissions();
+
+  const startMatchAgain = () => {
+    setMatchJobStatus('queued');
+    matchAgain.mutate(setMatchJobStatus, { onError: ({ message }) => notify.danger(message) });
+  };
 
   const openResume = () => {
     // Every request is recorded as someone opening the file, so none is sent for a file that cannot be shown.
@@ -50,16 +64,13 @@ export function CandidateProfileSection({ candidateId }: { candidateId: string }
             match={match.data}
             matchError={match.error}
             onRetryMatch={() => void match.refetch()}
-            onMatchAgain={
-              can('candidates.update') && !isWithdrawn(candidate)
-                ? () => matchAgain.mutate(undefined, { onError: ({ message }) => notify.danger(message) })
-                : undefined
-            }
-            isMatchingAgain={matchAgain.isPending}
+            onMatchAgain={can('candidates.update') && !isWithdrawn(candidate) ? startMatchAgain : undefined}
+            matchJobStatus={matchAgain.isPending ? matchJobStatus : undefined}
             canEdit={can('candidates.update') && candidate.type === 'NORMAL' && !isWithdrawn(candidate)}
             isOpeningResume={resumePdf.isPending}
             onOpenResume={openResume}
-            aside={can('candidates.invite') && <InterviewComingSoon />}
+            interviewResults={interviewResults}
+            aside={!isWithdrawn(candidate) && invitation}
           />
           <Modal open={!!pdfUrl} onOpenChange={() => setPdfUrl('')} title={`Resume of ${candidate.name}`} size="lg">
             <PdfFrame url={pdfUrl} title={`Resume of ${candidate.name}`} />

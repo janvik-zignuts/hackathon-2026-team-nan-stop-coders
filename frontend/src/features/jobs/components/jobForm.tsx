@@ -1,6 +1,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useState, type FormEvent } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 
 import { FormError } from '@/components/form/formError';
@@ -15,7 +16,7 @@ import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 
 import { EMPLOYMENT_TYPE_OPTIONS, JOB_STATUS_LABELS } from '../display';
 import { jobInputFields, jobSchema, type JobInput, type JobOutput } from '../schema';
-import { JobSkillsField } from './jobSkillsField';
+import { addSkill, JobSkillsField } from './jobSkillsField';
 
 const CREATE_STATUS_OPTIONS = [
   { value: 'draft', label: JOB_STATUS_LABELS.draft },
@@ -39,6 +40,8 @@ export function JobForm({ defaultValues, canEditDetails, isEditing, onSubmit }: 
     mode: 'all',
   });
 
+  const [typedSkill, setTypedSkill] = useState('');
+
   const save = async (values: JobOutput) => {
     try {
       await onSubmit(values);
@@ -47,9 +50,18 @@ export function JobForm({ defaultValues, canEditDetails, isEditing, onSubmit }: 
     }
   };
 
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    // Someone can write a skill and save without pressing Add. It must not get lost.
+    const skills = form.getValues('skills');
+    const next = addSkill(skills, typedSkill);
+    if (next !== skills) form.setValue('skills', next, { shouldDirty: true });
+    setTypedSkill('');
+    return form.handleSubmit(save)(event);
+  };
+
   return (
     <FormProvider {...form}>
-      <form method="post" noValidate onSubmit={form.handleSubmit(save)}>
+      <form method="post" noValidate onSubmit={(event) => void submit(event)}>
         <FormFields>
           <SplitLayout>
             <div className="flex flex-col gap-4">
@@ -116,7 +128,7 @@ export function JobForm({ defaultValues, canEditDetails, isEditing, onSubmit }: 
                 options={isEditing ? EDIT_STATUS_OPTIONS : CREATE_STATUS_OPTIONS}
               />
               <TextField<JobInput> name="openings" label="Openings" type="number" min={1} max={100_000} required />
-              <JobSkillsField />
+              <JobSkillsField typed={typedSkill} onTyped={setTypedSkill} />
               <FormError />
               <SubmitButton pendingLabel="Saving…">{isEditing ? 'Save changes' : 'Create opening'}</SubmitButton>
             </aside>

@@ -2,7 +2,7 @@
 
 import { StageBadges } from '@/components/stageBadges';
 import { CopyIcon, LinkIcon, LoaderCircleIcon } from 'lucide-react';
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 
 import { AsyncContent } from '@/components/asyncContent';
 import { KeyValueList } from '@/components/keyValueList';
@@ -39,7 +39,14 @@ import { StepsPanel } from './profile/stepsPanel';
 import { WarningsPanel } from './profile/warningsPanel';
 import { WindowPanel } from './profile/windowPanel';
 
-export function ApplicationProfileSection({ applicationId }: { applicationId: string }) {
+type InterviewSlots = {
+  /** Creates the link of the voice interview. Shown while the interview is the person's current step. */
+  invitation?: ReactNode;
+  /** What came out of the voice interview. */
+  interviewResults?: ReactNode;
+};
+
+export function ApplicationProfileSection({ applicationId, ...slots }: InterviewSlots & { applicationId: string }) {
   const application = useApplication(applicationId);
   return (
     <AsyncContent
@@ -48,14 +55,14 @@ export function ApplicationProfileSection({ applicationId }: { applicationId: st
       onRetry={() => void application.refetch()}
       loadingLabel="Loading the profile…"
     >
-      {(data) => <Profile key={data.id} application={data} />}
+      {(data) => <Profile key={data.id} application={data} {...slots} />}
     </AsyncContent>
   );
 }
 
 const onError = (error: unknown) => notify.danger(errorText(error));
 
-function Profile({ application }: { application: ApplicationDetail }) {
+function Profile({ application, invitation, interviewResults }: InterviewSlots & { application: ApplicationDetail }) {
   const { campaign_id: campaignId, support } = application;
   const { can } = usePermissions();
   // The whole team sees more than an interviewer, who has only `candidates.review`.
@@ -138,6 +145,7 @@ function Profile({ application }: { application: ApplicationDetail }) {
           {!isRemoved && (
             <>
               <RatingsPanel applicationId={application.id} />
+              {interviewResults}
               <AnswersPanel application={application} />
               <WarningsPanel applicationId={application.id} canReview={can('candidates.review')} />
               <NotesPanel applicationId={application.id} />
@@ -164,6 +172,7 @@ function Profile({ application }: { application: ApplicationDetail }) {
             {!isRemoved && (
               <>
                 <WindowPanel application={application} />
+                {application.stage === 'interview' && invitation}
                 <PersonalLink applicationId={application.id} />
               </>
             )}

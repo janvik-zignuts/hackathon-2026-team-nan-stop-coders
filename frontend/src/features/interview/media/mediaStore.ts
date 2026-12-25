@@ -14,6 +14,13 @@ const VIDEO = { resolution: { width: 640, height: 360, frameRate: 24 }, facingMo
 
 const ANSWER_MS = 30_000;
 const TONES = [523, 659, 784];
+/** In seconds. Long enough to notice, and each note starts while the one before it fades. */
+const TONE = { every: 0.45, length: 0.6, rise: 0.02, hold: 0.25 };
+/** A wireless headset needs a moment to wake up, and would swallow the start. */
+const TONE_DELAY = 0.15;
+/** Of the full volume. Clear at a normal setting, and safe in a headset. */
+const TONE_VOLUME = 0.35;
+const TONES_LENGTH = TONE_DELAY + TONE.every * (TONES.length - 1) + TONE.length;
 /** Louder than this fills the meter, quieter than the other end leaves it empty. */
 const LOUD_DB = -10;
 const QUIET_DB = -60;
@@ -307,23 +314,39 @@ export function createMediaStore(): MediaStore {
 
     playTestSound: async () => {
       startAudio();
-      if (!context) return;
-      // Some browsers never answer when they do not allow sound.
-      await Promise.race([context.resume().catch(() => undefined), wait(1000)]);
+      const opened = session;
       const output = context;
-      if (!output) return;
-      TONES.forEach((frequency, index) => {
-        const at = output.currentTime + index * 0.3;
-        const tone = output.createOscillator();
-        const volume = output.createGain();
-        tone.frequency.value = frequency;
-        volume.gain.setValueAtTime(0.2, at);
-        volume.gain.exponentialRampToValueAtTime(0.001, at + 0.28);
-        tone.connect(volume).connect(output.destination);
-        tone.start(at);
-        tone.stop(at + 0.3);
-      });
-      await wait(TONES.length * 300 + 200);
+      if (!output) throw new Error('No sound in this browser');
+      // Some browsers never answer when they do not allow sound.
+      await Promise.race([output.resume().catch(() => undefined), wait(1000)]);
+      const startsAt = output.currentTime;
+      if (output.state === 'running') {
+        TONES.forEach((frequency, index) => {
+          const at = startsAt + TONE_DELAY + index * TONE.every;
+          const tone = output.createOscillator();
+          const volume = output.createGain();
+          tone.frequency.value = frequency;
+          // Rises and falls softly. A sudden start is a click.
+          volume.gain.setValueAtTime(0.0001, at);
+          volume.gain.exponentialRampToValueAtTime(TONE_VOLUME, at + TONE.rise);
+          volume.gain.setValueAtTime(TONE_VOLUME, at + TONE.hold);
+          volume.gain.exponentialRampToValueAtTime(0.0001, at + TONE.length);
+          tone.connect(volume).connect(output.destination);
+          tone.start(at);
+          tone.stop(at + TONE.length);
+        });
+        await wait(TONES_LENGTH * 1000 + 100);
+      }
+      // Closed meanwhile, so nobody waits for the answer.
+      if (opened !== session) return;
+      // After a change of the output, or a phone call, a context can say "running" while its clock stands still.
+      if (output.currentTime - startsAt < TONES_LENGTH / 2) {
+        if (context === output) {
+          stopAudio();
+          startAudio();
+        }
+        throw new Error('The sound did not play');
+      }
     },
 
     close: () => {

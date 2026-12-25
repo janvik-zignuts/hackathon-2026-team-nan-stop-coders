@@ -1,9 +1,8 @@
 'use client';
 
-import { CircleAlertIcon, CodeIcon, SendIcon, XIcon } from 'lucide-react';
+import { CircleAlertIcon, SendIcon, XIcon } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 
-import { PillButton } from '@/components/pillButton';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { notify } from '@/lib/notify';
@@ -28,7 +27,6 @@ type ChatPanelProps = {
 
 export function ChatPanel({ chat, interviewers, isOpen, isModal, onClose, onClosed }: ChatPanelProps) {
   const { messages, draft: text, onDraft: setText, canSend } = chat;
-  const [isCode, setIsCode] = useState(false);
   const [isTooLong, setIsTooLong] = useState(false);
   // Only what arrives while the chat is open pops in.
   const [earlier] = useState(() => new Set(messages.map(({ id }) => id)));
@@ -64,11 +62,10 @@ export function ChatPanel({ chat, interviewers, isOpen, isModal, onClose, onClos
 
   const send = () => {
     if (!canSend || !text.trim()) return;
-    const wasSent = chat.onSend(isCode ? text : text.trim(), isCode);
+    const wasSent = chat.onSend(text.trim());
     setIsTooLong(!wasSent);
     if (!wasSent) return;
     setText('');
-    setIsCode(false);
   };
 
   /** Answers are typed or spoken, the same as in a campaign's test and interview. */
@@ -78,8 +75,8 @@ export function ChatPanel({ chat, interviewers, isOpen, isModal, onClose, onClos
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    // While someone writes with an input method, Enter only confirms a word. In code, it adds a line.
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || isCode) return;
+    // While someone writes with an input method, Enter only confirms a word.
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     send();
   };
@@ -147,9 +144,8 @@ export function ChatPanel({ chat, interviewers, isOpen, isModal, onClose, onClos
           value={text}
           aria-describedby="chat-help"
           aria-invalid={isTooLong}
-          spellCheck={!isCode}
           // Never below 16px: an iPhone zooms in on smaller fields.
-          className={cn('max-h-32 min-h-15 lg:max-h-60 lg:min-h-24 short:max-h-15', isCode && 'font-mono')}
+          className="max-h-32 min-h-15 lg:max-h-60 lg:min-h-24 short:max-h-15"
           onKeyDown={onKeyDown}
           onPaste={refusePaste}
           onDrop={refusePaste}
@@ -168,20 +164,12 @@ export function ChatPanel({ chat, interviewers, isOpen, isModal, onClose, onClos
             ? 'This message is too long. Send it in two parts.'
             : !canSend
               ? 'You can send messages when your interviewers are here.'
-              : isCode
-                ? 'Enter adds a line. Your code is read, never run. You cannot paste here.'
-                : 'Enter sends. Shift and Enter adds a line. You cannot paste here.'}
+              : 'Enter sends. Shift and Enter adds a line. You cannot paste here.'}
         </p>
-        <div className="mt-1 flex items-center justify-between gap-3">
-          <PillButton pressed={isCode} onClick={() => setIsCode(!isCode)}>
-            <CodeIcon aria-hidden />
-            Code
-          </PillButton>
-          <Button type="submit" disabled={!canSend || !text.trim()}>
-            <SendIcon aria-hidden />
-            Send
-          </Button>
-        </div>
+        <Button type="submit" disabled={!canSend || !text.trim()} className="mt-1 self-end">
+          <SendIcon aria-hidden />
+          Send
+        </Button>
       </form>
     </div>
   );

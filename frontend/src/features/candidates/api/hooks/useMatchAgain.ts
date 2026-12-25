@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
+import type { BackgroundJobStatus } from '../../types';
 import { candidateQueries } from '../candidatesQueries';
 import { candidatesService } from '../candidatesService';
 
@@ -7,7 +8,7 @@ import { candidatesService } from '../candidatesService';
 export function useMatchAgain(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => candidatesService.matchAgain(id),
+    mutationFn: (onStatus: (status: BackgroundJobStatus) => void) => candidatesService.matchAgain(id, onStatus),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: candidateQueries.detail(id).queryKey });
       void queryClient.invalidateQueries({ queryKey: candidateQueries.lists() });

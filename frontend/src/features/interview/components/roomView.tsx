@@ -55,7 +55,6 @@ export function RoomView(props: RoomViewProps) {
   const [lastPhase, setLastPhase] = useState(phase);
   const room = useRef<HTMLDivElement>(null);
   const chatButton = useRef<HTMLButtonElement>(null);
-  const pauseButton = useRef<HTMLButtonElement>(null);
   const resumeButton = useRef<HTMLButtonElement>(null);
 
   const isPaused = phase === 'paused';
@@ -96,8 +95,8 @@ export function RoomView(props: RoomViewProps) {
   const followPause = useEffectEvent(() => {
     if (isLeaving) return;
     if (isPaused) resumeButton.current?.focus();
-    // The button that had the focus is gone.
-    else if (wasPaused.current && document.activeElement === document.body) pauseButton.current?.focus();
+    // The resume button had the focus and is gone.
+    else if (wasPaused.current && document.activeElement === document.body) chatButton.current?.focus();
   });
   useEffect(() => {
     followPause();
@@ -187,9 +186,12 @@ export function RoomView(props: RoomViewProps) {
               />
             </div>
           </div>
-          {hasCaptions && (
-            <RoomCaptions captions={props.captions} interviewers={info.interviewers} firstName={info.first_name} />
-          )}
+          <RoomCaptions
+            captions={props.captions}
+            interviewers={info.interviewers}
+            firstName={info.first_name}
+            isOpen={hasCaptions}
+          />
         </main>
         {chatState !== 'closed' && (
           <ChatPanel
@@ -213,8 +215,6 @@ export function RoomView(props: RoomViewProps) {
         unread={unread}
         onChat={isChatOpen ? closeChat : openChat}
         chatRef={chatButton}
-        pause={pause}
-        pauseRef={pauseButton}
         onLeave={() => setIsLeaving(true)}
         inert={isCovered}
       />
@@ -222,7 +222,7 @@ export function RoomView(props: RoomViewProps) {
         open={isLeaving && !props.isLocked}
         onOpenChange={setIsLeaving}
         title="End the interview?"
-        description="Your answers so far are handed in, and you cannot come back. If you only need a moment, use Pause."
+        description="Your answers so far are handed in, and you cannot come back."
         cancelLabel="Stay"
         confirmLabel="End the interview"
         onConfirm={() => {

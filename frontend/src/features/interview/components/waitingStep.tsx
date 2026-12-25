@@ -39,7 +39,7 @@ const TIPS = [
   { icon: MaximizeIcon, text: 'Stay in full screen. If you leave it, the interview is hidden and we make a note.' },
   {
     icon: AppWindowIcon,
-    text: 'Do not open another tab or window. You get one warning. The second time, the interview ends and you cannot come back. A pause and sharing your screen are fine.',
+    text: 'Do not open another tab or window. You get one warning. The second time, the interview ends and you cannot come back. Sharing your screen is fine.',
   },
 ];
 

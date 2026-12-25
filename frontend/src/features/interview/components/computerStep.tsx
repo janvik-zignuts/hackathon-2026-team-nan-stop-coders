@@ -20,9 +20,12 @@ import { cn } from '@/lib/utils';
 
 import { useInterview } from '../api/hooks/useInterview';
 import { MediaHelp } from '../media/mediaHelp';
+import { getSoundHelp } from '../media/permissionGuides';
+import { getPlatform } from '../media/platform';
 import { useDeviceOptions } from '../media/useDeviceOptions';
 import { useMedia } from '../media/useMedia';
 import { useMicrophoneSilence } from '../media/useMicrophoneSilence';
+import { useOutputChange } from '../media/useOutputChange';
 import { VoiceBars } from '../media/voiceBars';
 import type { MediaDevice, MediaKind, MediaStore } from '../types';
 import { TrackVideo } from './trackVideo';
@@ -36,7 +39,17 @@ type ComputerStepProps = {
 };
 
 type CheckResult = { status: 'waiting' | 'running' | 'ok' | 'warning' | 'blocked' | 'problem'; text: string };
-type SpeakerState = 'waiting' | 'playing' | 'played' | 'heard' | 'silent';
+type SpeakerState =
+  | 'waiting'
+  | 'playing'
+  /** Only the candidate knows whether they heard it. */
+  | 'played'
+  | 'heard'
+  | 'silent'
+  /** The browser did not play it. */
+  | 'failed'
+  /** Another speaker or headset since the last test. */
+  | 'changed';
 
 const WAITING: CheckResult = { status: 'waiting', text: 'Not tested yet' };
 const TESTING: CheckResult = { status: 'running', text: 'Testing your connection' };
@@ -57,15 +70,25 @@ const SPEAKER_RESULTS: Record<SpeakerState, CheckResult> = {
   played: { status: 'running', text: 'Did you hear three notes?' },
   heard: { status: 'ok', text: 'You heard the sound' },
   silent: { status: 'warning', text: 'No sound. You can still go on, with captions in the call.' },
+  failed: { status: 'problem', text: 'The sound did not play' },
+  changed: { status: 'waiting', text: 'Your sound device changed. Test it again' },
 };
 
-const SPEAKER_TEXTS: Record<SpeakerState, string> = {
-  waiting: 'We play three short notes. Turn your volume up first.',
-  playing: 'Listen for three short notes.',
-  played: 'Did you hear it?',
+const SPEAKER_TEXTS: Record<Exclude<SpeakerState, 'silent'>, string> = {
+  waiting: 'We play three notes. Listen in your headset, or in your speaker if you have none.',
+  playing: 'Listen for three notes.',
+  played: 'Did you hear three notes?',
   heard: '',
-  silent:
-    'Turn the volume up, or choose another sound output on your computer. Then play it again. You can also go on: captions are available in the call.',
+  failed: 'Your browser did not play the sound. Press Play again.',
+  changed: 'You connected or removed a headset or a speaker. Play the sound again to be sure.',
+};
+
+/** What happens without a finished speaker test. Nothing while the sound plays. */
+const SPEAKER_WARNINGS: Partial<Record<SpeakerState, string>> = {
+  waiting: 'You did not test your speaker yet. Captions are available in the call.',
+  played: 'Tell us if you heard the sound. If not, captions are available in the call.',
+  failed: 'We could not test your speaker. Captions are available in the call.',
+  changed: 'Your sound device changed after the test. Captions are available in the call.',
 };
 
 const testInternet = async (refetch: ReturnType<typeof useInterview>['refetch']): Promise<CheckResult> => {
@@ -104,12 +127,20 @@ export function ComputerStep({ media, needsCamera, canSkip, onDone }: ComputerSt
   const [notChanged, setNotChanged] = useState<MediaKind | null>(null);
   const resultsRef = useRef<HTMLElement>(null);
   const continueRef = useRef<HTMLButtonElement>(null);
+  const playRef = useRef<HTMLButtonElement>(null);
+  /** Goes up with each new test, so a sound from before does not answer for it. */
+  const soundTest = useRef(0);
   const warningId = useId();
 
   const devices = needsCamera ? [microphone, camera] : [microphone];
   const getOptions = useDeviceOptions(devices.filter(({ status }) => status === 'on').length);
   const isMicrophoneOn = microphone.status === 'on';
   const isSilent = useMicrophoneSilence(media, isMicrophoneOn && !isHeard);
+
+  // From the first sound on, also while the microphone is gone: removing a headset removes both.
+  useOutputChange(speaker !== 'waiting', () => {
+    if (speaker === 'played' || speaker === 'heard' || speaker === 'silent') setSpeaker('changed');
+  });
 
   const onReturn = useEffectEvent(() => {
     if (hasStarted) void testInternet(refetch).then(setInternet);
@@ -128,6 +159,7 @@ export function ComputerStep({ media, needsCamera, canSkip, onDone }: ComputerSt
 
   const startTest = () => {
     setIsHeard(false);
+    soundTest.current += 1;
     setSpeaker('waiting');
     setInternet(TESTING);
     void testInternet(refetch).then(setInternet);
@@ -141,14 +173,26 @@ export function ComputerStep({ media, needsCamera, canSkip, onDone }: ComputerSt
   };
 
   const play = async () => {
+    if (speaker === 'playing') return;
+    soundTest.current += 1;
+    const test = soundTest.current;
     setSpeaker('playing');
-    await media.playTestSound().catch(() => undefined);
-    setSpeaker('played');
+    const result = await media.playTestSound().then(
+      () => 'played' as const,
+      () => 'failed' as const,
+    );
+    if (soundTest.current === test) setSpeaker(result);
   };
 
   const confirmSound = () => {
     setSpeaker('heard');
     continueRef.current?.focus();
+  };
+
+  const denySound = () => {
+    setSpeaker('silent');
+    // The pressed button goes away. This one is what to try next.
+    playRef.current?.focus();
   };
 
   const choose = async (kind: MediaKind, deviceId: string) => {
@@ -180,8 +224,8 @@ export function ComputerStep({ media, needsCamera, canSkip, onDone }: ComputerSt
       'We did not hear you yet. If your microphone does not work, you can answer in the chat.',
     needsCamera && cameraResult.status !== 'ok' && 'Without a camera, the recording does not show you.',
     internet.status === 'problem' && 'With a bad connection, the call can stop.',
-    !['heard', 'silent'].includes(speaker) && 'You did not test your speaker. Captions are available in the call.',
-  ].filter((warning) => warning !== false);
+    SPEAKER_WARNINGS[speaker],
+  ].filter((warning) => typeof warning === 'string');
 
   const cannotHear = microphone.status === 'problem';
   const cannotSee = needsCamera && camera.status === 'problem';
@@ -291,10 +335,15 @@ export function ComputerStep({ media, needsCamera, canSkip, onDone }: ComputerSt
           {hasStarted && !isAsking && speaker !== 'heard' && (
             <Panel tone="mint" className="duration-300 zoom-in-95 slide-in-from-bottom-2 motion-safe:animate-in">
               <h2>Check your speaker</h2>
-              <p role="status">{SPEAKER_TEXTS[speaker]}</p>
+              <p role="status">
+                {speaker === 'silent'
+                  ? `${getSoundHelp(getPlatform())} Then play it again. You can also go on: captions are available in the call.`
+                  : SPEAKER_TEXTS[speaker]}
+              </p>
               <div className="flex flex-wrap gap-3">
                 {/* Stays focusable while it plays, so the keyboard does not lose its place. */}
                 <Button
+                  ref={playRef}
                   type="button"
                   variant="outline"
                   disabled={speaker === 'playing'}
@@ -309,7 +358,7 @@ export function ComputerStep({ media, needsCamera, canSkip, onDone }: ComputerSt
                     <Button type="button" onClick={confirmSound}>
                       Yes, I heard it
                     </Button>
-                    <Button type="button" variant="ghost" onClick={() => setSpeaker('silent')}>
+                    <Button type="button" variant="ghost" onClick={denySound}>
                       No sound
                     </Button>
                   </>

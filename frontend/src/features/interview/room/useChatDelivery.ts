@@ -58,13 +58,13 @@ export function useChatDelivery({ room, sessionId, chat }: { room: Room; session
 
   return {
     /** False when the message is too long to send in one piece. */
-    send: (text: string, isCode: boolean, questionId: string | null) => {
+    send: (text: string, questionId: string | null) => {
       const message: ChatMessage = {
         id: crypto.randomUUID(),
         sender: 'candidate',
         name: '',
         text,
-        is_code: isCode,
+        is_code: false,
         question_id: questionId,
         sent_at: new Date().toISOString(),
         status: 'sending',

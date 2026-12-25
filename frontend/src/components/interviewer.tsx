@@ -56,7 +56,7 @@ const PEOPLE: Record<InterviewerId, (mouth: Omit<Parameters<typeof Mouth>[0], 'l
   anaya: (mouth) => (
     <>
       <path className="fill-(--art-anaya-hair)" d="M31 66c0-26 10-42 29-42s29 16 29 42v24q-29 10-58 0z" />
-      <path className="fill-primary" d="M14 124c2-24 18-33 46-33s44 9 46 33z" />
+      <path className="fill-(--art-anaya-top)" d="M14 124c2-24 18-33 46-33s44 9 46 33z" />
       <rect className="fill-(--art-anaya-neck)" x={51} y={74} width={18} height={24} rx={9} />
       <ellipse className="fill-(--art-anaya-skin)" cx={60} cy={58} rx={21} ry={24} />
       <path

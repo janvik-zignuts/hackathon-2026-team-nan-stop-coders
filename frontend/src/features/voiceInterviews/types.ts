@@ -1,0 +1,146 @@
+// Answers of the hiring team's voice interview endpoints (backend/src/voice_interviews/schemas.py and
+// backend/src/recordings/schemas.py). Every text in them is plain text: never show it as HTML.
+
+export type RecordingMode = 'off' | 'audio' | 'video';
+export type InterviewerRole = 'hr' | 'domain' | 'manager' | 'technical' | 'culture';
+
+export type InvitationQuestion = { text: string; skill: string; asked_by: InterviewerRole; is_practical: boolean };
+
+export type Invitation = {
+  id: string;
+  state: 'upcoming' | 'open' | 'running' | 'stopped' | 'finished';
+  starts_at: string;
+  ends_at: string;
+  time_zone: string;
+  minutes: number;
+  recording_mode: RecordingMode;
+  questions: InvitationQuestion[];
+  consented_at: string | null;
+  /** The time passed and nobody joined. */
+  is_no_show: boolean;
+};
+
+/** In a campaign, the times and the minutes come from the campaign and must be left out. */
+export type InvitationInput = {
+  starts_at?: string;
+  ends_at?: string;
+  time_zone?: string;
+  minutes?: number;
+  recording_mode: RecordingMode;
+  questions?: InvitationQuestion[];
+};
+
+/** The link and the code come only here. They cannot be read again. */
+export type CreatedInvitation = { invitation: Invitation; url: string; code: string };
+
+/** What the invite form needs to know about a person. */
+export type InviteContext = {
+  isCampaign: boolean;
+  job: { id: string; name: string } | null;
+  /** Of the job. The interviewers ask about these. Empty for a campaign, which has its own. */
+  skills: string[];
+  /** The person's own, to choose from when the job has none. */
+  candidateSkills: string[];
+};
+
+export type EvaluationStatus = 'none' | 'processing' | 'ready' | 'failed';
+
+/** One try of the interview. */
+export type VoiceInterview = {
+  id: string;
+  attempt_id: string;
+  status: 'ready' | 'live' | 'finished' | 'failed' | 'no_show';
+  end_reason: string | null;
+  recording_mode: RecordingMode;
+  started_at: string | null;
+  ended_at: string | null;
+  evaluation_status: EvaluationStatus;
+};
+
+export type TranscriptQuestion = {
+  id: string;
+  position: number;
+  parent_id: string | null;
+  asked_by: string;
+  origin: string;
+  skill: string;
+  text: string;
+  answer: string;
+  status: string | null;
+  asked_at: string;
+  answered_at: string | null;
+};
+export type TranscriptLine = {
+  id: string;
+  speaker: 'candidate' | 'agent';
+  name: string;
+  text: string;
+  was_interrupted: boolean;
+  started_at: string;
+  ended_at: string;
+};
+export type TranscriptMessage = {
+  id: string;
+  sender: 'candidate' | 'agent';
+  name: string;
+  text: string;
+  is_code: boolean;
+  question_id: string | null;
+  sent_at: string;
+};
+export type Transcript = {
+  session: VoiceInterview;
+  questions: TranscriptQuestion[];
+  lines: TranscriptLine[];
+  chat: TranscriptMessage[];
+};
+
+export type EventReview = 'concern' | 'no_problem' | 'not_sure';
+export type InterviewEvent = {
+  id: string;
+  /** Only `integrity` can be reviewed. */
+  type: string;
+  category: string;
+  detail: string;
+  turn_id: string | null;
+  happened_at: string;
+  confidence: number | null;
+  review: EventReview | null;
+  review_note: string | null;
+  reviewed_at: string | null;
+};
+export type EventReviewInput = { eventId: string; review: EventReview; note: string };
+
+export type Level = 'strong' | 'adequate' | 'limited' | 'not_shown';
+export type Evaluation = {
+  summary: string;
+  questions: { turn_id: string; level: Level; evidence: string; reason: string; missing: string }[];
+  skills: { skill: string; level: Level; evidence: string; reason: string }[];
+  limitations: string[];
+  hints_used: number;
+  unanswered: number;
+  updated_at: string;
+};
+export type EvaluationResult = {
+  status: EvaluationStatus;
+  evaluation: Evaluation | null;
+  /** True until this interviewer has rated the candidate. */
+  marks_hidden: boolean;
+};
+
+export type Recording = {
+  id: string;
+  /** A new part starts when an earlier one broke off. */
+  part: number;
+  mode: 'audio' | 'video';
+  status: 'starting' | 'active' | 'ending' | 'complete' | 'failed';
+  /** `ready` and `original` can be played. */
+  processing_status: 'waiting' | 'ready' | 'original' | 'failed' | 'deleted';
+  file_format: string;
+  duration_ms: number | null;
+  started_at: string | null;
+  error_code: string | null;
+  expires_at: string | null;
+};
+/** Works for a few minutes. Ask for a new one each time, and do not store it. */
+export type RecordingLink = { url: string; expires_at: string; mime_type: string };

@@ -1,3 +1,5 @@
+import { cn } from '@/lib/utils';
+
 import type { Caption, InterviewInfo } from '../types';
 import { RoomFace } from './roomFace';
 import { RoomLog } from './roomLog';
@@ -6,18 +8,31 @@ type RoomCaptionsProps = {
   captions: Caption[];
   interviewers: InterviewInfo['interviewers'];
   firstName: string;
+  isOpen: boolean;
 };
 
-/** Not a live region: the voices already say it. */
-export function RoomCaptions({ captions, interviewers, firstName }: RoomCaptionsProps) {
+/**
+ * Not a live region: the voices already say it. It stays on the page while closed, so that its height can change
+ * smoothly both ways and the room above makes place for it.
+ */
+export function RoomCaptions({ captions, interviewers, firstName, isOpen }: RoomCaptionsProps) {
   const last = captions.at(-1);
   return (
-    <section aria-label="Captions" className="shrink-0 overflow-hidden">
-      <div className="bg-code pr-(--room-side) text-primary-foreground motion-safe:animate-room-strip">
+    <section
+      aria-label="Captions"
+      inert={!isOpen}
+      className={cn(
+        'grid shrink-0 transition-[grid-template-rows] duration-300 ease-in-out motion-reduce:transition-none',
+        isOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]',
+      )}
+    >
+      <div className="min-h-0 overflow-hidden bg-code pr-(--room-side) text-primary-foreground">
         <RoomLog
           data-glide
           aria-label="What was said"
           tail={`${last?.id} ${last?.text}`}
+          // Opens at the newest line.
+          mustFollow={!isOpen}
           className="mx-auto flex h-37 max-w-[calc(860px+3rem)] flex-col gap-3 overflow-y-auto px-5 py-3 -outline-offset-2 focus-visible:outline-primary-foreground lg:h-28 lg:px-6 short:h-20"
         >
           {captions.length === 0 && <li className="my-auto text-lg">Captions appear when someone speaks.</li>}

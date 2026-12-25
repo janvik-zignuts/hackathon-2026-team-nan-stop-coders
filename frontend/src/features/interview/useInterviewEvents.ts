@@ -13,7 +13,7 @@ const READY_EVERY_MS = 2000;
 const MAX_READY = 10;
 /** The next question normally starts sooner. If not, none is open any more. */
 const QUESTION_GONE_MS = 8000;
-/** A wish to pause or go on without an answer. The button works again after it. */
+/** A wish to go on without an answer. The button works again after it. */
 const ANSWER_MS = 5000;
 
 type InterviewEventsOptions = {
@@ -201,10 +201,6 @@ export function useInterviewEvents(options: InterviewEventsOptions) {
     clearError: () => setErrorMessage(null),
     tell,
     /** The page changes when the interviewers answer, not now. */
-    askToPause: () => {
-      setIsPauseBusy(true);
-      tell({ type: 'candidate.pause_requested', payload: {} });
-    },
     askToResume: () => {
       setIsPauseBusy(true);
       tell({ type: 'candidate.resume_requested', payload: {} });
@@ -221,10 +217,10 @@ export function useInterviewEvents(options: InterviewEventsOptions) {
       typingSentAt.current = isTyping ? now : 0;
       tell({ type: 'candidate.typing_changed', payload: { is_typing: isTyping } });
     },
-    sendMessage: (text: string, isCode: boolean) => {
+    sendMessage: (text: string) => {
       // The interviewers stop waiting for typing when the message arrives.
       typingSentAt.current = 0;
-      return delivery.send(text, isCode, question?.question_id ?? null);
+      return delivery.send(text, question?.question_id ?? null);
     },
     retryMessage: delivery.retry,
   };

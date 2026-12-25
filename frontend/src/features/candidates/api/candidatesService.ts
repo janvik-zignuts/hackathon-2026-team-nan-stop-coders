@@ -167,14 +167,21 @@ export const candidatesService = {
     api.get<ReadingPreview>(urls.RESUME_READINGS.PREVIEW(id), options),
 
   resumeMatch: (id: string, options?: RequestOptions) => api.get<ResumeMatch>(urls.APPLICATIONS.RESUME(id), options),
-  /** Compares the resume with the job again, and waits for the answer. The old result is gone at once. */
-  matchAgain: async (id: string): Promise<void> => {
-    const { job_id } = await api.post<{ job_id: string }>(urls.APPLICATIONS.RESUME_MATCH(id));
+  /**
+   * Compares the resume with the job again, and waits for the answer. The old result is gone at once.
+   * `onStatus` gets the status of the work each time the server is asked.
+   */
+  matchAgain: async (id: string, onStatus: (status: BackgroundJobStatus) => void): Promise<void> => {
+    const { job_id, status: firstStatus } = await api.post<{ job_id: string; status: BackgroundJobStatus }>(
+      urls.APPLICATIONS.RESUME_MATCH(id),
+    );
+    onStatus(firstStatus);
     const stopAt = Date.now() + STOP_FOLLOWING_MATCH_MS;
     while (Date.now() < stopAt) {
       await wait(MATCH_POLL_MS);
       try {
         const { status } = await api.get<{ status: BackgroundJobStatus }>(urls.BACKGROUND_JOBS.DETAIL(job_id));
+        onStatus(status);
         if (status === 'done' || status === 'failed') return;
       } catch (error) {
         // The match has started. The saved result, read after this, says how it ended.
