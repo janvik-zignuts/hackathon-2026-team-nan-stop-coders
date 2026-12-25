@@ -18,7 +18,6 @@ from src.campaigns.constants import (
     COPY_PREFIX,
     DEFAULT_LENGTH,
     FULL_SHARE,
-    JOB_DESCRIPTION_MIN_LENGTH,
     NAME_MAX_LENGTH,
     NAME_MIN_LENGTH,
     REVIEWER_PERMISSIONS,
@@ -74,7 +73,6 @@ from src.campaigns.schemas import (
     SkillInput,
     SkillRead,
     SkillsUpdate,
-    SourceCounts,
     StageCounts,
     StepNotice,
     StepRead,
@@ -89,9 +87,11 @@ from src.campaigns.utils import (
     find_blocked_word,
     today_in,
 )
-from src.candidates.constants import FINAL_STAGES, Stage
+from src.candidates.constants import FINAL_STAGES, CandidateSource, Stage
 from src.candidates.models import Application
 from src.exceptions import NotFoundError
+from src.jobs import service as campaign_job_service
+from src.jobs.schemas import JobCount
 from src.messages.constants import MessageTemplate
 from src.models import AuditedBase, generate_id
 from src.organisations import service as organisation_service
@@ -366,12 +366,19 @@ async def list_campaigns(
     query = query.order_by(Campaign.created_at.desc(), Campaign.id)
 
     rows, total = await organisation_service.fetch_page(session, query, page)
+    jobs = await campaign_job_service.list_campaign_jobs(
+        session, [campaign.id for campaign, _ in rows]
+    )
     items = [
         CampaignListItem(
             id=campaign.id,
             name=campaign.name,
             template=CampaignTemplate(campaign.template),
-            openings=campaign.openings,
+            jobs=[
+                campaign_job_service.read_brief(linked)
+                for linked in jobs.get(campaign.id, [])
+            ],
+            openings=_count_openings(jobs.get(campaign.id, [])),
             opens_on=campaign.opens_on,
             closes_on=campaign.closes_on,
             status=CampaignStatus(campaign.status),
@@ -384,12 +391,17 @@ async def list_campaigns(
     return items, total
 
 
+def _count_openings(jobs: Sequence[campaign_job_service.LinkedJob]) -> int:
+    return sum(linked.openings for linked in jobs if linked.is_active)
+
+
 async def read_campaign(
     session: AsyncSession, context: AuthContext, campaign: Campaign
 ) -> CampaignRead:
     """The campaign as this person may see it."""
     steps = await list_steps(session, campaign.id)
     rule = await get_rule(session, campaign.id)
+    jobs = await campaign_job_service.list_jobs_of(session, campaign.id)
     setup = None
     if "campaigns.update" in context.permissions:
         setup = await _read_setup(session, campaign, steps, rule)
@@ -397,9 +409,12 @@ async def read_campaign(
         id=campaign.id,
         name=campaign.name,
         template=CampaignTemplate(campaign.template),
-        openings=campaign.openings,
+        description=campaign.description,
+        jobs=await campaign_job_service.read_campaign_jobs(session, campaign.id, jobs),
+        openings=_count_openings(jobs),
         opens_on=campaign.opens_on,
         closes_on=campaign.closes_on,
+        registration_enabled=campaign.registration_enabled,
         status=CampaignStatus(campaign.status),
         created_at=campaign.created_at,
         steps=[StepRead.model_validate(step) for step in steps],
@@ -450,7 +465,6 @@ async def _read_setup(
         .limit(1)
     )
     return CampaignSetup(
-        job_description=campaign.job_description,
         setup_step=campaign.setup_step,
         first_step_access=FirstStepAccess(campaign.first_step_access),
         skills=[SkillRead.model_validate(skill) for skill in skills],
@@ -497,8 +511,8 @@ async def create_campaign(
         organisation_id=context.organisation_id,
         template=template,
         name="",
-        job_description="",
-        openings=1,
+        description="",
+        registration_enabled=True,
         opens_on=today,
         closes_on=today + DEFAULT_LENGTH,
         status=CampaignStatus.DRAFT,
@@ -543,25 +557,30 @@ async def create_campaign(
 async def update_campaign(
     session: AsyncSession, context: AuthContext, campaign_id: str, data: CampaignUpdate
 ) -> Campaign:
-    """Save the job details. A draft can be incomplete, because publishing checks it."""
+    """Save the details and jobs. A draft can be incomplete; publishing checks it."""
     campaign = await get_campaign(session, context, campaign_id, for_update=True)
     check_not_changed(campaign, data.updated_at)
     changes = {
         name: value
         for name, value in data.model_dump(
-            exclude_unset=True, exclude={"updated_at"}
+            exclude_unset=True, exclude={"updated_at", "jobs"}
         ).items()
         if getattr(campaign, name) != value
     }
     # The setup screen is only a bookmark, so it can always be saved
     details = changes.keys() - {"setup_step"}
-    if details and campaign.status == CampaignStatus.CLOSED:
+    if (details or data.jobs is not None) and campaign.status == CampaignStatus.CLOSED:
         raise CampaignClosedError
     if details and campaign.status != CampaignStatus.DRAFT:
         await _check_published_details(session, campaign, changes)
     if changes:
         for name, value in changes.items():
             setattr(campaign, name, value)
+    if data.jobs is not None:
+        await campaign_job_service.save_campaign_jobs(
+            session, campaign, data.jobs, context.user.id
+        )
+    if changes or data.jobs is not None:
         touch_campaign(campaign, context.user.id)
     await session.commit()
     return campaign
@@ -571,18 +590,11 @@ async def _check_published_details(
     session: AsyncSession, campaign: Campaign, changes: dict[str, object]
 ) -> None:
     """After publishing, details must stay complete and fair to people who applied."""
-    if changes.keys() & {"name", "job_description"} and await _has_applications(
-        session, campaign.id
-    ):
+    if "name" in changes and await _has_applications(session, campaign.id):
         raise DetailsLockedError
     name = changes.get("name", campaign.name)
     if len(str(name)) < NAME_MIN_LENGTH:
         raise SetupFieldError("body.name", CampaignMessage.NAME_MISSING)
-    description = changes.get("job_description", campaign.job_description)
-    if len(str(description).strip()) < JOB_DESCRIPTION_MIN_LENGTH:
-        raise SetupFieldError(
-            "body.job_description", CampaignMessage.JOB_DESCRIPTION_SHORT
-        )
     if not changes.keys() & {"opens_on", "closes_on"}:
         return
     opens_on = changes.get("opens_on", campaign.opens_on)
@@ -609,8 +621,11 @@ async def request_suggestions(
     # People may already have applied to a published campaign with the current setup
     if campaign.status != CampaignStatus.DRAFT:
         raise NotDraftError
-    if len(campaign.job_description.strip()) < JOB_DESCRIPTION_MIN_LENGTH:
-        raise SetupFieldError("job_description", CampaignMessage.JOB_DESCRIPTION_SHORT)
+    problems = campaign_job_service.find_problems(
+        await campaign_job_service.list_jobs_of(session, campaign.id)
+    )
+    if problems:
+        raise SetupFieldError("jobs", f"{problems[0]}.")
     job = await job_service.add_job(
         session,
         kind=SUGGEST_SETUP_JOB,
@@ -1077,8 +1092,9 @@ async def find_missing(session: AsyncSession, campaign: Campaign) -> list[Missin
     settings = await _get_settings(session, campaign.organisation_id)
     if len(campaign.name.strip()) < NAME_MIN_LENGTH:
         add(SetupStep.JOB, "Add a campaign name")
-    if len(campaign.job_description.strip()) < JOB_DESCRIPTION_MIN_LENGTH:
-        add(SetupStep.JOB, "Add a job description of at least two sentences")
+    jobs = await campaign_job_service.list_jobs_of(session, campaign.id)
+    for problem in campaign_job_service.find_problems(jobs):
+        add(SetupStep.JOB, problem)
     if campaign.opens_on is None or campaign.closes_on is None:
         add(SetupStep.JOB, "Add the opening and closing dates")
     elif campaign.closes_on < campaign.opens_on:
@@ -1194,6 +1210,7 @@ async def publish_campaign(
     campaign.status = CampaignStatus.PUBLISHED
     campaign.public_slug = secrets.token_urlsafe(SLUG_BYTES)
     campaign.published_at = datetime.now(UTC)
+    await campaign_job_service.activate_jobs(session, campaign.id, context.user.id)
     touch_campaign(campaign, context.user.id)
     _record(
         session,
@@ -1323,8 +1340,8 @@ async def copy_campaign(
         organisation_id=source.organisation_id,
         template=source.template,
         name=f"{COPY_PREFIX}{source.name}"[:NAME_MAX_LENGTH] if source.name else "",
-        job_description=source.job_description,
-        openings=source.openings,
+        description=source.description,
+        registration_enabled=True,
         opens_on=today,
         closes_on=today + DEFAULT_LENGTH,
         status=CampaignStatus.DRAFT,
@@ -1337,6 +1354,12 @@ async def copy_campaign(
     touch_campaign(campaign, actor_id)
     # The other rows point to the campaign, and the questions to the skills
     await session.flush()
+    campaign_job_service.copy_campaign_jobs(
+        session,
+        await campaign_job_service.list_jobs_of(session, source.id),
+        campaign,
+        actor_id,
+    )
     skill_ids = await _copy_setup(session, source, campaign, actor_id)
     await session.flush()
     await _copy_questions(session, source, campaign, skill_ids, actor_id)
@@ -1528,14 +1551,15 @@ async def read_progress(
     groups = await session.execute(select(*people.c, func.count()).group_by(*people.c))
     applied = tested = interviewed = on_hold = 0
     stages = dict.fromkeys(StageCounts.model_fields, 0)
-    sources = dict.fromkeys(SourceCounts.model_fields, 0)
+    sources = dict.fromkeys(CandidateSource, 0)
     for stage, source, is_on_hold, was_tested, was_interviewed, count in groups:
         applied += count
         stages[stage] += count
-        sources[source] += count
+        sources[CandidateSource(source)] += count
         tested += count if was_tested else 0
         interviewed += count if was_interviewed else 0
         on_hold += count if is_on_hold and stage not in FINAL_STAGES else 0
+    applied_by_job = await campaign_job_service.count_applied(session, campaign.id)
     return CampaignProgress(
         applied=applied,
         tested=tested if StepKind.TEST in kinds else None,
@@ -1543,5 +1567,13 @@ async def read_progress(
         selected=stages[Stage.SELECTED],
         on_hold=on_hold,
         stages=StageCounts(**stages),
-        sources=SourceCounts(**sources),
+        sources=sources,
+        jobs=[
+            JobCount(
+                job_id=linked.job.id,
+                title=linked.job.title,
+                applied=applied_by_job.get(linked.job.id, 0),
+            )
+            for linked in await campaign_job_service.list_jobs_of(session, campaign.id)
+        ],
     )

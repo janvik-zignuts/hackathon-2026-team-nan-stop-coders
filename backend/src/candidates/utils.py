@@ -30,6 +30,7 @@ from src.candidates.constants import (
     MIN_YEAR,
     NAME_MAX_LENGTH,
     PHONE_MAX_LENGTH,
+    CandidateSource,
     MatchResult,
     RowProblem,
     RuleName,
@@ -158,6 +159,7 @@ class CheckedRow:
     problems: list[str]
     # Empty when the row has a problem
     details: ApplicantDetails | None = None
+    source: CandidateSource = CandidateSource.CSV_IMPORT
 
 
 def normalise_email(email: str) -> str:
@@ -166,6 +168,14 @@ def normalise_email(email: str) -> str:
 
 def _read_number(value: str) -> Decimal | None:
     return Decimal(value) if _NUMBER.fullmatch(value) else None
+
+
+def _read_source(value: str) -> CandidateSource | None:
+    """`Job portal` and `JOB_PORTAL` are the same source. Empty means a CSV import."""
+    if not value:
+        return CandidateSource.CSV_IMPORT
+    name = re.sub(r"[\s_-]+", "_", value.strip().upper())
+    return CandidateSource(name) if name in set(CandidateSource) else None
 
 
 def _check_row(number: int, raw: UploadRow) -> CheckedRow:
@@ -204,7 +214,17 @@ def _check_row(number: int, raw: UploadRow) -> CheckedRow:
     elif experience is not None and not 0 <= experience <= MAX_EXPERIENCE:
         problems.append(RowProblem.EXPERIENCE_OUT_OF_RANGE)
 
-    checked = CheckedRow(row=number, name=raw.name, email=email, problems=problems)
+    source = _read_source(raw.source)
+    if source is None:
+        problems.append(RowProblem.SOURCE_NOT_KNOWN)
+
+    checked = CheckedRow(
+        row=number,
+        name=raw.name,
+        email=email,
+        problems=problems,
+        source=source or CandidateSource.OTHER,
+    )
     if not problems:
         checked.details = ApplicantDetails(
             name=raw.name,

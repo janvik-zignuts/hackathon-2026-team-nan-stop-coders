@@ -22,9 +22,10 @@ from src.candidates.constants import (
     MATCH_RESUME_JOB,
     MAX_RESUME_SIZE,
     RECHECK_BATCH_SIZE,
-    ApplicationSource,
     AuditAction,
     CandidateMessage,
+    CandidateSource,
+    CandidateType,
     MatchResult,
     MatchStatus,
     ResumeFileStatus,
@@ -49,6 +50,7 @@ from src.candidates.schemas import (
     RuleOverrideRead,
     RuleReason,
     UploadCheck,
+    UploadRequest,
     UploadResult,
     UploadRow,
     UploadRowRead,
@@ -68,6 +70,7 @@ from src.files import utils as file_utils
 from src.files.models import FileAsset
 from src.interviews import constants as interview_constants
 from src.interviews.models import InterviewWindow
+from src.jobs import service as campaign_job_service
 from src.messages import constants as message_constants
 from src.models import generate_id
 from src.organisations.models import OrganisationSettings
@@ -145,11 +148,13 @@ async def _ensure_candidates(
     organisation_id: str,
     names: Mapping[str, str],
     actor_id: str | None,
+    *,
+    sources: Mapping[str, CandidateSource],
 ) -> dict[str, str]:
     """Return the candidate ID for each email, and add the people who are new.
 
-    `names` maps emails in small letters to names. Someone who exists already keeps
-    their name and email.
+    `names` and `sources` have emails in small letters as keys. Someone who exists
+    already keeps their name, email, type and source.
     """
     await session.execute(
         insert(Candidate)
@@ -160,6 +165,8 @@ async def _ensure_candidates(
                     "organisation_id": organisation_id,
                     "email": email,
                     "name": name,
+                    "type": CandidateType.CAMPAIGN,
+                    "source": sources[email],
                     "created_by": actor_id,
                     "updated_by": actor_id,
                 }
@@ -181,11 +188,11 @@ async def _ensure_candidates(
 
 
 async def _find_application(
-    session: AsyncSession, campaign_id: str, candidate_id: str
+    session: AsyncSession, campaign_job_id: str, candidate_id: str
 ) -> Application | None:
     return await session.scalar(
         select(Application).where(
-            Application.campaign_id == campaign_id,
+            Application.campaign_job_id == campaign_job_id,
             Application.candidate_id == candidate_id,
             Application.deleted_at.is_(None),
         )
@@ -196,14 +203,16 @@ async def add_application(
     session: AsyncSession,
     *,
     campaign: Campaign,
+    job_id: str | None,
     email: str,
     details: ApplicantDetails,
-    source: ApplicationSource,
+    source: CandidateSource,
     data_notice_accepted: bool,
     actor_id: str | None,
 ) -> tuple[Application, bool]:
-    """Add one person to a campaign, or return `(existing, False)`. Does not commit.
+    """Add one person for one job, or return `(existing, False)`. Does not commit.
 
+    The same person can apply for several jobs of a campaign, once for each.
     Check that the campaign accepts applications before calling this.
     """
     # Waits for a change of the campaign or its rules that is being saved. Both are read
@@ -212,23 +221,28 @@ async def add_application(
     if campaign.status != campaign_constants.CampaignStatus.PUBLISHED:
         # `paused` or `closed`, the same `state` as on the public apply page
         raise CandidatesNotOpenError(data={"state": campaign.status})
+    linked = await campaign_job_service.choose_job(session, campaign.id, job_id)
     rule = await campaign_service.get_rule(session, campaign.id)
     if rule is not None:
         await session.refresh(rule)
     email = normalise_email(email)
     candidates = await _ensure_candidates(
-        session, campaign.organisation_id, {email: details.name}, actor_id
+        session,
+        campaign.organisation_id,
+        {email: details.name},
+        actor_id,
+        sources={email: source},
     )
     candidate_id = candidates[email]
-    existing = await _find_application(session, campaign.id, candidate_id)
+    existing = await _find_application(session, linked.link.id, candidate_id)
     if existing is not None:
         return existing, False
 
     [application] = await _build_applications(
         session,
         campaign,
-        [(candidate_id, details)],
-        source=source,
+        linked,
+        [(candidate_id, details, source)],
         data_notice_accepted=data_notice_accepted,
         actor_id=actor_id,
     )
@@ -237,7 +251,7 @@ async def add_application(
             await _save_applications(session, campaign, [application], actor_id)
     except IntegrityError:
         # The same person applied twice at the same moment
-        existing = await _find_application(session, campaign.id, candidate_id)
+        existing = await _find_application(session, linked.link.id, candidate_id)
         if existing is None:
             raise
         return existing, False
@@ -247,9 +261,9 @@ async def add_application(
 async def _build_applications(
     session: AsyncSession,
     campaign: Campaign,
-    people: Sequence[tuple[str, ApplicantDetails]],
+    linked: campaign_job_service.LinkedJob,
+    people: Sequence[tuple[str, ApplicantDetails, CandidateSource]],
     *,
-    source: ApplicationSource,
     data_notice_accepted: bool,
     actor_id: str | None,
 ) -> list[Application]:
@@ -257,7 +271,7 @@ async def _build_applications(
     stage = await _get_first_stage(session, campaign)
     accepted_at = datetime.now(UTC) if data_notice_accepted else None
     applications = []
-    for candidate_id, details in people:
+    for candidate_id, details, source in people:
         result, reasons = check_rules(
             rule,
             degree=details.degree,
@@ -269,6 +283,9 @@ async def _build_applications(
         application = Application(
             id=generate_id(),
             organisation_id=campaign.organisation_id,
+            type=CandidateType.CAMPAIGN,
+            job_id=linked.job.id,
+            campaign_job_id=linked.link.id,
             campaign_id=campaign.id,
             candidate_id=candidate_id,
             **details.model_dump(),
@@ -411,13 +428,13 @@ async def accept_anyway(
 
 
 async def _list_existing_emails(
-    session: AsyncSession, campaign_id: str, emails: Collection[str]
+    session: AsyncSession, campaign_job_id: str, emails: Collection[str]
 ) -> set[str]:
     rows = await session.scalars(
         select(func.lower(Candidate.email))
         .join(Application, Application.candidate_id == Candidate.id)
         .where(
-            Application.campaign_id == campaign_id,
+            Application.campaign_job_id == campaign_job_id,
             Application.deleted_at.is_(None),
             Candidate.deleted_at.is_(None),
             func.lower(Candidate.email).in_(emails),
@@ -427,10 +444,10 @@ async def _list_existing_emails(
 
 
 async def _check_upload(
-    session: AsyncSession, campaign_id: str, rows: Sequence[UploadRow]
+    session: AsyncSession, campaign_job_id: str, rows: Sequence[UploadRow]
 ) -> list[CheckedRow]:
     emails = {normalise_email(row.email) for row in rows} - {""}
-    existing = await _list_existing_emails(session, campaign_id, emails)
+    existing = await _list_existing_emails(session, campaign_job_id, emails)
     return check_rows(rows, existing)
 
 
@@ -448,10 +465,11 @@ async def check_upload(
     session: AsyncSession,
     context: AuthContext,
     campaign_id: str,
-    rows: Sequence[UploadRow],
+    data: UploadRequest,
 ) -> UploadCheck:
     campaign = await campaign_service.get_campaign(session, context, campaign_id)
-    checked_rows = await _check_upload(session, campaign.id, rows)
+    linked = await campaign_job_service.choose_job(session, campaign.id, data.job_id)
+    checked_rows = await _check_upload(session, linked.link.id, data.rows)
     ready = sum(not row.problems for row in checked_rows)
     return UploadCheck(
         rows=[_row_read(row) for row in checked_rows],
@@ -464,7 +482,7 @@ async def confirm_upload(
     session: AsyncSession,
     context: AuthContext,
     campaign_id: str,
-    rows: Sequence[UploadRow],
+    data: UploadRequest,
 ) -> UploadResult:
     """Add the good rows. People, messages and history are saved together."""
     # Here and not above, because messages builds on this module
@@ -482,20 +500,29 @@ async def confirm_upload(
         raise CandidatesNotOpenError(CandidateMessage.CLOSING_DATE_PASSED)
 
     actor_id = context.user.id
-    checked_rows = await _check_upload(session, campaign.id, rows)
-    good = {row.email: row.details for row in checked_rows if row.details is not None}
+    linked = await campaign_job_service.choose_job(session, campaign.id, data.job_id)
+    checked_rows = await _check_upload(session, linked.link.id, data.rows)
+    good = {
+        row.email: (row.details, row.source)
+        for row in checked_rows
+        if row.details is not None
+    }
     if good:
         candidates = await _ensure_candidates(
             session,
             campaign.organisation_id,
-            {email: details.name for email, details in good.items()},
+            {email: details.name for email, (details, _) in good.items()},
             actor_id,
+            sources={email: source for email, (_, source) in good.items()},
         )
         applications = await _build_applications(
             session,
             campaign,
-            [(candidates[email], details) for email, details in good.items()],
-            source=ApplicationSource.UPLOAD,
+            linked,
+            [
+                (candidates[email], details, source)
+                for email, (details, source) in good.items()
+            ],
             data_notice_accepted=False,
             actor_id=actor_id,
         )
@@ -517,7 +544,7 @@ async def confirm_upload(
             organisation_id=campaign.organisation_id,
             actor_id=actor_id,
             actor_label=context.user.name,
-            after={"count": len(applications)},
+            after={"count": len(applications), "job_id": linked.job.id},
         )
     await session.commit()
     skipped = [_row_read(row) for row in checked_rows if row.problems]
@@ -670,6 +697,8 @@ async def upload_resumes(
     context: AuthContext,
     campaign_id: str,
     files: Sequence[UploadFile],
+    *,
+    job_id: str | None,
 ) -> ResumeUploadResult:
     """Save each file for the person whose email is its name.
 
@@ -681,7 +710,7 @@ async def upload_resumes(
     actor_id, actor_label = context.user.id, context.user.name
 
     emails = [email_from_filename(file.filename or "") for file in files]
-    rows = await session.execute(
+    query = (
         select(func.lower(Candidate.email), Application.id)
         .join(Application, Application.candidate_id == Candidate.id)
         .where(
@@ -692,15 +721,22 @@ async def upload_resumes(
             func.lower(Candidate.email).in_({email for email in emails if email}),
         )
     )
-    application_ids = {email: application_id for email, application_id in rows}
+    if job_id is not None:
+        query = query.where(Application.job_id == job_id)
+    application_ids: dict[str, list[str]] = {}
+    for email, application_id in await session.execute(query):
+        application_ids.setdefault(email, []).append(application_id)
 
     results: list[ResumeFileRead] = []
     done: set[str] = set()
     for file, email in zip(files, emails, strict=True):
-        application_id = application_ids.get(email) if email else None
+        found = application_ids.get(email, []) if email else []
+        application_id = found[0] if len(found) == 1 else None
         status, reason = ResumeFileStatus.REFUSED, ""
         if email is None:
             reason = CandidateMessage.RESUME_NOT_SUPPORTED
+        elif len(found) > 1:
+            reason = CandidateMessage.RESUME_CHOOSE_JOB
         elif application_id is None:
             status = ResumeFileStatus.NO_MATCH
             reason = CandidateMessage.RESUME_NO_MATCH

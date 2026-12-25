@@ -16,6 +16,7 @@ from src.candidates import models as candidates_models  # noqa: F401
 from src.config import settings
 from src.files import models as files_models  # noqa: F401
 from src.interviews import models as interviews_models  # noqa: F401
+from src.jobs import models as jobs_models  # noqa: F401
 from src.messages import models as messages_models  # noqa: F401
 from src.models import Base
 from src.organisations import models as organisations_models  # noqa: F401

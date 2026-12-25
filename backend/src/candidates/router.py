@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 
 from src.auth.dependencies import (
     DbSession,
@@ -49,14 +49,15 @@ INVALID = "Validation failed"
     description=(
         "Requires `candidates.create`. Adds nobody. Send the rows of the pasted text or "
         "CSV file as text, 1 to 1,000. Each row comes back as `ready`, or as `problem` "
-        "with every problem in words. Name and email are required."
+        "with every problem in words. Name and email are required. All rows are for one "
+        "job: send `job_id` when the campaign has more than one."
     ),
     responses=error_responses(
         {
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
             404: CAMPAIGN_NOT_FOUND,
-            422: "No rows, more than 1,000 rows, or a value that is not text",
+            422: "No rows, more than 1,000 rows, a value that is not text, or no job chosen",
         }
     ),
 )
@@ -64,7 +65,7 @@ async def check_candidate_upload(
     campaign_id: IdStr, data: UploadRequest, context: CanCreate, session: DbSession
 ) -> ApiResponse[UploadCheck]:
     try:
-        result = await service.check_upload(session, context, campaign_id, data.rows)
+        result = await service.check_upload(session, context, campaign_id, data)
         return success(CandidateMessage.ROWS_CHECKED, result)
     except Exception as exc:
         raise_api_error(exc)
@@ -85,7 +86,7 @@ async def check_candidate_upload(
             403: NO_PERMISSION,
             404: CAMPAIGN_NOT_FOUND,
             409: "The campaign is not published, or its closing date has passed",
-            422: "No rows, more than 1,000 rows, or a value that is not text",
+            422: "No rows, more than 1,000 rows, a value that is not text, or no job chosen",
         }
     ),
 )
@@ -93,7 +94,7 @@ async def confirm_candidate_upload(
     campaign_id: IdStr, data: UploadRequest, context: CanCreate, session: DbSession
 ) -> ApiResponse[UploadResult]:
     try:
-        result = await service.confirm_upload(session, context, campaign_id, data.rows)
+        result = await service.confirm_upload(session, context, campaign_id, data)
         return success(CandidateMessage.CANDIDATES_ADDED, result)
     except Exception as exc:
         raise_api_error(exc)
@@ -109,7 +110,8 @@ async def confirm_candidate_upload(
         "its name, such as `meera@mail.example.pdf`. PDF or DOCX, up to 5 MB each. The "
         "answer is 200 even if some files were not saved, so check the `status` of each "
         "file. An earlier resume is replaced, and the match with the skills starts by "
-        "itself."
+        "itself. Someone who applied for several jobs needs `job_id`; without it, their "
+        "file is `refused`."
     ),
     responses=error_responses(
         {
@@ -132,9 +134,14 @@ async def upload_candidate_resumes(
             description="Each file is named after an email",
         ),
     ],
+    job_id: Annotated[
+        IdStr | None, Form(description="Only people who applied for this job")
+    ] = None,
 ) -> ApiResponse[ResumeUploadResult]:
     try:
-        result = await service.upload_resumes(session, context, campaign_id, files)
+        result = await service.upload_resumes(
+            session, context, campaign_id, files, job_id=job_id
+        )
         return success(CandidateMessage.RESUMES_CHECKED, result)
     except Exception as exc:
         raise_api_error(exc)

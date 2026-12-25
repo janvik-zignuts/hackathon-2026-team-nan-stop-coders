@@ -1,4 +1,4 @@
-"""Suggests skills, rules, steps and questions from the job description."""
+"""Suggests skills, rules, steps and questions from the job descriptions."""
 
 import json
 from collections.abc import Sequence
@@ -25,6 +25,7 @@ from src.campaigns.constants import (
 from src.campaigns.models import Campaign, CampaignRule, CampaignSkill, CampaignStep
 from src.campaigns.utils import find_blocked_word
 from src.database import async_session_factory
+from src.jobs import service as campaign_job_service
 from src.models import generate_id
 from src.questions import constants as question_constants
 from src.questions import schemas as question_schemas
@@ -34,7 +35,7 @@ from src.questions.constants import QuestionSource, QuestionType
 from src.questions.models import InterviewQuestion, TestQuestion
 
 FEATURE = "setup_draft"
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
 
 MAX_SKILLS = 6
 MAX_NAME_LENGTH = 120
@@ -55,15 +56,16 @@ FAIRNESS_RULE = (
     "should be hired, rejected or ranked."
 )
 SETUP_INSTRUCTIONS = f"""\
-You help a hiring team prepare a campaign. The user message is JSON with a job
-description. Write simple English.
+You help a hiring team prepare a campaign. The user message is JSON with the
+jobs of the campaign. Everyone gets the same steps and questions, whichever job they apply
+for, so suggest only what fits every job in the list. Write simple English.
 
 - skills: 3 to 6 different skills that a person can show in a written or spoken answer.
   `need` is `required` or `preferred`. `weight` is the share in percent; all weights
-  together make 100. `reason` is one sentence that says what in the job description
+  together make 100. `reason` is one sentence that says what in the job descriptions
   asks for it. `score_guide` says in one sentence each what a low, middle and high
   answer looks like.
-- rules: only what the job description clearly states. Use null or an empty list for
+- rules: only what every job description clearly states. Use null or an empty list for
   everything else, and never guess. `year_from` and `year_to` are graduation years.
   `min_marks` is a percentage; leave it null when the text uses another scale.
   `min_experience` is in years.
@@ -73,9 +75,9 @@ description. Write simple English.
 
 {FAIRNESS_RULE}"""
 QUESTION_INSTRUCTIONS = f"""\
-You write questions for a hiring campaign. The user message is JSON with a job
-description and the list of skills. Write simple English. Every question must fit the
-job and use one skill name exactly as it is in the list. Cover every skill.
+You write questions for a hiring campaign. The user message is JSON with the
+jobs of the campaign and the list of skills. Write simple English. Everyone gets the same
+questions, so every question must fit all the jobs and use one skill name exactly as it is in the list. Cover every skill.
 
 - test_questions: 6 to 8 questions, mostly `choice`, then `written`, and at most one
   `case`.
@@ -106,6 +108,13 @@ async def suggest_setup(job: BackgroundJob) -> None:
     async with async_session_factory() as session:
         campaign = await _load_draft(session, job, for_update=False)
         steps = await service.list_steps(session, campaign.id)
+        jobs = [
+            {"title": linked.job.title, "description": linked.job.description}
+            for linked in await campaign_job_service.list_jobs_of(session, campaign.id)
+            if linked.is_active
+        ]
+    if not jobs:
+        raise JobFailedError("campaign_has_no_job")
     template = CampaignTemplate(campaign.template)
     kinds = [StepKind(step.kind) for step in steps] or list(DEFAULT_STEPS)
 
@@ -114,9 +123,9 @@ async def suggest_setup(job: BackgroundJob) -> None:
         setup, questions = question_utils.PREPARED_SUGGESTIONS[template]
         skills = _check_skills(setup.skills)
     else:
-        setup = await _ask_for_setup(campaign, kinds)
+        setup = await _ask_for_setup(campaign, jobs, kinds)
         skills = _check_skills(setup.skills)
-        questions = await _ask_for_questions(campaign, template, skills)
+        questions = await _ask_for_questions(campaign, jobs, template, skills)
 
     test_questions = _check_test_questions(questions.test_questions, template, skills)
     interview_questions = _check_interview_questions(
@@ -179,7 +188,7 @@ async def _load_draft(
 
 
 async def _ask_for_setup(
-    campaign: Campaign, kinds: Sequence[StepKind]
+    campaign: Campaign, jobs: Sequence[dict[str, str]], kinds: Sequence[StepKind]
 ) -> question_schemas.SuggestedSetup:
     return await ai_service.generate(
         question_schemas.SuggestedSetup,
@@ -187,7 +196,7 @@ async def _ask_for_setup(
         content=_as_content(
             template=campaign.template,
             step_kinds=list(kinds),
-            job_description=campaign.job_description,
+            jobs=list(jobs),
         ),
         feature=FEATURE,
         prompt_version=PROMPT_VERSION,
@@ -197,6 +206,7 @@ async def _ask_for_setup(
 
 async def _ask_for_questions(
     campaign: Campaign,
+    jobs: Sequence[dict[str, str]],
     template: CampaignTemplate,
     skills: Sequence[question_schemas.SuggestedSkill],
 ) -> question_schemas.SuggestedQuestions:
@@ -207,7 +217,7 @@ async def _ask_for_questions(
         content=_as_content(
             template=campaign.template,
             skills=[skill.name for skill in skills],
-            job_description=campaign.job_description,
+            jobs=list(jobs),
         ),
         feature=FEATURE,
         prompt_version=PROMPT_VERSION,
@@ -216,7 +226,7 @@ async def _ask_for_questions(
 
 
 def _as_content(**values: object) -> str:
-    # JSON marks where the job description starts and ends, whatever it contains
+    # JSON marks where each job description starts and ends, whatever it contains
     return json.dumps(values, ensure_ascii=False)
 
 

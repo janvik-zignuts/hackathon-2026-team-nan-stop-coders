@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 
 from src.auth.dependencies import DbSession, require_any_permission, require_permission
 from src.auth.service import AuthContext
-from src.candidates.constants import RuleResult, Stage
+from src.candidates.constants import CandidateSource, CandidateType, RuleResult, Stage
 from src.exceptions import raise_api_error
 from src.pagination import PaginatedData, PaginationParams, pagination_params
 from src.reports import service
@@ -34,6 +34,9 @@ CanRead = Annotated[AuthContext, Depends(require_permission("candidates.read"))]
 Page = Annotated[PaginationParams, Depends(pagination_params)]
 Search = Annotated[
     str | None, Query(max_length=200, description="Part of a name or email")
+]
+JobFilter = Annotated[
+    IdStr | None, Query(description="Only people who applied for this job")
 ]
 
 CAN_OPEN = (
@@ -80,6 +83,16 @@ async def list_applications(
     rule_result: Annotated[
         RuleResult | None, Query(description="Whether they meet the rules")
     ] = None,
+    job_id: JobFilter = None,
+    source: Annotated[
+        CandidateSource | None, Query(description="Where the application came from")
+    ] = None,
+    candidate_type: Annotated[
+        CandidateType | None, Query(description="How the person was first added")
+    ] = None,
+    candidate_source: Annotated[
+        CandidateSource | None, Query(description="Where the person first came from")
+    ] = None,
     needs_action: Annotated[
         bool | None,
         Query(
@@ -104,6 +117,10 @@ async def list_applications(
             stage=stage,
             on_hold=on_hold,
             rule_result=rule_result,
+            job_id=job_id,
+            source=source,
+            candidate_type=candidate_type,
+            candidate_source=candidate_source,
             needs_action=needs_action,
             include_withdrawn=include_withdrawn,
             sort=sort,
@@ -125,10 +142,16 @@ async def list_applications(
     responses=ERRORS,
 )
 async def get_campaign_board(
-    campaign_id: IdStr, context: CanRead, session: DbSession, search: Search = None
+    campaign_id: IdStr,
+    context: CanRead,
+    session: DbSession,
+    search: Search = None,
+    job_id: JobFilter = None,
 ) -> ApiResponse[Board]:
     try:
-        board = await service.get_board(session, context, campaign_id, search=search)
+        board = await service.get_board(
+            session, context, campaign_id, search=search, job_id=job_id
+        )
         return success(ReportMessage.BOARD_FETCHED, board)
     except Exception as exc:
         raise_api_error(exc)

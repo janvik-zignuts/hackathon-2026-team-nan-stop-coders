@@ -7,11 +7,13 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -21,7 +23,7 @@ from src.models import ID_LENGTH, AuditedBase
 
 
 class Campaign(AuditedBase):
-    """One job a company is hiring for."""
+    """One public hiring campaign. `CampaignJob` lists its jobs."""
 
     __tablename__ = "campaign"
     __table_args__ = (
@@ -37,8 +39,10 @@ class Campaign(AuditedBase):
             "first_step_access IN ('open', 'approval')",
             name="ck_campaign_first_step_access_allowed",
         ),
-        CheckConstraint("openings >= 1", name="ck_campaign_openings_positive"),
         CheckConstraint("setup_step BETWEEN 0 AND 3", name="ck_campaign_setup_step"),
+        UniqueConstraint(
+            "id", "organisation_id", name="uq_campaign_id_organisation_id"
+        ),
         Index(
             "ix_campaign_organisation_id_status_created_at",
             "organisation_id",
@@ -59,11 +63,14 @@ class Campaign(AuditedBase):
     name: Mapped[str] = mapped_column(
         String(120), server_default=text("''"), comment="Empty only while a draft"
     )
-    job_description: Mapped[str] = mapped_column(
-        Text, server_default=text("''"), comment="Plain text, never shown as HTML"
+    description: Mapped[str] = mapped_column(
+        Text,
+        server_default=text("''"),
+        comment="About the campaign, for the apply page. Plain text",
     )
-    openings: Mapped[int] = mapped_column(
-        Integer, server_default=text("1"), comment="How many people to hire"
+    registration_enabled: Mapped[bool] = mapped_column(
+        server_default=text("true"),
+        comment="False: the public link takes nobody new. The team can still add people",
     )
     opens_on: Mapped[date | None] = mapped_column(
         Date, comment="First day people can apply, in the organisation's timezone"
@@ -106,6 +113,65 @@ class Campaign(AuditedBase):
     suggestions_simulated: Mapped[bool] = mapped_column(
         server_default=text("false"),
         comment="True when the last suggestions came from a prepared template",
+    )
+
+
+class CampaignJob(AuditedBase):
+    """One job in one campaign."""
+
+    __tablename__ = "campaign_job"
+    __table_args__ = (
+        # Both sides must belong to the organisation of this row
+        ForeignKeyConstraint(
+            ["campaign_id", "organisation_id"],
+            ["campaign.id", "campaign.organisation_id"],
+            name="fk_campaign_job_campaign_id_organisation_id",
+        ),
+        ForeignKeyConstraint(
+            ["job_id", "organisation_id"],
+            ["job.id", "job.organisation_id"],
+            name="fk_campaign_job_job_id_organisation_id",
+        ),
+        # An application links to all four, so its job and campaign always match
+        UniqueConstraint(
+            "id",
+            "campaign_id",
+            "job_id",
+            "organisation_id",
+            name="uq_campaign_job_id_campaign_id_job_id_organisation_id",
+        ),
+        CheckConstraint("openings >= 1", name="ck_campaign_job_openings_positive"),
+        CheckConstraint(
+            "status IN ('active', 'inactive')", name="ck_campaign_job_status_allowed"
+        ),
+        Index(
+            "uq_campaign_job_campaign_id_job_id",
+            "campaign_id",
+            "job_id",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        {"comment": "Jobs of a campaign"},
+    )
+
+    organisation_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("organisation.id"),
+        index=True,
+        comment="Owner organisation",
+    )
+    campaign_id: Mapped[str] = mapped_column(String(ID_LENGTH), comment="Campaign")
+    job_id: Mapped[str] = mapped_column(String(ID_LENGTH), index=True, comment="Job")
+    openings: Mapped[int | None] = mapped_column(
+        Integer, comment="People to hire here. Empty: the openings of the job"
+    )
+    status: Mapped[str] = mapped_column(
+        String(30),
+        server_default=text("'active'"),
+        comment="active / inactive. Nobody new can apply for an inactive job",
+    )
+    position: Mapped[int] = mapped_column(
+        Integer, server_default=text("0"), comment="Order on screen"
     )
 
 

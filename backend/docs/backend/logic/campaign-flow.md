@@ -7,6 +7,22 @@
 - Eligibility rules only flag people. "Accept anyway" saves a reason and keeps the rule result.
 - A warning never changes a mark. The resume match is not part of a score.
 
+## Jobs, campaigns and applications
+
+| Table | One row for |
+|---|---|
+| `job` | Each position. Several campaigns can use the same job |
+| `campaign_job` | Each job in each campaign, with its own openings and status |
+| `candidate` | Each person in an organisation |
+| `application` | Each person and job. `campaign_job_id` says in which campaign |
+
+- `application.type` is `CAMPAIGN` with a `campaign_job_id`, or `NORMAL` without one. A check constraint keeps this true. Nothing creates `NORMAL` applications yet.
+- `application.campaign_id` repeats the campaign of `campaign_job_id`, so lists need no extra join. One foreign key covers the campaign job, campaign, job and organisation together, so they always match.
+- A person can apply once for each job of a campaign. Links, attempts, scores and decisions belong to the application.
+- `candidate.type` and `candidate.source` are set when the person is first added, and never change after that. The application has its own `type` and `source`.
+- Skills, rules, steps and questions belong to the campaign and are the same for all its jobs.
+- The details of a job lock when someone applies for it, and cannot change from a campaign while another campaign uses the job. A job with applications is made inactive, never removed.
+
 ## Setup and locking
 
 - Skill shares and step shares must each total 100 before approval. An edit removes the approval of that part.
@@ -29,7 +45,7 @@
 ## Privacy
 
 - Links hold a random token. Only its hash is saved, and the outbox stores a placeholder instead of the link.
-- An email that already applied gets a new link by email. The API never opens that application or says that it exists.
+- An email that already applied for the same job gets a new link by email. The API never opens that application or says that it exists.
 - Candidates never receive marks, reasons, holds, correct options or hidden tests.
 - Completing a deletion request cannot be undone. It removes personal data, the resume file, answers, mark values, warnings and ratings. The stage and the counts stay, and the score shows as incomplete.
 - A replaced resume file is permanently removed from storage. Its `file_asset` row is soft-deleted.

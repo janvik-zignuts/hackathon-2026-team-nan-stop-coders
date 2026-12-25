@@ -27,7 +27,8 @@ from src.candidate_portal.models import DeletionRequest, HelpRequest
 from src.candidates import service as candidate_service
 from src.candidates.constants import (
     FINAL_STAGES,
-    ApplicationSource,
+    CandidateSource,
+    CandidateType,
     MatchStatus,
     RuleResult,
     Stage,
@@ -36,6 +37,8 @@ from src.candidates.models import Application, Candidate, Resume
 from src.exceptions import NotFoundError
 from src.interviews.constants import TurnKind
 from src.interviews.models import InterviewTurn, InterviewWindow
+from src.jobs.models import Job
+from src.jobs.schemas import JobBrief
 from src.pagination import PaginatedData, PaginationParams
 from src.questions.constants import InterviewerRole, QuestionType
 from src.questions.models import InterviewQuestion, TestQuestion
@@ -419,15 +422,21 @@ async def _load_names(
 @dataclass
 class ListedApplication:
     application: Application
-    email: str
+    candidate: Candidate
+    job: Job
+
+    @property
+    def email(self) -> str:
+        return self.candidate.email
 
 
 def _select_applications(
     context: AuthContext, campaign_id: str, *, search: str | None = None
-) -> Select[tuple[Application, str]]:
+) -> Select[tuple[Application, Candidate, Job]]:
     query = (
-        select(Application, Candidate.email)
+        select(Application, Candidate, Job)
         .join(Candidate, Candidate.id == Application.candidate_id)
+        .join(Job, Job.id == Application.job_id)
         .where(
             Application.campaign_id == campaign_id,
             Application.organisation_id == context.organisation_id,
@@ -447,10 +456,13 @@ def _select_applications(
 
 
 async def _fetch_applications(
-    session: AsyncSession, query: Select[tuple[Application, str]]
+    session: AsyncSession, query: Select[tuple[Application, Candidate, Job]]
 ) -> list[ListedApplication]:
     rows = await session.execute(query)
-    return [ListedApplication(application, email) for application, email in rows]
+    return [
+        ListedApplication(application, candidate, job)
+        for application, candidate, job in rows
+    ]
 
 
 async def _build_items(
@@ -484,7 +496,11 @@ async def _build_items(
                 name=application.name,
                 email=row.email,
                 applied_at=application.created_at,
-                source=ApplicationSource(application.source),
+                job=JobBrief(job_id=row.job.id, title=row.job.title),
+                type=CandidateType(application.type),
+                source=CandidateSource(application.source),
+                candidate_type=CandidateType(row.candidate.type),
+                candidate_source=CandidateSource(row.candidate.source),
                 stage=Stage(application.stage),
                 on_hold=application.on_hold,
                 version=application.version,
@@ -511,6 +527,10 @@ async def list_applications(
     stage: Stage | None,
     on_hold: bool | None,
     rule_result: RuleResult | None,
+    job_id: str | None,
+    source: CandidateSource | None,
+    candidate_type: CandidateType | None,
+    candidate_source: CandidateSource | None,
     needs_action: bool | None,
     include_withdrawn: bool,
     sort: ApplicationSort,
@@ -523,6 +543,14 @@ async def list_applications(
         query = query.where(Application.on_hold.is_(on_hold))
     if rule_result is not None:
         query = query.where(Application.rule_result == rule_result)
+    if job_id is not None:
+        query = query.where(Application.job_id == job_id)
+    if source is not None:
+        query = query.where(Application.source == source)
+    if candidate_type is not None:
+        query = query.where(Candidate.type == candidate_type)
+    if candidate_source is not None:
+        query = query.where(Candidate.source == candidate_source)
     if not include_withdrawn:
         query = query.where(Application.withdrawn_at.is_(None))
     newest_first = query.order_by(Application.created_at.desc(), Application.id.desc())
@@ -591,6 +619,7 @@ async def get_board(
     campaign_id: str,
     *,
     search: str | None,
+    job_id: str | None,
 ) -> Board:
     await _get_campaign(session, context, campaign_id)
     steps = await campaign_service.list_steps(session, campaign_id)
@@ -598,6 +627,8 @@ async def get_board(
     query = _select_applications(context, campaign_id, search=search).where(
         Application.withdrawn_at.is_(None)
     )
+    if job_id is not None:
+        query = query.where(Application.job_id == job_id)
     ranked = query.with_only_columns(
         Application.id,
         func.row_number()
@@ -669,7 +700,11 @@ async def export_campaign(
         "marks_percent",
         "experience_years",
         "location",
+        "job",
+        "type",
         "source",
+        "candidate_type",
+        "candidate_source",
         "applied_at",
         "stage",
         "on_hold",
@@ -698,7 +733,11 @@ async def export_campaign(
                 application.marks_percent,
                 application.experience_years,
                 application.location,
+                row.job.title,
+                application.type,
                 application.source,
+                row.candidate.type,
+                row.candidate.source,
                 application.created_at.isoformat(timespec="seconds"),
                 application.stage,
                 "yes" if application.on_hold else "no",
@@ -736,8 +775,9 @@ async def export_campaign(
 
 async def list_home_actions(session: AsyncSession, context: AuthContext) -> HomeActions:
     query = (
-        select(Application, Campaign.name)
+        select(Application, Campaign.name, Job.title)
         .join(Campaign, Campaign.id == Application.campaign_id)
+        .join(Job, Job.id == Application.job_id)
         .where(
             Campaign.organisation_id == context.organisation_id,
             Campaign.status.in_((CampaignStatus.PUBLISHED, CampaignStatus.PAUSED)),
@@ -759,10 +799,10 @@ async def list_home_actions(session: AsyncSession, context: AuthContext) -> Home
             )
         )
     rows = [
-        (application, campaign_name)
-        for application, campaign_name in await session.execute(query)
+        (application, campaign_name, job_title)
+        for application, campaign_name, job_title in await session.execute(query)
     ]
-    campaign_ids = {application.campaign_id for application, _ in rows}
+    campaign_ids = {application.campaign_id for application, _, _ in rows}
     if not campaign_ids:
         return HomeActions(items=[], total=0)
     steps = await session.scalars(
@@ -780,30 +820,33 @@ async def list_home_actions(session: AsyncSession, context: AuthContext) -> Home
         )
     )
     overviews = await load_overviews(
-        session, [application for application, _ in rows], list(steps), list(skills)
+        session, [application for application, _, _ in rows], list(steps), list(skills)
     )
     rated = await _list_rated(session, context, list(overviews))
     waiting = []
-    for application, campaign_name in rows:
+    for application, campaign_name, job_title in rows:
         action = _choose_action(context, application, overviews[application.id], rated)
         if _needs_action(context, action):
-            waiting.append((application, campaign_name, action))
+            waiting.append((application, campaign_name, job_title, action))
     order = {code: place for place, code in enumerate(ActionCode)}
     # A stable sort, so the oldest stay first within one kind
-    waiting.sort(key=lambda entry: order[entry[2].code])
+    waiting.sort(key=lambda entry: order[entry[3].code])
     return HomeActions(
         items=[
             HomeAction(
                 application_id=application.id,
                 campaign_id=application.campaign_id,
                 campaign_name=campaign_name,
+                job_title=job_title,
                 name=application.name,
                 stage=application.stage,
                 on_hold=application.on_hold,
                 applied_at=application.created_at,
                 next_action=action,
             )
-            for application, campaign_name, action in waiting[:MAX_HOME_ACTIONS]
+            for application, campaign_name, job_title, action in waiting[
+                :MAX_HOME_ACTIONS
+            ]
         ],
         total=len(waiting),
     )
@@ -1065,8 +1108,9 @@ async def get_application_detail(
     is_hr = _is_hr(context)
     row = (
         await session.execute(
-            select(Campaign, Candidate.email)
+            select(Campaign, Candidate, Job)
             .join(Candidate, Candidate.id == application.candidate_id)
+            .join(Job, Job.id == application.job_id)
             .where(
                 Campaign.id == application.campaign_id,
                 Campaign.organisation_id == context.organisation_id,
@@ -1077,7 +1121,7 @@ async def get_application_detail(
     ).one_or_none()
     if row is None:
         raise NotFoundError
-    campaign, email = row
+    campaign, candidate, job = row
     overview, steps, skills = await _load_overview(session, application)
     facts = overview.facts
     kinds = {step.id: step.kind for step in steps}
@@ -1171,14 +1215,18 @@ async def get_application_detail(
         campaign_name=campaign.name,
         campaign_status=campaign.status,
         name=application.name,
-        email=email,
+        email=candidate.email,
         phone=application.phone,
         degree=application.degree,
         graduation_year=application.graduation_year,
         marks_percent=_to_float(application.marks_percent),
         experience_years=_to_float(application.experience_years),
         location=application.location,
-        source=ApplicationSource(application.source),
+        job=JobBrief(job_id=job.id, title=job.title),
+        type=CandidateType(application.type),
+        source=CandidateSource(application.source),
+        candidate_type=CandidateType(candidate.type),
+        candidate_source=CandidateSource(candidate.source),
         applied_at=application.created_at,
         data_notice_accepted_at=application.data_notice_accepted_at,
         withdrawn_at=application.withdrawn_at,

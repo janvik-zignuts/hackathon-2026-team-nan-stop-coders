@@ -13,9 +13,22 @@ class Stage(StrEnum):
 FINAL_STAGES = frozenset({Stage.SELECTED, Stage.REJECTED})
 
 
-class ApplicationSource(StrEnum):
-    LINK = "link"
-    UPLOAD = "upload"
+class CandidateType(StrEnum):
+    """For a person: how they were first added. For an application: how it was made."""
+
+    NORMAL = "NORMAL"
+    CAMPAIGN = "CAMPAIGN"
+
+
+class CandidateSource(StrEnum):
+    HR_MANUAL = "HR_MANUAL"
+    PUBLIC_LINK = "PUBLIC_LINK"
+    CSV_IMPORT = "CSV_IMPORT"
+    REFERRAL = "REFERRAL"
+    LINKEDIN = "LINKEDIN"
+    JOB_PORTAL = "JOB_PORTAL"
+    ATS_IMPORT = "ATS_IMPORT"
+    OTHER = "OTHER"
 
 
 class RuleResult(StrEnum):
@@ -129,7 +142,7 @@ class RowProblem:
     EMAIL_MISSING = "The email is missing"
     EMAIL_NOT_COMPLETE = "The email is not complete"
     EMAIL_TOO_LONG = "The email is too long"
-    ALREADY_ADDED = "Already in this campaign"
+    ALREADY_ADDED = "Already added for this job"
     PHONE_TOO_LONG = "The phone number is too long"
     DEGREE_TOO_LONG = "The degree is too long"
     LOCATION_TOO_LONG = "The location is too long"
@@ -139,6 +152,7 @@ class RowProblem:
     MARKS_OUT_OF_RANGE = "The marks must be between 0 and 100"
     EXPERIENCE_NOT_NUMBER = "The experience is not a number"
     EXPERIENCE_OUT_OF_RANGE = "The experience must be between 0 and 60 years"
+    SOURCE_NOT_KNOWN = "The source is not in the list"
 
     @staticmethod
     def repeated(row: int) -> str:
@@ -161,5 +175,8 @@ class CandidateMessage:
     RESUME_TOO_LARGE = "The resume is too large. The limit is 5 MB."
     RESUME_NOT_SUPPORTED = "The resume must be a PDF or DOCX file."
     RESUME_NO_MATCH = "Nobody in this campaign has this email."
+    RESUME_CHOOSE_JOB = (
+        "This person applied for more than one job. Choose the job first."
+    )
     RESUME_REPEATED = "This upload already has a file for the same person."
     RESUME_NOT_SAVED = "This file could not be saved. Please try again."

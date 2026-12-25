@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -17,6 +18,11 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.models import ID_LENGTH, AuditedBase
+
+SOURCES = (
+    "'HR_MANUAL', 'PUBLIC_LINK', 'CSV_IMPORT', 'REFERRAL', 'LINKEDIN', 'JOB_PORTAL', "
+    "'ATS_IMPORT', 'OTHER'"
+)
 
 
 class Candidate(AuditedBase):
@@ -31,6 +37,10 @@ class Candidate(AuditedBase):
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
+        CheckConstraint(
+            "type IN ('NORMAL', 'CAMPAIGN')", name="ck_candidate_type_allowed"
+        ),
+        CheckConstraint(f"source IN ({SOURCES})", name="ck_candidate_source_allowed"),
         {"comment": "People who applied. They have no account"},
     )
 
@@ -39,10 +49,23 @@ class Candidate(AuditedBase):
     )
     email: Mapped[str] = mapped_column(String(200), comment="Saved in small letters")
     name: Mapped[str] = mapped_column(String(200), comment="Name when first added")
+    type: Mapped[str] = mapped_column(
+        String(20),
+        server_default=text("'CAMPAIGN'"),
+        comment="NORMAL / CAMPAIGN. How the person was first added. It never changes",
+    )
+    source: Mapped[str] = mapped_column(
+        String(30),
+        server_default=text("'OTHER'"),
+        comment="Where the person first came from. The same values as in application",
+    )
 
 
 class Application(AuditedBase):
-    """One person in one campaign, with the details given for this job."""
+    """One person and one job, with the details given for it.
+
+    `CAMPAIGN`: the person applied inside a campaign. `NORMAL`: without one.
+    """
 
     __tablename__ = "application"
     __table_args__ = (
@@ -50,22 +73,42 @@ class Application(AuditedBase):
             "stage IN ('applied', 'test', 'interview', 'selected', 'rejected')",
             name="ck_application_stage_allowed",
         ),
+        CheckConstraint(f"source IN ({SOURCES})", name="ck_application_source_allowed"),
         CheckConstraint(
-            "source IN ('link', 'upload')", name="ck_application_source_allowed"
+            "(type = 'NORMAL' AND campaign_job_id IS NULL AND campaign_id IS NULL) OR "
+            "(type = 'CAMPAIGN' AND campaign_job_id IS NOT NULL "
+            "AND campaign_id IS NOT NULL)",
+            name="ck_application_type_matches_campaign",
+        ),
+        ForeignKeyConstraint(
+            ["job_id", "organisation_id"],
+            ["job.id", "job.organisation_id"],
+            name="fk_application_job_id_organisation_id",
+        ),
+        # Not checked by the database while `campaign_job_id` is empty
+        ForeignKeyConstraint(
+            ["campaign_job_id", "campaign_id", "job_id", "organisation_id"],
+            [
+                "campaign_job.id",
+                "campaign_job.campaign_id",
+                "campaign_job.job_id",
+                "campaign_job.organisation_id",
+            ],
+            name="fk_application_campaign_job",
         ),
         CheckConstraint(
             "rule_result IN ('met', 'not_met', 'unknown')",
             name="ck_application_rule_result_allowed",
         ),
         Index(
-            "uq_application_campaign_id_candidate_id",
-            "campaign_id",
+            "uq_application_campaign_job_id_candidate_id",
+            "campaign_job_id",
             "candidate_id",
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
         Index("ix_application_campaign_id_stage", "campaign_id", "stage"),
-        {"comment": "One person in one campaign"},
+        {"comment": "One person and one job, inside a campaign or without one"},
     )
 
     organisation_id: Mapped[str] = mapped_column(
@@ -74,8 +117,26 @@ class Application(AuditedBase):
         index=True,
         comment="Owner organisation",
     )
+    type: Mapped[str] = mapped_column(
+        String(30), server_default=text("'CAMPAIGN'"), comment="NORMAL / CAMPAIGN"
+    )
+    job_id: Mapped[str] = mapped_column(String(ID_LENGTH), index=True, comment="Job")
+    campaign_job_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH), comment="Job of the campaign. Empty for NORMAL"
+    )
+    # Typed as always set: every query so far is about one campaign. Code that reads
+    # NORMAL applications must check it first
     campaign_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), ForeignKey("campaign.id"), comment="Campaign"
+        String(ID_LENGTH),
+        ForeignKey("campaign.id"),
+        nullable=True,
+        comment="Campaign of `campaign_job_id`, kept here for lists. Empty for NORMAL",
+    )
+    assigned_to: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("app_user.id"),
+        index=True,
+        comment="Recruiter who looks after it",
     )
     candidate_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("candidate.id"), index=True, comment="Person"
@@ -110,7 +171,10 @@ class Application(AuditedBase):
         Integer, server_default=text("1"), comment="Goes up on every decision"
     )
     source: Mapped[str] = mapped_column(
-        String(20), server_default=text("'link'"), comment="link / upload"
+        String(30),
+        server_default=text("'PUBLIC_LINK'"),
+        comment="HR_MANUAL / PUBLIC_LINK / CSV_IMPORT / REFERRAL / LINKEDIN / "
+        "JOB_PORTAL / ATS_IMPORT / OTHER",
     )
     rule_result: Mapped[str] = mapped_column(
         String(20), server_default=text("'unknown'"), comment="met / not_met / unknown"

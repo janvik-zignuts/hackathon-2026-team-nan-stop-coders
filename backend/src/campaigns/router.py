@@ -196,20 +196,23 @@ async def get_campaign(
 @router.patch(
     "/{campaign_id}",
     operation_id="update_campaign",
-    summary="Save the job details",
+    summary="Save the details and jobs",
     description=(
         "Requires `campaigns.update`. Made for saving while typing: a draft accepts "
-        "incomplete values, and publishing checks them. After publishing, the values must be "
-        "complete, dates and openings can change until the campaign closes, and the name and "
-        "job description until the first application. `setup_step` can always be saved."
+        "incomplete values, and publishing checks them. `jobs` holds one or more jobs: send "
+        "`job_id` for a job that exists, or leave it out to create one. After publishing, "
+        "the values must be complete, and dates, openings and jobs can change until the "
+        "campaign closes. The name can change until the first application, and the details "
+        "of a job while nobody applied for it and no other campaign uses it. `setup_step` "
+        "can always be saved."
     ),
     responses=error_responses(
         {
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
             404: NOT_FOUND,
-            409: "Someone else saved first, the campaign is closed, or someone has already "
-            "applied",
+            409: "Someone else saved first, the campaign is closed, someone has already "
+            "applied, or another campaign uses the job",
             422: INVALID,
         }
     ),
@@ -233,8 +236,8 @@ async def update_campaign(
     operation_id="suggest_campaign_setup",
     summary="Get suggestions from AI",
     description=(
-        "Requires `campaigns.update`. Only for a draft with a job description of 40 "
-        "characters or more. Starts a background job that replaces the skills, rules, steps "
+        "Requires `campaigns.update`. Only for a draft with at least one active "
+        "job, each with a description of 40 characters or more. Starts a background job that replaces the skills, rules, steps "
         "and questions, so ask first when there are any. Follow the job with "
         "`GET /background-jobs/{job_id}`, then load the campaign again. A second request "
         "while the job is unfinished returns the same job."
@@ -245,7 +248,7 @@ async def update_campaign(
             403: NO_PERMISSION,
             404: NOT_FOUND,
             409: "The campaign is not a draft",
-            422: "The job description is too short",
+            422: "There is no active job, or a job description is too short",
         }
     ),
 )
