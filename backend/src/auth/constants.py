@@ -32,6 +32,7 @@ class OneTimeTokenKind(StrEnum):
 
 class AuditAction(StrEnum):
     LOGIN = "auth.login"
+    PROFILE_UPDATED = "auth.profile_updated"
     PASSWORD_CHANGED = "auth.password_changed"
     PASSWORD_RESET = "auth.password_reset"
     PLATFORM_ADMIN_CREATED = "platform_admin.created"
@@ -46,6 +47,7 @@ class AuthMessage:
     RESET_REQUESTED = "If this email has an account, a reset link is on its way."
     PASSWORD_RESET = "Password changed. You can now log in."
     CURRENT_USER = "Current user fetched successfully."
+    PROFILE_UPDATED = "Profile updated successfully."
 
     INVALID_CREDENTIALS = "Incorrect email or password."
     WRONG_CURRENT_PASSWORD = "The current password is incorrect."

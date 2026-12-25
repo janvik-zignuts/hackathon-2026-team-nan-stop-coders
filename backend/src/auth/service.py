@@ -356,14 +356,7 @@ async def logout_all(session: AsyncSession, current: CurrentSession) -> None:
     await session.commit()
 
 
-async def change_password(
-    session: AsyncSession,
-    context: AuthContext,
-    session_id: str,
-    *,
-    current_password: str,
-    new_password: str,
-) -> None:
+async def _lock_own_account(session: AsyncSession, context: AuthContext) -> AppUser:
     # populate_existing: the user was already read in this request, before the lock
     user = await session.scalar(
         select(AppUser)
@@ -373,6 +366,42 @@ async def change_password(
     )
     if user is None:
         raise UnauthorizedError
+    return user
+
+
+async def update_profile(
+    session: AsyncSession, context: AuthContext, name: str
+) -> None:
+    """Change the person's own name. `context.user` is the same object, so it changes too."""
+    user = await _lock_own_account(session, context)
+    before = user.name
+    if name == before:
+        return
+    user.name = name
+    user.mark_updated(user.id)
+    audit_service.record_event(
+        session,
+        action=AuditAction.PROFILE_UPDATED,
+        entity_type=AppUser.__tablename__,
+        entity_id=user.id,
+        organisation_id=context.organisation.id if context.organisation else None,
+        actor_id=user.id,
+        actor_label=before,
+        before={"name": before},
+        after={"name": name},
+    )
+    await session.commit()
+
+
+async def change_password(
+    session: AsyncSession,
+    context: AuthContext,
+    session_id: str,
+    *,
+    current_password: str,
+    new_password: str,
+) -> None:
+    user = await _lock_own_account(session, context)
     await check_password(session, user, current_password, WrongCurrentPasswordError())
 
     user.password_hash = await hash_password(new_password)
