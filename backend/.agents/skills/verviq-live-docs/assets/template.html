@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>__TITLE__</title>
+<meta name="claude:search" content="Living API and database reference for a backend project. Developers search endpoints and tables, open one to see parameters, request and response fields and examples, and read what changed in each update. Sidebar navigation with method badges and table cards, like Swagger plus a schema browser and a changelog.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1117);--panel:light-dark(#eef1f8,#1c2333);--line:light-dark(#d5dbea,#2a3348);--ink:light-dark(#1a1f2e,#d6dde6);--soft:light-dark(#56607f,#98a5bf);--accent:light-dark(#2f55c8,#7ea2ff);--tint:light-dark(#ebf0fd,#162044);
+--get:light-dark(#1d4ed8,#7fb2ff);--post:light-dark(#0f7a38,#4ade80);--put:light-dark(#95480a,#fcd34d);--delete:light-dark(#b91c1c,#fca5a5)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans",system-ui,sans-serif;font-variant-numeric:tabular-nums;display:grid;grid-template-columns:270px minmax(0,1fr);overflow-x:clip}
+h1,h2,h3{line-height:1.2;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,4vw,44px);font-weight:700;line-height:1.08;letter-spacing:-.022em}h2{font-size:28px;font-weight:600;letter-spacing:-.014em;margin-bottom:16px}h3{font-size:20px;font-weight:600;letter-spacing:-.006em;margin:32px 0 10px}h4{font-size:16px;font-weight:600;margin:24px 0 8px}
+p{margin:0 0 12px;max-width:72ch}a{color:var(--accent)}
+code,pre{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.94em}code{overflow-wrap:anywhere}summary>code,td:first-child code{font-weight:500}
+pre{overflow-x:auto;background:var(--panel);padding:14px 16px;border-radius:8px;margin:0 0 14px;font-size:14px;line-height:1.6}
+.scroll{overflow-x:auto}.soft{color:var(--soft)}
+table{width:100%;border-collapse:collapse;font-size:15px;line-height:1.5}th{text-align:left;color:var(--soft);font-size:14px;font-weight:500}th,td{padding:8px 14px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}td:first-child{overflow-wrap:anywhere}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+nav{position:sticky;top:0;height:100vh;overflow-y:auto;border-right:1px solid var(--line);padding:24px 16px}
+nav strong{display:block;font-size:18px;font-weight:600;line-height:1.3;letter-spacing:-.008em;margin-bottom:16px}
+nav a{display:flex;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:6px;text-decoration:none;color:var(--ink);font-size:15px;font-weight:500;line-height:1.45}nav a:hover{background:var(--panel)}nav a.sub{color:var(--soft);font-weight:400;padding-left:22px}
+#q{width:100%;height:44px;font:inherit;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:inherit;margin-bottom:12px}
+main{padding:44px clamp(16px,4vw,56px) 80px;max-width:1080px;width:100%}
+section{margin-top:56px}
+.facts{display:flex;flex-wrap:wrap;gap:6px 24px;margin-top:16px;color:var(--soft);font-size:15px}
+.flag{background:light-dark(#fef3c7,#3a2a05);padding:12px 16px;border-radius:8px;margin:0 0 24px;max-width:none}
+details.row{border-top:1px solid var(--line)}details.row:last-of-type{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;min-height:44px;padding:10px 4px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;list-style:none}summary::-webkit-details-marker{display:none}summary:hover{background:var(--panel)}
+summary .what{color:var(--soft);font-size:15px}
+.inside{padding:4px 4px 24px}
+.m{font:500 14px "IBM Plex Mono",ui-monospace,monospace;width:62px;flex:none}.GET{color:var(--get)}.POST{color:var(--post)}.PUT,.PATCH{color:var(--put)}.DELETE,.bad{color:var(--delete)}
+.tag{font-size:13px;padding:1px 8px;border-radius:5px;background:var(--panel)}.tag.bad{background:light-dark(#fee2e2,#3f1212)}
+.log{border-top:1px solid var(--line);padding:16px 0}.log ul{margin:8px 0 0;padding-left:20px}.log li{margin:4px 0}.log li ul{margin:2px 0;color:var(--soft);font-size:15px}
+@media(max-width:860px){body{display:block}nav{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:16px}nav .sub{display:none}nav #links{display:flex;overflow-x:auto}nav a{flex:none;min-height:44px;align-items:center}main{padding-top:28px}}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0 3px 7em}.stack td::before{content:attr(data-l);float:left;width:6.5em;margin-left:-7em;color:var(--soft)}.stack td:empty{display:none}}
+</style>
+</head>
+<body>
+<nav aria-label="Reference"><strong>__TITLE__</strong><label for="q" class="soft" style="font-size:14px">Search endpoints and tables</label><input id="q" type="search" autocomplete="off"><div id="links"></div></nav>
+<main>
+<header id="top"></header>
+<section id="changes"><h2>What changed</h2><div id="log"></div></section>
+<section id="endpoints"><h2>Endpoints</h2><div id="api"></div></section>
+<section id="database"><h2>Database</h2><div id="db"></div></section>
+<section id="integration"><h2>Frontend integration notes</h2><div id="notes"></div></section>
+<section id="guides"><h2>How the backend works</h2><div id="how"></div></section>
+</main>
+<script type="application/json" id="live-docs-data">__DATA__</script>
+<script>
+{
+const D = JSON.parse(document.getElementById('live-docs-data').textContent);
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const when = s => new Date(s).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const groups = list => Object.entries(list.reduce((all, x) => ((all[x.group] ??= []).push(x), all), {}));
+const name = g => g.replace(/[_-]/g, ' ').replace(/^./, c => c.toUpperCase());
+const table = (heads, rows) => rows.length ? `<table class="stack"><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td data-l="${heads[i]}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
+const about = f => [f.rules && esc(f.rules), f.note && esc(f.note)].filter(Boolean).join('. ');
+const fields = (list, sent) => table(['Field', 'Type', sent ? 'Required' : 'Can be null', 'Details'], list.map(f => [`<code>${esc(f.name)}</code>`, esc(f.type), sent ? (f.required ? 'Yes' : 'No') + (f.nullable ? ', can be null' : '') : (f.nullable ? 'Yes' : 'No'), about(f)]));
+const text = s => esc(s).split(/\n\s*\n/).filter(Boolean).map(p => `<p>${p}</p>`).join('');
+const body = (b, sent) => b ? fields(b.fields, sent) + `<h4>Example</h4><pre>${esc(b.example)}</pre>` : '<p class="soft">No body.</p>';
+
+const endpoint = e => text(e.note) +
+  `<p class="soft">${e.auth ? 'Needs sign-in.' : 'No sign-in needed.'}${e.id ? ` Operation ID: <code>${esc(e.id)}</code>` : ''}</p>` +
+  (e.params.length ? '<h4>Parameters</h4>' + table(['Name', 'In', 'Type', 'Required', 'Details'], e.params.map(p => [`<code>${esc(p.name)}</code>`, esc(p.in), esc(p.type), p.required ? 'Yes' : 'No', about(p)])) : '') +
+  (e.request ? `<h4>Request body, ${esc(e.request.media)}</h4>` + body(e.request, true) : '') +
+  '<h4>Responses</h4>' + e.responses.map(r => `<details class="row"${r.status[0] === '2' ? ' open' : ''}><summary><strong>${esc(r.status)}</strong><span class="what">${esc(r.note)}</span></summary><div class="inside">${body(r.body, false)}</div></details>`).join('');
+
+const used = {};
+for (const t of D.tables) for (const c of t.columns) if (c.references) (used[c.references.split('.')[0]] ??= new Set()).add(t.name);
+const link = t => `<a href="#table-${slug(t)}">${esc(t)}</a>`;
+const model = t => text(t.note) + table(['Column', 'Type', 'Can be null', 'Details'], t.columns.map(c => [`<code>${esc(c.name)}</code>`, esc(c.type), c.nullable ? 'Yes' : 'No',
+    [c.primary && 'Primary key', c.references && `References ${link(c.references.split('.')[0])}`, c.unique && 'Unique', c.default && `Default ${esc(c.default)}`, c.note && esc(c.note)].filter(Boolean).join('. ')])) +
+  (t.indexes.length ? '<h4>Indexes</h4>' + table(['Index', 'Columns', 'Details'], t.indexes.map(i => [`<code>${esc(i.name)}</code>`, esc(i.columns.join(', ')), [i.unique && 'Unique', i.where && `Only where ${esc(i.where)}`].filter(Boolean).join('. ')])) : '') +
+  (used[t.name] ? `<p style="margin-top:14px">Used by ${[...used[t.name]].sort().map(link).join(', ')}.</p>` : '');
+
+// Rows are filled when first opened, so a large project still loads quickly
+const parts = {};
+const row = (id, head, words, fill) => (parts[id] = fill, `<details class="row item" id="${id}" data-find="${esc(words.toLowerCase())}"><summary>${head}</summary><div class="inside"></div></details>`);
+const fill = d => { const box = d.lastElementChild; if (parts[d.id] && !box.innerHTML) box.innerHTML = parts[d.id](); };
+document.addEventListener('toggle', e => { if (e.target.open && e.target.matches?.('.item')) fill(e.target); }, true);
+const opId = key => 'op-' + slug(key);
+
+$('top').innerHTML = (D.preview ? '<p class="flag">Preview from a working branch. This is not the shared reference.</p>' : '') +
+  (D.sample ? '<p class="flag">Sample content. The first update from the project replaces everything on this page.</p>' : '') +
+  `<h1>${esc(D.title)}</h1><div class="facts"><span>${count(D.endpoints.length, 'endpoint')}, ${count(D.tables.length, 'table')}</span><span>Updated ${esc(when(D.built))}</span><span>From <code>${esc(D.branch)}</code>${D.commit ? ` at <code>${esc(D.commit.slice(0, 8))}</code>` : ''}</span>${/^https?:/.test(D.swagger) ? `<a href="${esc(D.swagger)}">Open Swagger</a>` : ''}</div>`;
+
+const target = c => { const id = c.area === 'api' ? opId(c.name) : 'table-' + slug(c.name); return c.area !== 'notes' && c.kind !== 'removed' && parts[id] ? `<a href="#${id}"><code>${esc(c.name)}</code></a>` : c.area === 'notes' ? esc(c.name) : `<code>${esc(c.name)}</code>`; };
+const area = {api: '', database: ' table', notes: ' note'};
+const entry = h => `<div class="log"><strong>${esc(when(h.date))}</strong> <span class="soft">${esc(h.people.join(', '))}${h.people.length ? ', ' : ''}<code>${esc(h.commit.slice(0, 8))}</code></span>` +
+  `<ul>${h.changes.map(c => `<li>${name(c.kind)}${area[c.area]} ${target(c)}${c.breaking ? ' <span class="tag bad">Breaking for clients</span>' : ''}${c.lines.length ? `<ul>${c.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}</li>`).join('') || '<li>Small wording or detail updates</li>'}</ul></div>`;
+
+$('api').innerHTML = groups(D.endpoints).map(([g, list]) => `<div class="group"><h3 id="api-${slug(g)}">${esc(name(g))}</h3>${list.map(e => row(opId(e.key), `<span class="m ${esc(e.method)}">${esc(e.method)}</span><code>${esc(e.path)}</code><span class="what">${esc(e.summary)}</span>${e.deprecated ? '<span class="tag">Deprecated</span>' : ''}`, [e.key, e.summary, e.group, e.id].join(' '), () => endpoint(e))).join('')}</div>`).join('') || '<p class="soft">No endpoints yet.</p>';
+$('db').innerHTML = groups(D.tables).map(([g, list]) => `<div class="group"><h3 id="db-${slug(g)}">${esc(name(g))}</h3>${list.map(t => row('table-' + slug(t.name), `<code>${esc(t.name)}</code><span class="what">${esc(t.model)}, ${count(t.columns.length, 'column')}</span>`, [t.name, t.model, t.group, ...t.columns.map(c => c.name)].join(' '), () => model(t))).join('')}</div>`).join('') || '<p class="soft">No tables yet.</p>';
+const written = (list, kind) => list.map((n, i) => row(`${kind}-${i}`, `<strong>${esc(n.title)}</strong><span class="what">${esc(n.date)}</span>`, n.title, () => n.html + `<p class="soft">Source: <code>${esc(n.file)}</code></p>`)).join('');
+$('notes').innerHTML = written(D.notes, 'note') || '<p class="soft">No integration notes yet.</p>';
+$('how').innerHTML = written(D.guides, 'guide') || '<p class="soft">No backend guides yet.</p>';
+const recent = 5;
+$('log').innerHTML = D.history.slice(0, recent).map(entry).join('') + (D.history.length > recent ? `<details class="row"><summary>Earlier updates (${D.history.length - recent})</summary>${D.history.slice(recent).map(entry).join('')}</details>` : '') || '<p class="soft">This is the first version. Later updates are listed here.</p>';
+
+$('links').innerHTML = `<a href="#changes">What changed</a><a href="#endpoints">Endpoints <span class="soft">${D.endpoints.length}</span></a>` + groups(D.endpoints).map(([g, l]) => `<a class="sub" href="#api-${slug(g)}">${esc(name(g))} <span>${l.length}</span></a>`).join('') +
+  `<a href="#database">Database <span class="soft">${D.tables.length}</span></a>` + groups(D.tables).map(([g, l]) => `<a class="sub" href="#db-${slug(g)}">${esc(name(g))} <span>${l.length}</span></a>`).join('') +
+  '<a href="#integration">Integration notes</a><a href="#guides">How it works</a>';
+
+const search = () => {
+  const words = $('q').value.toLowerCase().split(/\s+/).filter(Boolean);
+  for (const d of document.querySelectorAll('.item')) d.hidden = !words.every(w => d.dataset.find.includes(w));
+  for (const g of document.querySelectorAll('.group')) g.hidden = !g.querySelector('.item:not([hidden])');
+  $('changes').hidden = words.length > 0;
+  for (const id of ['endpoints', 'database', 'integration', 'guides']) $(id).hidden = words.length > 0 && !$(id).querySelector('.item:not([hidden])');
+};
+$('q').addEventListener('input', search);
+const go = () => {
+  const el = location.hash && $(decodeURIComponent(location.hash.slice(1)));
+  if (!el) return;
+  if (el.closest('[hidden]')) { $('q').value = ''; search(); }
+  if (el.matches('.item')) { fill(el); el.open = true; }
+  el.scrollIntoView();
+};
+addEventListener('hashchange', go);
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({q: $('q').value}));
+const start = d => { if (d?.q) { $('q').value = d.q; search(); } go(); };
+hot?.ready ? hot.ready(start) : start(hot?.data);
+}
+</script>
+</body>
+</html>
