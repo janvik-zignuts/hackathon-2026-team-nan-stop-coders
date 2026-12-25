@@ -18,8 +18,13 @@ from src.auth.schemas import (
     PersonName,
     RoleSummary,
 )
-from src.billing.schemas import PlanRead
-from src.organisations.constants import InviteStatus, MembershipStatus
+from src.billing.constants import FREE_PLAN_CODE
+from src.billing.schemas import OrderRead, PlanCode, PlanRead
+from src.organisations.constants import (
+    InviteStatus,
+    MembershipStatus,
+    RegistrationStep,
+)
 from src.schemas import IdStr
 
 OrganisationName = Annotated[
@@ -119,16 +124,34 @@ class AdminDetails(BaseModel):
 class RegisterRequest(BaseModel):
     organisation: OrganisationDetails = Field(description="The company")
     admin: AdminDetails = Field(description="The person who becomes the owner")
+    plan_code: PlanCode = Field(
+        default=FREE_PLAN_CODE,
+        description="`code` from `GET /plans`. A paid plan is paid before the password",
+        examples=["starter"],
+    )
 
 
 class OrganisationRegistered(BaseModel):
-    set_password_link: str = Field(
-        description="Open this next. It is the same link as in the email, is shown only "
-        "in this answer, and works once"
+    next_step: RegistrationStep = Field(
+        description="`set_password`: open `set_password_link`. `pay`: open "
+        "`checkout_link`"
     )
-    expires_at: datetime = Field(description="When the link stops working")
+    set_password_link: str | None = Field(
+        default=None,
+        description="Null while the plan must be paid first. It is the same link as in "
+        "the email, is shown only in this answer, and works once",
+    )
+    expires_at: datetime | None = Field(
+        default=None, description="When the link to set a password stops working"
+    )
+    checkout_link: str | None = Field(
+        default=None,
+        description="The payment page; only for a paid plan. Also emailed. Works for "
+        "30 days",
+    )
+    order: OrderRead | None = Field(default=None, description="Only for a paid plan")
     email_sent: bool = Field(
-        description="False: the email was not sent, so this link is the only way on"
+        description="False: the email was not sent, so the link here is the only way on"
     )
 
 
@@ -322,7 +345,9 @@ class OrganisationRead(BaseModel):
     website: str | None = Field(description="Company website; null if not set")
     phone: str | None = Field(description="Company phone number; null if not set")
     email: str | None = Field(description="Company contact email; null if not set")
-    plan: PlanRead | None = Field(description="Current plan; null if it has none")
+    plan: PlanRead | None = Field(
+        description="Plan of the newest running credits; null if there are none"
+    )
     brand_colour: str = Field(
         description="Hex colour of their workspace; empty if not set"
     )

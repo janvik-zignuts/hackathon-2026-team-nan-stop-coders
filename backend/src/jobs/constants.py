@@ -46,3 +46,32 @@ class JobMessage:
         "Someone applied for this job, so it cannot be removed. Make it inactive "
         "instead."
     )
+
+
+MAX_JOB_SKILLS = 40
+SKILL_NAME_MAX_LENGTH = 120
+SEARCH_MAX_LENGTH = 200
+# A required skill counts twice in the match of a person added without a campaign
+SKILL_WEIGHTS = {"required": 2, "preferred": 1}
+
+
+class JobOutcome:
+    LISTED = "Jobs fetched successfully."
+    CREATED = "Job created successfully."
+    FETCHED = "Job fetched successfully."
+    UPDATED = "Job updated successfully."
+
+
+class JobInputMessage:
+    SKILL_REPEATED = "Each skill can be listed only once."
+    NOT_NULL = "This field cannot be empty."
+    CLOSED_ON_CREATE = "A new job is a draft or active."
+    IN_CAMPAIGN = (
+        "A campaign uses this job, so its details change in that campaign. Status, "
+        "openings and skills can change here."
+    )
+
+
+class AuditAction(StrEnum):
+    JOB_CREATED = "job.created"
+    JOB_UPDATED = "job.updated"

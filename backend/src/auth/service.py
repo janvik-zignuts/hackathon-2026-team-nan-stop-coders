@@ -29,6 +29,7 @@ from src.auth.exceptions import (
     NoOrganisationError,
     OrganisationLoginNeededError,
     OrganisationUnavailableError,
+    PasswordReusedError,
     ResetNotValidError,
     SessionEndedError,
     WrongCurrentPasswordError,
@@ -409,6 +410,8 @@ async def change_password(
 ) -> None:
     user = await _lock_own_account(session, context)
     await check_password(session, user, current_password, WrongCurrentPasswordError())
+    if new_password == current_password:
+        raise PasswordReusedError
 
     user.password_hash = await hash_password(new_password)
     user.mark_updated(user.id)
@@ -446,6 +449,16 @@ async def send_password_reset(email: str) -> None:
     except Exception as exc:
         # Nobody is waiting for an answer. Only the type: the text may hold personal data
         logger.error("Password reset email failed: %s", type(exc).__name__)
+
+
+async def send_reset_to(session: AsyncSession, email: str) -> bool:
+    """For a platform admin, who needs to know if the email went out. Commits."""
+    token = await _create_reset_token(session, email)
+    if token is None:
+        return False
+    return await email_service.send_password_reset(
+        to=email, link=build_link(RESET_LINK_PATH, token)
+    )
 
 
 async def _create_reset_token(session: AsyncSession, email: str) -> str | None:
@@ -524,6 +537,9 @@ async def reset_password(session: AsyncSession, token: str, new_password: str) -
     )
     if row is None:
         raise ResetNotValidError
+    # Checked before the link is marked as used, so the person can try another password
+    if await verify_password(new_password, user.password_hash):
+        raise PasswordReusedError
 
     row.used_at = datetime.now(UTC)
     row.mark_updated(user.id)

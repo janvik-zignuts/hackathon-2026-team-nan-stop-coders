@@ -50,7 +50,9 @@ INVALID = "Validation failed"
         "Requires `candidates.create`. Adds nobody. Send the rows of the pasted text or "
         "CSV file as text, 1 to 1,000. Each row comes back as `ready`, or as `problem` "
         "with every problem in words. Name and email are required. All rows are for one "
-        "job: send `job_id` when the campaign has more than one."
+        "job: send `job_id` when the campaign has more than one. A person already in "
+        "this campaign, or with another application in progress in the organisation, "
+        "is a `problem`: a person has one application in progress at a time."
     ),
     responses=error_responses(
         {
@@ -85,7 +87,9 @@ async def check_candidate_upload(
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
             404: CAMPAIGN_NOT_FOUND,
-            409: "The campaign is not published, or its closing date has passed",
+            409: "The campaign is not published, its closing date has passed, or "
+            "someone in the list was added elsewhere at the same moment (nobody is "
+            "added; check the list again)",
             422: "No rows, more than 1,000 rows, a value that is not text, or no job chosen",
         }
     ),
@@ -110,8 +114,8 @@ async def confirm_candidate_upload(
         "its name, such as `meera@mail.example.pdf`. PDF or DOCX, up to 5 MB each. The "
         "answer is 200 even if some files were not saved, so check the `status` of each "
         "file. An earlier resume is replaced, and the match with the skills starts by "
-        "itself. Someone who applied for several jobs needs `job_id`; without it, their "
-        "file is `refused`."
+        "itself. A person has one job in a campaign, so `job_id` only narrows the "
+        "search."
     ),
     responses=error_responses(
         {
