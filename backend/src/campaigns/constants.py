@@ -211,6 +211,10 @@ class CampaignMessage:
     NOT_PUBLISHED = "Publish the campaign first."
     STATUS_CHANGE_NOT_ALLOWED = "This is not possible in the campaign's status."
     NO_STEPS = "Add a hiring step first."
+    NO_SUGGESTIONS = (
+        "AI can only prepare a job of a draft, or an inactive job that nobody applied "
+        "for."
+    )
 
     NAME_MISSING = "Add a campaign name first."
     DATES_MISSING = "Add the opening and closing dates."
@@ -221,7 +225,7 @@ class CampaignMessage:
         "Choose a skill that people can show in an answer."
     )
     SKILL_REPEATED = "This skill is already in the list."
-    SKILL_UNKNOWN = "This skill does not belong to the campaign."
+    SKILL_UNKNOWN = "This skill does not belong to this job."
     SKILLS_MISSING = "Add at least one skill."
     STEPS_MISSING = "Add at least one step."
     REVIEWER_UNKNOWN = "One or more people cannot rate candidates."

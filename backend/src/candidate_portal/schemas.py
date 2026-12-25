@@ -84,23 +84,30 @@ class PublicStep(BaseModel):
     minutes: int
 
 
+class PublicJob(JobDetails):
+    steps: list[PublicStep] = Field(
+        description="What happens after applying for this job, in order"
+    )
+    has_interview: bool = Field(
+        description="Show `You will talk to an AI interviewer, not a person`"
+    )
+    data_notice: Notice = Field(
+        description="Show the one of the chosen job next to the consent box"
+    )
+
+
 class PublicCampaignDetails(BaseModel):
     description: str = Field(
         description="About the campaign. Can be empty. Plain text, never show it as HTML"
     )
-    jobs: list[JobDetails] = Field(
+    jobs: list[PublicJob] = Field(
         description="The jobs people can apply for. With more than one, let the person "
         "choose and send its `job_id`"
     )
     fields: list[FormField] = Field(
         description="Extra form fields to show. Each one is required. Name, email, "
-        "phone and resume are always shown"
+        "phone and resume are always shown. The same for every job"
     )
-    steps: list[PublicStep] = Field(description="What happens after applying, in order")
-    has_interview: bool = Field(
-        description="Show `You will talk to an AI interviewer, not a person`"
-    )
-    data_notice: Notice
 
 
 class PublicCampaign(BaseModel):

@@ -102,7 +102,6 @@ from src.reports.utils import (
     export_filename,
     find_current_step,
     find_next_step,
-    group_by_campaign,
     is_time_missed,
     label_action,
     to_level,
@@ -125,21 +124,21 @@ async def load_overviews(
     """Score, open warnings and next action, by application ID.
 
     The number of queries is the same for one or thousands of applications. They may
-    belong to several campaigns, when the steps and skills of all of them are given.
+    belong to several jobs, when the steps and skills of all of them are given.
     """
     if not applications:
         return {}
     facts = await _load_facts(session, [row.id for row in applications], skills)
-    steps_by_campaign = group_by_campaign(steps)
-    skills_by_campaign = group_by_campaign(skills)
+    steps_by_job = campaign_service.group_by_job(steps)
+    skills_by_job = campaign_service.group_by_job(skills)
     now = datetime.now(UTC)
     overviews = {}
     for application in applications:
         own = facts[application.id]
-        own_steps = steps_by_campaign.get(application.campaign_id, [])
+        own_steps = steps_by_job.get(application.campaign_job_id, [])
         overviews[application.id] = ApplicationOverview(
             score=calculate_score(
-                own, own_steps, skills_by_campaign.get(application.campaign_id, [])
+                own, own_steps, skills_by_job.get(application.campaign_job_id, [])
             ),
             warnings_to_check=own.warnings_to_check,
             next_action=choose_next_action(application, own, own_steps, now),
@@ -557,8 +556,8 @@ async def list_applications(
     # The order would tell an interviewer who has the best marks
     by_score = sort == ApplicationSort.SCORE and _is_hr(context)
     first = (params.page - 1) * params.page_size
-    steps = await campaign_service.list_steps(session, campaign_id)
-    skills = await campaign_service.list_skills(session, campaign_id)
+    steps = await campaign_service.list_campaign_steps(session, [campaign_id])
+    skills = await campaign_service.list_campaign_skills(session, [campaign_id])
 
     if needs_action is None and not by_score:
         total = (
@@ -622,8 +621,8 @@ async def get_board(
     job_id: str | None,
 ) -> Board:
     await _get_campaign(session, context, campaign_id)
-    steps = await campaign_service.list_steps(session, campaign_id)
-    skills = await campaign_service.list_skills(session, campaign_id)
+    steps = await campaign_service.list_campaign_steps(session, [campaign_id])
+    skills = await campaign_service.list_campaign_skills(session, [campaign_id])
     query = _select_applications(context, campaign_id, search=search).where(
         Application.withdrawn_at.is_(None)
     )
@@ -674,8 +673,8 @@ async def export_campaign(
     session: AsyncSession, context: AuthContext, campaign_id: str
 ) -> CampaignExport:
     campaign = await _get_campaign(session, context, campaign_id)
-    steps = await campaign_service.list_steps(session, campaign_id)
-    skills = await campaign_service.list_skills(session, campaign_id)
+    steps = await campaign_service.list_campaign_steps(session, [campaign_id])
+    skills = await campaign_service.list_campaign_skills(session, [campaign_id])
     listed = await _fetch_applications(
         session,
         _select_applications(context, campaign_id)
@@ -690,6 +689,11 @@ async def export_campaign(
         session, [row.application for row in listed], steps, skills
     )
     items = await _build_items(session, context, listed, overviews, set())
+    # Jobs have their own steps and skills. The same kind or name shares one column
+    kinds = [kind for kind in StepKind if any(step.kind == kind for step in steps)]
+    skill_names: dict[str, str] = {}
+    for skill in skills:
+        skill_names.setdefault(skill.name.lower(), skill.name)
 
     columns = [
         "name",
@@ -711,9 +715,9 @@ async def export_campaign(
         "rule_result",
         "score_status",
         "overall_score",
-        *(f"{step.kind}_score" for step in steps),
+        *(f"{kind}_score" for kind in kinds),
         "below_pass_mark",
-        *(f"skill: {skill.name}" for skill in skills),
+        *(f"skill: {name}" for name in skill_names.values()),
         "resume_match_score",
         "warnings_to_check",
         "next_action",
@@ -722,7 +726,8 @@ async def export_campaign(
     for row, item in zip(listed, items, strict=True):
         application = row.application
         score = overviews[application.id].score
-        step_scores = {step.step_id: step.score for step in score.steps}
+        step_scores = {step.kind: step.score for step in score.steps}
+        skill_scores = {skill.name.lower(): skill.score for skill in score.skills}
         rows.append(
             [
                 application.name,
@@ -744,9 +749,9 @@ async def export_campaign(
                 application.rule_result,
                 score.status.value,
                 score.total,
-                *(step_scores.get(step.id) for step in steps),
+                *(step_scores.get(kind) for kind in kinds),
                 ", ".join(score.below_pass_mark),
-                *(skill.score for skill in score.skills),
+                *(skill_scores.get(name) for name in skill_names),
                 item.resume_match_score,
                 item.warnings_to_check,
                 item.next_action.text,
@@ -805,22 +810,10 @@ async def list_home_actions(session: AsyncSession, context: AuthContext) -> Home
     campaign_ids = {application.campaign_id for application, _, _ in rows}
     if not campaign_ids:
         return HomeActions(items=[], total=0)
-    steps = await session.scalars(
-        select(CampaignStep)
-        .where(
-            CampaignStep.campaign_id.in_(campaign_ids),
-            CampaignStep.deleted_at.is_(None),
-        )
-        .order_by(CampaignStep.position)
-    )
-    skills = await session.scalars(
-        select(CampaignSkill).where(
-            CampaignSkill.campaign_id.in_(campaign_ids),
-            CampaignSkill.deleted_at.is_(None),
-        )
-    )
+    steps = await campaign_service.list_campaign_steps(session, campaign_ids)
+    skills = await campaign_service.list_campaign_skills(session, campaign_ids)
     overviews = await load_overviews(
-        session, [application for application, _, _ in rows], list(steps), list(skills)
+        session, [application for application, _, _ in rows], steps, skills
     )
     rated = await _list_rated(session, context, list(overviews))
     waiting = []
@@ -858,8 +851,10 @@ async def list_home_actions(session: AsyncSession, context: AuthContext) -> Home
 async def _load_overview(
     session: AsyncSession, application: Application
 ) -> tuple[ApplicationOverview, list[CampaignStep], list[CampaignSkill]]:
-    steps = await campaign_service.list_steps(session, application.campaign_id)
-    skills = await campaign_service.list_skills(session, application.campaign_id)
+    steps = await campaign_service.list_job_steps(session, application.campaign_job_id)
+    skills = await campaign_service.list_job_skills(
+        session, application.campaign_job_id
+    )
     overviews = await load_overviews(session, [application], steps, skills)
     return overviews[application.id], steps, skills
 
@@ -1327,7 +1322,7 @@ async def get_answers(
         await session.scalars(
             select(TestQuestion)
             .where(
-                TestQuestion.campaign_id == application.campaign_id,
+                TestQuestion.campaign_job_id == application.campaign_job_id,
                 TestQuestion.approved_at.is_not(None),
                 TestQuestion.deleted_at.is_(None),
             )

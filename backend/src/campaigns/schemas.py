@@ -89,7 +89,9 @@ class StepNotice(BaseModel):
 
 class CampaignNotice(BaseModel):
     data_notice: Notice = Field(description="Read before applying")
-    steps: list[StepNotice] = Field(description="Read before each step starts")
+    steps: list[StepNotice] = Field(
+        description="Read before each step of this job starts"
+    )
 
 
 # Templates and list
@@ -196,6 +198,26 @@ class ApprovalRead(BaseModel):
     approved_at: datetime
 
 
+class JobSetup(BaseModel):
+    """The setup of one job. Its steps are in `jobs[].steps`."""
+
+    job_id: str
+    skills: list[SkillRead]
+    approvals: list[ApprovalRead] = Field(
+        description="`skills` and `steps` of this job, only when approved"
+    )
+    is_locked: bool = Field(
+        description="Someone has started a step of this job: its skills, steps and "
+        "questions are read only"
+    )
+    suggestions_simulated: bool = Field(
+        description="The last suggestions came from a prepared template, not from AI"
+    )
+    suggestion_job: job_schemas.JobRead | None = Field(
+        description="The latest request for suggestions for this job, or null"
+    )
+
+
 class CampaignSetup(BaseModel):
     """Everything for the setup and settings screens."""
 
@@ -203,10 +225,10 @@ class CampaignSetup(BaseModel):
     first_step_access: FirstStepAccess = Field(
         description="`open`: start at once. `approval`: wait for a person"
     )
-    skills: list[SkillRead]
-    rules: RuleRead
-    approvals: list[ApprovalRead] = Field(
-        description="Only approved parts. A part that is not here still needs approval"
+    jobs: list[JobSetup] = Field(description="In the order of `jobs`")
+    rules: RuleRead = Field(description="Who can apply, the same for every job")
+    rules_approval: ApprovalRead | None = Field(
+        description="Null while who can apply still needs approval"
     )
     monitoring: Monitoring | None = Field(
         description="The choice for every step. Null when there is no step"
@@ -217,21 +239,16 @@ class CampaignSetup(BaseModel):
     copied_from_id: str | None
     published_at: datetime | None
     closed_at: datetime | None
-    is_locked: bool = Field(
-        description="Someone has started: skills, steps and questions are read only"
-    )
     has_applications: bool = Field(
         description="Someone applied: a published campaign keeps its name"
-    )
-    suggestions_simulated: bool = Field(
-        description="The last suggestions came from a prepared template, not from AI"
-    )
-    suggestion_job: job_schemas.JobRead | None = Field(
-        description="The latest request for suggestions, or null"
     )
     updated_at: datetime = Field(
         description="Send it back, unchanged, with the next save"
     )
+
+
+class CampaignJobDetail(CampaignJobRead):
+    steps: list[StepRead] = Field(description="What people do for this job, in order")
 
 
 class CampaignRead(BaseModel):
@@ -239,7 +256,7 @@ class CampaignRead(BaseModel):
     name: str
     template: CampaignTemplate
     description: str = Field(description="Plain text. Never show it as HTML")
-    jobs: list[CampaignJobRead] = Field(description="In order, also inactive ones")
+    jobs: list[CampaignJobDetail] = Field(description="In order, also inactive ones")
     openings: int = Field(description="All active jobs together")
     opens_on: date | None
     closes_on: date | None
@@ -248,7 +265,6 @@ class CampaignRead(BaseModel):
     )
     status: CampaignStatus
     created_at: datetime
-    steps: list[StepRead]
     rules_in_words: list[str] = Field(
         description="Who can apply, one line for each rule. Empty when nothing matters"
     )
@@ -289,7 +305,9 @@ class CampaignUpdate(BaseModel):
     ) = Field(
         default=None,
         description="Replaces the whole list, in this order. A job that is left out "
-        "leaves the campaign, which is refused when someone applied for it here",
+        "leaves the campaign with its setup, which is refused when someone applied for "
+        "it here. A new job gets the steps of the template. After publishing, add it as "
+        "`inactive`, prepare it, and then make it `active`",
     )
     registration_enabled: bool | None = None
     opens_on: date | None = Field(default=None, description="Null only in a draft")
@@ -428,6 +446,7 @@ class ReviewerOptions(BaseModel):
 
 class MissingItem(BaseModel):
     step: SetupStep = Field(description="Setup screen that fixes it")
+    job_id: str | None = Field(description="The job it is about, or null")
     text: str
 
 
@@ -455,11 +474,11 @@ class CampaignProgress(BaseModel):
     )
     tested: int | None = Field(
         description="People who finished the online test, whatever happened later. "
-        "Null when the campaign has no test"
+        "Null when no job has a test"
     )
     interviewed: int | None = Field(
         description="People who finished the AI interview, whatever happened later. "
-        "Null when the campaign has no interview"
+        "Null when no job has an interview"
     )
     selected: int
     on_hold: int = Field(description="People on hold who are not decided yet")

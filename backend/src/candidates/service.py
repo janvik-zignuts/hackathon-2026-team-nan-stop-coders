@@ -131,12 +131,15 @@ async def _get_timezone(session: AsyncSession, organisation_id: str) -> str:
     return timezone or DEFAULT_TIMEZONE
 
 
-async def _get_first_stage(session: AsyncSession, campaign: Campaign) -> Stage:
+async def _get_first_stage(
+    session: AsyncSession, campaign: Campaign, campaign_job_id: str
+) -> Stage:
     """Where a new person starts. The only stage that no person chooses."""
     if campaign.first_step_access == campaign_constants.FirstStepAccess.APPROVAL:
         return Stage.APPLIED
     kinds = {
-        step.kind for step in await campaign_service.list_steps(session, campaign.id)
+        step.kind
+        for step in await campaign_service.list_job_steps(session, campaign_job_id)
     }
     if campaign_constants.StepKind.TEST in kinds:
         return Stage.TEST
@@ -268,7 +271,7 @@ async def _build_applications(
     actor_id: str | None,
 ) -> list[Application]:
     rule = await campaign_service.get_rule(session, campaign.id)
-    stage = await _get_first_stage(session, campaign)
+    stage = await _get_first_stage(session, campaign, linked.link.id)
     accepted_at = datetime.now(UTC) if data_notice_accepted else None
     applications = []
     for candidate_id, details, source in people:
@@ -800,7 +803,9 @@ async def read_resume(
 ) -> ResumeRead:
     application = await get_application(session, context, application_id)
     resume, file = await _get_resume(session, application)
-    skills = await campaign_service.list_skills(session, application.campaign_id)
+    skills = await campaign_service.list_job_skills(
+        session, application.campaign_job_id
+    )
     saved = {item["skill_id"]: item for item in resume.match_items}
     is_ready = resume.match_status == MatchStatus.READY
     return ResumeRead(

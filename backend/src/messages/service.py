@@ -215,7 +215,7 @@ async def _add_interview_values(
     found: dict[str, str] = {}
     minutes = await session.scalar(
         select(CampaignStep.minutes).where(
-            CampaignStep.campaign_id == application.campaign_id,
+            CampaignStep.campaign_job_id == application.campaign_job_id,
             CampaignStep.kind == StepKind.INTERVIEW,
             CampaignStep.deleted_at.is_(None),
         )

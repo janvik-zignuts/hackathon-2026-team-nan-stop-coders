@@ -101,7 +101,9 @@ async def _load(job: BackgroundJob) -> ResumeToMatch | None:
         if row is None:
             return None
         resume, file, application, candidate = row
-        skills = await campaign_service.list_skills(session, application.campaign_id)
+        skills = await campaign_service.list_job_skills(
+            session, application.campaign_job_id
+        )
         return ResumeToMatch(
             file_id=file.id,
             storage_key=file.storage_key,

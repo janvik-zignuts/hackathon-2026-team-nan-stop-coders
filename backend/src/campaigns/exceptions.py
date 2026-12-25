@@ -46,6 +46,11 @@ class NotDraftError(AppError):
     message = CampaignMessage.ONLY_DRAFT
 
 
+class SuggestionsNotAllowedError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = CampaignMessage.NO_SUGGESTIONS
+
+
 class NotPublishedError(AppError):
     status_code = status.HTTP_409_CONFLICT
     message = CampaignMessage.NOT_PUBLISHED

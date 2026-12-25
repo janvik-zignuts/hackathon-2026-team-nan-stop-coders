@@ -35,6 +35,7 @@ class JobMessage:
     JOB_CLOSED = "This job is closed, so it cannot be added."
     EXPERIENCE_ORDER = "The maximum must not be below the minimum."
     CHOOSE = "Choose one of the jobs in this campaign."
+    NONE = "Add a job first."
 
     SHARED = (
         "Another campaign uses this job, so its details cannot change here. Add a new "

@@ -129,7 +129,7 @@ async def _build_plan(
 ) -> list[PlannedQuestion]:
     """HR, then domain, then the candidate's own answer, then the manager."""
     questions = await question_service.list_interview_questions(
-        session, application.campaign_id
+        session, application.campaign_job_id
     )
     own_answer = await _plan_own_answer(session, application.id)
 
@@ -458,7 +458,7 @@ async def _check_can_offer_time(
             select(CampaignStep, Campaign.status)
             .join(Campaign, Campaign.id == CampaignStep.campaign_id)
             .where(
-                CampaignStep.campaign_id == application.campaign_id,
+                CampaignStep.campaign_job_id == application.campaign_job_id,
                 CampaignStep.kind == StepKind.INTERVIEW,
                 CampaignStep.deleted_at.is_(None),
                 Campaign.deleted_at.is_(None),

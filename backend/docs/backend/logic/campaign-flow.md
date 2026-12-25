@@ -20,13 +20,17 @@
 - `application.campaign_id` repeats the campaign of `campaign_job_id`, so lists need no extra join. One foreign key covers the campaign job, campaign, job and organisation together, so they always match.
 - A person can apply once for each job of a campaign. Links, attempts, scores and decisions belong to the application.
 - `candidate.type` and `candidate.source` are set when the person is first added, and never change after that. The application has its own `type` and `source`.
-- Skills, rules, steps and questions belong to the campaign and are the same for all its jobs.
+- Skills, steps, questions and their approvals belong to a job in a campaign (`campaign_job_id`). The same job in another campaign has its own setup.
+- Who can apply, dates, monitoring and reviewers belong to the campaign and are the same for all its jobs.
 - The details of a job lock when someone applies for it, and cannot change from a campaign while another campaign uses the job. A job with applications is made inactive, never removed.
 
 ## Setup and locking
 
 - Skill shares and step shares must each total 100 before approval. An edit removes the approval of that part.
-- After the first attempt starts, skills, steps and questions are locked. Rules, monitoring, dates and reviewers can still change.
+- After the first attempt for a job starts, the skills, steps and questions of that job are locked. Its other jobs stay open. Rules, monitoring, dates and reviewers can still change.
+- A new job starts with the steps of the template and the monitoring of the campaign. Removing a job removes its setup too.
+- Publishing checks every active job. A job added after publishing must be `inactive` until its setup is complete and approved. Making it `active` runs the same checks.
+- AI suggestions prepare one job: in a draft, or an inactive job that nobody applied for. They fill in who can apply only in a draft, when it is empty or the campaign has one job.
 - `draft` -> `published` <-> `paused` -> `closed`. A closed campaign is copied, never reopened.
 
 ## Scores
@@ -54,7 +58,7 @@
 
 | Job | Does |
 |---|---|
-| `suggest_setup` | Drafts skills, rules, steps and questions |
+| `suggest_setup` | Drafts skills, steps and questions for one job, and who can apply when that is empty |
 | `match_resume` | Reads a resume without personal details and compares it with the skills |
 | `mark_attempt` | Marks written, case and interview answers |
 | `send_message` | Creates the personal link and sends one email |

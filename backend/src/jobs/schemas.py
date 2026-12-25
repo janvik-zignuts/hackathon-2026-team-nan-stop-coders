@@ -1,6 +1,7 @@
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Self
 
+from fastapi import Query
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -34,6 +35,15 @@ Years = Annotated[
     Decimal,
     Field(ge=0, le=MAX_EXPERIENCE),
     AfterValidator(lambda value: value.quantize(Decimal("0.1"), ROUND_HALF_UP)),
+]
+
+
+SetupJobId = Annotated[
+    IdStr | None,
+    Query(
+        description="The job whose setup is meant. It can be left out when the campaign "
+        "has one job"
+    ),
 ]
 
 

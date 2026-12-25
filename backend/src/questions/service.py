@@ -8,8 +8,10 @@ from src.audit import service as audit_service
 from src.auth.service import AuthContext
 from src.campaigns import service as campaign_service
 from src.campaigns.constants import CampaignStatus, StepKind
-from src.campaigns.models import Campaign, CampaignSkill
+from src.campaigns.models import Campaign, CampaignJob, CampaignSkill
 from src.exceptions import NotFoundError
+from src.jobs import service as campaign_job_service
+from src.jobs.service import LinkedJob
 from src.pagination import PaginatedData, PaginationParams
 from src.questions.constants import (
     MAX_INTERVIEW_QUESTIONS,
@@ -44,16 +46,17 @@ from src.questions.schemas import (
 )
 from src.questions.utils import content_values, find_content_errors
 
-SKILL_NOT_FOUND = "Choose a skill of this campaign."
+SKILL_NOT_FOUND = "Choose a skill of this job."
 
 # Lookups that other modules use
 
 
 async def list_test_questions(
-    session: AsyncSession, campaign_id: str, *, approved_only: bool = False
+    session: AsyncSession, campaign_job_id: str, *, approved_only: bool = False
 ) -> list[TestQuestion]:
     query = select(TestQuestion).where(
-        TestQuestion.campaign_id == campaign_id, TestQuestion.deleted_at.is_(None)
+        TestQuestion.campaign_job_id == campaign_job_id,
+        TestQuestion.deleted_at.is_(None),
     )
     if approved_only:
         query = query.where(TestQuestion.approved_at.is_not(None))
@@ -64,12 +67,12 @@ async def list_test_questions(
 
 
 async def list_interview_questions(
-    session: AsyncSession, campaign_id: str
+    session: AsyncSession, campaign_job_id: str
 ) -> list[InterviewQuestion]:
     rows = await session.scalars(
         select(InterviewQuestion)
         .where(
-            InterviewQuestion.campaign_id == campaign_id,
+            InterviewQuestion.campaign_job_id == campaign_job_id,
             InterviewQuestion.deleted_at.is_(None),
         )
         .order_by(
@@ -84,67 +87,97 @@ async def list_interview_questions(
 # Shared parts
 
 
-async def _lock_campaign_of(
+async def _lock_job_of(
     session: AsyncSession,
     context: AuthContext,
-    model: type[TestQuestion] | type[InterviewQuestion],
-    question_id: str,
-) -> Campaign:
-    """Lock the campaign a question belongs to, before the question itself is read."""
-    campaign_id = await session.scalar(
-        select(model.campaign_id)
-        .join(Campaign, Campaign.id == model.campaign_id)
-        .where(
-            model.id == question_id,
-            model.deleted_at.is_(None),
-            Campaign.organisation_id == context.organisation_id,
-            Campaign.deleted_at.is_(None),
+    model: type[TestQuestion] | type[InterviewQuestion] | type[CampaignSkill],
+    row_id: str,
+) -> tuple[Campaign, LinkedJob] | None:
+    """Lock the campaign and job of a question or skill, before the row is read.
+
+    None when there is no such row in the organisation.
+    """
+    found = (
+        await session.execute(
+            select(CampaignJob.campaign_id, CampaignJob.job_id)
+            .join(model, model.campaign_job_id == CampaignJob.id)
+            .join(Campaign, Campaign.id == CampaignJob.campaign_id)
+            .where(
+                model.id == row_id,
+                model.deleted_at.is_(None),
+                CampaignJob.deleted_at.is_(None),
+                Campaign.organisation_id == context.organisation_id,
+                Campaign.deleted_at.is_(None),
+            )
         )
-    )
-    if campaign_id is None:
-        raise NotFoundError
+    ).one_or_none()
+    if found is None:
+        return None
+    campaign_id, job_id = found
     return await campaign_service.prepare_setup_change(
-        session, context, campaign_id, updated_at=None
+        session, context, campaign_id, job_id=job_id, updated_at=None
     )
 
 
 async def _load_test_question(
     session: AsyncSession, context: AuthContext, question_id: str
-) -> tuple[Campaign, TestQuestion]:
-    campaign = await _lock_campaign_of(session, context, TestQuestion, question_id)
+) -> tuple[Campaign, LinkedJob, TestQuestion]:
+    locked = await _lock_job_of(session, context, TestQuestion, question_id)
+    if locked is None:
+        raise NotFoundError
+    campaign, linked = locked
     question = await session.scalar(
         select(TestQuestion).where(
             TestQuestion.id == question_id,
-            TestQuestion.campaign_id == campaign.id,
+            TestQuestion.campaign_job_id == linked.link.id,
             TestQuestion.deleted_at.is_(None),
         )
     )
     if question is None:
         raise NotFoundError
-    return campaign, question
+    return campaign, linked, question
 
 
 async def _load_interview_question(
     session: AsyncSession, context: AuthContext, question_id: str
-) -> tuple[Campaign, InterviewQuestion]:
-    campaign = await _lock_campaign_of(session, context, InterviewQuestion, question_id)
+) -> tuple[Campaign, LinkedJob, InterviewQuestion]:
+    locked = await _lock_job_of(session, context, InterviewQuestion, question_id)
+    if locked is None:
+        raise NotFoundError
+    campaign, linked = locked
     question = await session.scalar(
         select(InterviewQuestion).where(
             InterviewQuestion.id == question_id,
-            InterviewQuestion.campaign_id == campaign.id,
+            InterviewQuestion.campaign_job_id == linked.link.id,
             InterviewQuestion.deleted_at.is_(None),
         )
     )
     if question is None:
         raise NotFoundError
-    return campaign, question
+    return campaign, linked, question
 
 
-async def _check_skill(session: AsyncSession, campaign_id: str, skill_id: str) -> None:
+async def _lock_job_of_skill(
+    session: AsyncSession, context: AuthContext, campaign_id: str, skill_id: str
+) -> tuple[Campaign, LinkedJob]:
+    """A new question belongs to the job of its skill."""
+    locked = await _lock_job_of(session, context, CampaignSkill, skill_id)
+    if locked is None or locked[0].id != campaign_id:
+        # Someone else's campaign is not found, whatever the skill is
+        await campaign_service.get_campaign(session, context, campaign_id)
+        raise QuestionNotValidError({"skill_id": SKILL_NOT_FOUND})
+    # Again, because the skill could have been removed before the lock
+    await _check_skill(session, locked[1].link.id, skill_id)
+    return locked
+
+
+async def _check_skill(
+    session: AsyncSession, campaign_job_id: str, skill_id: str
+) -> None:
     found = await session.scalar(
         select(CampaignSkill.id).where(
             CampaignSkill.id == skill_id,
-            CampaignSkill.campaign_id == campaign_id,
+            CampaignSkill.campaign_job_id == campaign_job_id,
             CampaignSkill.deleted_at.is_(None),
         )
     )
@@ -155,16 +188,16 @@ async def _check_skill(session: AsyncSession, campaign_id: str, skill_id: str) -
 async def _next_position(
     session: AsyncSession,
     model: type[TestQuestion] | type[InterviewQuestion],
-    campaign_id: str,
+    campaign_job_id: str,
     *,
     adding: int,
     limit: int,
 ) -> int:
-    """Position for the next question. Refuses when the campaign would have too many."""
+    """Position for the next question. Refuses when the job would have too many."""
     count, last = (
         await session.execute(
             select(func.count(), func.max(model.position)).where(
-                model.campaign_id == campaign_id, model.deleted_at.is_(None)
+                model.campaign_job_id == campaign_job_id, model.deleted_at.is_(None)
             )
         )
     ).one()
@@ -174,12 +207,18 @@ async def _next_position(
 
 
 async def _check_not_last(
-    session: AsyncSession, campaign: Campaign, kind: StepKind, remaining: int
+    session: AsyncSession,
+    campaign: Campaign,
+    link: CampaignJob,
+    kind: StepKind,
+    remaining: int,
 ) -> None:
     """A published step without questions could not be taken by anyone."""
-    if remaining or campaign.status == CampaignStatus.DRAFT:
+    if remaining or not await campaign_service.must_stay_complete(
+        session, campaign, link
+    ):
         return
-    steps = await campaign_service.list_steps(session, campaign.id)
+    steps = await campaign_service.list_job_steps(session, link.id)
     if any(step.kind == kind for step in steps):
         raise LastQuestionError
 
@@ -233,17 +272,19 @@ def _interview_question_changed(
 
 
 async def get_questions(
-    session: AsyncSession, context: AuthContext, campaign_id: str
+    session: AsyncSession, context: AuthContext, campaign_id: str, job_id: str | None
 ) -> QuestionsRead:
     campaign = await campaign_service.get_campaign(session, context, campaign_id)
-    test_questions = await list_test_questions(session, campaign.id)
-    interview_questions = await list_interview_questions(session, campaign.id)
+    linked = await campaign_job_service.find_job(session, campaign.id, job_id)
+    test_questions = await list_test_questions(session, linked.link.id)
+    interview_questions = await list_interview_questions(session, linked.link.id)
     return QuestionsRead(
+        job_id=linked.job.id,
         test_questions=[TestQuestionRead.model_validate(row) for row in test_questions],
         interview_questions=[
             InterviewQuestionRead.model_validate(row) for row in interview_questions
         ],
-        locked=campaign.scoring_locked_at is not None
+        locked=linked.link.scoring_locked_at is not None
         or campaign.status == CampaignStatus.CLOSED,
         campaign_updated_at=campaign.updated_at,
     )
@@ -255,18 +296,18 @@ async def add_test_question(
     campaign_id: str,
     data: TestQuestionCreate,
 ) -> TestQuestionChanged:
-    campaign = await campaign_service.prepare_setup_change(
-        session, context, campaign_id, updated_at=None
-    )
     if errors := find_content_errors(data):
         raise QuestionNotValidError(errors)
-    await _check_skill(session, campaign.id, data.skill_id)
+    campaign, linked = await _lock_job_of_skill(
+        session, context, campaign_id, data.skill_id
+    )
     question = TestQuestion(
         campaign_id=campaign.id,
+        campaign_job_id=linked.link.id,
         skill_id=data.skill_id,
         source=QuestionSource.PERSON,
         position=await _next_position(
-            session, TestQuestion, campaign.id, adding=1, limit=MAX_TEST_QUESTIONS
+            session, TestQuestion, linked.link.id, adding=1, limit=MAX_TEST_QUESTIONS
         ),
         **content_values(data),
     )
@@ -285,11 +326,13 @@ async def update_test_question(
     question_id: str,
     data: TestQuestionUpdate,
 ) -> TestQuestionChanged:
-    campaign, question = await _load_test_question(session, context, question_id)
+    campaign, linked, question = await _load_test_question(
+        session, context, question_id
+    )
     changes = data.model_dump(exclude_unset=True)
     skill_id = changes.pop("skill_id", question.skill_id)
     if skill_id != question.skill_id:
-        await _check_skill(session, campaign.id, skill_id)
+        await _check_skill(session, linked.link.id, skill_id)
 
     current = {
         name: getattr(question, name)
@@ -324,7 +367,7 @@ async def update_test_question(
 async def approve_test_question(
     session: AsyncSession, context: AuthContext, question_id: str
 ) -> TestQuestionChanged:
-    campaign, question = await _load_test_question(session, context, question_id)
+    campaign, _, question = await _load_test_question(session, context, question_id)
     # A second click keeps the first approval
     if question.approved_at is None:
         _approve(question, context)
@@ -340,15 +383,19 @@ async def approve_test_question(
 
 
 async def approve_test_questions(
-    session: AsyncSession, context: AuthContext, campaign_id: str, ids: list[str]
+    session: AsyncSession,
+    context: AuthContext,
+    campaign_id: str,
+    job_id: str | None,
+    ids: list[str],
 ) -> ApprovedQuestions:
     """Approve the drafts a person has read. A draft that was added since stays one."""
-    campaign = await campaign_service.prepare_setup_change(
-        session, context, campaign_id, updated_at=None
+    campaign, linked = await campaign_service.prepare_setup_change(
+        session, context, campaign_id, job_id=job_id, updated_at=None
     )
     drafts = [
         question
-        for question in await list_test_questions(session, campaign.id)
+        for question in await list_test_questions(session, linked.link.id)
         if question.approved_at is None and question.id in ids
     ]
     approved_ids = [question.id for question in drafts]
@@ -367,11 +414,14 @@ async def approve_test_questions(
 async def remove_test_question(
     session: AsyncSession, context: AuthContext, question_id: str
 ) -> CampaignVersion:
-    campaign, question = await _load_test_question(session, context, question_id)
-    others = await list_test_questions(session, campaign.id, approved_only=True)
+    campaign, linked, question = await _load_test_question(
+        session, context, question_id
+    )
+    others = await list_test_questions(session, linked.link.id, approved_only=True)
     await _check_not_last(
         session,
         campaign,
+        linked.link,
         StepKind.TEST,
         remaining=sum(other.id != question.id for other in others),
     )
@@ -384,14 +434,18 @@ async def remove_test_question(
 
 
 async def order_test_questions(
-    session: AsyncSession, context: AuthContext, campaign_id: str, ids: list[str]
+    session: AsyncSession,
+    context: AuthContext,
+    campaign_id: str,
+    job_id: str | None,
+    ids: list[str],
 ) -> TestQuestionsChanged:
-    campaign = await campaign_service.prepare_setup_change(
-        session, context, campaign_id, updated_at=None
+    campaign, linked = await campaign_service.prepare_setup_change(
+        session, context, campaign_id, job_id=job_id, updated_at=None
     )
     questions = {
         question.id: question
-        for question in await list_test_questions(session, campaign.id)
+        for question in await list_test_questions(session, linked.link.id)
     }
     # Sorted lists, so an ID that is sent twice is refused too
     if sorted(ids) != sorted(questions):
@@ -418,17 +472,17 @@ async def add_interview_question(
     campaign_id: str,
     data: InterviewQuestionCreate,
 ) -> InterviewQuestionChanged:
-    campaign = await campaign_service.prepare_setup_change(
-        session, context, campaign_id, updated_at=None
+    campaign, linked = await _lock_job_of_skill(
+        session, context, campaign_id, data.skill_id
     )
-    await _check_skill(session, campaign.id, data.skill_id)
     question = InterviewQuestion(
         campaign_id=campaign.id,
+        campaign_job_id=linked.link.id,
         source=QuestionSource.PERSON,
         position=await _next_position(
             session,
             InterviewQuestion,
-            campaign.id,
+            linked.link.id,
             adding=1,
             limit=MAX_INTERVIEW_QUESTIONS,
         ),
@@ -450,11 +504,13 @@ async def update_interview_question(
     question_id: str,
     data: InterviewQuestionUpdate,
 ) -> InterviewQuestionChanged:
-    campaign, question = await _load_interview_question(session, context, question_id)
+    campaign, linked, question = await _load_interview_question(
+        session, context, question_id
+    )
     changes = data.model_dump(exclude_unset=True)
     if changes:
         if "skill_id" in changes:
-            await _check_skill(session, campaign.id, changes["skill_id"])
+            await _check_skill(session, linked.link.id, changes["skill_id"])
         for name, value in changes.items():
             setattr(question, name, value)
         question.mark_updated(context.user.id)
@@ -472,10 +528,16 @@ async def update_interview_question(
 async def remove_interview_question(
     session: AsyncSession, context: AuthContext, question_id: str
 ) -> CampaignVersion:
-    campaign, question = await _load_interview_question(session, context, question_id)
-    others = await list_interview_questions(session, campaign.id)
+    campaign, linked, question = await _load_interview_question(
+        session, context, question_id
+    )
+    others = await list_interview_questions(session, linked.link.id)
     await _check_not_last(
-        session, campaign, StepKind.INTERVIEW, remaining=len(others) - 1
+        session,
+        campaign,
+        linked.link,
+        StepKind.INTERVIEW,
+        remaining=len(others) - 1,
     )
     question.mark_deleted(context.user.id)
     _record(
@@ -614,11 +676,12 @@ async def add_from_saved(
     session: AsyncSession,
     context: AuthContext,
     campaign_id: str,
+    job_id: str | None,
     data: FromSavedRequest,
 ) -> TestQuestionsChanged:
     """Add copies of saved questions. Approved at once, because a person chose them."""
-    campaign = await campaign_service.prepare_setup_change(
-        session, context, campaign_id, updated_at=None
+    campaign, linked = await campaign_service.prepare_setup_change(
+        session, context, campaign_id, job_id=job_id, updated_at=None
     )
     ids = list(dict.fromkeys(data.ids))
     rows = await session.scalars(
@@ -632,13 +695,17 @@ async def add_from_saved(
     if len(saved) != len(ids):
         raise NotFoundError
 
-    skills = await campaign_service.list_skills(session, campaign.id)
+    skills = await campaign_service.list_job_skills(session, linked.link.id)
     if data.skill_id and all(skill.id != data.skill_id for skill in skills):
         raise QuestionNotValidError({"skill_id": SKILL_NOT_FOUND})
     skill_ids = {skill.name.casefold(): skill.id for skill in skills}
 
     position = await _next_position(
-        session, TestQuestion, campaign.id, adding=len(ids), limit=MAX_TEST_QUESTIONS
+        session,
+        TestQuestion,
+        linked.link.id,
+        adding=len(ids),
+        limit=MAX_TEST_QUESTIONS,
     )
     added: list[TestQuestion] = []
     for offset, saved_id in enumerate(ids):
@@ -647,12 +714,13 @@ async def add_from_saved(
         if skill_id is None:
             raise QuestionNotValidError(
                 {
-                    "skill_id": f"This campaign has no skill called {item.skill}. "
+                    "skill_id": f"This job has no skill called {item.skill}. "
                     "Choose a skill for it."
                 }
             )
         question = TestQuestion(
             campaign_id=campaign.id,
+            campaign_job_id=linked.link.id,
             skill_id=skill_id,
             type=item.type,
             body=item.body,
@@ -672,7 +740,7 @@ async def add_from_saved(
         AuditAction.TEST_QUESTION_ADDED,
         [question.id for question in added],
     )
-    questions = await list_test_questions(session, campaign.id)
+    questions = await list_test_questions(session, linked.link.id)
     await session.commit()
     return TestQuestionsChanged(
         test_questions=[TestQuestionRead.model_validate(row) for row in questions],

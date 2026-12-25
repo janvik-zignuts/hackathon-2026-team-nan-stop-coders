@@ -106,14 +106,6 @@ class Campaign(AuditedBase):
     closed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), comment="When it was closed; cannot open again"
     )
-    scoring_locked_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        comment="First candidate started: skills, steps and questions are read only",
-    )
-    suggestions_simulated: Mapped[bool] = mapped_column(
-        server_default=text("false"),
-        comment="True when the last suggestions came from a prepared template",
-    )
 
 
 class CampaignJob(AuditedBase):
@@ -140,6 +132,8 @@ class CampaignJob(AuditedBase):
             "organisation_id",
             name="uq_campaign_job_id_campaign_id_job_id_organisation_id",
         ),
+        # Skills, steps and questions link to both
+        UniqueConstraint("id", "campaign_id", name="uq_campaign_job_id_campaign_id"),
         CheckConstraint("openings >= 1", name="ck_campaign_job_openings_positive"),
         CheckConstraint(
             "status IN ('active', 'inactive')", name="ck_campaign_job_status_allowed"
@@ -173,6 +167,23 @@ class CampaignJob(AuditedBase):
     position: Mapped[int] = mapped_column(
         Integer, server_default=text("0"), comment="Order on screen"
     )
+    scoring_locked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        comment="First candidate started: skills, steps and questions are read only",
+    )
+    suggestions_simulated: Mapped[bool] = mapped_column(
+        server_default=text("false"),
+        comment="True when the last suggestions came from a prepared template",
+    )
+
+
+def link_to_campaign_job(table: str) -> ForeignKeyConstraint:
+    """The job and the campaign of a row always belong together."""
+    return ForeignKeyConstraint(
+        ["campaign_job_id", "campaign_id"],
+        ["campaign_job.id", "campaign_job.campaign_id"],
+        name=f"fk_{table}_campaign_job_id_campaign_id",
+    )
 
 
 class CampaignSkill(AuditedBase):
@@ -184,18 +195,22 @@ class CampaignSkill(AuditedBase):
             "need IN ('required', 'preferred')", name="ck_campaign_skill_need_allowed"
         ),
         CheckConstraint("weight BETWEEN 0 AND 100", name="ck_campaign_skill_weight"),
+        link_to_campaign_job("campaign_skill"),
         Index(
-            "uq_campaign_skill_campaign_id_name",
-            "campaign_id",
+            "uq_campaign_skill_campaign_job_id_name",
+            "campaign_job_id",
             text("lower(name)"),
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
-        {"comment": "Skills of a campaign"},
+        {"comment": "Skills of each job of a campaign"},
     )
 
     campaign_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("campaign.id"), index=True, comment="Campaign"
+    )
+    campaign_job_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), comment="Job of the campaign"
     )
     name: Mapped[str] = mapped_column(String(120), comment="Skill name")
     need: Mapped[str] = mapped_column(String(20), comment="required / preferred")
@@ -265,18 +280,22 @@ class CampaignStep(AuditedBase):
             "monitoring IN ('screen', 'screen_camera')",
             name="ck_campaign_step_monitoring_allowed",
         ),
+        link_to_campaign_job("campaign_step"),
         Index(
-            "uq_campaign_step_campaign_id_kind",
-            "campaign_id",
+            "uq_campaign_step_campaign_job_id_kind",
+            "campaign_job_id",
             "kind",
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
-        {"comment": "Hiring steps of a campaign"},
+        {"comment": "Hiring steps of each job of a campaign"},
     )
 
     campaign_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("campaign.id"), index=True, comment="Campaign"
+    )
+    campaign_job_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), comment="Job of the campaign"
     )
     kind: Mapped[str] = mapped_column(String(20), comment="test / interview")
     position: Mapped[int] = mapped_column(Integer, comment="0 for the first step")
@@ -308,9 +327,16 @@ class CampaignApproval(AuditedBase):
             "part IN ('skills', 'rules', 'steps')",
             name="ck_campaign_approval_part_allowed",
         ),
+        CheckConstraint(
+            "(part = 'rules') = (campaign_job_id IS NULL)",
+            name="ck_campaign_approval_job_matches_part",
+        ),
+        link_to_campaign_job("campaign_approval"),
         Index(
-            "uq_campaign_approval_campaign_id_part",
+            "uq_campaign_approval_campaign_id_campaign_job_id_part",
             "campaign_id",
+            # Two empty values would not count as the same
+            text("coalesce(campaign_job_id, '')"),
             "part",
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
@@ -320,6 +346,11 @@ class CampaignApproval(AuditedBase):
 
     campaign_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("campaign.id"), index=True, comment="Campaign"
+    )
+    campaign_job_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        index=True,
+        comment="Job of the campaign. Empty for rules, which all jobs share",
     )
     part: Mapped[str] = mapped_column(String(20), comment="skills / rules / steps")
     approved_by: Mapped[str] = mapped_column(

@@ -47,7 +47,7 @@
 | 409 | A job is left out of the list, but someone applied for it here. Set it `inactive` instead |
 | 422 | The job does not exist, is repeated, or is closed; or a published campaign would have no complete active job |
 
-Publishing and AI suggestions need at least one active job, each with a title and a description of 40 characters or more. Skills, steps, rules and questions belong to the campaign, so they are the same for all its jobs.
+Publishing and AI suggestions need at least one active job, each with a title and a description of 40 characters or more. Skills, steps and questions belong to each job since [change 02](2026-12-25-campaign-flow-change-02.md).
 
 ## Choose a job
 

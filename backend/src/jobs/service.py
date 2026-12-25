@@ -22,6 +22,7 @@ from src.jobs.constants import (
 from src.jobs.exceptions import JobHasApplicationsError, JobInUseError, JobSharedError
 from src.jobs.models import Job
 from src.jobs.schemas import CampaignJobInput, CampaignJobRead, JobBrief, JobDetails
+from src.models import generate_id
 
 # The fields that belong to the job itself, not to its place in one campaign
 JOB_FIELDS = (
@@ -90,6 +91,34 @@ async def choose_job(
     return active[0]
 
 
+async def find_job(
+    session: AsyncSession, campaign_id: str, job_id: str | None
+) -> LinkedJob:
+    """The job whose setup is meant, also an inactive one."""
+    found = [
+        linked
+        for linked in await list_jobs_of(session, campaign_id)
+        if job_id in (None, linked.job.id)
+    ]
+    if len(found) != 1:
+        message = JobMessage.CHOOSE if found or job_id else JobMessage.NONE
+        raise SetupFieldError("query.job_id", message)
+    return found[0]
+
+
+async def has_applications(session: AsyncSession, campaign_job_id: str) -> bool:
+    return bool(
+        await session.scalar(
+            select(
+                exists().where(
+                    Application.campaign_job_id == campaign_job_id,
+                    Application.deleted_at.is_(None),
+                )
+            )
+        )
+    )
+
+
 # Reading
 
 
@@ -135,21 +164,13 @@ async def read_campaign_jobs(
     ]
 
 
-def find_problems(jobs: Sequence[LinkedJob]) -> list[str]:
-    """What the active jobs still need before people can apply."""
-    active = [linked.job for linked in jobs if linked.is_active]
-    if not active:
-        return ["Add at least one job"]
+def find_problems(job: Job) -> list[str]:
+    """What the details of a job still need before people can apply."""
     problems = []
-    for place, job in enumerate(active, start=1):
-        name = job.title.strip()
-        if len(name) < TITLE_MIN_LENGTH:
-            problems.append(f"Add a title to job {place}")
-            name = f"job {place}"
-        if len(job.description.strip()) < DESCRIPTION_MIN_LENGTH:
-            problems.append(
-                f"Add a job description of at least two sentences to {name}"
-            )
+    if len(job.title.strip()) < TITLE_MIN_LENGTH:
+        problems.append("Add a job title")
+    if len(job.description.strip()) < DESCRIPTION_MIN_LENGTH:
+        problems.append("Add a job description of at least two sentences")
     return problems
 
 
@@ -192,10 +213,11 @@ async def save_campaign_jobs(
     campaign: Campaign,
     items: Sequence[CampaignJobInput],
     actor_id: str,
-) -> None:
-    """Replace the jobs of a campaign. Does not commit.
+) -> list[LinkedJob]:
+    """Replace the jobs of a campaign and return the removed ones. Does not commit.
 
-    The caller holds the lock of the campaign, so nobody can apply in the meantime.
+    The caller holds the lock of the campaign, so nobody can apply in the meantime. It
+    also checks the setup of the jobs.
     """
     current = {
         linked.job.id: linked for linked in await list_jobs_of(session, campaign.id)
@@ -225,16 +247,10 @@ async def save_campaign_jobs(
         _save_link(
             session, campaign, current.get(job.id), job, item, position, actor_id
         )
-    await _remove_links(
-        session,
-        [linked for key, linked in current.items() if key not in kept],
-        actor_id,
-    )
+    removed = [linked for key, linked in current.items() if key not in kept]
+    await _remove_links(session, removed, actor_id)
     await session.flush()
-    if campaign.status != CampaignStatus.DRAFT:
-        problems = find_problems(await list_jobs_of(session, campaign.id))
-        if problems:
-            raise SetupFieldError("body.jobs", f"{problems[0]}.")
+    return removed
 
 
 async def _lock_jobs(
@@ -371,8 +387,12 @@ async def activate_jobs(session: AsyncSession, campaign_id: str, actor_id: str) 
 
 def copy_campaign_jobs(
     session: AsyncSession, jobs: Sequence[LinkedJob], campaign: Campaign, actor_id: str
-) -> None:
-    """Use the same jobs in another campaign. Closed and inactive ones are left out."""
+) -> dict[str, CampaignJob]:
+    """Use the same jobs in another campaign. Closed and inactive ones are left out.
+
+    Returns the new campaign job for the ID of each old one.
+    """
+    links: dict[str, CampaignJob] = {}
     open_jobs = [
         linked
         for linked in jobs
@@ -380,15 +400,19 @@ def copy_campaign_jobs(
     ]
     for position, linked in enumerate(open_jobs):
         link = CampaignJob(
+            id=generate_id(),
             organisation_id=campaign.organisation_id,
             campaign_id=campaign.id,
             job_id=linked.job.id,
             openings=linked.link.openings,
             status=CampaignJobStatus.ACTIVE,
             position=position,
+            suggestions_simulated=linked.link.suggestions_simulated,
         )
         link.mark_created(actor_id)
         session.add(link)
+        links[linked.link.id] = link
+    return links
 
 
 async def count_applied(session: AsyncSession, campaign_id: str) -> dict[str, int]:

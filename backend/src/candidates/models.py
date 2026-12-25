@@ -121,11 +121,13 @@ class Application(AuditedBase):
         String(30), server_default=text("'CAMPAIGN'"), comment="NORMAL / CAMPAIGN"
     )
     job_id: Mapped[str] = mapped_column(String(ID_LENGTH), index=True, comment="Job")
-    campaign_job_id: Mapped[str | None] = mapped_column(
-        String(ID_LENGTH), comment="Job of the campaign. Empty for NORMAL"
+    # These two are typed as always set: every query so far is about one campaign. Code
+    # that reads NORMAL applications must check them first
+    campaign_job_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH),
+        nullable=True,
+        comment="Job of the campaign. Empty for NORMAL",
     )
-    # Typed as always set: every query so far is about one campaign. Code that reads
-    # NORMAL applications must check it first
     campaign_id: Mapped[str] = mapped_column(
         String(ID_LENGTH),
         ForeignKey("campaign.id"),

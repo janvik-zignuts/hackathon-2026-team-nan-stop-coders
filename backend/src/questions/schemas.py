@@ -111,13 +111,17 @@ class TestQuestionContent(BaseModel):
 
 
 class TestQuestionCreate(TestQuestionContent):
-    skill_id: IdStr = Field(description="A skill of this campaign")
+    skill_id: IdStr = Field(
+        description="A skill of one of the jobs. The question belongs to that job"
+    )
 
 
 class TestQuestionUpdate(BaseModel):
     """Send only what changed. Send `correct_option` whenever `options` is sent."""
 
-    skill_id: IdStr | None = Field(default=None, description="Cannot be null")
+    skill_id: IdStr | None = Field(
+        default=None, description="A skill of the same job. Cannot be null"
+    )
     type: QuestionType | None = Field(default=None, description="Cannot be null")
     body: QuestionBody | None = Field(default=None, description="Cannot be null")
     marks: Marks | None = Field(default=None, description="Cannot be null")
@@ -145,7 +149,7 @@ class ApproveAllRequest(BaseModel):
 
 class OrderRequest(BaseModel):
     ids: QuestionIds = Field(
-        description="Every test question of the campaign, drafts too, in the new order"
+        description="Every test question of the job, drafts too, in the new order"
     )
 
 
@@ -180,7 +184,9 @@ class TestQuestionRead(QuestionContentRead):
 
 
 class InterviewQuestionCreate(BaseModel):
-    skill_id: IdStr = Field(description="A skill of this campaign")
+    skill_id: IdStr = Field(
+        description="A skill of one of the jobs. The question belongs to that job"
+    )
     asked_by: InterviewerRole
     body: QuestionBody
     follow_up: FollowUp = Field(
@@ -220,10 +226,12 @@ class InterviewQuestionRead(BaseModel):
 
 
 class QuestionsRead(BaseModel):
+    job_id: str
     test_questions: list[TestQuestionRead] = Field(description="In order")
     interview_questions: list[InterviewQuestionRead]
     locked: bool = Field(
-        description="True when someone has started, or the campaign is closed: read only"
+        description="True when someone has started a step of this job, or the campaign is "
+        "closed: read only"
     )
     campaign_updated_at: datetime = Field(description=VERSION_HELP)
 
@@ -238,7 +246,7 @@ class TestQuestionChanged(CampaignVersion):
 
 class TestQuestionsChanged(CampaignVersion):
     test_questions: list[TestQuestionRead] = Field(
-        description="Every test question of the campaign, in order"
+        description="Every test question of the job, in order"
     )
 
 
@@ -263,7 +271,7 @@ class FromSavedRequest(BaseModel):
     ids: QuestionIds = Field(description="Saved questions, in the order to add them")
     skill_id: IdStr | None = Field(
         default=None,
-        description="Used for questions whose skill name is not in this campaign",
+        description="Used for questions whose skill name this job does not have",
     )
 
 
