@@ -15,7 +15,7 @@ export default function JoinPage() {
   return (
     <AuthLayout
       headline="Welcome. Your first interview is close"
-      text="Add a job, upload a resume and send a link. The interviewers do the rest."
+      text="Add a position, upload a resume and send a link. The interviewers do the rest."
     >
       <JoinSection />
     </AuthLayout>

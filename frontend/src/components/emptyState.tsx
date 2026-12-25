@@ -1,15 +1,17 @@
 import type { ReactNode } from 'react';
 
+import { Panel } from './panel';
+
 type EmptyStateProps = { title: string; description?: ReactNode; actions?: ReactNode };
 
 export function EmptyState({ title, description, actions }: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-start gap-3 rounded-xl border bg-card p-6">
+    <Panel as="div" tone="muted" className="items-start">
       <div className="space-y-1">
-        <h2 className="text-lg font-semibold">{title}</h2>
-        {description && <p className="text-muted-foreground">{description}</p>}
+        <h2 className="text-xl md:text-xl">{title}</h2>
+        {description && <p>{description}</p>}
       </div>
       {actions}
-    </div>
+    </Panel>
   );
 }

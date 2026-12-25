@@ -32,6 +32,7 @@ src/
 │   ├── layout/                   app shell
 │   ├── form/                     form fields shared by every form
 │   └── logo.tsx, note.tsx, …     other shared components
+├── constants/demo/               sample data for the organisation panel until its API is ready; see its README
 ├── features/                     one folder for each module
 │   └── auth/
 │       ├── api/
@@ -45,6 +46,7 @@ src/
 │   ├── auth/                     session query and useAuth
 │   ├── rbac/                     permissions, roles, route rules, guards
 │   ├── forms/                    shows API errors on form fields
+│   ├── demo/                     answers a service with sample data; goes away with constants/demo
 │   ├── hooks/                    hooks shared by features
 │   └── queryClient.ts
 ├── providers/                    app-wide providers, including smooth scrolling (Lenis)
@@ -56,7 +58,7 @@ Files and folders are camelCase. shadcn files, Next.js files and URL folders kee
 
 ## Access control
 
-The API returns the user's modules, roles and permissions in the session. The frontend checks permissions such as `campaigns.create`, not role names, so a role can change without a frontend release. An organisation can also create its own roles. Names are the backend's: jobs are the module `campaigns`, and users are `team`.
+The API returns the user's modules, roles and permissions in the session. The frontend checks permissions such as `campaigns.create`, not role names, so a role can change without a frontend release. An organisation can also create its own roles. Names are the backend's: positions are the module `campaigns` (and `features/jobs` in the code), and users are `team`.
 
 The super admin has no modules, roles or permissions. Pages under `/admin` check only the account type.
 
@@ -64,7 +66,7 @@ The super admin has no modules, roles or permissions. Pages under `/admin` check
 | ------ | ------------------------------------- | ---------------------------------------------------------- |
 | Module | `lib/rbac/permissions.ts`             | `canAccessModule('campaigns')`                             |
 | Role   | the role's permissions, from the API  | `hasRole('organisation_admin')`                            |
-| Route  | `ROUTE_RULES` in `lib/rbac/routes.ts` | `{ path: '/jobs/new', permissions: ['campaigns.create'] }` |
+| Route  | `ROUTE_RULES` in `lib/rbac/routes.ts` | `{ path: '/positions/new', permissions: ['campaigns.create'] }` |
 
 | Need                                 | Use                                                                  |
 | ------------------------------------ | -------------------------------------------------------------------- |

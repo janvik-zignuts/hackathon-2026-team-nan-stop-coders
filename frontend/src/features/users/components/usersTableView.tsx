@@ -1,12 +1,12 @@
+import { AsyncContent } from '@/components/asyncContent';
+import { DataTable, NameCell, type DataTableColumn } from '@/components/dataTable';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 import type { Member } from '../types';
 
 export type UsersTableViewProps = {
   members: Member[] | undefined;
-  isPending: boolean;
   isRefreshing?: boolean;
   error?: { message: string } | null;
   onRetry?: () => void;
@@ -20,77 +20,71 @@ export type UsersTableViewProps = {
   };
 };
 
-export function UsersTableView({
-  members,
-  isPending,
-  isRefreshing = false,
-  error,
-  onRetry,
-  actions,
-}: UsersTableViewProps) {
-  if (isPending) return <p role="status">Loading users…</p>;
+const COLUMNS: DataTableColumn<Member>[] = [
+  { key: 'name', header: 'Name', cell: ({ name, email }) => <NameCell name={name} detail={email} /> },
+  { key: 'role', header: 'Role', cell: ({ roles }) => roles.map(({ name }) => name).join(', ') },
+  {
+    key: 'status',
+    header: 'Status',
+    cell: ({ status }) => (
+      <Badge variant={status === 'active' ? 'success' : 'secondary'}>
+        {status === 'active' ? 'Active' : 'Inactive'}
+      </Badge>
+    ),
+  },
+];
 
-  if (error) {
-    return (
-      <div role="alert">
-        <p>{error.message}</p>
-        {onRetry && (
-          <Button type="button" variant="outline" onClick={onRetry}>
-            Try again
-          </Button>
-        )}
-      </div>
-    );
-  }
-
-  if (!members?.length) return <p>No users yet.</p>;
+export function UsersTableView({ members, isRefreshing = false, error, onRetry, actions }: UsersTableViewProps) {
+  const columns: DataTableColumn<Member>[] = actions
+    ? [
+        ...COLUMNS,
+        {
+          key: 'actions',
+          header: 'Actions',
+          hideHeader: true,
+          cell: (member) =>
+            actions.isAllowed(member) && (
+              <span className="flex flex-wrap panel:justify-end">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="px-3"
+                  disabled={actions.isBusy}
+                  onClick={() => actions.onToggleStatus(member)}
+                >
+                  {member.status === 'active' ? 'Deactivate' : 'Activate'}
+                  <span className="sr-only"> {member.name}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost-destructive"
+                  className="px-3"
+                  onClick={() => actions.onRemove(member)}
+                >
+                  Remove
+                  <span className="sr-only"> {member.name}</span>
+                </Button>
+              </span>
+            ),
+        },
+      ]
+    : COLUMNS;
 
   return (
-    <Table aria-busy={isRefreshing}>
-      <TableCaption className="sr-only">Users</TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Name</TableHead>
-          <TableHead>Email</TableHead>
-          <TableHead>Role</TableHead>
-          <TableHead>Status</TableHead>
-          {actions && <TableHead className="text-right">Actions</TableHead>}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {members.map((member) => (
-          <TableRow key={member.id}>
-            <TableCell>{member.name}</TableCell>
-            <TableCell>{member.email}</TableCell>
-            <TableCell>{member.roles.map(({ name }) => name).join(', ')}</TableCell>
-            <TableCell>
-              <Badge variant={member.status === 'active' ? 'success' : 'secondary'}>
-                {member.status === 'active' ? 'Active' : 'Inactive'}
-              </Badge>
-            </TableCell>
-            {actions && (
-              <TableCell className="text-right">
-                {actions.isAllowed(member) && (
-                  <>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={actions.isBusy}
-                      onClick={() => actions.onToggleStatus(member)}
-                    >
-                      {member.status === 'active' ? 'Deactivate' : 'Activate'}
-                    </Button>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => actions.onRemove(member)}>
-                      Remove
-                    </Button>
-                  </>
-                )}
-              </TableCell>
-            )}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <AsyncContent data={members} error={error} onRetry={onRetry} loadingLabel="Loading your team…">
+      {(rows) =>
+        rows.length ? (
+          <DataTable
+            label="Your team"
+            columns={columns}
+            rows={rows}
+            getKey={({ id }) => id}
+            isRefreshing={isRefreshing}
+          />
+        ) : (
+          <p>No one here yet.</p>
+        )
+      }
+    </AsyncContent>
   );
 }

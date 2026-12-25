@@ -1,13 +1,11 @@
 'use client';
 
 import type { ComponentProps } from 'react';
-import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import type { AccountType } from '@/lib/rbac/roles';
-import { LOGIN_PATHS } from '@/lib/rbac/routes';
 
-import { useLogout } from '../api/hooks/useLogout';
+import { useLogoutAction } from '../useLogoutAction';
 
 type LogoutButtonProps = Omit<ComponentProps<typeof Button>, 'type' | 'disabled' | 'onClick'> & {
   /** Decides which login page opens afterwards. */
@@ -15,20 +13,9 @@ type LogoutButtonProps = Omit<ComponentProps<typeof Button>, 'type' | 'disabled'
 };
 
 export function LogoutButton({ accountType, children = 'Log out', ...props }: LogoutButtonProps) {
-  const logout = useLogout();
+  const { logOut, isLoggingOut } = useLogoutAction(accountType);
   return (
-    <Button
-      {...props}
-      type="button"
-      disabled={logout.isPending}
-      aria-busy={logout.isPending}
-      onClick={() =>
-        logout.mutate(undefined, {
-          onSuccess: () => window.location.assign(LOGIN_PATHS[accountType]),
-          onError: (error) => toast.error(error.message),
-        })
-      }
-    >
+    <Button {...props} type="button" disabled={isLoggingOut} aria-busy={isLoggingOut} onClick={logOut}>
       {children}
     </Button>
   );

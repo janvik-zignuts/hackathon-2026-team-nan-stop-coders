@@ -8,6 +8,7 @@ This file describes the design in the **Verviq AI design artifact** (link in `CL
 
 - Read the artifact's current version before any UI work. If it differs from this file, follow the artifact and update this file in the same change.
 - Match the artifact's layout, wording, colours and hierarchy. Fluid layouts and accessible behaviour matter more than copying exact pixels.
+- One wording differs on purpose: the artifact says "Jobs", the product says "Positions". "Job description" stays, as the name of the document.
 - Its "Common components" page lists the shared components with their variants. Look there before you build a new one.
 - The artifact has two sizes for each screen: web at 1440px and phone at 390px. Every width between them, and down to 320px, must work too.
 
@@ -71,6 +72,8 @@ Tokens live in `src/styles/globals.css`. In components use the Tailwind class, s
 | danger | #FCE9E6 / #B3261E | `--danger` / `--danger-foreground` | `--destructive-soft` / `--destructive` | Failed, rejected, error messages |
 | destructive | #B3261E | `--destructive` | `--destructive` | Destructive buttons, field errors |
 | logo-accent | #F5B91F | `--logo-accent` | none | Middle bar of the logo on white only |
+| code, code-header | #10302D, #1B433E | `--code`, `--code-header` | `--ed` | Dark code viewer and its header; plain code is white |
+| code-keyword, -string, -function, -comment, -line | #FFD45E, #FFB59A, #9FE3D6, #A9C4BF, #9DBAB5 | `--code-…` | `.ck`, `.cs`, `.cf`, `.cc`, `.ln` | Parts of the code and its line numbers. Only on `code` |
 
 The `--art-*` variables in `globals.css` hold the skin, hair and mouth colours of the three interviewers. Use them only in that illustration.
 
@@ -100,6 +103,12 @@ Calculated with WCAG sRGB relative luminance, rounded to two decimals. Ratios ar
 | #7D4600 | #FFEEC4 warning | 6.65 |
 | #B3261E | #FCE9E6 danger | 5.58 |
 | #B3261E destructive | #FFFFFF | 6.54 |
+| #FFFFFF | #10302D code | 14.16 |
+| #FFD45E code-keyword | #10302D code | 10.00 |
+| #FFB59A code-string | #10302D code | 8.31 |
+| #9FE3D6 code-function | #10302D code | 9.73 |
+| #A9C4BF code-comment | #10302D code | 7.65 |
+| #9DBAB5 code-line | #10302D code | 6.83 |
 | #668783 border-control | #FFFFFF | 3.92 |
 | #668783 border-control | #E8F5F2 muted | 3.50 |
 
@@ -111,7 +120,10 @@ Never put white text on sun, coral, mint or a status background. `border` (1.34 
 
 - Focus: a 2px `ring` outline with a 2px offset on every focusable element. On teal, use white (`outline-primary-foreground`).
 - Motion: keep it short and purposeful. Everything stops within 5 seconds, except the speaking wave and the landing page's header logo, hero interviewers and interview room, which loop with no pause button. All animation is off with `prefers-reduced-motion`.
-- Scrolling: Lenis smooths the mouse wheel on every page. Touch and keyboard scrolling stay native. Dialogs and menus keep their own.
+- Scrolling: Lenis smooths the mouse wheel on every page (`src/providers/smoothScroll.tsx`). Touch and keyboard scrolling stay native. Dialogs, menus and areas that scroll by themselves keep their own.
+- Entrances: GSAP, through `src/lib/motion`. `AppShell` fades in each block of a page once, as it comes into view, so a screen needs no animation code. Add `REVEAL_GROUP` to a layout whose children should follow one another. `ProgressBar` grows, `ScoreRing` draws itself and `HeroBand` has its own entrance.
+- Switching a filter: about a third of a second. The highlight of `FilterPills` slides to the new choice, position cards glide to their new place (`useFlip`), and new table rows fade in.
+- Use CSS transitions for hover and state changes. Never hide something for an entrance without `useAnimateInView` or `useRevealOnScroll`: they handle reduced motion and printing.
 - Landing page: content rises into place once as it scrolls into view, and each picture plays once. Everything is visible without JavaScript and with reduced motion.
 - The logo's bars rise once when it appears, and bounce when the pointer is over it. In the landing header and footer (`isLive`) they keep moving.
 - Landing "Pick a field": the interviewers take turns every 6 seconds. The turn waits while the pointer or keyboard focus is in the room. The speaker has sound rings and a voice wave, the others breathe and show listening dots, and the field picture floats. With reduced motion nothing moves and nobody takes turns by itself. The selected field stays in place. Under the room, three step cards light up in turn, 2 seconds each.
@@ -129,7 +141,8 @@ Never put white text on sun, coral, mint or a status background. `border` (1.34 
 - Heights: button 44px, field 48px, checkbox 24px in a 44px row.
 - 1px borders. Shadows only on menus, popovers and dialogs.
 - Mobile first: one column by default. Add columns when the content fits, not for a device name.
-- Workspace: a 264px side menu and the main area, at most 1232px wide. On phones the side menu becomes a top bar and bottom tabs.
+- Workspace (`src/components/layout/appShell.tsx`): a 264px side menu and the main area, at most 1232px wide. Below 820px (the `panel:` breakpoint) the side menu becomes a top bar and bottom tabs: the first four pages, then a More menu. The platform team's menu is teal.
+- A main column with a side column (`SplitLayout`) stacks below 1024px, because the side menu already takes 264px.
 - **Auth pages** (`src/features/auth/components/authLayout.tsx`): brand panel and form side by side from 1024px. Below that, a short brand panel sits above the form. The form is at most 440px wide. The illustration hides on very short screens, so the form stays in reach.
 - **Landing page** (`src/features/landing/`): at most 1240px wide, 40px at the sides (20px on phones), 92px above and below each section (56px on phones). The menu becomes a Menu button below 1024px.
 - Support 320 CSS px width and 400% zoom without loss or two-dimensional scrolling, except for data tables. Keep table scrolling local and keyboard accessible.
@@ -146,6 +159,21 @@ Use native buttons for actions and anchors for navigation. Explicit type=button 
 
 ### Badges, notes and cards
 Badge: round, 14px bold; `secondary` is neutral, `success`, `warning` and `danger` carry status, `sun` highlights. `Note` (`src/components/note.tsx`): a `muted` box with a 16px radius for side information. Card: white with a border, or a `secondary`, `sun-soft`, `coral-soft` or `muted` fill without one.
+
+### Shared components for the workspace
+Named after the artifact's "Common components" page, in `src/components/`:
+
+| Need | Component |
+|---|---|
+| Page title, teal opening | `PageHeader`, `HeroBand` |
+| Card, one large number | `Panel` (`tone`: default, mint, sun, coral, muted), `StatPanel` |
+| Progress and scores | `ProgressBar`, `BarList`, `ScoreRing`, `LevelBars`, `Steps` |
+| Choices | `FilterPills`, `PillButton`, `OptionCard`, `PercentStepper`, `SelectBox` |
+| Text pieces | `Chip`, `Initials`, `KeyValueList`, `LineList` |
+| Rows of data | `DataTable`: a table that turns into labelled cards below 820px |
+| Upload | `FileDrop` |
+| Loading, error, empty | `AsyncContent`, `EmptyState` |
+| Pictures | `Illustration`, with its files in `public/illustrations` |
 
 ### Forms
 Use visible labels linked to controls; placeholders are examples, not labels. Use native input types, autocomplete and inputmode where appropriate. Group related fields with fieldset/legend. Mark the optional fields with "(optional)" in the label, and set `required` on the others. Provide concise instructions before input. On validation, retain entered values, identify errors in text, associate with aria-describedby and aria-invalid, and move focus to the first field with an error. Avoid validation on every keystroke. Provide correction suggestions. Handle server errors, duplicate submissions, pending state and retries; do not disable submit without explaining why.

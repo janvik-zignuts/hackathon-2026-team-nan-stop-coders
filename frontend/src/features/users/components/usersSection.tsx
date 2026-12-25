@@ -1,5 +1,6 @@
 'use client';
 
+import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -24,7 +25,7 @@ import { UsersTableView } from './usersTableView';
 // The only file here that knows about both the data and the view.
 export function UsersSection() {
   const { page, pageSize, setPage } = usePagination();
-  const { data, error, isPending, isPlaceholderData, refetch } = useMembers({ page, page_size: pageSize });
+  const { data, error, isPlaceholderData, refetch } = useMembers({ page, page_size: pageSize });
   useClampPage(isPlaceholderData ? undefined : data?.total);
   const setStatus = useSetMemberStatus();
   const removeMember = useRemoveMember();
@@ -53,17 +54,18 @@ export function UsersSection() {
 
   return (
     <>
-      <Can permissions={['team.invite']}>
-        <div className="flex justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2>Your team</h2>
+        <Can permissions={['team.invite']}>
           <Button type="button" onClick={() => setIsInviting(true)}>
+            <PlusIcon aria-hidden />
             Invite a member
           </Button>
-        </div>
-      </Can>
+        </Can>
+      </div>
 
       <UsersTableView
         members={data?.items}
-        isPending={isPending}
         isRefreshing={isPlaceholderData}
         error={error}
         onRetry={() => void refetch()}

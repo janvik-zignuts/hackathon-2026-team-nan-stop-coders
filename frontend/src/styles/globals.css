@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
+@import 'lenis/dist/lenis.css';
 
 @custom-variant dark (&:is(.dark *));
 /* Phones on their side: too short for decoration above a form. */
@@ -40,6 +41,14 @@
   --danger-foreground: #b3261e;
   --destructive: #b3261e;
   --destructive-foreground: #ffffff;
+  /* The dark code viewer. Its text is primary-foreground. */
+  --code: #10302d;
+  --code-header: #1b433e;
+  --code-keyword: #ffd45e;
+  --code-string: #ffb59a;
+  --code-function: #9fe3d6;
+  --code-comment: #a9c4bf;
+  --code-line: #9dbab5;
   --border: #cde3df;
   --input: #668783;
   --ring: #0b6b63;
@@ -111,9 +120,18 @@
   --color-danger-foreground: var(--danger-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-code: var(--code);
+  --color-code-header: var(--code-header);
+  --color-code-keyword: var(--code-keyword);
+  --color-code-string: var(--code-string);
+  --color-code-function: var(--code-function);
+  --color-code-comment: var(--code-comment);
+  --color-code-line: var(--code-line);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  /* Where the side menu replaces the phone bars, and record cards become table rows. */
+  --breakpoint-panel: 51.25rem;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
@@ -396,5 +414,14 @@
   [role='button']:not([aria-disabled='true']),
   [role='checkbox']:not([data-disabled]) {
     cursor: pointer;
+  }
+}
+
+/* A block that has not been scrolled to yet is still hidden by its entrance (lib/motion). Paper shows everything. */
+@media print {
+  [data-reveal] {
+    opacity: 1 !important;
+    transform: none !important;
+    stroke-dashoffset: 0 !important;
   }
 }

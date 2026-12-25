@@ -16,6 +16,8 @@ export type TextFieldProps<T extends FieldValues> = Omit<ComponentProps<typeof I
   labelAction?: ReactNode;
   /** A button inside the end of the input, such as the one that shows a password. */
   inputAction?: ReactNode;
+  /** Adds "(optional)" to the label. */
+  isOptional?: boolean;
 };
 
 /** Use inside FormProvider. */
@@ -25,6 +27,7 @@ export function TextField<T extends FieldValues>({
   description,
   labelAction,
   inputAction,
+  isOptional,
   className,
   ...inputProps
 }: TextFieldProps<T>) {
@@ -37,7 +40,10 @@ export function TextField<T extends FieldValues>({
   return (
     <Field data-invalid={!!error}>
       <div className="flex flex-wrap items-center justify-between gap-x-3">
-        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        <FieldLabel htmlFor={id}>
+          {label}
+          {isOptional && <span className="font-normal text-muted-foreground">(optional)</span>}
+        </FieldLabel>
         {labelAction}
       </div>
       <div className="relative">
