@@ -6,16 +6,14 @@ from typing import Any
 from pydantic import TypeAdapter
 
 from src.campaigns.constants import (
-    CAMPAIGN_TEMPLATES,
     FULL_SHARE,
     MAX_ROUNDS,
-    MAX_TOPICS,
     CampaignTemplate,
     Proof,
     SkillNeed,
     StepKind,
 )
-from src.campaigns.models import Campaign, CampaignSkill, CampaignStep
+from src.campaigns.models import CampaignSkill, CampaignStep
 from src.campaigns.schemas import (
     NEW_INTERVIEW_SETUP,
     OLD_INTERVIEW_SETUP,
@@ -23,7 +21,6 @@ from src.campaigns.schemas import (
 )
 from src.code_runs.utils import can_run as can_run_code
 from src.code_runs.utils import list_code_tests, list_languages
-from src.models import generate_id
 from src.projects.utils import can_run as can_run_project
 from src.questions import utils as question_utils
 from src.questions.constants import LANGUAGE_NAMES, InterviewerRole, QuestionType
@@ -427,46 +424,6 @@ def prepare_plan(skills: Sequence[CampaignSkill]) -> SuggestedPlan:
             if kind in chosen
         ]
     )
-
-
-def build_standard_rounds(
-    campaign: Campaign,
-    campaign_job_id: str,
-    skills: Sequence[CampaignSkill],
-    monitoring: str,
-) -> list[CampaignStep]:
-    """The rounds of the campaign's template: a test and an interview.
-
-    The test checks what people know and make, and the interview what they explain.
-    Without a skill of its own, a round checks all of them.
-    """
-    template = next(row for row in CAMPAIGN_TEMPLATES if row.code == campaign.template)
-    explained = [
-        skill for skill in skills if skill.proof not in (Proof.KNOW, Proof.MAKE)
-    ]
-    tested = [skill for skill in skills if skill not in explained]
-    chosen = {StepKind.TEST: tested, StepKind.INTERVIEW: explained}
-    return [
-        CampaignStep(
-            id=generate_id(),
-            campaign_id=campaign.id,
-            campaign_job_id=campaign_job_id,
-            kind=row.kind,
-            name=KIND_NAMES[row.kind],
-            reason="",
-            skill_ids=[skill.id for skill in chosen[row.kind] or skills],
-            topics=[skill.name for skill in chosen[row.kind] or skills][:MAX_TOPICS],
-            content={},
-            interview_setup=new_interview_setup(row.kind),
-            position=position,
-            minutes=row.minutes,
-            weight=row.weight,
-            pass_mark=row.pass_mark,
-            monitoring=monitoring,
-            notice_version=1,
-        )
-        for position, row in enumerate(template.steps)
-    ]
 
 
 def prepare_test(template: CampaignTemplate, skills: Sequence[str]) -> SuggestedTest:

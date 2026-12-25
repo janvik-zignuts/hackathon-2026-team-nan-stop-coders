@@ -2,7 +2,6 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { PlusIcon, Trash2Icon } from 'lucide-react';
-import { useEffect, type RefObject } from 'react';
 import { FormProvider, useFieldArray, useForm, useFormContext, useWatch, type Path } from 'react-hook-form';
 
 import { FormError } from '@/components/form/formError';
@@ -13,22 +12,17 @@ import { SelectField } from '@/components/form/selectField';
 import { SubmitButton } from '@/components/form/submitButton';
 import { TextAreaField } from '@/components/form/textAreaField';
 import { TextField } from '@/components/form/textField';
-import { Note } from '@/components/note';
 import { OptionCard } from '@/components/optionCard';
 import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
 import { EMPLOYMENT_TYPES, employmentLabels } from '@/lib/employmentType';
 import { notify } from '@/lib/notify';
-import { Can } from '@/lib/rbac/can';
 
-import { usePrepareJobs } from '../../api/hooks/usePrepareJobs';
-import { useSaveRules } from '../../api/hooks/useSaveRules';
 import { useUpdateCampaign } from '../../api/hooks/useUpdateCampaign';
-import { errorText } from '../../display';
 import { applyApiErrors } from '../../formErrors';
-import { detailsSchema, splitList, type DetailsInput, type RulesFormInput } from '../../schema';
-import type { Campaign, CampaignUpdate, JobInput, Opening, Rules, Setup } from '../../types';
-import { OpeningPicker } from './openingPicker';
+import { detailsSchema, type DetailsInput } from '../../schema';
+import { type Campaign, type CampaignUpdate, type JobInput, type Setup } from '../../types';
+import { changedKeys, useNeverSaved, useUnsavedChanges } from './unsavedChanges';
 
 const PAIR = 'grid grid-cols-[repeat(auto-fit,minmax(min(15rem,100%),1fr))] items-start gap-4';
 // The select reads an empty value as "nothing chosen", so "not set" is a choice of its own.
@@ -40,24 +34,6 @@ const EMPLOYMENT_OPTIONS = [
 const numberText = (value: number | null) => (value === null ? '' : String(value));
 const numberValue = (value: string) => (value.trim() ? Number(value) : null);
 
-const toRuleValues = (rules: Rules): RulesFormInput => ({
-  degrees: rules.degrees.join(', '),
-  locations: rules.locations.join(', '),
-  yearFrom: numberText(rules.year_from),
-  yearTo: numberText(rules.year_to),
-  minMarks: numberText(rules.min_marks),
-  minExperience: numberText(rules.min_experience),
-});
-
-const toRules = (values: RulesFormInput): Rules => ({
-  degrees: splitList(values.degrees),
-  locations: splitList(values.locations),
-  year_from: numberValue(values.yearFrom),
-  year_to: numberValue(values.yearTo),
-  min_marks: numberValue(values.minMarks),
-  min_experience: numberValue(values.minExperience),
-});
-
 function toValues(campaign: Campaign, setup: Setup): DetailsInput {
   return {
     name: campaign.name,
@@ -65,10 +41,9 @@ function toValues(campaign: Campaign, setup: Setup): DetailsInput {
     opensOn: campaign.opens_on ?? '',
     closesOn: campaign.closes_on ?? '',
     registrationEnabled: campaign.registration_enabled,
-    rules: toRuleValues(setup.rules),
+    needsApproval: setup.first_step_access === 'approval',
     jobs: campaign.jobs.map((job) => ({
       jobId: job.job_id,
-      isOpening: false,
       canEdit: job.can_edit,
       title: job.title,
       description: job.description,
@@ -84,7 +59,7 @@ function toValues(campaign: Campaign, setup: Setup): DetailsInput {
 
 function toJob(job: DetailsInput['jobs'][number]): JobInput {
   const counts = { openings: Number(job.openings), status: job.isActive ? 'active' : 'inactive' } as const;
-  if (job.isOpening || !job.canEdit) return { job_id: job.jobId, ...counts };
+  if (!job.canEdit) return { job_id: job.jobId, ...counts };
   return {
     ...(job.jobId && { job_id: job.jobId }),
     ...counts,
@@ -107,19 +82,20 @@ function toUpdate(values: DetailsInput, before: DetailsInput, updatedAt: string)
     ...(changed('opensOn') && { opens_on: values.opensOn || null }),
     ...(changed('closesOn') && { closes_on: values.closesOn || null }),
     ...(changed('registrationEnabled') && { registration_enabled: values.registrationEnabled }),
+    ...(changed('needsApproval') && { first_step_access: values.needsApproval ? 'approval' : 'open' }),
     ...(changed('jobs') && { jobs: values.jobs.map(toJob) }),
   };
 }
 
-const RULE_NAMES: Record<keyof RulesFormInput, string> = {
-  yearFrom: 'graduation year, from',
-  yearTo: 'graduation year, up to',
-  minMarks: 'lowest marks',
-  minExperience: 'lowest experience',
-  degrees: 'degrees',
-  locations: 'cities',
+const FIELD_NAMES: Record<Exclude<keyof DetailsInput, 'jobs'>, string> = {
+  name: 'the campaign name',
+  description: 'the text about the campaign',
+  opensOn: 'the opening date',
+  closesOn: 'the closing date',
+  registrationEnabled: 'the public link choice',
+  needsApproval: 'the choice to let each person in',
 };
-const JOB_FIELD_NAMES: Record<string, string> = {
+const JOB_FIELD_NAMES: Record<Exclude<keyof DetailsInput['jobs'][number], 'jobId' | 'canEdit'>, string> = {
   title: 'job title',
   description: 'job description',
   department: 'department',
@@ -127,32 +103,37 @@ const JOB_FIELD_NAMES: Record<string, string> = {
   experienceMin: 'experience from',
   experienceMax: 'experience up to',
   openings: 'openings',
+  isActive: 'takes new people',
 };
-const FIELD_NAMES: Record<string, string> = {
-  name: 'campaign name',
-  description: 'about the campaign',
-  opensOn: 'opening date',
-  closesOn: 'closing date',
-  jobs: 'jobs',
-};
+
+/** The fields that differ from what is saved, for the warning. */
+function unsavedNames(values: DetailsInput, saved: DetailsInput): string[] {
+  const names = changedKeys(values, saved).flatMap((key) => (key === 'jobs' ? [] : FIELD_NAMES[key]));
+  values.jobs.forEach((job, index) => {
+    const before = saved.jobs.find((item) => item.jobId === job.jobId);
+    if (!before) return names.push(`job ${index + 1}`);
+    const fields = changedKeys(job, before).flatMap((key) =>
+      key === 'jobId' || key === 'canEdit' ? [] : JOB_FIELD_NAMES[key],
+    );
+    if (fields.length) names.push(`job ${index + 1} (${fields.join(', ')})`);
+  });
+  if (saved.jobs.some((job) => !values.jobs.some((item) => item.jobId === job.jobId))) names.push('the removed job');
+  return names.length ? names : ['your changes'];
+}
 
 /** The name of a field from its path, such as "Job 1, job description". */
 function fieldLabel(path: string): string {
   const [key, index, field] = path.split('.');
-  let label = FIELD_NAMES[key] ?? path;
-  if (key === 'rules') label = RULE_NAMES[index as keyof RulesFormInput] ?? 'who can apply';
-  else if (index !== undefined) label = `job ${Number(index) + 1}, ${JOB_FIELD_NAMES[field] ?? 'details'}`;
-  return label.charAt(0).toUpperCase() + label.slice(1);
+  if (key !== 'jobs') return FIELD_NAMES[key as keyof typeof FIELD_NAMES] ?? path;
+  if (index === undefined) return 'jobs';
+  return `job ${Number(index) + 1}, ${JOB_FIELD_NAMES[field as keyof typeof JOB_FIELD_NAMES] ?? 'details'}`;
 }
+const toHeading = (label: string) => label.charAt(0).toUpperCase() + label.slice(1);
 
-const RULE_ERROR_NAMES: Record<string, Path<DetailsInput>> = {
-  degrees: 'rules.degrees',
-  locations: 'rules.locations',
-  year_from: 'rules.yearFrom',
-  year_to: 'rules.yearTo',
-  min_marks: 'rules.minMarks',
-  min_experience: 'rules.minExperience',
-};
+/** What the saved campaign still lacks, such as an untouched new draft. */
+const missingNames = (saved: DetailsInput) => [
+  ...new Set(detailsSchema.safeParse(saved).error?.issues.map((issue) => fieldLabel(issue.path.join('.')))),
+];
 
 /** The API's name of each field, and the form's. */
 const errorNames = (jobCount: number): Record<string, Path<DetailsInput>> => {
@@ -179,15 +160,7 @@ const errorNames = (jobCount: number): Record<string, Path<DetailsInput>> => {
   return names;
 };
 
-type DetailsStepProps = {
-  campaign: Campaign;
-  setup: Setup;
-  /** The step pills send this form too. */
-  formRef: RefObject<HTMLFormElement | null>;
-  onNext: () => void;
-};
-
-export function DetailsStep({ campaign, setup, formRef, onNext }: DetailsStepProps) {
+export function DetailsStep({ campaign, setup, onNext }: { campaign: Campaign; setup: Setup; onNext: () => void }) {
   const form = useForm<DetailsInput>({
     resolver: zodResolver(detailsSchema),
     mode: 'all',
@@ -196,81 +169,36 @@ export function DetailsStep({ campaign, setup, formRef, onNext }: DetailsStepPro
   const jobs = useFieldArray({ control: form.control, name: 'jobs' });
   const { isDirty } = form.formState;
   const update = useUpdateCampaign(campaign.id);
-  const saveRules = useSaveRules(campaign.id, false);
-  const prepare = usePrepareJobs(campaign.id);
+  useUnsavedChanges(isDirty, () => unsavedNames(form.getValues(), toValues(campaign, setup)));
+  const missing = missingNames(toValues(campaign, setup));
+  useNeverSaved(!isDirty && missing.length > 0, ...missing);
   const isDraft = campaign.status === 'draft';
-  const pausedIds = campaign.jobs.filter((job) => job.status === 'inactive').map((job) => job.job_id);
 
-  useEffect(() => {
-    if (!isDirty) return;
-    // Closing or reloading the tab asks first.
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [isDirty]);
-
-  /** "Next" saves what changed, starts AI on the jobs that need it, and moves on. */
-  const next = async (values: DetailsInput) => {
-    // The step pills can send the form a second time, which would add a new job twice.
-    if (saveRules.isPending || update.isPending || prepare.isPending) return;
-    const before = toValues(campaign, setup);
-    let saved: Campaign | undefined;
+  const save = async (values: DetailsInput) => {
     try {
-      // First, because saving the details can build this form again. Rules that AI suggested count once they are saved.
-      if (
-        JSON.stringify(values.rules) !== JSON.stringify(before.rules) ||
-        (!setup.rules_approval && campaign.rules_in_words.length > 0)
-      ) {
-        saved = await saveRules.mutateAsync({ ...toRules(values.rules), updated_at: setup.updated_at });
-      }
+      const saved = await update.mutateAsync(toUpdate(values, toValues(campaign, setup), setup.updated_at));
+      // The server cleans up text and gives new jobs their IDs.
+      form.reset(toValues(saved, saved.setup ?? setup));
+      notify.success('Saved.');
     } catch (error) {
-      return applyApiErrors(error, RULE_ERROR_NAMES, form.setError);
+      applyApiErrors(error, errorNames(values.jobs.length), form.setError);
     }
-    try {
-      const changes = toUpdate(values, before, setup.updated_at);
-      if (Object.keys(changes).length > 1) saved = await update.mutateAsync(changes);
-    } catch (error) {
-      return applyApiErrors(error, errorNames(values.jobs.length), form.setError);
-    }
-    const jobIds = findJobsToPrepare(saved ?? campaign);
-    // The next screen shows the state of each job and lets the person try again.
-    if (jobIds.length) await prepare.mutateAsync(jobIds).catch((error: unknown) => notify.danger(errorText(error)));
-    onNext();
   };
-
-  const addJob = (job: Partial<DetailsInput['jobs'][number]>) =>
-    jobs.append({
-      jobId: '',
-      isOpening: false,
-      canEdit: true,
-      title: '',
-      description: '',
-      department: '',
-      employmentType: 'none',
-      experienceMin: '',
-      experienceMax: '',
-      openings: '1',
-      isActive: isDraft,
-      ...job,
-    });
-  const addOpening = ({ id, title, openings }: Opening) =>
-    addJob({ jobId: id, isOpening: true, title, openings: String(openings) });
 
   return (
     <FormProvider {...form}>
       <form
-        ref={formRef}
         method="post"
         noValidate
-        onSubmit={form.handleSubmit(next, () =>
-          notify.warning('Fix the marked fields before moving on.', 'details-problems'),
+        onSubmit={form.handleSubmit(save, () =>
+          notify.warning('Not saved. Fix the marked fields first.', 'details-problems'),
         )}
       >
         <FormFields>
           <div className="flex flex-col gap-8">
             <section aria-labelledby="about-title" className="flex flex-col gap-4">
               <h2 id="about-title">About the campaign</h2>
-              <p className="text-muted-foreground">Fill in every field with *. Next saves everything.</p>
+              <p className="text-muted-foreground">Fill in every field with * to save and continue.</p>
               <TextField<DetailsInput>
                 name="name"
                 label="Campaign name"
@@ -289,52 +217,71 @@ export function DetailsStep({ campaign, setup, formRef, onNext }: DetailsStepPro
             <section aria-labelledby="jobs-title" className="flex flex-col gap-4">
               <h2 id="jobs-title">Jobs</h2>
               {!isDraft && (
-                <p>A new job starts as not taking people. AI prepares it after you press Next. Then turn it on here.</p>
+                <p>A new job starts as not taking people. Set up its skills and questions, then turn it on.</p>
               )}
               {jobs.fields.map((field, index) => (
                 <JobFields
                   key={field.id}
                   index={index}
                   title={`Job ${index + 1}`}
-                  showsActive={!isDraft || pausedIds.includes(field.jobId)}
                   onRemove={() => jobs.remove(index)}
                 />
               ))}
-              {jobs.fields.length === 0 && <p className="text-muted-foreground">Add at least one job.</p>}
-              <Can permissions={['campaigns.read']}>
-                <OpeningPicker
-                  usedIds={jobs.fields.map((field) => field.jobId)}
-                  isDisabled={jobs.fields.length >= 20}
-                  onPick={addOpening}
-                />
-              </Can>
+              {jobs.fields.length === 0 && <p className="text-muted-foreground">Add at least one job to save.</p>}
               <Button
                 type="button"
                 variant="outline"
                 className="self-start max-sm:w-full"
                 disabled={jobs.fields.length >= 20}
-                onClick={() => addJob({})}
+                onClick={() =>
+                  jobs.append({
+                    jobId: '',
+                    canEdit: true,
+                    title: '',
+                    description: '',
+                    department: '',
+                    employmentType: 'none',
+                    experienceMin: '',
+                    experienceMax: '',
+                    openings: '1',
+                    isActive: isDraft,
+                  })
+                }
               >
                 <PlusIcon aria-hidden />
-                Add a new job
+                Add a job
               </Button>
             </section>
 
-            <section aria-labelledby="joining-title" className="flex flex-col gap-4">
-              <h2 id="joining-title">Who can apply (optional)</h2>
-              <p className="text-muted-foreground">
-                The same for every job. Leave a field empty when it does not matter.
-              </p>
-              <RuleFields />
-              <Note>People outside these rules can still apply. No one is rejected automatically.</Note>
+            <section aria-labelledby="joining-title" className="flex flex-col gap-3">
+              <h2 id="joining-title">How people join</h2>
               <OptionCard {...form.register('registrationEnabled')}>The public link takes new people</OptionCard>
+              <OptionCard {...form.register('needsApproval')}>
+                Someone on your team lets each person in before the first step
+              </OptionCard>
             </section>
 
-            <FormProblems getLabel={fieldLabel} />
+            <FormProblems getLabel={(path) => toHeading(fieldLabel(path))} />
             <FormError />
-            <SubmitButton pendingLabel="Saving…" className="self-start max-sm:w-full">
-              Next: publish
-            </SubmitButton>
+            <div className="flex flex-wrap items-center gap-3">
+              <SubmitButton pendingLabel="Saving…" className="max-sm:w-full" variant={isDirty ? 'default' : 'outline'}>
+                Save
+              </SubmitButton>
+              <Button
+                type="button"
+                variant="outline"
+                className="max-sm:w-full"
+                // Checks the fields first, so what is missing is marked instead of only refused.
+                onClick={form.handleSubmit(onNext, () =>
+                  notify.warning('Fix the marked fields before moving on.', 'details-problems'),
+                )}
+              >
+                Next: skills and steps
+              </Button>
+              <p role="status" className="text-muted-foreground">
+                {isDirty ? 'You have changes that are not saved.' : ''}
+              </p>
+            </div>
           </div>
         </FormFields>
       </form>
@@ -342,70 +289,9 @@ export function DetailsStep({ campaign, setup, formRef, onNext }: DetailsStepPro
   );
 }
 
-/** Jobs whose test and interview AI still has to write. A job that takes people already has them. */
-function findJobsToPrepare({ status, jobs, setup }: Campaign): string[] {
-  const wanted = status === 'draft' ? 'active' : 'inactive';
-  const states = new Map(setup?.jobs.map((job) => [job.job_id, job.preparation]));
-  return jobs
-    .filter((job) => job.status === wanted && ['none', 'failed'].includes(states.get(job.job_id) ?? 'ready'))
-    .map((job) => job.job_id);
-}
-
-function RuleFields() {
-  return (
-    <>
-      <div className={PAIR}>
-        <TextField<DetailsInput>
-          name="rules.degrees"
-          label="Degrees"
-          placeholder="e.g. B.Tech, BCA, MCA"
-          description="Put commas between them."
-        />
-        <TextField<DetailsInput>
-          name="rules.locations"
-          label="Cities"
-          placeholder="e.g. Ahmedabad, Surat"
-          description="Put commas between them."
-        />
-      </div>
-      <div className={PAIR}>
-        <TextField<DetailsInput>
-          name="rules.yearFrom"
-          inputMode="numeric"
-          label="Graduation year, from"
-          placeholder="e.g. 2024"
-        />
-        <TextField<DetailsInput>
-          name="rules.yearTo"
-          inputMode="numeric"
-          label="Graduation year, up to"
-          placeholder="e.g. 2026"
-        />
-      </div>
-      <div className={PAIR}>
-        <TextField<DetailsInput>
-          name="rules.minMarks"
-          inputMode="decimal"
-          label="Lowest marks, in percent"
-          placeholder="e.g. 60"
-        />
-        <TextField<DetailsInput>
-          name="rules.minExperience"
-          inputMode="decimal"
-          label="Lowest experience, in years"
-          placeholder="e.g. 1"
-        />
-      </div>
-    </>
-  );
-}
-
-type JobFieldsProps = { index: number; title: string; showsActive: boolean; onRemove: () => void };
-
-function JobFields({ index, title, showsActive, onRemove }: JobFieldsProps) {
+function JobFields({ index, title, onRemove }: { index: number; title: string; onRemove: () => void }) {
   const { control, register } = useFormContext<DetailsInput>();
-  const isOpening = useWatch({ control, name: `jobs.${index}.isOpening` });
-  const canEdit = useWatch({ control, name: `jobs.${index}.canEdit` }) && !isOpening;
+  const canEdit = useWatch({ control, name: `jobs.${index}.canEdit` });
 
   return (
     <Panel as="div">
@@ -418,9 +304,7 @@ function JobFields({ index, title, showsActive, onRemove }: JobFieldsProps) {
       </div>
       {!canEdit && (
         <p className="text-muted-foreground">
-          {isOpening
-            ? 'Its description and other details come from Openings.'
-            : 'People applied for this job, or another campaign uses it. Only the number of openings can change here.'}
+          People applied for this job, or another campaign uses it. Only openings and status can change.
         </p>
       )}
       <div className={PAIR}>
@@ -433,46 +317,42 @@ function JobFields({ index, title, showsActive, onRemove }: JobFieldsProps) {
         />
         <TextField<DetailsInput> name={`jobs.${index}.openings`} inputMode="numeric" label="Openings" required />
       </div>
-      {!isOpening && (
-        <>
-          <JobDescriptionField<DetailsInput>
-            name={`jobs.${index}.description`}
-            label="Job description"
-            rows={5}
-            className="field-sizing-fixed resize-none"
-            readOnly={!canEdit}
-          />
-          <div className={PAIR}>
-            <TextField<DetailsInput>
-              name={`jobs.${index}.department`}
-              label="Department (optional)"
-              autoComplete="off"
-              readOnly={!canEdit}
-            />
-            <SelectField<DetailsInput>
-              name={`jobs.${index}.employmentType`}
-              label="Employment type"
-              options={EMPLOYMENT_OPTIONS}
-              disabled={!canEdit}
-            />
-          </div>
-          <div className={PAIR}>
-            <TextField<DetailsInput>
-              name={`jobs.${index}.experienceMin`}
-              inputMode="decimal"
-              label="Experience from, in years (optional)"
-              readOnly={!canEdit}
-            />
-            <TextField<DetailsInput>
-              name={`jobs.${index}.experienceMax`}
-              inputMode="decimal"
-              label="Experience up to, in years (optional)"
-              readOnly={!canEdit}
-            />
-          </div>
-        </>
-      )}
-      {showsActive && <OptionCard {...register(`jobs.${index}.isActive`)}>This job takes new people</OptionCard>}
+      <JobDescriptionField<DetailsInput>
+        name={`jobs.${index}.description`}
+        label="Job description"
+        rows={5}
+        className="field-sizing-fixed resize-none"
+        readOnly={!canEdit}
+      />
+      <div className={PAIR}>
+        <TextField<DetailsInput>
+          name={`jobs.${index}.department`}
+          label="Department (optional)"
+          autoComplete="off"
+          readOnly={!canEdit}
+        />
+        <SelectField<DetailsInput>
+          name={`jobs.${index}.employmentType`}
+          label="Employment type"
+          options={EMPLOYMENT_OPTIONS}
+          disabled={!canEdit}
+        />
+      </div>
+      <div className={PAIR}>
+        <TextField<DetailsInput>
+          name={`jobs.${index}.experienceMin`}
+          inputMode="decimal"
+          label="Experience from, in years (optional)"
+          readOnly={!canEdit}
+        />
+        <TextField<DetailsInput>
+          name={`jobs.${index}.experienceMax`}
+          inputMode="decimal"
+          label="Experience up to, in years (optional)"
+          readOnly={!canEdit}
+        />
+      </div>
+      <OptionCard {...register(`jobs.${index}.isActive`)}>This job takes new people</OptionCard>
     </Panel>
   );
 }

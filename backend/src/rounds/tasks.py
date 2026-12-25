@@ -4,7 +4,6 @@ import logging
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
@@ -20,7 +19,6 @@ from src.background_jobs.models import BackgroundJob
 from src.campaigns import service as campaign_service
 from src.campaigns import tasks as campaign_tasks
 from src.campaigns.constants import (
-    FULL_SHARE,
     MAX_MINUTES,
     MIN_MINUTES,
     ApprovalPart,
@@ -30,7 +28,6 @@ from src.campaigns.constants import (
     SkillNeed,
     StepKind,
 )
-from src.campaigns.constants import AuditAction as CampaignAuditAction
 from src.campaigns.models import Campaign, CampaignSkill, CampaignStep
 from src.code_runs.utils import can_run as can_run_code
 from src.database import async_session_factory
@@ -413,7 +410,7 @@ def _record(
     session: AsyncSession,
     job: BackgroundJob,
     campaign: Campaign,
-    action: AuditAction | CampaignAuditAction,
+    action: AuditAction,
     **details: object,
 ) -> None:
     campaign_service.touch_campaign(campaign, None)
@@ -595,119 +592,13 @@ def _keep_valid_rounds(
     return kept
 
 
-# The whole job in one go
-
-
-async def prepare_job(job: BackgroundJob) -> None:
-    """Make a job ready to publish: skills, a test, an interview and their questions.
-
-    Each part is saved when it is done, so another try continues where this one stopped.
-    """
-    async with async_session_factory() as session:
-        _, linked = await campaign_tasks.load_job(
-            session, job, job.subject_id, for_update=False
-        )
-        has_skills = bool(
-            await campaign_service.list_job_skills(session, linked.link.id)
-        )
-    try:
-        if not has_skills:
-            await campaign_tasks.suggest_setup(job)
-        for step_id in await _prepare_rounds(job):
-            await _write_round(job, step_id)
-        await _finish_job(job)
-    except JobFailedError as exc:
-        # The job was edited while AI was writing, so another try starts from the new text
-        if exc.code in (JobErrorCode.SETUP_CHANGED, JobErrorCode.NOT_FOUND):
-            raise JobFailedError(exc.code, can_retry=True) from exc
-        raise
-
-
-async def _prepare_rounds(job: BackgroundJob) -> list[str]:
-    """Give the job rounds that work, and return those that still need content."""
-    async with async_session_factory() as session:
-        campaign, linked = await campaign_tasks.load_job(
-            session, job, job.subject_id, for_update=True
-        )
-        link = linked.link
-        skills = await campaign_service.list_job_skills(session, link.id)
-        if not skills:
-            raise JobFailedError(JobErrorCode.SETUP_CHANGED, can_retry=True)
-        if sum(skill.weight for skill in skills) != FULL_SHARE:
-            shares = to_hundred([skill.weight for skill in skills])
-            for skill, share in zip(skills, shares, strict=True):
-                skill.weight = share
-        steps = await campaign_service.list_job_steps(session, link.id)
-        if utils.find_plan_problems(steps, skills) or utils.find_run_problems(steps):
-            monitoring = await campaign_service.get_monitoring(session, campaign.id)
-            await campaign_service.remove_round_content(
-                session, [step.id for step in steps], None
-            )
-            for step in steps:
-                step.mark_deleted(None)
-            session.add_all(
-                utils.build_standard_rounds(campaign, link.id, skills, monitoring)
-            )
-            await session.flush()
-            steps = await campaign_service.list_job_steps(session, link.id)
-        problems = await campaign_service.find_round_problems(
-            session, link.id, steps, skills
-        )
-        campaign_service.touch_campaign(campaign, None)
-        await session.commit()
-        return [step.id for step in steps if problems[step.id]]
-
-
-async def _finish_job(job: BackgroundJob) -> None:
-    """Approve and finalise the job in the name of the person who asked for it."""
-    if job.created_by is None:
-        raise JobFailedError(JobErrorCode.NO_PERSON)
-    async with async_session_factory() as session:
-        campaign, linked = await campaign_tasks.load_job(
-            session, job, job.subject_id, for_update=True
-        )
-        link = linked.link
-        now = datetime.now(UTC)
-        for part in (ApprovalPart.SKILLS, ApprovalPart.STEPS):
-            await campaign_service.add_approval(
-                session, campaign, link.id, part, job.created_by
-            )
-        for question in await question_service.list_test_questions(session, link.id):
-            if question.approved_at is None:
-                question.approved_at = now
-                question.approved_by = job.created_by
-        for step in await campaign_service.list_job_steps(session, link.id):
-            if step.approved_at is None:
-                step.approved_at = now
-                step.approved_by = job.created_by
-        await session.flush()
-        if await campaign_service.find_missing_setup(session, linked):
-            # Not saved. The next try writes what is still incomplete
-            raise JobFailedError(JobErrorCode.NOT_COMPLETE, can_retry=True)
-        link.finalised_at = now
-        link.finalised_by = job.created_by
-        link.mark_updated(None)
-        _record(
-            session,
-            job,
-            campaign,
-            CampaignAuditAction.JOB_PREPARED,
-            job_id=linked.job.id,
-        )
-        await session.commit()
-
-
 # What is in a round
 
 
 async def write_round(job: BackgroundJob) -> None:
     """Replace the content of one round. A person approves it afterwards."""
-    await _write_round(job, job.subject_id)
-
-
-async def _write_round(job: BackgroundJob, step_id: str) -> None:
     async with async_session_factory() as session:
-        found = await _load_round(session, job, step_id, for_update=False)
+        found = await _load_round(session, job, job.subject_id, for_update=False)
         before = await _round_versions(session, found)
 
     kind = StepKind(found.step.kind)
@@ -726,7 +617,7 @@ async def _write_round(job: BackgroundJob, step_id: str) -> None:
             content["attachments"] = kept
 
     async with async_session_factory() as session:
-        found = await _load_round(session, job, step_id, for_update=True)
+        found = await _load_round(session, job, job.subject_id, for_update=True)
         if await _round_versions(session, found) != before:
             raise JobFailedError(JobErrorCode.SETUP_CHANGED)
         campaign, link, step = found.campaign, found.linked.link, found.step

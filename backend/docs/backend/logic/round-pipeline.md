@@ -26,7 +26,6 @@ Handling people and work with hands have no round of their own. Candidates can o
 | 3 | Content | `write_round`, one job for each round | `rounds/{step_id}/approval` |
 | 4 | Final review | None | `finalisation` |
 
-- `POST /campaigns/{id}/suggestions?prepare_all=true` does parts 1 to 4 in one background job (`rounds.tasks.prepare_job`), without a person approving each part. The person who asked is saved as the approver. The steps below are for working part by part.
 - AI rounds need approved skills, and AI content needs approved rounds. People can also do all of it without AI.
 - Only published or active jobs are checked for publishing. An inactive job can wait.
 

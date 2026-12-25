@@ -4,7 +4,7 @@
 
 - AI drafts and marks. It never moves, rejects or selects anyone.
 - AI marks are suggestions. A person can change each one.
-- A stage changes only through a decision in `src/reviews`. The one exception is a new application, which starts in the first step when `first_step_access` is `open`. Every campaign is published as `open`; `approval` stays only for direct interviews and campaigns published with it before.
+- A stage changes only through a decision in `src/reviews`. The one exception is a new application, which starts in the first step when `first_step_access` is `open`.
 - Eligibility rules only flag people. "Accept anyway" saves a reason and keeps the rule result.
 - A warning never changes a mark. The resume match is not part of a score.
 
@@ -28,9 +28,6 @@
 ## Setup and locking
 
 - The setup of a job goes in order: skills, rounds, content of each round, finalise. See [round-pipeline.md](round-pipeline.md).
-- `prepare_job` does all of it at once, and the campaign screens use only this. It gives the job the test and interview of the campaign's template, and approves and finalises them in the name of the person who asked. Nobody has to read the questions first. Each part is saved, so another try continues.
-- Changing the description, requirements or experience of a prepared job removes what AI made, unless a person edited it or people can already apply. It is prepared again on the next request.
-- Saving who can apply also approves it. Without any rule there is nothing to approve.
 - Skill shares and step shares must each total 100 before approval. An edit removes the approval of that part.
 - The first application or invite locks the setup of that job (`campaign_job.scoring_locked_at`, set by `jobs.service.lock_setup`): details except the title, skills, rounds, interviewers and questions. It never opens again. Its other jobs stay open. Title, openings, status, rules, monitoring, dates and reviewers can still change.
 - The database refuses the same changes with triggers (`tr_*_locked`), for everything that goes around the API. To change a locked job, duplicate it: see [templates.md](templates.md).
@@ -117,7 +114,6 @@ Flow, states and database: [candidate-report.md](candidate-report.md).
 
 | Job | Does |
 |---|---|
-| `prepare_job` | Makes one job ready to publish: skills, test, interview, approval and finalising. It never adds rules for who can apply |
 | `suggest_setup` | Drafts the skills of one job, and who can apply when that is empty |
 | `suggest_rounds` | Drafts the rounds of one job, without their content |
 | `write_round` | Writes the content of one round |

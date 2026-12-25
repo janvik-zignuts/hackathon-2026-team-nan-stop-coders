@@ -247,12 +247,7 @@ async def update_campaign(
         "Rounds come next, with `POST /campaigns/{campaign_id}/rounds/suggestions`. "
         "Follow the job with "
         "`GET /background-jobs/{job_id}`, then load the campaign again. A second request "
-        "while the job is unfinished returns the same job.\n\n"
-        "With `prepare_all=true` one background job does everything a job still needs: "
-        "skills, an online test and an AI interview with their questions. It approves "
-        "and finalises them in the name of the person who asked, so nothing is left to "
-        "approve. Complete parts stay as they are, and who can apply is not changed. "
-        "Follow `setup.jobs[].preparation` of the campaign. `replace_edits` is ignored."
+        "while the job is unfinished returns the same job."
     ),
     responses=error_responses(
         {
@@ -273,24 +268,13 @@ async def suggest_campaign_setup(
     replace_edits: Annotated[
         bool, Query(description="True after the person agreed to lose their changes")
     ] = False,
-    prepare_all: Annotated[
-        bool,
-        Query(description="True to prepare the whole job until it can be published"),
-    ] = False,
 ) -> ApiResponse[job_schemas.JobQueued]:
     try:
-        if prepare_all:
-            job = await service.request_preparation(
-                session, context, campaign_id, job_id
-            )
-        else:
-            job = await service.request_suggestions(
-                session, context, campaign_id, job_id, replace_edits=replace_edits
-            )
+        job = await service.request_suggestions(
+            session, context, campaign_id, job_id, replace_edits=replace_edits
+        )
         return success(
-            CampaignMessage.PREPARATION_STARTED
-            if prepare_all
-            else CampaignMessage.SUGGESTIONS_STARTED,
+            CampaignMessage.SUGGESTIONS_STARTED,
             job_schemas.JobQueued(job_id=job.id, status=JobStatus(job.status)),
             status.HTTP_202_ACCEPTED,
         )
