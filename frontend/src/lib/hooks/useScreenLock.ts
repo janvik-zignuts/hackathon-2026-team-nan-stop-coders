@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react';
 
 const subscribeFullScreen = (onChange: () => void) => {
   document.addEventListener('fullscreenchange', onChange);
@@ -46,33 +46,80 @@ export const useIsAway = () =>
     () => false,
   );
 
+/** How long people see that their visit to another tab or window was noticed. Also for `LeaveWarning`. */
+export const RETURN_NOTICE_MS = 3000;
 /**
- * The click that brings a window back also reaches the page. For this long it must not press what was covered, such
- * as an answer or "Finish".
+ * The click that brings a window back also reaches the page. For at least this long it must not press what was
+ * covered, such as an answer or "Finish".
  */
-const RETURN_MS = 250;
+const RETURN_CLICK_MS = 250;
+/** The browser can take the focus for a moment by itself, such as when full screen opens. */
+const MIN_AWAY_MS = 500;
 
-/** True while they are away, and for a moment after they come back. */
-function useIsAwayOrReturning() {
-  const isAway = useIsAway();
-  const [isHeld, setIsHeld] = useState(isAway);
-  if (isAway && !isHeld) setIsHeld(true);
-  useEffect(() => {
-    if (isAway) return;
-    const timer = setTimeout(() => setIsHeld(false), RETURN_MS);
-    return () => clearTimeout(timer);
-  }, [isAway]);
-  return isAway || isHeld;
-}
+/**
+ * `away`: the page is not in use. `returned`: they are back and read that it was noticed. `full_screen`: here, but
+ * not in full screen.
+ */
+export type LockReason = 'full_screen' | 'away' | 'returned';
 
-export type LockReason = 'full_screen' | 'away';
+type ScreenLockOptions = {
+  /** False while people may leave, such as in a pause. */
+  isOn: boolean;
+  /** The browser asks for the camera or the microphone. That takes the focus, but nobody left. */
+  isAsking: boolean;
+};
 
 /** Why the questions must be covered now, or null. A browser cannot stop people from leaving, only hide the step. */
-export function useScreenLock(isOn: boolean): LockReason | null {
+export function useScreenLock({ isOn, isAsking }: ScreenLockOptions): LockReason | null {
   const isFullScreen = useFullScreen();
-  const isAway = useIsAwayOrReturning();
+  const isAway = useIsAway();
+  /** What stays for a while after they are back. */
+  const [held, setHeld] = useState<'away' | 'returned' | null>(null);
+  if (isAway && held !== 'away') setHeld('away');
+
+  /** False when the page opened in the background: nobody left it then. */
+  const wasHere = useRef(false);
+  /** Kept outside state for the clean-up below. */
+  const isNoticeOpen = useRef(false);
+
+  const isExcused = useEffectEvent(() => isAsking || !isOn);
+  useEffect(() => {
+    if (!isAway) {
+      wasHere.current = true;
+      return;
+    }
+    // As in `useLeaveLimit`: it matters how the absence starts, not when a pause ends during it.
+    const mayLeave = !wasHere.current || isExcused();
+    const startedAt = performance.now();
+    let wasHidden = document.hidden;
+    const onVisibility = () => {
+      if (document.hidden) wasHidden = true;
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      const hasLeft = wasHidden || performance.now() - startedAt >= MIN_AWAY_MS;
+      // A short loss of the focus must not cut off a notice that is still being read.
+      if (!isNoticeOpen.current && (!hasLeft || mayLeave)) return;
+      isNoticeOpen.current = true;
+      setHeld('returned');
+    };
+  }, [isAway]);
+
+  useEffect(() => {
+    if (isAway || !held) return;
+    const timer = setTimeout(
+      () => {
+        isNoticeOpen.current = false;
+        setHeld(null);
+      },
+      held === 'returned' ? RETURN_NOTICE_MS : RETURN_CLICK_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [isAway, held]);
+
   if (!isOn) return null;
-  // First, because nobody can open full screen from another window.
+  // Before full screen, because nobody can open that from another window.
   if (isAway) return 'away';
-  return isFullScreen === false ? 'full_screen' : null;
+  return held ?? (isFullScreen === false ? 'full_screen' : null);
 }

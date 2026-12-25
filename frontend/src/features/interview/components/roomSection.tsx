@@ -153,7 +153,7 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
   const hasProblem = connection.problem !== null || Boolean(errorMessage);
   // To share a screen, people have to leave this page. In a pause there is nothing to hide.
   const mustStay = !isSharing && !screen.isChoosing && !isPaused && !isOver && !hasProblem;
-  const lock = useScreenLock(mustStay);
+  const lock = useScreenLock({ isOn: mustStay, isAsking });
   useFullScreenNotes({ mustStay, isSharing, note });
   const {
     count: leaves,

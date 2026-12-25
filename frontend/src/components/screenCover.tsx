@@ -15,7 +15,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { LeaveWarning } from '@/components/leaveWarning';
 import { Button } from '@/components/ui/button';
-import { openFullScreen, type LockReason } from '@/lib/hooks/useScreenLock';
+import { openFullScreen, RETURN_NOTICE_MS, type LockReason } from '@/lib/hooks/useScreenLock';
 import { cn } from '@/lib/utils';
 
 type StepKind = 'test' | 'interview';
@@ -62,13 +62,20 @@ export function ScreenCover({ reason, kind, handIn, warning, children }: ScreenC
             <HandInCard kind={kind} {...handIn} />
           ) : (
             // One pop-up at a time: the red warning comes first.
-            reason && !isWarning && <CoverCard key={reason} reason={reason} kind={kind} />
+            reason &&
+            !isWarning &&
+            (reason === 'returned' ? (
+              <ReturnedCard kind={kind} />
+            ) : (
+              <CoverCard key={reason} reason={reason} kind={kind} />
+            ))
           )}
         </Backdrop>
       )}
       <LeaveWarning
         kind={kind}
         isOpen={isWarning}
+        returnFocusTo={lastField}
         onClose={() => {
           warning.onClose();
           // One click for both. When the browser refuses, the cover still has its own button.
@@ -94,13 +101,37 @@ function Backdrop({ children }: { children: ReactNode }) {
 const CARD_CLASSNAME =
   'm-auto flex w-full max-w-lg flex-col items-center gap-5 rounded-xl bg-popover p-6 text-center text-popover-foreground ring-1 ring-foreground/10 outline-none duration-250 ease-out fade-in-0 slide-in-from-bottom-6 motion-safe:animate-in sm:p-8';
 
-function CardIcon({ icon: Icon, className }: { icon: LucideIcon; className?: string }) {
+type CardIconProps = {
+  icon: LucideIcon;
+  className?: string;
+  /** Draws a ring that empties in this time. */
+  countdownMs?: number;
+};
+
+function CardIcon({ icon: Icon, className, countdownMs }: CardIconProps) {
   return (
     <span
       aria-hidden
-      className="grid size-18 shrink-0 place-items-center rounded-full bg-warning text-warning-foreground"
+      className="relative grid size-18 shrink-0 place-items-center rounded-full bg-warning text-warning-foreground"
     >
       <Icon className={cn('size-9', className)} />
+      {countdownMs && (
+        <svg viewBox="0 0 72 72" className="absolute inset-0 size-full -rotate-90">
+          <circle
+            cx="36"
+            cy="36"
+            r="34"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="4"
+            strokeLinecap="round"
+            pathLength="100"
+            strokeDasharray="100"
+            className="motion-safe:animate-countdown"
+            style={{ animationDuration: `${countdownMs}ms` }}
+          />
+        </svg>
+      )}
     </span>
   );
 }
@@ -129,6 +160,29 @@ function HandInCard({ kind, isFailed, onRetry }: { kind: StepKind; isFailed: boo
   );
 }
 
+/** Closes by itself. It shows that the visit was noticed, also when it was too short to count. */
+function ReturnedCard({ kind }: { kind: StepKind }) {
+  const id = useId();
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => card.current?.focus(), []);
+  return (
+    <div
+      ref={card}
+      role="alertdialog"
+      aria-modal
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-text`}
+      tabIndex={-1}
+      className={CARD_CLASSNAME}
+    >
+      <CardIcon icon={TriangleAlertIcon} countdownMs={RETURN_NOTICE_MS} />
+      <h2 id={`${id}-title`}>You left the {kind}</h2>
+      {/* Short, because there are only three seconds to read it. */}
+      <p id={`${id}-text`}>We noticed it. Please stay on this page. If you leave again, the {kind} may be submitted.</p>
+    </div>
+  );
+}
+
 const getFacts = (kind: StepKind): { icon: LucideIcon; text: string }[] => [
   { icon: EyeOffIcon, text: `The ${kind} is hidden until you are back.` },
   // An interview can pause, or go on after its time.
@@ -141,7 +195,7 @@ const getFacts = (kind: StepKind): { icon: LucideIcon; text: string }[] => [
   },
 ];
 
-function CoverCard({ reason, kind }: { reason: LockReason; kind: StepKind }) {
+function CoverCard({ reason, kind }: { reason: Exclude<LockReason, 'returned'>; kind: StepKind }) {
   const id = useId();
   const card = useRef<HTMLDivElement>(null);
   const [isRefused, setIsRefused] = useState(false);

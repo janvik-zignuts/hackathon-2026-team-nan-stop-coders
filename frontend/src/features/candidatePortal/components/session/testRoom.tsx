@@ -77,7 +77,7 @@ export function TestRoom({ attempt, receivedAt }: { attempt: Attempt; receivedAt
 
   // Not at the end: then there is nothing left to hide, and the person has to see what happens.
   const isRunning = !!questions.length && !isTimeUp && !submit.isPending;
-  const lock = useScreenLock(isRunning);
+  const lock = useScreenLock({ isOn: isRunning, isAsking: camera.state === 'starting' });
 
   const handIn = () => submit.mutate(undefined, { onError: () => void reload() });
   const {

@@ -124,7 +124,7 @@ function Conversation({ attempt, interview, receivedAt }: ConversationProps) {
   }, [isOver]);
 
   const isRunning = !isOver && !submit.isPending;
-  const lock = useScreenLock(isRunning);
+  const lock = useScreenLock({ isOn: isRunning, isAsking: camera.state === 'starting' });
 
   const handIn = async () => {
     speaker.stop();
