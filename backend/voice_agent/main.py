@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ from pydantic import ValidationError
 from livekit import rtc
 from voice_agent.agents import InterviewerAgent, build_agents
 from voice_agent.config import AgentSettings, RecorderKind, get_agent_settings
+from voice_agent.console import stop_audio, use_real_microphone
 from voice_agent.contract import (
     ChatPayload,
     ClaimResult,
@@ -207,6 +209,8 @@ async def _run_interview(
         if ending is not None:
             ending.cancel()
             await asyncio.gather(ending, return_exceptions=True)
+        if ctx.is_fake_job():
+            await asyncio.to_thread(stop_audio)
         await cancel_interview()
         if keeping is not None:
             keeping.cancel()
@@ -638,4 +642,5 @@ if __name__ == "__main__":
         )
     if settings.RECORDER is RecorderKind.HTTP:
         asyncio.run(_send_leftovers())
+    use_real_microphone(sys.argv[1:])
     cli.run_app(server)

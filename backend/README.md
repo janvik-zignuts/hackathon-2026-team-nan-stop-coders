@@ -85,6 +85,13 @@ pip install -r requirements-dev.txt     # requirements-agent.txt is enough to on
 python -m voice_agent.main console
 ```
 
+It prints the microphone it uses. A virtual default input, such as an aggregate device, is replaced by a real one, first of all the headset you are listening with. Connect a Bluetooth headset before you start the console. To choose yourself:
+
+```bash
+python -m voice_agent.main console --list-devices
+python -m voice_agent.main console --input-device 1
+```
+
 **Development mode** joins LiveKit rooms. Start the agent before you open a room:
 
 ```bash

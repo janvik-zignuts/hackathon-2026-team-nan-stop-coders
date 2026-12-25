@@ -22,7 +22,8 @@ from voice_agent.contract import (
 
 logger = logging.getLogger(__name__)
 
-FIXTURE_ID = "fixture"
+# The interview_id in the sample plan. Messages to the page accept only a UUID
+FIXTURE_ID = "0adbb077-1d0f-5c5a-a04c-08b3a48bee78"
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "sample_live_plan.json"
 REQUEST_TIMEOUT_S = 5.0
 # Together longer than a short restart of the backend

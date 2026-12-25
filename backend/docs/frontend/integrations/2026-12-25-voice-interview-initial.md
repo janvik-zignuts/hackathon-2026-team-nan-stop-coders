@@ -77,7 +77,7 @@ Login cookies; the organisation of the session. Reading needs `candidates.read`,
 | `GET /voice-interviews/{id}/evaluation` | `{status, evaluation, marks_hidden}`. Hidden from an interviewer until they have rated |
 | `POST /voice-interviews/{id}/evaluation` | Assess again |
 | `GET /applications/{id}/recordings` | Recordings with their state |
-| `GET /applications/{id}/recordings/{rid}/link` | Private link for a few minutes. Do not store it |
+| `POST /applications/{id}/recordings/{rid}/link` | Private link for a few minutes. Do not store it |
 | `GET /platform/voice-interviews/{id}/errors` | Verviq staff only |
 
 ```json

@@ -79,16 +79,16 @@ class RoomPublisher:
 
     async def send(self, type_: RoomEventType, payload: dict[str, Any]) -> None:
         self._seq += 1
-        event = RoomEvent(
-            id=new_id(),
-            interview_id=self._interview_id,
-            type=type_,
-            sender="agent",
-            at=utc_now(),
-            seq=self._seq,
-            payload=payload,
-        )
         try:
+            event = RoomEvent(
+                id=new_id(),
+                interview_id=self._interview_id,
+                type=type_,
+                sender="agent",
+                at=utc_now(),
+                seq=self._seq,
+                payload=payload,
+            )
             await self._room.local_participant.publish_data(
                 event.model_dump_json(), reliable=True, topic=ROOM_EVENT_TOPIC
             )
