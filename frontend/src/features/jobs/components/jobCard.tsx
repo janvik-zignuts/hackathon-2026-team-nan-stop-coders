@@ -66,10 +66,10 @@ export function JobCardSkeleton() {
   return (
     <Panel as="div" className="h-full">
       <div className="flex min-w-0 flex-col gap-2">
-        <p className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Skeleton className="h-4 w-24" />
           <Skeleton className="h-6 w-16 rounded-full" />
-        </p>
+        </div>
         <Skeleton className="h-6 w-3/4" />
         <Skeleton className="h-4 w-44" />
         <Skeleton className="h-4 w-20" />

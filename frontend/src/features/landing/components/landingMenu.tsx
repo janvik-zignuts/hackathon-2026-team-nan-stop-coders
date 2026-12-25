@@ -63,6 +63,11 @@ export function LandingMenu() {
               Log in
             </Link>
           </li>
+          <li>
+            <Link href="/register" className={linkClass}>
+              Register
+            </Link>
+          </li>
         </ul>
       </nav>
     </details>

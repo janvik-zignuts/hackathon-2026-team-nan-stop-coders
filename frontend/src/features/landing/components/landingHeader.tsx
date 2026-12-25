@@ -21,7 +21,7 @@ export function LandingHeader() {
               <li key={href}>
                 <a
                   href={href}
-                  className="flex min-h-11 items-center rounded-full px-4 font-bold transition-colors hover:bg-muted"
+                  className="flex min-h-11 items-center rounded-full px-3 font-bold transition-colors hover:bg-muted xl:px-4"
                 >
                   {label}
                 </a>
@@ -36,6 +36,9 @@ export function LandingHeader() {
           className="hidden lg:inline-flex"
         >
           Log in
+        </Button>
+        <Button nativeButton={false} render={<Link href="/register" />} className="hidden lg:inline-flex">
+          Register
         </Button>
         <LandingMenu />
       </Container>

@@ -1,7 +1,6 @@
 import { FileTextIcon, QuoteIcon, UserCheckIcon } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
-import { cn } from '@/lib/utils';
 
 import { LandingSection, Lead, SectionTitle } from './landingSection';
 import { ScoreRing } from './scoreRing';
@@ -17,17 +16,25 @@ const SCORES = [
       after: ', so the second request returns the first result.',
     },
   },
-  { skill: 'Docker', score: 2, reason: 'Has read about it but not used it at work. One hint was given.' },
+  { skill: 'Docker', score: 2, reason: 'Has read about it but not used it at work.' },
 ];
 
 const POINTS = [
   { Icon: QuoteIcon, title: 'Their own words', text: 'Quotes from the answers sit next to the scores.' },
-  { Icon: FileTextIcon, title: 'Full transcript', text: 'If you disagree with a score, check what was said.' },
-  { Icon: UserCheckIcon, title: 'A person decides', text: 'The AI never hires or rejects anyone.' },
+  {
+    Icon: FileTextIcon,
+    title: 'Every answer to read',
+    text: 'If you disagree with a mark, read the answer and change the mark.',
+  },
+  {
+    Icon: UserCheckIcon,
+    title: 'A person decides',
+    text: 'Each decision is saved with a reason. Candidates never see it.',
+  },
 ];
 
 const DECISIONS = [
-  { label: 'Shortlist', variant: 'success' },
+  { label: 'Select', variant: 'success' },
   { label: 'Hold', variant: 'warning' },
   { label: 'Reject', variant: 'destructive' },
 ] as const;
@@ -70,7 +77,7 @@ export function ReportSection() {
               <ScoreRing score={83} className="size-24 shrink-0 md:size-31" />
               <div className="flex min-w-0 flex-col gap-1">
                 <p className="text-muted-foreground">Example report</p>
-                <h3 className="text-2xl leading-[1.3]">Strong on API design and clear under pressure</h3>
+                <h3 className="text-2xl leading-[1.3]">Test and interview in one score</h3>
               </div>
             </div>
             {SCORES.map(({ skill, score, reason, quote }) => (
@@ -112,7 +119,7 @@ export function ReportSection() {
                 <Badge
                   key={label}
                   variant={variant}
-                  className={cn('motion-safe:animate-step')}
+                  className="motion-safe:animate-step"
                   style={{ animationDelay: `${index * 2 - 6}s` }}
                 >
                   {label}

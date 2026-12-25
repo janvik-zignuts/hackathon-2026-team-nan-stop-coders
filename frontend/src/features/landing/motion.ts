@@ -52,15 +52,24 @@ const MOTIONS = {
 
 export type MotionName = keyof typeof MOTIONS;
 
+/** These start from another look, so on an element that is already on screen they would make it blink. */
+const ENTRANCES: readonly MotionName[] = ['spin', 'pop', 'draw', 'ring', 'count', 'grow'];
+
 const isMotionName = (name: string | null): name is MotionName => name !== null && name in MOTIONS;
 
+type PlayOptions = {
+  /** For the first load: entrances of what the visitor already sees are left out. */
+  keepVisible?: boolean;
+};
+
 /** Sets up the `data-motion` of these elements. Call it inside `useGSAP`, which also cleans it up. */
-export function playInView(elements: Iterable<Element>) {
+export function playInView(elements: Iterable<Element>, { keepVisible = false }: PlayOptions = {}) {
   for (const element of elements) {
     const name = element.getAttribute('data-motion');
     if (!isMotionName(name)) continue;
     // The whole picture is the trigger, so that its parts start together.
     const trigger = element.closest('svg') ?? element.parentElement ?? element;
+    if (keepVisible && ENTRANCES.includes(name) && trigger.getBoundingClientRect().top < window.innerHeight) continue;
     MOTIONS[name](element, { scrollTrigger: { trigger, start: 'top 85%', once: true } });
   }
 }
