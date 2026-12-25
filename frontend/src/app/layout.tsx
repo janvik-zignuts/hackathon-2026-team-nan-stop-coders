@@ -14,8 +14,8 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
-    <html lang="en" className={nunito.variable}>
-      {/* Browser extensions add attributes to body before React hydrates. This ignores this element only. */}
+    // Browser extensions add attributes to html and body before React hydrates. This ignores these two elements only.
+    <html lang="en" className={nunito.variable} suppressHydrationWarning>
       <body className="antialiased" suppressHydrationWarning>
         <AppProviders>{children}</AppProviders>
       </body>
