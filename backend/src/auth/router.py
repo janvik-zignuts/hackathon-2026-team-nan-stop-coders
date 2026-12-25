@@ -1,11 +1,17 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Response
+from fastapi import APIRouter, BackgroundTasks, Cookie, Response
 
 from src.auth import service
 from src.auth.constants import SESSION_COOKIE, AuthMessage
 from src.auth.dependencies import ActiveUser, DbSession, LoggedIn
-from src.auth.schemas import ChangePasswordRequest, CurrentUserRead, LoginRequest
+from src.auth.schemas import (
+    ChangePasswordRequest,
+    CurrentUserRead,
+    ForgotPasswordRequest,
+    LoginRequest,
+    ResetPasswordRequest,
+)
 from src.auth.utils import clear_session_cookies, set_session_cookies
 from src.exceptions import raise_api_error
 from src.schemas import ApiResponse, EmptyData, error_responses, success
@@ -150,6 +156,60 @@ async def change_password(
             new_password=data.new_password.get_secret_value(),
         )
         return success(AuthMessage.PASSWORD_CHANGED, EmptyData())
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/forgot-password",
+    operation_id="forgot_password",
+    summary="Ask for a password reset link",
+    description=(
+        "Public. Always gives the same reply, whether or not the email has an account. "
+        "The link is emailed after the reply, works once and lasts 30 minutes. A new link "
+        "cancels the old one. At most one email per account is sent every minute."
+    ),
+    responses=error_responses({403: WRONG_ORIGIN, 422: "Validation failed"}),
+)
+async def forgot_password(
+    data: ForgotPasswordRequest, background_tasks: BackgroundTasks
+) -> ApiResponse[EmptyData]:
+    try:
+        # All the work runs after the reply, so its timing reveals nothing either
+        background_tasks.add_task(service.send_password_reset, data.email)
+        return success(AuthMessage.RESET_REQUESTED, EmptyData())
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/reset-password",
+    operation_id="reset_password",
+    summary="Set a new password with a reset link",
+    description=(
+        "Public: the token is the only credential, and goes in the body. Logs out every "
+        "device and removes the lock after wrong passwords. Does not reactivate an "
+        "inactive account or organisation. Does not log in."
+    ),
+    responses=error_responses(
+        {
+            400: "The link is not valid, was used or replaced, or has expired",
+            403: WRONG_ORIGIN,
+            422: "Validation failed",
+        }
+    ),
+)
+async def reset_password(
+    data: ResetPasswordRequest, response: Response, session: DbSession
+) -> ApiResponse[EmptyData]:
+    try:
+        await service.reset_password(
+            session,
+            data.token.get_secret_value(),
+            data.new_password.get_secret_value(),
+        )
+        clear_session_cookies(response)
+        return success(AuthMessage.PASSWORD_RESET, EmptyData())
     except Exception as exc:
         raise_api_error(exc)
 

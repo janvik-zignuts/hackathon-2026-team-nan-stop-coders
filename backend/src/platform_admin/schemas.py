@@ -6,10 +6,9 @@ from pydantic import BaseModel, Field, StringConstraints
 from src.auth.schemas import EmailAddress
 from src.organisations.constants import JoinMethod, OrganisationStatus
 from src.organisations.schemas import (
-    Industry,
     MemberRead,
     ModuleCodes,
-    OrganisationName,
+    OrganisationDetails,
 )
 
 EnabledModules = Annotated[
@@ -55,6 +54,8 @@ class StatusEventRead(BaseModel):
 
 
 class OrganisationDetail(OrganisationListItem):
+    website: str | None
+    phone: str | None
     invited_email: str | None = Field(
         description="Who the open owner invite is for, while the status is `invited`"
     )
@@ -65,9 +66,7 @@ class OrganisationDetail(OrganisationListItem):
     status_history: list[StatusEventRead] = Field(description="Newest first")
 
 
-class OrganisationInvite(BaseModel):
-    organisation_name: OrganisationName
-    industry: Industry = ""
+class OrganisationInvite(OrganisationDetails):
     owner_email: EmailAddress
     modules: EnabledModules
 
@@ -76,6 +75,9 @@ class OrganisationInvited(BaseModel):
     organisation_id: str
     invite_link: str = Field(description="Shown only in this answer; it is not stored")
     expires_at: datetime
+    email_sent: bool = Field(
+        description="False: tell the admin to copy the link or renew it"
+    )
 
 
 class ModulesUpdate(BaseModel):

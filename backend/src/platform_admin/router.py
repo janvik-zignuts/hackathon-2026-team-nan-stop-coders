@@ -18,7 +18,7 @@ from src.platform_admin.schemas import (
     OrganisationListItem,
     RejectRequest,
 )
-from src.schemas import ApiResponse, IdStr, error_responses, success
+from src.schemas import ApiResponse, EmptyData, IdStr, error_responses, success
 
 router = APIRouter(prefix="/platform", tags=["platform"])
 
@@ -90,8 +90,9 @@ async def get_organisation(
     operation_id="invite_organisation",
     summary="Invite a company",
     description=(
-        "Platform admin only. Creates the organisation as `invited` and returns the "
-        "owner link, shown only now. No email is sent."
+        "Platform admin only. Creates the organisation as `invited`, emails the owner "
+        "link and returns it once. If `email_sent` is false the invite is still valid: "
+        "copy the link or renew it."
     ),
     responses=error_responses(
         {
@@ -115,10 +116,14 @@ async def invite_organisation(
             organisation_id=organisation_id,
             invite_link=link.invite_link,
             expires_at=link.expires_at,
+            email_sent=link.email_sent,
         )
-        return success(
-            PlatformMessage.ORGANISATION_INVITED, invited, status.HTTP_201_CREATED
+        message = (
+            PlatformMessage.ORGANISATION_INVITED
+            if link.email_sent
+            else PlatformMessage.ORGANISATION_INVITED_NO_EMAIL
         )
+        return success(message, invited, status.HTTP_201_CREATED)
     except Exception as exc:
         raise_api_error(exc)
 
@@ -251,7 +256,8 @@ async def deactivate_organisation(
     operation_id="renew_owner_invite",
     summary="Get a new owner invite link",
     description=(
-        "Platform admin only. Works for `invited`. The old link stops working."
+        "Platform admin only. Works for `invited`. Emails and returns a new link; the "
+        "old link stops working."
     ),
     responses=error_responses(
         {
@@ -268,7 +274,12 @@ async def renew_owner_invite(
 ) -> ApiResponse[InviteLink]:
     try:
         link = await service.renew_owner_invite(session, admin.user, organisation_id)
-        return success(OrganisationMessage.INVITE_RENEWED, link)
+        message = (
+            OrganisationMessage.INVITE_RENEWED
+            if link.email_sent
+            else OrganisationMessage.INVITE_RENEWED_NO_EMAIL
+        )
+        return success(message, link)
     except Exception as exc:
         raise_api_error(exc)
 
@@ -336,5 +347,34 @@ async def set_organisation_modules(
             session, admin.user, organisation_id, data.modules
         )
         return success(PlatformMessage.MODULES_UPDATED, organisation)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.delete(
+    "/organisations/{organisation_id}",
+    operation_id="remove_organisation",
+    summary="Remove a request or an invited company",
+    description=(
+        "Platform admin only. Works for `pending`, `rejected` and `invited`. Also removes "
+        "the account that sent the request and cancels the owner invite, so the email can "
+        "be used again. A removed request cannot be approved later."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NOT_ADMIN,
+            404: NOT_FOUND,
+            409: WRONG_STATUS,
+            422: INVALID,
+        }
+    ),
+)
+async def remove_organisation(
+    organisation_id: IdStr, admin: PlatformAdmin, session: DbSession
+) -> ApiResponse[EmptyData]:
+    try:
+        await service.remove(session, admin.user, organisation_id)
+        return success(PlatformMessage.REMOVED, EmptyData())
     except Exception as exc:
         raise_api_error(exc)

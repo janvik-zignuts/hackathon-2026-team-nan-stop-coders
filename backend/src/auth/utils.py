@@ -1,4 +1,5 @@
 import hashlib
+import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -41,6 +42,15 @@ async def verify_password(password: str, password_hash: str) -> bool:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_link_token() -> str:
+    """A random token for an invite or reset link. Save only its hash."""
+    return secrets.token_urlsafe(32)
+
+
+def build_link(path: str, token: str) -> str:
+    return f"{settings.FRONTEND_URL.rstrip('/')}{path}{token}"
 
 
 def create_token(

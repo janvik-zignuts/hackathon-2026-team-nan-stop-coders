@@ -1,12 +1,12 @@
 """Create a platform admin (Verviq team only). There is no API for this.
 
-Run with: python -m scripts.create_platform_admin --name "Full Name" --email you@example.com
+Run with: python -m scripts.create_platform_admin
 
-It asks for the password, so the password does not end up in the shell history.
-An email that already has an account is refused.
+It asks for the full name, email and password, so the password does not end up in the
+shell history. An email that already has an account is refused. Run it again to add
+another platform admin.
 """
 
-import argparse
 import asyncio
 import getpass
 import logging
@@ -23,18 +23,13 @@ logger = logging.getLogger(__name__)
 
 
 def read_input() -> PlatformAdminCreate:
-    parser = argparse.ArgumentParser(description="Create a platform admin")
-    parser.add_argument("--name", required=True)
-    parser.add_argument("--email", required=True)
-    args = parser.parse_args()
-
+    name = input("Full name: ")
+    email = input("Email: ")
     password = getpass.getpass("Password: ")
     if password != getpass.getpass("Repeat password: "):
         sys.exit("The passwords do not match.")
     try:
-        return PlatformAdminCreate(
-            name=args.name, email=args.email, password=SecretStr(password)
-        )
+        return PlatformAdminCreate(name=name, email=email, password=SecretStr(password))
     except ValidationError as exc:
         # Only the field and reason, never the submitted value
         sys.exit("\n".join(f"{e['loc'][0]}: {e['msg']}" for e in exc.errors()))
