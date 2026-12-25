@@ -1,7 +1,12 @@
 import { toApiError, toNetworkError } from './errors';
 import { urls } from './urls';
 
-type Options = { body?: unknown; signal?: AbortSignal };
+type Options = {
+  body?: unknown;
+  signal?: AbortSignal;
+  /** For a request that is known to be slow, such as adding 1,000 people. */
+  timeoutMs?: number;
+};
 
 const TIMEOUT_MS = 15_000;
 // Uploading a file takes longer than asking a question.
@@ -12,15 +17,19 @@ const NEVER_REFRESH: readonly string[] = [urls.AUTH.LOGIN, urls.AUTH.REFRESH];
 // Candidates and visitors are not team users: the team's session is none of their business.
 const NOT_TEAM = /^\/(candidate|public)\//;
 
-async function sendJson(method: string, path: string, { body, signal }: Options = {}): Promise<Response> {
+async function sendJson(method: string, path: string, { body, signal, timeoutMs }: Options = {}): Promise<Response> {
   // The browser writes the Content-Type of a form with files itself.
   const isForm = body instanceof FormData;
-  const timeout = AbortSignal.timeout(isForm ? UPLOAD_TIMEOUT_MS : TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(timeoutMs ?? (isForm ? UPLOAD_TIMEOUT_MS : TIMEOUT_MS));
   try {
     return await fetch(`/api/v1${path}`, {
       method,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      headers: body === undefined || isForm ? undefined : { 'Content-Type': 'application/json' },
+      headers: {
+        // TEMPORARY, for testing with a free ngrok address: without it ngrok answers browsers with a warning page.
+        'ngrok-skip-browser-warning': '1',
+        ...(body !== undefined && !isForm && { 'Content-Type': 'application/json' }),
+      },
       body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
     });
   } catch (error) {
@@ -70,7 +79,7 @@ async function request<T>(method: string, path: string, options?: Options): Prom
 
 export const api = {
   get: <T>(path: string, options?: Pick<Options, 'signal'>) => request<T>('GET', path, options),
-  post: <T>(path: string, body?: unknown, options?: Pick<Options, 'signal'>) =>
+  post: <T>(path: string, body?: unknown, options?: Pick<Options, 'signal' | 'timeoutMs'>) =>
     request<T>('POST', path, { ...options, body }),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, { body }),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, { body }),

@@ -1,6 +1,12 @@
 import { keepPreviousData, queryOptions, skipToken } from '@tanstack/react-query';
 
-import { campaignsService, type ApplicationListParams, type CampaignListParams } from './campaignsService';
+import {
+  campaignsService,
+  type ApplicationListParams,
+  type BoardParams,
+  type CampaignListParams,
+  type SavedQuestionParams,
+} from './campaignsService';
 
 /** AI work is asked about this often until it is done. */
 const POLL_MS = 2500;
@@ -82,5 +88,31 @@ export const campaignQueries = {
     queryOptions({
       queryKey: [...campaignQueries.all(), 'decisions', id],
       queryFn: ({ signal }) => campaignsService.decisions(id, { signal }),
+    }),
+
+  board: (id: string, params: BoardParams) =>
+    queryOptions({
+      queryKey: [...campaignQueries.all(), 'board', id, params],
+      queryFn: ({ signal }) => campaignsService.board(id, params, { signal }),
+      placeholderData: keepPreviousData,
+    }),
+
+  savedQuestions: (params: SavedQuestionParams) =>
+    queryOptions({
+      queryKey: [...campaignQueries.all(), 'savedQuestions', params],
+      queryFn: ({ signal }) => campaignsService.savedQuestions(params, { signal }),
+      placeholderData: keepPreviousData,
+    }),
+
+  notice: (id: string, jobId: string) =>
+    queryOptions({
+      queryKey: [...campaignQueries.all(), 'notice', id, jobId],
+      queryFn: ({ signal }) => campaignsService.notice(id, jobId, { signal }),
+    }),
+
+  reviewerOptions: (id: string) =>
+    queryOptions({
+      queryKey: [...campaignQueries.all(), 'reviewerOptions', id],
+      queryFn: ({ signal }) => campaignsService.reviewerOptions(id, { signal }),
     }),
 };

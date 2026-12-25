@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/pageHeader';
 import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { stageDisplay, STAGES } from '@/lib/candidateStage';
 import { notify } from '@/lib/notify';
 import { plural } from '@/lib/plural';
 import { Can } from '@/lib/rbac/can';
@@ -20,10 +21,11 @@ import { useSetStatus } from '../api/hooks/useSetStatus';
 import { useCopyCampaign } from '../api/hooks/useCopyCampaign';
 import { useCampaign } from '../api/hooks/useCampaign';
 import { useProgress } from '../api/hooks/useProgress';
-import { campaignStatusDisplay, datesText, errorText, stageDisplay, stepLabels } from '../display';
-import { STAGES, type Campaign, type CampaignJob, type CampaignStatus } from '../types';
+import { campaignStatusDisplay, datesText, errorText, stepLabels } from '../display';
+import { type Campaign, type CampaignJob, type CampaignStatus } from '../types';
 import { ApplyLinkPanel } from './applyLinkPanel';
 import { CampaignCandidatesSection } from './campaignCandidatesSection';
+import { ReviewersPanel } from './reviewersPanel';
 
 export function CampaignDetailSection({ campaignId }: { campaignId: string }) {
   const campaign = useCampaign(campaignId);
@@ -123,9 +125,7 @@ function CampaignDetail({ campaign }: { campaign: Campaign }) {
       {!isDraft && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
           {link && <ApplyLinkPanel campaign={campaign} link={link} />}
-          <Can permissions={['candidates.read']}>
-            <ProgressPanel campaignId={campaign.id} />
-          </Can>
+          <ProgressPanel campaignId={campaign.id} />
         </div>
       )}
 
@@ -139,6 +139,8 @@ function CampaignDetail({ campaign }: { campaign: Campaign }) {
           </ul>
         </Panel>
       )}
+
+      {campaign.setup && !isDraft && <ReviewersPanel campaign={campaign} reviewers={campaign.setup.reviewers} />}
 
       <section aria-labelledby="jobs-title" className="flex flex-col gap-4">
         <h2 id="jobs-title">Jobs in this campaign</h2>
@@ -154,7 +156,7 @@ function CampaignDetail({ campaign }: { campaign: Campaign }) {
       </section>
 
       {!isDraft && (
-        <Can permissions={['candidates.read']}>
+        <Can anyPermission={['candidates.read', 'candidates.review']}>
           <CampaignCandidatesSection campaign={campaign} />
         </Can>
       )}
@@ -179,7 +181,7 @@ function ProgressPanel({ campaignId }: { campaignId: string }) {
     <Panel aria-labelledby="progress-title">
       <h2 id="progress-title">Progress</h2>
       <AsyncContent data={progress.data} error={progress.error} onRetry={() => void progress.refetch()}>
-        {({ applied, selected, on_hold: onHold, stages }) => {
+        {({ applied, tested, interviewed, selected, on_hold: onHold, stages }) => {
           if (!applied)
             return <p className="text-muted-foreground">No one has applied yet. Share the link to start.</p>;
           const most = Math.max(1, ...Object.values(stages));
@@ -188,6 +190,8 @@ function ProgressPanel({ campaignId }: { campaignId: string }) {
               <KeyValueList
                 items={[
                   { label: 'Applied', value: applied },
+                  ...(tested === null ? [] : [{ label: 'Finished the test', value: tested }]),
+                  ...(interviewed === null ? [] : [{ label: 'Finished the interview', value: interviewed }]),
                   { label: 'Selected', value: selected },
                   { label: 'On hold', value: onHold },
                 ]}

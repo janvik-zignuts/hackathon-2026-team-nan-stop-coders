@@ -1,11 +1,10 @@
-import { DEMO_DASHBOARD } from '@/constants/demo/dashboard';
-import { demoResponse } from '@/lib/demo/demoResponse';
+import { api } from '@/lib/api/client';
+import { urls } from '@/lib/api/urls';
 
 import type { DashboardSummary } from '../types';
 
 type RequestOptions = { signal?: AbortSignal };
 
-// Demo data until the API is ready.
 export const dashboardService = {
-  summary: (options?: RequestOptions): Promise<DashboardSummary> => demoResponse(DEMO_DASHBOARD, options),
+  summary: (options?: RequestOptions) => api.get<DashboardSummary>(urls.ANALYTICS.DASHBOARD, options),
 };

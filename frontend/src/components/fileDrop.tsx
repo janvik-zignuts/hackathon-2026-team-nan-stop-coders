@@ -15,7 +15,9 @@ type FileDropProps = {
   /** Same format as the native attribute, such as ".pdf,.docx". A dropped file is not filtered by it. */
   accept: string;
   buttonLabel: string;
+  /** With `isMultiple`, called once for each file. */
   onFile: (file: File) => void;
+  isMultiple?: boolean;
   isBusy?: boolean;
   /** More buttons, such as "Remove file". */
   actions?: ReactNode;
@@ -29,6 +31,7 @@ export function FileDrop({
   accept,
   buttonLabel,
   onFile,
+  isMultiple = false,
   isBusy = false,
   actions,
   className,
@@ -51,8 +54,8 @@ export function FileDrop({
       onDrop={(event) => {
         event.preventDefault();
         setIsOver(false);
-        const file = event.dataTransfer.files[0];
-        if (file && !isBusy) onFile(file);
+        const files = [...event.dataTransfer.files].slice(0, isMultiple ? undefined : 1);
+        if (!isBusy) files.forEach((file) => onFile(file));
       }}
     >
       <Illustration name="file-drop" size={116} />
@@ -64,14 +67,15 @@ export function FileDrop({
             ref={inputRef}
             type="file"
             accept={accept}
+            multiple={isMultiple}
             className="hidden"
             tabIndex={-1}
             aria-hidden
             onChange={(event) => {
-              const file = event.target.files?.[0];
+              const files = [...(event.target.files ?? [])];
               // Cleared so that choosing the same file again still counts as a change.
               event.target.value = '';
-              if (file) onFile(file);
+              files.forEach((file) => onFile(file));
             }}
           />
           <Button type="button" variant="outline" disabled={isBusy} onClick={() => inputRef.current?.click()}>

@@ -18,6 +18,7 @@ export function getImportIssue(
   if (rows.some((other) => other.key < row.key && clean(other.email) === email)) {
     return { label: 'Same email twice', fix: 'Change it, or it is skipped.' };
   }
-  if (!jobs.some(({ title }) => title === row.job)) return { label: 'Position not found', fix: 'Choose an open position.' };
+  if (!jobs.some(({ title }) => title === row.job))
+    return { label: 'Position not found', fix: 'Choose an open position.' };
   return null;
 }

@@ -11,6 +11,7 @@ import { PageControls } from '@/components/pageControls';
 import { PageHeader } from '@/components/pageHeader';
 import { TextInput } from '@/components/textInput';
 import { Button } from '@/components/ui/button';
+import { useAuth } from '@/lib/auth/useAuth';
 import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
 import { REVEAL_GROUP } from '@/lib/motion/useRevealOnScroll';
 import { getPageCount } from '@/lib/pagination';
@@ -32,6 +33,7 @@ export function CampaignListSection() {
   const [{ status, q, page, page_size }, setParams] = useQueryStates(campaignListSearchParams);
   const search = useDebouncedValue(q.trim());
   const campaigns = useCampaigns({ search, status: status === 'all' ? undefined : status, page, page_size });
+  const { session } = useAuth();
   const isFiltered = status !== 'all' || !!search;
 
   return (
@@ -42,6 +44,14 @@ export function CampaignListSection() {
         actions={
           <>
             <Can permissions={['candidates.read']}>
+              <Button variant="ghost" nativeButton={false} render={<Link href="/campaigns/messages" />}>
+                Messages
+              </Button>
+              {session?.is_owner && (
+                <Button variant="ghost" nativeButton={false} render={<Link href="/campaigns/deletion-requests" />}>
+                  Deletion requests
+                </Button>
+              )}
               <Button variant="outline" nativeButton={false} render={<Link href="/campaigns/candidates" />}>
                 See all candidates
               </Button>

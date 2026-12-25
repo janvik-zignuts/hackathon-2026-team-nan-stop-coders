@@ -46,7 +46,7 @@ export function SkillsForm({ campaign, setup, job }: { campaign: Campaign; setup
   const save = useSaveSkills(campaign.id, job.job_id, setup.updated_at, !needsReview);
   /** Waiting for a yes: removing a saved skill removes its questions too. */
   const [removing, setRemoving] = useState<SkillsInput | null>(null);
-  useUnsavedChanges(isDirty);
+  useUnsavedChanges(isDirty, () => ['skills']);
 
   const send = async (input: SkillsInput) => {
     setRemoving(null);

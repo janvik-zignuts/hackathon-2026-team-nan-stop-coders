@@ -9,7 +9,6 @@ import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
 import { SubmitButton } from '@/components/form/submitButton';
 import { TextAreaField } from '@/components/form/textAreaField';
-import { TextField } from '@/components/form/textField';
 import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
 import { formatDay } from '@/lib/formatDate';
@@ -17,12 +16,14 @@ import { notify } from '@/lib/notify';
 
 import { useDecide } from '../api/hooks/useDecide';
 import { useDecisions } from '../api/hooks/useDecisions';
-import { decisionLabels, refusalData } from '../display';
+import { decisionLabels, refusalData, toTimeWindow, WINDOW_ERRORS } from '../display';
 import { applyApiErrors } from '../formErrors';
 import { decisionSchema, type DecisionFormInput } from '../schema';
-import type { ApplicationDetail, DecisionOutcome } from '../types';
+import type { ApplicationDetail, DecisionOutcome, MessageTemplate } from '../types';
+import { MessageField } from './messageField';
+import { WindowFields } from './windowFields';
 
-const ACTIONS: Record<DecisionOutcome, string> = {
+export const DECISION_ACTIONS: Record<DecisionOutcome, string> = {
   move_forward: 'Move forward',
   select: 'Select',
   hold: 'Put on hold',
@@ -30,7 +31,7 @@ const ACTIONS: Record<DecisionOutcome, string> = {
   reject: 'Reject',
 };
 
-function outcomesFor({ stage, on_hold: onHold, allowed }: ApplicationDetail): DecisionOutcome[] {
+export function outcomesFor({ stage, on_hold: onHold, allowed }: ApplicationDetail): DecisionOutcome[] {
   if (!allowed.can_decide || stage === 'selected' || stage === 'rejected') return [];
   return [...(allowed.next_step ? (['move_forward'] as const) : []), 'select', onHold ? 'end_hold' : 'hold', 'reject'];
 }
@@ -55,7 +56,7 @@ export function DecisionPanel({ application }: { application: ApplicationDetail 
               className="max-sm:w-full"
               onClick={() => setOutcome(item)}
             >
-              {ACTIONS[item]}
+              {DECISION_ACTIONS[item]}
             </Button>
           ))}
           {!outcomes.length && <p className="text-muted-foreground">There is nothing for you to decide here.</p>}
@@ -66,9 +67,17 @@ export function DecisionPanel({ application }: { application: ApplicationDetail 
   );
 }
 
+/** The email each decision sends. Holding sends none. */
+function templateFor(outcome: DecisionOutcome, application: ApplicationDetail): MessageTemplate | null {
+  if (outcome === 'select') return 'selected';
+  if (outcome === 'reject') return 'not_selected';
+  if (outcome !== 'move_forward') return null;
+  return application.allowed.next_step?.kind === 'interview' ? 'interview_invite' : 'test_open';
+}
+
 type FormProps = { application: ApplicationDetail; outcome: DecisionOutcome; onDone: () => void };
 
-function DecisionForm({ application, outcome, onDone }: FormProps) {
+export function DecisionForm({ application, outcome, onDone }: FormProps) {
   const needsWindow = outcome === 'move_forward' && application.allowed.next_step?.kind === 'interview';
   const form = useForm<DecisionFormInput>({
     resolver: zodResolver(decisionSchema),
@@ -79,26 +88,23 @@ function DecisionForm({ application, outcome, onDone }: FormProps) {
       reason: '',
       startsAt: '',
       endsAt: '',
+      message: '',
     },
   });
   const decide = useDecide(application.id);
+  const template = templateFor(outcome, application);
   /** The server asks for a second yes while warnings are unchecked or the score is not complete. */
   const [warning, setWarning] = useState('');
 
-  const submit = async ({ reason, startsAt, endsAt }: DecisionFormInput) => {
+  const submit = async ({ reason, startsAt, endsAt, message }: DecisionFormInput) => {
     try {
       await decide.mutateAsync({
         outcome,
         version: application.version,
         reason,
         ...(warning && { confirm: true }),
-        ...(needsWindow && {
-          window: {
-            starts_at: new Date(startsAt).toISOString(),
-            ends_at: new Date(endsAt).toISOString(),
-            time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          },
-        }),
+        ...(needsWindow && { window: toTimeWindow({ startsAt, endsAt }) }),
+        ...(message && { message }),
       });
       notify.success(`${decisionLabels[outcome]}.`);
       onDone();
@@ -107,11 +113,7 @@ function DecisionForm({ application, outcome, onDone }: FormProps) {
         setWarning(error instanceof Error ? error.message : 'Some things are not checked yet.');
         return;
       }
-      applyApiErrors(
-        error,
-        { reason: 'reason', 'window.starts_at': 'startsAt', 'window.ends_at': 'endsAt' },
-        form.setError,
-      );
+      applyApiErrors(error, { reason: 'reason', message: 'message', ...WINDOW_ERRORS }, form.setError);
     }
   };
 
@@ -129,12 +131,13 @@ function DecisionForm({ application, outcome, onDone }: FormProps) {
                 rows={3}
               />
             )}
-            {needsWindow && (
-              <>
-                <p>When can they join the interview? Times are in your time zone.</p>
-                <TextField<DecisionFormInput> name="startsAt" type="datetime-local" label="Opens" required />
-                <TextField<DecisionFormInput> name="endsAt" type="datetime-local" label="Closes" required />
-              </>
+            {needsWindow && <WindowFields<DecisionFormInput> />}
+            {template && (
+              <MessageField<DecisionFormInput>
+                applicationId={application.id}
+                template={template}
+                hasWindow={needsWindow}
+              />
             )}
             <FormError />
             {warning && (
@@ -148,7 +151,7 @@ function DecisionForm({ application, outcome, onDone }: FormProps) {
                 variant={outcome === 'reject' ? 'destructive' : 'default'}
                 className="max-sm:w-full"
               >
-                {warning ? 'Decide anyway' : ACTIONS[outcome]}
+                {warning ? 'Decide anyway' : DECISION_ACTIONS[outcome]}
               </SubmitButton>
               <Button type="button" variant="outline" className="max-sm:w-full" onClick={onDone}>
                 Cancel
@@ -165,7 +168,7 @@ function History({ applicationId }: { applicationId: string }) {
   const decisions = useDecisions(applicationId);
   return (
     <div className="flex flex-col gap-2 border-t pt-4">
-      <h3>History</h3>
+      <h3>Decisions so far</h3>
       <AsyncContent data={decisions.data} error={decisions.error} onRetry={() => void decisions.refetch()}>
         {({ items }) =>
           items.length ? (

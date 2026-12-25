@@ -1,3 +1,5 @@
+import type { EmploymentType } from '@/lib/employmentType';
+
 export const JOB_FIELDS = [
   'it',
   'management',
@@ -20,9 +22,27 @@ export type JobField = {
   topics: string[];
 };
 
-export type JobStatus = 'open' | 'draft';
+export const JOB_STATUSES = ['active', 'draft', 'closed'] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
 
-/** Shown to users as a "position". The backend calls it a campaign. */
+/** One position in the list, as the API answers it. */
+export type JobListItem = {
+  id: string;
+  title: string;
+  department: string;
+  employment_type: EmploymentType | null;
+  /** Years. */
+  experience_min: number | null;
+  experience_max: number | null;
+  openings: number;
+  status: JobStatus;
+  skill_count: number;
+  /** People in progress, from campaigns and added directly. */
+  active_applications: number;
+  created_at: string;
+};
+
+/** What the form for a new position holds. It has no API yet. */
 export type Job = {
   id: string;
   title: string;

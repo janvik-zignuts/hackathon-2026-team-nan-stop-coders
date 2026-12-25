@@ -39,7 +39,8 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/dashboard', accountType: 'organisation', module: 'dashboard' },
   { path: '/positions', accountType: 'organisation', module: 'campaigns' },
   { path: '/positions/new', accountType: 'organisation', permissions: ['campaigns.create'] },
-  { path: '/campaigns', accountType: 'organisation', module: 'campaigns' },
+  // Interviewers have only `candidates.review`. The API shows them the campaigns they are assigned to.
+  { path: '/campaigns', accountType: 'organisation', anyPermission: ['campaigns.read', 'candidates.review'] },
   { path: '/campaigns/new', accountType: 'organisation', permissions: ['campaigns.create'] },
   {
     path: '/campaigns/candidates',
@@ -47,8 +48,11 @@ export const ROUTE_RULES: readonly RouteRule[] = [
     module: 'candidates',
     permissions: ['candidates.read'],
   },
+  { path: '/campaigns/messages', accountType: 'organisation', permissions: ['candidates.read'] },
+  // The page itself shows it only to the owner, who is the only one the API answers.
+  { path: '/campaigns/deletion-requests', accountType: 'organisation', permissions: ['candidates.read'] },
   // Pages below a candidate have the ID in the middle, so the edit page adds its permission itself.
-  { path: '/candidates', accountType: 'organisation', module: 'candidates' },
+  { path: '/candidates', accountType: 'organisation', module: 'candidates', permissions: ['candidates.read'] },
   { path: '/candidates/new', accountType: 'organisation', permissions: ['candidates.create'] },
   { path: '/templates', accountType: 'organisation', module: 'templates' },
   { path: '/discussions', accountType: 'organisation', module: 'group_discussions' },

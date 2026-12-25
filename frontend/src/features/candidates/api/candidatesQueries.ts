@@ -1,16 +1,15 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 
-import type { CandidateFilters } from '../searchParams';
-import { candidatesService } from './candidatesService';
+import { candidatesService, type CandidateListParams } from './candidatesService';
 
 export const candidateQueries = {
   all: () => ['candidates'] as const,
   lists: () => [...candidateQueries.all(), 'list'] as const,
 
-  list: (filters: CandidateFilters) =>
+  list: (params: CandidateListParams) =>
     queryOptions({
-      queryKey: [...candidateQueries.lists(), filters],
-      queryFn: ({ signal }) => candidatesService.list(filters, { signal }),
+      queryKey: [...candidateQueries.lists(), params],
+      queryFn: ({ signal }) => candidatesService.list(params, { signal }),
       placeholderData: keepPreviousData,
     }),
 

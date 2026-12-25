@@ -1,10 +1,15 @@
 import type { Metadata } from 'next';
 
-import { TranscriptSection } from '@/features/reports/components/transcriptSection';
+import { ComingSoon } from '@/components/comingSoon';
 
 export const metadata: Metadata = { title: 'Transcript' };
 
-export default async function TranscriptPage({ params }: PageProps<'/reports/[candidateId]/transcript'>) {
-  const { candidateId } = await params;
-  return <TranscriptSection key={candidateId} candidateId={candidateId} />;
+export default function TranscriptPage() {
+  return (
+    <ComingSoon
+      title="Transcript"
+      backLink={{ href: '/candidates', label: 'Back to candidates' }}
+      description="You will read the whole interview here."
+    />
+  );
 }

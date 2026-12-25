@@ -1,42 +1,34 @@
-import { DEMO_JOB_FIELDS, DEMO_JOBS } from '@/constants/demo/jobs';
-import { ApiError } from '@/lib/api/errors';
-import { demoResponse } from '@/lib/demo/demoResponse';
+import { api } from '@/lib/api/client';
+import { notConnected } from '@/lib/api/notConnected';
+import { toQuery } from '@/lib/api/toQuery';
+import { urls } from '@/lib/api/urls';
+import type { Paged } from '@/lib/pagination';
 
 import type { JobInput } from '../schema';
-import type { DescriptionFile, Job, JobField, JobStatus } from '../types';
+import type { DescriptionFile, Job, JobField, JobListItem, JobStatus } from '../types';
 
 type RequestOptions = { signal?: AbortSignal };
 
+export type JobListParams = { status?: JobStatus; page: number; page_size: number };
 export type SaveJobVariables = { input: JobInput; status: JobStatus; /** Set when finishing a draft. */ id?: string };
 
-// Demo data until the API is ready. Changes last until the page is reloaded.
-let jobs = DEMO_JOBS;
+type JobFormService = {
+  detail: (id: string, options?: RequestOptions) => Promise<Job>;
+  fields: (options?: RequestOptions) => Promise<JobField[]>;
+  readDescription: (file: File) => Promise<DescriptionFile>;
+  save: (variables: SaveJobVariables) => Promise<Job>;
+};
+
+// The form for a new position is not connected yet. Jobs are made in a campaign until then.
+const jobFormService: JobFormService = {
+  detail: notConnected,
+  fields: notConnected,
+  readDescription: notConnected,
+  save: notConnected,
+};
 
 export const jobsService = {
-  list: (options?: RequestOptions): Promise<Job[]> => demoResponse(jobs, options),
-
-  detail: async (id: string, options?: RequestOptions): Promise<Job> => {
-    const job = jobs.find((item) => item.id === id);
-    if (!job) throw new ApiError(404, 'This position was not found.');
-    return demoResponse(job, options);
-  },
-
-  fields: (options?: RequestOptions): Promise<JobField[]> => demoResponse(DEMO_JOB_FIELDS, options),
-
-  /** The demo does not open the file: it answers with its name and a page count. */
-  readDescription: (file: File): Promise<DescriptionFile> =>
-    demoResponse({ name: file.name, pages: 2 }, { delayMs: 1200 }),
-
-  save: ({ input, status, id }: SaveJobVariables): Promise<Job> => {
-    const existing = jobs.find((item) => item.id === id);
-    const job: Job = {
-      ...input,
-      status,
-      id: existing?.id ?? crypto.randomUUID(),
-      candidateCount: existing?.candidateCount ?? 0,
-      completedCount: existing?.completedCount ?? 0,
-    };
-    jobs = existing ? jobs.map((item) => (item.id === job.id ? job : item)) : [job, ...jobs];
-    return demoResponse(job);
-  },
+  list: (params: JobListParams, options?: RequestOptions) =>
+    api.get<Paged<JobListItem>>(`${urls.JOBS.LIST}${toQuery(params)}`, options),
+  ...jobFormService,
 };

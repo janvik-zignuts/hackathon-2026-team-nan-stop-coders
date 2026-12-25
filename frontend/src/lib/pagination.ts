@@ -1,5 +1,8 @@
 import { createParser } from 'nuqs/server'; // this entry works on the server and the client
 
+/** One page of a list, as the API answers it. */
+export type Paged<T> = { items: T[]; total: number; page: number; page_size: number };
+
 export const DEFAULT_PAGE_SIZE = 20;
 /** The backend refuses a larger page with a 422. */
 export const MAX_PAGE_SIZE = 100;

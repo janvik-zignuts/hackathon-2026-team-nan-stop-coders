@@ -1,22 +1,25 @@
 import type { Metadata } from 'next';
-import { Suspense } from 'react';
+import Link from 'next/link';
 
-import { PageHeader } from '@/components/pageHeader';
-import { JobFormSection } from '@/features/jobs/components/jobFormSection';
+import { ComingSoon } from '@/components/comingSoon';
+import { Button } from '@/components/ui/button';
+import { Can } from '@/lib/rbac/can';
 
 export const metadata: Metadata = { title: 'Create a position' };
 
 export default function NewJobPage() {
   return (
-    <>
-      <PageHeader
-        title="Create a position"
-        description="Tell us the role. We read the job description and suggest what to assess."
-      />
-      {/* The draft to continue is read from the URL. */}
-      <Suspense fallback={<p role="status">Loading the form…</p>}>
-        <JobFormSection />
-      </Suspense>
-    </>
+    <ComingSoon
+      title="Create a position"
+      backLink={{ href: '/positions', label: 'Back to positions' }}
+      description="You will create a position without a campaign here. Until then, add the job in a campaign."
+      actions={
+        <Can permissions={['campaigns.create']}>
+          <Button variant="outline" nativeButton={false} render={<Link href="/campaigns/new" />}>
+            Create a campaign
+          </Button>
+        </Can>
+      }
+    />
   );
 }

@@ -15,6 +15,8 @@ import { useMissing } from '../../api/hooks/useMissing';
 import { errorText } from '../../display';
 import type { SetupStepName } from '../../searchParams';
 import { isSuggested } from '../../suggested';
+import { ReviewersPanel } from '../reviewersPanel';
+import { NoticePreview } from './noticePreview';
 import type { Campaign, MissingItem, Monitoring, Setup } from '../../types';
 
 const MONITORING: { value: Monitoring; label: string; text: string }[] = [
@@ -74,6 +76,9 @@ export function PublishStep({ campaign, setup, onFix }: PublishStepProps) {
           ))}
         </fieldset>
       </Panel>
+
+      <ReviewersPanel campaign={campaign} reviewers={setup.reviewers} />
+      <NoticePreview campaign={campaign} />
 
       {isDraft && (
         <Panel tone="sun" aria-labelledby="publish-title">

@@ -1,4 +1,5 @@
 import type { IllustrationName } from '@/components/illustration';
+import type { CandidateSource, CandidateType, Stage } from '@/lib/candidateStage';
 import type { CandidateStatus } from '@/lib/candidateStatus';
 
 export type CandidateSkill = {
@@ -48,13 +49,23 @@ export type Candidate = ResumeDetails & {
   addedBy: string;
 };
 
-export type CandidateList = {
-  items: Candidate[];
-  /** How many recent candidates the search and the status choose from. */
-  recentCount: number;
-  /** Everyone in the organisation. */
-  total: number;
-  openJobCount: number;
+/** One person in the list, as the API answers it: from a campaign, or added directly to a job. */
+export type CandidateListItem = {
+  application_id: string;
+  candidate_id: string;
+  name: string;
+  email: string;
+  type: CandidateType;
+  source: CandidateSource;
+  job: { id: string; name: string };
+  /** null for someone added directly. */
+  campaign: { id: string; name: string } | null;
+  stage: Stage;
+  on_hold: boolean;
+  is_closed: boolean;
+  /** How well the resume fits the job, 0 to 100. */
+  match_score: number | null;
+  created_at: string;
 };
 
 /** A job that takes candidates, with the skills it needs. */

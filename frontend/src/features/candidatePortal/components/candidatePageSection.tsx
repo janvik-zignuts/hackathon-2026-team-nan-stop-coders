@@ -2,6 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CircleCheckIcon, CircleIcon } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 
@@ -15,7 +16,7 @@ import { Panel } from '@/components/panel';
 import { PublicPage } from '@/components/publicPage';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api/errors';
-import { formatDay } from '@/lib/formatDate';
+import { formatDateTime } from '@/lib/formatDate';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 import { notify } from '@/lib/notify';
 
@@ -27,6 +28,7 @@ import { useSignOut } from '../api/hooks/useSignOut';
 import { lastSlug } from '../lastSlug';
 import { newTimeSchema, type NewTimeInput } from '../schema';
 import type { CandidatePage } from '../types';
+import { HelpPanel } from './helpPanel';
 import { NoticeText } from './noticeText';
 import { SendLinkForm } from './sendLinkForm';
 
@@ -89,6 +91,12 @@ function Mine({ page, isSigningOut, onSignOut }: MineProps) {
   const deletion = useRequestDeletion();
   const [isConfirming, setIsConfirming] = useState(false);
   const { next_step: next, data_notice: notice } = page;
+  // The start page and the running step. The other buttons of the server have their own place below.
+  const stepLink = next.code.endsWith('_in_progress')
+    ? next.attempt_id && `/candidate/attempts/${next.attempt_id}`
+    : (next.code === 'test_open' || next.code === 'interview_open') &&
+      next.step_id &&
+      `/candidate/steps/${next.step_id}`;
 
   return (
     <>
@@ -115,12 +123,13 @@ function Mine({ page, isSigningOut, onSignOut }: MineProps) {
         </Panel>
       )}
 
-      {(next.button || next.meeting_url || next.closes_at || next.can_ask_for_time) && (
+      {(stepLink || next.meeting_url || next.closes_at || next.can_ask_for_time) && (
         <Panel tone="mint">
-          {next.closes_at && (
+          {next.opens_at && next.closes_at && (
             <p>
-              Open until {formatDay(next.closes_at)},{' '}
-              {new Date(next.closes_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, your time.
+              Open from <strong>{formatDateTime(next.opens_at, next.time_zone)}</strong> until{' '}
+              <strong>{formatDateTime(next.closes_at, next.time_zone)}</strong>. On this computer&apos;s clock that is{' '}
+              {formatDateTime(next.opens_at)} until {formatDateTime(next.closes_at)}.
             </p>
           )}
           {next.meeting_url && (
@@ -132,15 +141,14 @@ function Mine({ page, isSigningOut, onSignOut }: MineProps) {
               Join the meeting
             </Button>
           )}
-          {next.button && (
-            <>
-              {/* Taking the test and the interview are not part of the campaign screens. */}
-              <Button type="button" className="self-start max-sm:w-full" disabled>
-                {next.button}
+          {stepLink &&
+            (page.must_accept_data_notice ? (
+              <p>Read and accept the text above first. Then you can start.</p>
+            ) : (
+              <Button className="self-start max-sm:w-full" nativeButton={false} render={<Link href={stepLink} />}>
+                {next.button ?? 'Continue'}
               </Button>
-              <p className="text-sm">This screen is not built yet.</p>
-            </>
-          )}
+            ))}
           {next.can_ask_for_time &&
             (next.time_requested ? <p>You asked for a new time. The team will answer.</p> : <NewTimeForm />)}
         </Panel>
@@ -165,6 +173,8 @@ function Mine({ page, isSigningOut, onSignOut }: MineProps) {
           </ol>
         </Panel>
       )}
+
+      {!['selected', 'rejected', 'campaign_closed'].includes(next.code) && <HelpPanel page={page} />}
 
       <Panel>
         <h2>Your data</h2>

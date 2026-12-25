@@ -1,13 +1,15 @@
 'use client';
 
 import { useQueryStates } from 'nuqs';
-import { useState } from 'react';
+import { useState, type ContextType } from 'react';
 
 import { AsyncContent } from '@/components/asyncContent';
 import { ConfirmDialog } from '@/components/confirmDialog';
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
 import { PageHeader } from '@/components/pageHeader';
+import { Button } from '@/components/ui/button';
+import { notify } from '@/lib/notify';
 
 import { useCampaign } from '../../api/hooks/useCampaign';
 import { SETUP_STEPS, setupSearchParams, type SetupStepName } from '../../searchParams';
@@ -19,13 +21,27 @@ import { RulesForm } from './rulesForm';
 import { SkillsForm } from './skillsForm';
 import { StepsForm } from './stepsForm';
 import { Suggestions } from './suggestions';
-import { UnsavedContext } from './unsavedChanges';
+import { saveFirstText, UnsavedContext } from './unsavedChanges';
 
 const STEP_LABELS: Record<SetupStepName, string> = {
   details: '1. Details and jobs',
   skills: '2. Who and what',
   questions: '3. Questions',
   publish: '4. Publish',
+};
+/** The buttons under a step. "Details and jobs" has its own, beside Save. */
+const STEP_BUTTONS: Partial<
+  Record<SetupStepName, Partial<Record<'back' | 'next', { step: SetupStepName; label: string }>>>
+> = {
+  skills: {
+    back: { step: 'details', label: 'Back: details and jobs' },
+    next: { step: 'questions', label: 'Next: questions' },
+  },
+  questions: {
+    back: { step: 'skills', label: 'Back: who and what' },
+    next: { step: 'publish', label: 'Next: publish' },
+  },
+  publish: { back: { step: 'questions', label: 'Back: questions' } },
 };
 const STEP_OPTIONS = SETUP_STEPS.map((value) => ({ value, label: STEP_LABELS[value] }));
 
@@ -51,22 +67,25 @@ export function SetupSection({ campaignId }: { campaignId: string }) {
 
 function SetupScreens({ campaign, setup }: { campaign: Campaign; setup: Setup }) {
   const [params, setParams] = useQueryStates(setupSearchParams, { history: 'push' });
-  const [unsaved] = useState(() => new Set<string>());
+  const [unsaved] = useState<ContextType<typeof UnsavedContext>>(() => new Map());
   const [leaving, setLeaving] = useState<{ step: SetupStepName; job: string | null } | null>(null);
   const step = params.step ?? SETUP_STEPS[setup.setup_step] ?? 'details';
   const job = campaign.jobs.find((item) => item.job_id === params.job) ?? campaign.jobs[0];
   const jobSetup = setup.jobs.find((item) => item.job_id === job?.job_id);
   const isClosed = campaign.status === 'closed';
+  const { back, next: forward } = STEP_BUTTONS[step] ?? {};
 
   const show = (next: { step: SetupStepName; job: string | null }) => {
     setLeaving(null);
     void setParams(next);
     window.scrollTo({ top: 0 });
   };
-  // Leaving an editor throws away what is not saved, so that is asked first.
+  // A further step needs this one saved. Going back, or to another job, only asks before it throws something away.
   const go = (nextStep: SetupStepName, nextJob: string | null = params.job) => {
     const next = { step: nextStep, job: nextJob };
-    if (unsaved.size) setLeaving(next);
+    const isFurther = SETUP_STEPS.indexOf(nextStep) > SETUP_STEPS.indexOf(step);
+    if (isFurther && unsaved.size) notify.warning(saveFirstText(unsaved.values()));
+    else if ([...unsaved.values()].some((editor) => editor.isDirty)) setLeaving(next);
     else show(next);
   };
 
@@ -151,6 +170,20 @@ function SetupScreens({ campaign, setup }: { campaign: Campaign; setup: Setup })
           )}
           {step === 'publish' && (
             <PublishStep campaign={campaign} setup={setup} onFix={(next, jobId) => go(next, jobId)} />
+          )}
+          {(back || forward) && (
+            <nav aria-label="Previous and next step" className="flex flex-wrap justify-between gap-3">
+              {back && (
+                <Button type="button" variant="outline" className="max-sm:w-full" onClick={() => go(back.step)}>
+                  {back.label}
+                </Button>
+              )}
+              {forward && (
+                <Button type="button" className="max-sm:w-full" onClick={() => go(forward.step)}>
+                  {forward.label}
+                </Button>
+              )}
+            </nav>
           )}
         </>
       )}

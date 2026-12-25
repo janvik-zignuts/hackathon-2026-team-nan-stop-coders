@@ -86,7 +86,7 @@ export function JobForm({ defaultValues, fields, onReadFile, file, onSubmit }: J
 
   return (
     <FormProvider {...form}>
-      <form method="post" noValidate onSubmit={form.handleSubmit((values) => save(values, 'open'))}>
+      <form method="post" noValidate onSubmit={form.handleSubmit((values) => save(values, 'active'))}>
         <FormFields>
           <SplitLayout>
             <div className="flex flex-col gap-6">

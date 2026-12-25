@@ -13,14 +13,14 @@ import { TextField } from '@/components/form/textField';
 import { OptionCard } from '@/components/optionCard';
 import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
+import { EMPLOYMENT_TYPES, employmentLabels } from '@/lib/employmentType';
 import { notify } from '@/lib/notify';
 
 import { useUpdateCampaign } from '../../api/hooks/useUpdateCampaign';
-import { employmentLabels } from '../../display';
 import { applyApiErrors } from '../../formErrors';
 import { detailsSchema, type DetailsInput } from '../../schema';
-import { EMPLOYMENT_TYPES, type Campaign, type CampaignUpdate, type JobInput, type Setup } from '../../types';
-import { useUnsavedChanges } from './unsavedChanges';
+import { type Campaign, type CampaignUpdate, type JobInput, type Setup } from '../../types';
+import { changedKeys, useUnsavedChanges } from './unsavedChanges';
 
 const PAIR = 'grid grid-cols-[repeat(auto-fit,minmax(min(15rem,100%),1fr))] items-start gap-4';
 // The select reads an empty value as "nothing chosen", so "not set" is a choice of its own.
@@ -85,6 +85,40 @@ function toUpdate(values: DetailsInput, before: DetailsInput, updatedAt: string)
   };
 }
 
+const FIELD_NAMES: Record<Exclude<keyof DetailsInput, 'jobs'>, string> = {
+  name: 'the campaign name',
+  description: 'the text about the campaign',
+  opensOn: 'the opening date',
+  closesOn: 'the closing date',
+  registrationEnabled: 'the public link choice',
+  needsApproval: 'the choice to let each person in',
+};
+const JOB_FIELD_NAMES: Record<Exclude<keyof DetailsInput['jobs'][number], 'jobId' | 'canEdit'>, string> = {
+  title: 'job title',
+  description: 'job description',
+  department: 'department',
+  employmentType: 'employment type',
+  experienceMin: 'experience from',
+  experienceMax: 'experience up to',
+  openings: 'openings',
+  isActive: 'takes new people',
+};
+
+/** The fields that differ from what is saved, for the warning. */
+function unsavedNames(values: DetailsInput, saved: DetailsInput): string[] {
+  const names = changedKeys(values, saved).flatMap((key) => (key === 'jobs' ? [] : FIELD_NAMES[key]));
+  values.jobs.forEach((job, index) => {
+    const before = saved.jobs.find((item) => item.jobId === job.jobId);
+    if (!before) return names.push(`job ${index + 1}`);
+    const fields = changedKeys(job, before).flatMap((key) =>
+      key === 'jobId' || key === 'canEdit' ? [] : JOB_FIELD_NAMES[key],
+    );
+    if (fields.length) names.push(`job ${index + 1} (${fields.join(', ')})`);
+  });
+  if (saved.jobs.some((job) => !values.jobs.some((item) => item.jobId === job.jobId))) names.push('the removed job');
+  return names.length ? names : ['your changes'];
+}
+
 /** The API's name of each field, and the form's. */
 const errorNames = (jobCount: number): Record<string, Path<DetailsInput>> => {
   const names: Record<string, Path<DetailsInput>> = {
@@ -119,7 +153,7 @@ export function DetailsStep({ campaign, setup, onNext }: { campaign: Campaign; s
   const jobs = useFieldArray({ control: form.control, name: 'jobs' });
   const { isDirty } = form.formState;
   const update = useUpdateCampaign(campaign.id);
-  useUnsavedChanges(isDirty);
+  useUnsavedChanges(isDirty, () => unsavedNames(form.getValues(), toValues(campaign, setup)));
   const isDraft = campaign.status === 'draft';
 
   const save = async (values: DetailsInput) => {
@@ -210,7 +244,7 @@ export function DetailsStep({ campaign, setup, onNext }: { campaign: Campaign; s
               <SubmitButton pendingLabel="Saving…" className="max-sm:w-full" variant={isDirty ? 'default' : 'outline'}>
                 Save
               </SubmitButton>
-              <Button type="button" variant="outline" className="max-sm:w-full" disabled={isDirty} onClick={onNext}>
+              <Button type="button" variant="outline" className="max-sm:w-full" onClick={onNext}>
                 Next: skills and steps
               </Button>
               <p role="status" className="text-muted-foreground">

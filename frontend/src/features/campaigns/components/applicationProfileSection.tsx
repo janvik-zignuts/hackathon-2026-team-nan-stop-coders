@@ -1,6 +1,7 @@
 'use client';
 
-import { CopyIcon, FileTextIcon, LinkIcon, LoaderCircleIcon } from 'lucide-react';
+import { StageBadges } from '@/components/stageBadges';
+import { CopyIcon, LinkIcon, LoaderCircleIcon } from 'lucide-react';
 import { useId } from 'react';
 
 import { AsyncContent } from '@/components/asyncContent';
@@ -13,18 +14,30 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { sourceLabels } from '@/lib/candidateStage';
 import { copyLink } from '@/lib/copyLink';
-import { formatDay } from '@/lib/formatDate';
+import { formatDateTime, formatDay } from '@/lib/formatDate';
 import { notify } from '@/lib/notify';
 import { Can } from '@/lib/rbac/can';
+import { usePermissions } from '@/lib/rbac/usePermissions';
 
 import { useApplication } from '../api/hooks/useApplication';
 import { usePersonalLink } from '../api/hooks/usePersonalLink';
-import { useResumeLink } from '../api/hooks/useResumeLink';
-import { errorText, scoreText, sourceLabels, stepLabels } from '../display';
+import { errorText } from '../display';
 import type { ApplicationDetail } from '../types';
-import { StageBadges } from './applicationList';
 import { DecisionPanel } from './decisionPanel';
+import { MessageList } from './messageList';
+import { AnswersPanel } from './profile/answersPanel';
+import { HistoryPanel } from './profile/historyPanel';
+import { NotesPanel } from './profile/notesPanel';
+import { RatingsPanel } from './profile/ratingsPanel';
+import { RequestsPanel } from './profile/requestsPanel';
+import { ResumePanel } from './profile/resumePanel';
+import { RulePanel } from './profile/rulePanel';
+import { SkillsPanel } from './profile/skillsPanel';
+import { StepsPanel } from './profile/stepsPanel';
+import { WarningsPanel } from './profile/warningsPanel';
+import { WindowPanel } from './profile/windowPanel';
 
 export function ApplicationProfileSection({ applicationId }: { applicationId: string }) {
   const application = useApplication(applicationId);
@@ -43,7 +56,16 @@ export function ApplicationProfileSection({ applicationId }: { applicationId: st
 const onError = (error: unknown) => notify.danger(errorText(error));
 
 function Profile({ application }: { application: ApplicationDetail }) {
-  const { campaign_id: campaignId, rule } = application;
+  const { campaign_id: campaignId, support } = application;
+  const { can } = usePermissions();
+  // The whole team sees more than an interviewer, who has only `candidates.review`.
+  const canRead = can('candidates.read');
+  const isRemoved = !!application.withdrawn_at;
+  const help = [
+    support?.extra_time && '50% more time',
+    support?.text_only && 'answers by text only',
+    support?.camera_off && 'no camera checks',
+  ].filter(Boolean);
   const isCampaign = application.candidate_type === 'CAMPAIGN';
   const notGiven = (value: string | number | null) => (value === null || value === '' ? 'Not given' : value);
   const neighbours = [
@@ -74,7 +96,8 @@ function Profile({ application }: { application: ApplicationDetail }) {
             ),
         )}
       </nav>
-      {application.withdrawn_at && <p>This person asked for their data to be removed.</p>}
+      {isRemoved && <p>This person&apos;s data was removed on their request. The stage and the decisions stay.</p>}
+      {canRead && <RequestsPanel application={application} />}
       <SplitLayout>
         <div className="flex min-w-0 flex-col gap-6">
           <Panel tone="sun">
@@ -85,6 +108,13 @@ function Profile({ application }: { application: ApplicationDetail }) {
                 { label: 'Source', value: sourceLabels[application.source] },
                 { label: 'Campaign', value: application.campaign_name },
                 { label: 'Job', value: application.job.title },
+                {
+                  label: 'Data notice',
+                  value: application.data_notice_accepted_at
+                    ? `Accepted ${formatDateTime(application.data_notice_accepted_at)}`
+                    : 'Not accepted yet',
+                },
+                ...(help.length ? [{ label: 'Approved help', value: help.join(', ') }] : []),
               ]}
             />
           </Panel>
@@ -101,44 +131,30 @@ function Profile({ application }: { application: ApplicationDetail }) {
                 { label: 'Experience in years', value: notGiven(application.experience_years) },
               ]}
             />
-            <ResumeButton applicationId={application.id} />
           </Panel>
-          <Panel>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2>Who can apply</h2>
-              <Badge variant={rule.result === 'met' ? 'success' : 'warning'}>
-                {rule.result === 'met' ? 'Fits' : 'Check'}
-              </Badge>
-            </div>
-            {rule.reasons.map((reason) => (
-              <p key={reason.expected} className="wrap-break-word">
-                {reason.expected}. Their answer: {reason.actual || 'not given'}.
-              </p>
-            ))}
-            {rule.override_reason && <p>Accepted anyway: {rule.override_reason}</p>}
-          </Panel>
-          <Panel>
-            <h2>Steps and score</h2>
-            <p className="text-lg font-bold">{scoreText(application.score?.total, application.marks_hidden)}</p>
-            <ul className="flex flex-col gap-2">
-              {application.steps.map((step) => (
-                <li key={step.step_id} className="flex flex-wrap justify-between gap-2 rounded-lg border p-3">
-                  <span>
-                    {stepLabels[step.kind]}, {step.minutes} min
-                  </span>
-                  <strong>
-                    {step.left_out
-                      ? 'Left out'
-                      : !step.finished
-                        ? 'Not finished'
-                        : scoreText(step.score, application.marks_hidden)}
-                    {step.below_pass_mark && ', below the pass mark'}
-                  </strong>
-                </li>
-              ))}
-            </ul>
-            {application.warnings_to_check > 0 && <p>Warnings to check: {application.warnings_to_check}</p>}
-          </Panel>
+          {!isRemoved && <ResumePanel applicationId={application.id} />}
+          <RulePanel application={application} />
+          <StepsPanel application={application} />
+          <SkillsPanel skills={application.skills} />
+          {!isRemoved && (
+            <>
+              <RatingsPanel applicationId={application.id} />
+              <AnswersPanel application={application} />
+              <WarningsPanel applicationId={application.id} canReview={can('candidates.review')} />
+              <NotesPanel applicationId={application.id} />
+            </>
+          )}
+          {canRead && (
+            <>
+              {!isRemoved && (
+                <Panel aria-labelledby="messages-title">
+                  <h2 id="messages-title">Emails to this person</h2>
+                  <MessageList applicationId={application.id} />
+                </Panel>
+              )}
+              <HistoryPanel applicationId={application.id} />
+            </>
+          )}
         </div>
 
         <aside aria-label="Actions" className="flex min-w-0 flex-col gap-4">
@@ -146,44 +162,16 @@ function Profile({ application }: { application: ApplicationDetail }) {
             <DecisionPanel key={application.version} application={application} />
           </Can>
           <Can permissions={['candidates.update']}>
-            {!application.withdrawn_at && <PersonalLink applicationId={application.id} />}
+            {!isRemoved && (
+              <>
+                <WindowPanel application={application} />
+                <PersonalLink applicationId={application.id} />
+              </>
+            )}
           </Can>
         </aside>
       </SplitLayout>
     </>
-  );
-}
-
-function ResumeButton({ applicationId }: { applicationId: string }) {
-  // The link lasts a few minutes, so each press asks for a new one.
-  const open = useResumeLink();
-  const openResume = () => {
-    // Opened at once: a tab opened after waiting is blocked as a pop-up.
-    const tab = window.open('', '_blank');
-    open.mutate(applicationId, {
-      onSuccess: ({ url }) => {
-        if (!tab) return void window.location.assign(url);
-        tab.opener = null;
-        tab.location.href = url;
-      },
-      onError: (error) => {
-        tab?.close();
-        onError(error);
-      },
-    });
-  };
-
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      className="self-start max-sm:w-full"
-      disabled={open.isPending}
-      onClick={openResume}
-    >
-      <FileTextIcon aria-hidden />
-      Open resume
-    </Button>
   );
 }
 

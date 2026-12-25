@@ -1,7 +1,7 @@
 import { api } from '@/lib/api/client';
 import { urls } from '@/lib/api/urls';
 
-import type { ApplyResult, CandidatePage, PublicCampaign } from '../types';
+import type { ApplyResult, CandidatePage, HelpType, PublicCampaign } from '../types';
 
 type Options = { signal?: AbortSignal };
 
@@ -18,5 +18,6 @@ export const candidatePortalService = {
   me: (options?: Options) => api.get<CandidatePage>(CANDIDATE.ME, options),
   acceptDataNotice: () => api.post<unknown>(CANDIDATE.DATA_NOTICE),
   requestDeletion: () => api.post<unknown>(CANDIDATE.DELETION_REQUEST),
+  askForHelp: (type: HelpType, note: string) => api.post<unknown>(CANDIDATE.HELP_REQUESTS, { type, note }),
   askNewTime: (text: string) => api.post<unknown>(CANDIDATE.ASK_NEW_TIME, { text }),
 };

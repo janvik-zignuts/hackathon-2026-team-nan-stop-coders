@@ -1,14 +1,15 @@
-import { queryOptions } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 
-import { jobsService } from './jobsService';
+import { jobsService, type JobListParams } from './jobsService';
 
 export const jobQueries = {
   all: () => ['jobs'] as const,
 
-  list: () =>
+  list: (params: JobListParams) =>
     queryOptions({
-      queryKey: [...jobQueries.all(), 'list'],
-      queryFn: ({ signal }) => jobsService.list({ signal }),
+      queryKey: [...jobQueries.all(), 'list', params],
+      queryFn: ({ signal }) => jobsService.list(params, { signal }),
+      placeholderData: keepPreviousData,
     }),
 
   detail: (id: string) =>

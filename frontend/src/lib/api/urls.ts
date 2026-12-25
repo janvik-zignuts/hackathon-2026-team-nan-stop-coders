@@ -23,6 +23,16 @@ export const urls = {
     /** The organisation of the signed-in user. */
     CURRENT: '/organisation',
   },
+  ANALYTICS: {
+    DASHBOARD: '/analytics/dashboard',
+  },
+  JOBS: {
+    LIST: '/jobs',
+  },
+  CANDIDATES: {
+    /** Everyone in the organisation, from campaigns and added directly. */
+    LIST: '/candidates',
+  },
   /** Super admin only. */
   PLATFORM: {
     ORGANISATIONS: '/platform/organisations',
@@ -44,12 +54,28 @@ export const urls = {
     PART: (id: string, part: string) => `/campaigns/${encodeURIComponent(id)}/${part}`,
     TEST_QUESTION: (id: string) => `/test-questions/${encodeURIComponent(id)}`,
     INTERVIEW_QUESTION: (id: string) => `/interview-questions/${encodeURIComponent(id)}`,
+    SAVED_QUESTIONS: '/saved-questions',
+    SAVED_QUESTION: (id: string) => `/saved-questions/${encodeURIComponent(id)}`,
     BACKGROUND_JOB: (id: string) => `/background-jobs/${encodeURIComponent(id)}`,
   },
   APPLICATIONS: {
     ONE: (id: string) => `/applications/${encodeURIComponent(id)}`,
     /** Parts of one application, such as `decisions` or `personal-link`. */
     PART: (id: string, part: string) => `/applications/${encodeURIComponent(id)}/${part}`,
+  },
+  /** The team's work on applications. */
+  REVIEW: {
+    NOTE: (id: string) => `/notes/${encodeURIComponent(id)}`,
+    WARNING: (id: string) => `/warnings/${encodeURIComponent(id)}/review`,
+    MARK: (id: string) => `/marks/${encodeURIComponent(id)}`,
+    CONTINUE_ATTEMPT: (id: string) => `/attempts/${encodeURIComponent(id)}/continue`,
+    END_ATTEMPT: (id: string) => `/attempts/${encodeURIComponent(id)}/end`,
+    HELP_REPLY: (id: string) => `/help-requests/${encodeURIComponent(id)}/reply`,
+    MESSAGES: '/messages',
+    RESEND: (id: string) => `/messages/${encodeURIComponent(id)}/resend`,
+    DELETION_REQUESTS: '/deletion-requests',
+    COMPLETE_DELETION: (id: string) => `/deletion-requests/${encodeURIComponent(id)}/complete`,
+    HOME_ACTIONS: '/home/actions',
   },
   /** No login. */
   PUBLIC: {
@@ -65,5 +91,15 @@ export const urls = {
     DATA_NOTICE: '/candidate/data-notice',
     DELETION_REQUEST: '/candidate/deletion-request',
     ASK_NEW_TIME: '/candidate/interview-window/request',
+    HELP_REQUESTS: '/candidate/help-requests',
+    /** Parts of one step: `notice` or `attempts`. */
+    STEP: (id: string, part: string) => `/candidate/steps/${encodeURIComponent(id)}/${part}`,
+    ATTEMPT: (id: string) => `/candidate/attempts/${encodeURIComponent(id)}`,
+    /** Parts of one attempt, such as `submit` or `warnings`. */
+    ATTEMPT_PART: (id: string, part: string) => `/candidate/attempts/${encodeURIComponent(id)}/${part}`,
+    ANSWER: (id: string, questionId: string) =>
+      `/candidate/attempts/${encodeURIComponent(id)}/answers/${encodeURIComponent(questionId)}`,
+    TURN_ANSWER: (id: string, turnId: string) =>
+      `/candidate/attempts/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/answer`,
   },
 } as const;

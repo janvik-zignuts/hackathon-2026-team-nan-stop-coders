@@ -19,8 +19,8 @@ export default function CampaignCandidatePage({ params }: PageParams) {
 async function CandidateEntry({ params }: PageParams) {
   const { candidateId } = await params;
   return (
-    // The route's own rule is for campaigns. A person's details need this too.
-    <RouteGuard rule={{ permissions: ['candidates.read'] }}>
+    // The route's own rule is for campaigns. A person's details need this too: interviewers have only the second.
+    <RouteGuard rule={{ anyPermission: ['candidates.read', 'candidates.review'] }}>
       <ApplicationProfileSection applicationId={candidateId} />
     </RouteGuard>
   );

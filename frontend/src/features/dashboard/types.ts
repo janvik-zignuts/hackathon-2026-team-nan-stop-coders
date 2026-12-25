@@ -1,23 +1,34 @@
-import type { CandidateStatus } from '@/lib/candidateStatus';
+import type { Stage } from '@/lib/candidateStage';
+
+// The API's own shapes (snake_case), so nothing is renamed on the way in.
+
+export type InterviewState = 'open' | 'dropped' | 'needs_team' | 'submitted';
 
 export type RecentInterview = {
-  candidateId: string;
-  name: string;
-  jobTitle: string;
-  /** ISO time */
-  finishedAt: string;
-  /** Out of 100 */
-  score: number;
-  status: CandidateStatus;
+  application_id: string;
+  campaign_id: string;
+  campaign_name: string;
+  job_title: string;
+  candidate_name: string;
+  state: InterviewState;
+  started_at: string;
+  submitted_at: string | null;
 };
 
 export type DashboardSummary = {
-  statusCounts: { status: CandidateStatus; count: number }[];
-  openJobs: number;
-  draftJobs: number;
-  /** Out of 100 */
-  averageScore: number;
-  invitedCount: number;
-  finishedCount: number;
-  recentInterviews: RecentInterview[];
+  has_campaigns: boolean;
+  /** Different jobs in open campaigns. */
+  open_jobs: number;
+  open_campaigns: number;
+  draft_campaigns: number;
+  /** Applications: someone who applied for two jobs counts twice. */
+  candidates: number;
+  on_hold: number;
+  stages: Record<Stage, number>;
+  /** The newest 5. Empty for people who cannot see candidates. */
+  recent_interviews: RecentInterview[];
+  /** What waits for the signed-in person. The list itself comes from `/home/actions`. */
+  actions: { total: number };
+  /** null for people who cannot see all candidates. */
+  credits_left: number | null;
 };

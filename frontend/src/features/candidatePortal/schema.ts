@@ -3,7 +3,7 @@ import * as z from 'zod';
 
 import { emailField } from '@/lib/forms/emailField';
 
-import type { FormField } from './types';
+import { HELP_TYPES, type FormField } from './types';
 
 export const MAX_RESUME_BYTES = 5 * 1024 * 1024;
 export const RESUME_NAME = /\.(pdf|docx)$/i;
@@ -61,3 +61,14 @@ export const newTimeSchema = z.object({
   text: z.string().trim().min(1, 'Say which times work for you.').max(2000, 'Use 2,000 characters or fewer.'),
 });
 export type NewTimeInput = z.infer<typeof newTimeSchema>;
+
+export const helpSchema = z.object({
+  type: z.enum(['', ...HELP_TYPES]).refine((value): boolean => value !== '', 'Choose what you need.'),
+  note: z.string().trim().max(2000, 'Use 2,000 characters or fewer.'),
+});
+export type HelpInput = z.infer<typeof helpSchema>;
+
+export const explanationsSchema = z.object({
+  items: z.array(z.object({ warningId: z.string(), text: z.string().trim().max(300, 'Use 300 characters or fewer.') })),
+});
+export type ExplanationsInput = z.infer<typeof explanationsSchema>;

@@ -1,22 +1,18 @@
 import type { Metadata } from 'next';
-import { Suspense } from 'react';
 
-import { ProblemSection } from '@/features/codingTests/components/problemSection';
+import { ComingSoon } from '@/components/comingSoon';
 import { RouteGuard } from '@/lib/rbac/routeGuard';
 
 export const metadata: Metadata = { title: 'Edit a problem' };
 
-export default function EditProblemPage({ params }: PageProps<'/templates/coding/problems/[problemId]'>) {
+export default function EditProblemPage() {
   return (
-    <Suspense fallback={<p role="status">Loading the problem…</p>}>
-      <RouteGuard rule={{ permissions: ['templates.update'] }}>
-        <ProblemEntry params={params} />
-      </RouteGuard>
-    </Suspense>
+    <RouteGuard rule={{ permissions: ['templates.update'] }}>
+      <ComingSoon
+        title="Edit a problem"
+        backLink={{ href: '/templates/coding', label: 'Back to coding problems' }}
+        description="You will change your coding problems here."
+      />
+    </RouteGuard>
   );
-}
-
-async function ProblemEntry({ params }: Pick<PageProps<'/templates/coding/problems/[problemId]'>, 'params'>) {
-  const { problemId } = await params;
-  return <ProblemSection problemId={problemId} />;
 }

@@ -1,10 +1,12 @@
-import { parseAsString, parseAsStringLiteral, type inferParserType } from 'nuqs/server';
+import { parseAsString, parseAsStringLiteral } from 'nuqs/server';
 
-import { CANDIDATE_STATUSES } from '@/lib/candidateStatus';
+import { STAGES } from '@/lib/candidateStage';
+import { paginationSearchParams } from '@/lib/pagination';
 
-export const candidateSearchParams = {
+export const candidateListSearchParams = {
   q: parseAsString.withDefault(''),
-  status: parseAsStringLiteral(['all', ...CANDIDATE_STATUSES]).withDefault('all'),
+  stage: parseAsStringLiteral(['all', ...STAGES]).withDefault('all'),
+  /** The ID of one position, from the Positions page. */
+  job: parseAsString,
+  ...paginationSearchParams,
 };
-
-export type CandidateFilters = inferParserType<typeof candidateSearchParams>;

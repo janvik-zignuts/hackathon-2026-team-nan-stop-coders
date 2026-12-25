@@ -32,7 +32,6 @@ src/
 │   ├── layout/                   app shell
 │   ├── form/                     form fields shared by every form
 │   └── logo.tsx, note.tsx, …     other shared components
-├── constants/demo/               sample data for the organisation panel until its API is ready; see its README
 ├── features/                     one folder for each module
 │   └── auth/
 │       ├── api/
@@ -46,7 +45,6 @@ src/
 │   ├── auth/                     session query and useAuth
 │   ├── rbac/                     permissions, roles, route rules, guards
 │   ├── forms/                    shows API errors on form fields
-│   ├── demo/                     answers a service with sample data; goes away with constants/demo
 │   ├── hooks/                    hooks shared by features
 │   └── queryClient.ts
 ├── providers/                    app-wide providers, including smooth scrolling (Lenis)

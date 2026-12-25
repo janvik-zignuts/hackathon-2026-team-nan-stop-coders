@@ -12,34 +12,40 @@ import { Button } from '@/components/ui/button';
 import { notify } from '@/lib/notify';
 
 import { useAddInterviewQuestion } from '../../api/hooks/useAddInterviewQuestion';
+import { useUpdateInterviewQuestion } from '../../api/hooks/useUpdateInterviewQuestion';
 import { askedByLabels } from '../../display';
 import { applyApiErrors } from '../../formErrors';
 import { interviewQuestionSchema, type InterviewQuestionFormInput } from '../../schema';
-import type { Skill } from '../../types';
+import type { InterviewQuestion, Skill } from '../../types';
 import { useUnsavedChanges } from './unsavedChanges';
 
 const ASKED_BY = (['hr', 'domain', 'manager'] as const).map((value) => ({ value, label: askedByLabels[value] }));
 
-type FormProps = { campaignId: string; skills: Skill[]; onDone: () => void };
+type FormProps = { campaignId: string; skills: Skill[]; question?: InterviewQuestion; onDone: () => void };
 
-export function InterviewQuestionForm({ campaignId, skills, onDone }: FormProps) {
+export function InterviewQuestionForm({ campaignId, skills, question, onDone }: FormProps) {
   const form = useForm<InterviewQuestionFormInput>({
     resolver: zodResolver(interviewQuestionSchema),
     mode: 'all',
-    defaultValues: { skillId: skills.length === 1 ? skills[0].id : '', askedBy: 'domain', body: '', followUp: '' },
+    defaultValues: {
+      skillId: question?.skill_id ?? (skills.length === 1 ? skills[0].id : ''),
+      askedBy: question?.asked_by ?? 'domain',
+      body: question?.body ?? '',
+      followUp: question?.follow_up ?? '',
+    },
   });
   const add = useAddInterviewQuestion(campaignId);
-  useUnsavedChanges(form.formState.isDirty);
+  const update = useUpdateInterviewQuestion(question?.id ?? '');
+  useUnsavedChanges(form.formState.isDirty, () => [
+    question ? 'the interview question you changed' : 'the new interview question',
+  ]);
 
   const submit = async ({ skillId, askedBy, body, followUp }: InterviewQuestionFormInput) => {
     try {
-      await add.mutateAsync({
-        skill_id: skillId,
-        asked_by: askedBy,
-        body,
-        ...(followUp && { follow_up: followUp }),
-      });
-      notify.success('Question added.');
+      const content = { skill_id: skillId, asked_by: askedBy, body };
+      if (question) await update.mutateAsync({ ...content, follow_up: followUp });
+      else await add.mutateAsync({ ...content, ...(followUp && { follow_up: followUp }) });
+      notify.success(question ? 'Question changed.' : 'Question added.');
       onDone();
     } catch (error) {
       applyApiErrors(error, { body: 'body', follow_up: 'followUp', skill_id: 'skillId' }, form.setError);
@@ -64,8 +70,8 @@ export function InterviewQuestionForm({ campaignId, skills, onDone }: FormProps)
             <TextAreaField<InterviewQuestionFormInput> name="followUp" label="Follow-up question" isOptional rows={2} />
             <FormError />
             <div className="flex flex-wrap gap-3">
-              <SubmitButton pendingLabel="Adding…" className="max-sm:w-full">
-                Add question
+              <SubmitButton pendingLabel="Saving…" className="max-sm:w-full">
+                {question ? 'Save question' : 'Add question'}
               </SubmitButton>
               <Button type="button" variant="outline" className="max-sm:w-full" onClick={onDone}>
                 Cancel

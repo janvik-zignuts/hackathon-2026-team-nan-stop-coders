@@ -201,9 +201,11 @@ Use native details for simple disclosures where appropriate. For true tabs use t
 
 ### Feedback and status
 
-Success, warning, danger and info use semantic background/text pairs. Include icon plus text, not color alone. Use role=status or polite live regions for non-urgent asynchronous updates; reserve role=alert for urgent messages. Do not announce every keystroke or timer tick. Toasts must not be the sole location of critical information; provide persistent errors and a dismiss control. Show a toast only with `notify` (`src/lib/notify.ts`): `success`, `info`, `warning` or `danger`. Each has its status colours, an icon and a close button; warnings and dangers stay for 8 seconds. Do not import `toast` from `sonner` in a feature. Loading skeletons are decorative and hidden from assistive tech; expose loading state with aria-busy and a concise status. Respect reduced motion.
+Success, warning, danger and info use semantic background/text pairs. Include icon plus text, not color alone. Use role=status or polite live regions for non-urgent asynchronous updates; reserve role=alert for urgent messages. Do not announce every keystroke or timer tick. Toasts must not be the sole location of critical information; provide persistent errors and a dismiss control. Show a toast only with `notify` (`src/lib/notify.ts`): `success`, `info`, `warning` or `danger`. Each has its status colours, an icon and a close button, and shows at the top right; warnings and dangers stay for 8 seconds. Do not import `toast` from `sonner` in a feature. Loading skeletons are decorative and hidden from assistive tech; expose loading state with aria-busy and a concise status. Respect reduced motion.
 
 ### Tables and charts
+
+A page whose API is not ready shows `ComingSoon` (`src/components/comingSoon.tsx`): its title, a clock, “Coming soon”, one sentence on what the page will do and, where there is one, a button to the page that works today. Never show sample data. This state is not in the UI artifact yet.
 
 Build every data table with `DataTable` (`src/components/dataTable.tsx`): pass columns and data. It holds the look, the shimmer rows and the error and empty states, so a feature does not write table markup.
 The first load shows shimmer rows. A later search, filter or page change keeps the current rows, dimmed, under a `LinearProgress` bar (`src/components/linearProgress.tsx`). `EmptyState` is centred, with an icon that hints at what is missing.

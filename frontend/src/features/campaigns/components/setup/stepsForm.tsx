@@ -50,7 +50,7 @@ export function StepsForm({ campaign, setup, job, steps }: StepsFormProps) {
   const total = isBoth ? (Number(values.test.weight) || 0) + (Number(values.interview.weight) || 0) : 100;
   const needsReview = isSuggested(job);
   const save = useSaveSteps(campaign.id, job.job_id, setup.updated_at, !needsReview);
-  useUnsavedChanges(isDirty);
+  useUnsavedChanges(isDirty, () => ['hiring steps']);
 
   const submit = async (input: StepsInput) => {
     const chosen = KINDS.filter((kind) => input[kind].isOn);

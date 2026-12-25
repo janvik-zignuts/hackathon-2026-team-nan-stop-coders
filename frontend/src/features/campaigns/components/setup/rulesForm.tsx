@@ -17,7 +17,7 @@ import { rulesSchema, splitList, type RulesFormInput } from '../../schema';
 import { isSuggested } from '../../suggested';
 import type { Campaign, Rules, RulesInput, Setup } from '../../types';
 import { ApprovalBar } from './approvalBar';
-import { useUnsavedChanges } from './unsavedChanges';
+import { changedKeys, useUnsavedChanges } from './unsavedChanges';
 
 const PAIR = 'grid grid-cols-[repeat(auto-fit,minmax(min(15rem,100%),1fr))] items-start gap-4';
 const ERROR_NAMES: Record<string, Path<RulesFormInput>> = {
@@ -27,6 +27,15 @@ const ERROR_NAMES: Record<string, Path<RulesFormInput>> = {
   year_to: 'yearTo',
   min_marks: 'minMarks',
   min_experience: 'minExperience',
+};
+
+const FIELD_NAMES: Record<keyof RulesFormInput, string> = {
+  yearFrom: 'graduation year from',
+  yearTo: 'graduation year up to',
+  minMarks: 'lowest marks',
+  minExperience: 'lowest experience',
+  degrees: 'degrees',
+  locations: 'cities',
 };
 
 const numberText = (value: number | null) => (value === null ? '' : String(value));
@@ -60,7 +69,10 @@ export function RulesForm({ campaign, setup }: { campaign: Campaign; setup: Setu
   const { isDirty } = form.formState;
   const needsReview = setup.jobs.some(isSuggested);
   const save = useSaveRules(campaign.id, !needsReview);
-  useUnsavedChanges(isDirty);
+  useUnsavedChanges(isDirty, () => {
+    const changed = changedKeys(form.getValues(), toValues(setup.rules)).map((key) => FIELD_NAMES[key]);
+    return [`who can apply${changed.length ? ` (${changed.join(', ')})` : ''}`];
+  });
 
   const submit = async (values: RulesFormInput) => {
     try {

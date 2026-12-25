@@ -15,17 +15,17 @@ export default function JobsPage() {
     <>
       <PageHeader
         title="Positions"
-        description="Each position keeps one set of scoring criteria for every candidate."
+        description="The jobs you hire for, and how many people are in progress."
         actions={
           <Can permissions={['campaigns.create']}>
-            <Button nativeButton={false} render={<Link href="/positions/new" />}>
+            <Button nativeButton={false} render={<Link href="/campaigns/new" />}>
               <PlusIcon aria-hidden />
-              Create a position
+              Create a campaign
             </Button>
           </Can>
         }
       />
-      {/* The field filter is read from the URL. */}
+      {/* The status and the page are read from the URL. */}
       <Suspense fallback={<p role="status">Loading positions…</p>}>
         <JobListSection />
       </Suspense>

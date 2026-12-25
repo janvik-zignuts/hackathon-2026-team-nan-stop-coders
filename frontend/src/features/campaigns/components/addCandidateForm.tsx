@@ -10,13 +10,13 @@ import { SubmitButton } from '@/components/form/submitButton';
 import { TextField } from '@/components/form/textField';
 import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
+import { CANDIDATE_SOURCES, sourceLabels } from '@/lib/candidateStage';
 import { notify } from '@/lib/notify';
 
 import { useAddPerson } from '../api/hooks/useAddPerson';
-import { sourceLabels } from '../display';
 import { applyApiErrors } from '../formErrors';
 import { personSchema, type PersonInput } from '../schema';
-import { CANDIDATE_SOURCES, type Campaign } from '../types';
+import { type Campaign } from '../types';
 
 const PAIR = 'grid grid-cols-[repeat(auto-fit,minmax(min(14rem,100%),1fr))] items-start gap-4';
 // The other sources are set by the server, by how a person came in.

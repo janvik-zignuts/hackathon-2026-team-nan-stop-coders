@@ -1,153 +1,106 @@
 'use client';
 
-import { CircleCheckIcon, PlusIcon, UploadIcon } from 'lucide-react';
+import { SearchXIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
-import { toast } from 'sonner';
+import { useQueryStates } from 'nuqs';
 
-import { AsyncContent } from '@/components/asyncContent';
+import { EmptyState } from '@/components/emptyState';
+import { FilterPills } from '@/components/filterPills';
+import { PageControls } from '@/components/pageControls';
 import { PageHeader } from '@/components/pageHeader';
-import { Panel } from '@/components/panel';
+import { TextInput } from '@/components/textInput';
 import { Button } from '@/components/ui/button';
+import { STAGES, stageDisplay } from '@/lib/candidateStage';
 import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
+import { getPageCount } from '@/lib/pagination';
+import { plural } from '@/lib/plural';
 import { Can } from '@/lib/rbac/can';
-import { usePermissions } from '@/lib/rbac/usePermissions';
 
 import { useCandidates } from '../api/hooks/useCandidates';
-import { useImportCandidates } from '../api/hooks/useImportCandidates';
-import { useOpenJobs } from '../api/hooks/useOpenJobs';
-import { countCandidates, focusOnMount } from '../display';
-import type { ImportFile } from '../types';
-import { useCandidateFilters } from '../useCandidateFilters';
-import { CandidateListView } from './candidateListView';
-import { ImportFileDialog } from './importFileDialog';
-import { ImportReview } from './importReview';
+import { candidateListSearchParams } from '../searchParams';
+import { CandidateTable } from './candidateTable';
+
+const FILTERS = [
+  { value: 'all', label: 'All' },
+  ...STAGES.map((stage) => ({ value: stage, label: stageDisplay[stage].label })),
+] as const;
 
 export function CandidateListSection() {
-  const { filters, setFilters, reset } = useCandidateFilters();
-  const q = useDebouncedValue(filters.q);
-  const candidates = useCandidates({ ...filters, q });
-  const jobs = useOpenJobs();
-  const importCandidates = useImportCandidates();
-  const { canAccessModule } = usePermissions();
-
-  const [isChoosingFile, setIsChoosingFile] = useState(false);
-  const [importFile, setImportFile] = useState<ImportFile | null>(null);
-  const [saved, setSaved] = useState<{ count: number; leftOut: number } | null>(null);
-  const [wasCancelled, setWasCancelled] = useState(false);
-
-  if (importFile) {
-    return (
-      <AsyncContent data={jobs.data} error={jobs.error} onRetry={() => void jobs.refetch()}>
-        {(openJobs) => (
-          <ImportReview
-            file={importFile}
-            jobs={openJobs}
-            isSaving={importCandidates.isPending}
-            onCancel={() => {
-              setImportFile(null);
-              setWasCancelled(true);
-            }}
-            onSave={(rows, leftOut) =>
-              importCandidates.mutate(rows, {
-                onSuccess: ({ savedCount }) => {
-                  setSaved({ count: savedCount, leftOut });
-                  setImportFile(null);
-                  void reset();
-                },
-                onError: (error) => toast.error(error.message),
-              })
-            }
-          />
-        )}
-      </AsyncContent>
-    );
-  }
-
+  const [{ q, stage, job, page, page_size }, setParams] = useQueryStates(candidateListSearchParams);
+  const search = useDebouncedValue(q.trim());
+  const candidates = useCandidates({
+    search,
+    stage: stage === 'all' ? undefined : stage,
+    job_id: job,
+    page,
+    page_size,
+  });
   const { data } = candidates;
+  const isFiltered = stage !== 'all' || !!search || !!job || page > 1;
+
   return (
     <>
       <PageHeader
         title="Candidates"
-        description={
-          data &&
-          `${data.total} people across ${data.openJobCount} open ${data.openJobCount === 1 ? 'position' : 'positions'}.`
-        }
+        description="Everyone who applied or was added, in every campaign."
         actions={
-          <Can permissions={['candidates.create']}>
-            <Button
-              type="button"
-              variant="outline"
-              aria-haspopup="dialog"
-              // Focus comes back here from the review, which replaced this page.
-              autoFocus={wasCancelled}
-              onClick={() => {
-                setSaved(null);
-                setIsChoosingFile(true);
-              }}
-            >
-              <UploadIcon aria-hidden />
-              Import CSV or Excel
-            </Button>
-            <Button nativeButton={false} render={<Link href="/candidates/new" />}>
-              <PlusIcon aria-hidden />
-              Add a candidate
+          <Can anyPermission={['campaigns.read', 'candidates.review']}>
+            <Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>
+              Add people in a campaign
             </Button>
           </Can>
         }
       />
-
-      {saved && (
-        <Panel
-          tone="mint"
-          role="status"
-          ref={focusOnMount}
-          tabIndex={-1}
-          className="flex-row flex-wrap items-center justify-between"
-        >
-          <div className="flex min-w-0 flex-[1_1_16.25rem] items-start gap-3">
-            <CircleCheckIcon aria-hidden className="size-8 shrink-0 text-primary" />
-            <div className="min-w-0">
-              <h2>
-                {countCandidates(saved.count)} {saved.count === 1 ? 'is' : 'are'} added
-              </h2>
-              <p>
-                {saved.leftOut > 0 && `${saved.leftOut} ${saved.leftOut === 1 ? 'row was' : 'rows were'} left out. `}
-                No invites are sent yet. Open a profile to send the interview link.
-              </p>
-            </div>
-          </div>
-          <Button type="button" variant="outline" onClick={() => setSaved(null)}>
-            Close message
+      <TextInput
+        type="search"
+        label="Search by name or email"
+        autoComplete="off"
+        value={q}
+        maxLength={200}
+        containerClassName="max-w-md"
+        onValueChange={(next) => void setParams({ q: next, page: 1 }, { history: 'replace' })}
+      />
+      <FilterPills
+        label="Filter by stage"
+        options={FILTERS}
+        value={stage}
+        onValueChange={(next) => void setParams({ stage: next, page: 1 }, { history: 'replace' })}
+      />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <p role="status" className="text-muted-foreground">
+          {data && `${plural(data.total, 'candidate')}${job ? ' for one position' : ''}`}
+        </p>
+        {job && (
+          <Button type="button" variant="outline" size="sm" onClick={() => void setParams({ job: null, page: 1 })}>
+            Show all positions
           </Button>
-        </Panel>
-      )}
-
-      <AsyncContent
-        data={data}
-        error={candidates.error}
-        onRetry={() => void candidates.refetch()}
-        loadingLabel="Loading candidates…"
-      >
-        {(list) => (
-          <CandidateListView
-            list={list}
-            isRefreshing={candidates.isPlaceholderData}
-            filters={filters}
-            onFiltersChange={(patch) => void setFilters(patch)}
-            onReset={() => void reset()}
-            canOpenReports={canAccessModule('reports')}
-          />
         )}
-      </AsyncContent>
-
-      <ImportFileDialog
-        open={isChoosingFile}
-        onClose={() => setIsChoosingFile(false)}
-        onRead={(file) => {
-          setIsChoosingFile(false);
-          setImportFile(file);
-        }}
+      </div>
+      <CandidateTable
+        items={data?.items}
+        isPending={candidates.isPending}
+        isRefreshing={candidates.isPlaceholderData}
+        error={data ? null : candidates.error}
+        onRetry={() => void candidates.refetch()}
+        emptyState={
+          <EmptyState
+            icon={isFiltered ? <SearchXIcon /> : undefined}
+            title={isFiltered ? 'No candidates match' : 'No candidates yet'}
+            description={isFiltered ? undefined : 'They show up here when someone applies or is added to a campaign.'}
+            actions={
+              isFiltered && (
+                <Button type="button" variant="outline" onClick={() => void setParams(null)}>
+                  Show everyone
+                </Button>
+              )
+            }
+          />
+        }
+      />
+      <PageControls
+        page={page}
+        pageCount={getPageCount(data?.total ?? 0, page_size)}
+        onPageChange={(next) => void setParams((current) => ({ page: next(current.page) }))}
       />
     </>
   );

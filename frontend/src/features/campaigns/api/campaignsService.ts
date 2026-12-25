@@ -1,5 +1,7 @@
 import { api } from '@/lib/api/client';
+import { toQuery } from '@/lib/api/toQuery';
 import { urls } from '@/lib/api/urls';
+import type { Paged } from '@/lib/pagination';
 
 import type {
   AddResult,
@@ -7,42 +9,44 @@ import type {
   ApplicationItem,
   ApprovalPart,
   BackgroundJob,
+  BoardColumn,
+  BulkInput,
+  BulkResult,
   Campaign,
+  CampaignExport,
   CampaignListItem,
+  CampaignNotice,
   CampaignStatus,
   CampaignTemplate,
   CampaignUpdate,
   Decision,
   DecisionInput,
+  ImportRow,
   InterviewQuestionInput,
   MissingItem,
   Monitoring,
-  Paged,
   PersonRow,
   Progress,
   Questions,
+  ResumeUploadResult,
+  ReviewerOption,
   RulesInput,
+  SavedQuestion,
   SkillInput,
   Template,
   TemplateStep,
   TestQuestionInput,
+  TestQuestionUpdate,
+  UploadCheck,
 } from '../types';
 
 type Options = { signal?: AbortSignal };
 
-/** Empty values are left out, so the server uses its own default. */
-export function toQuery(params: Record<string, string | number | boolean | null | undefined>): string {
-  const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== '' && value !== null && value !== undefined) query.set(key, String(value));
-  }
-  const text = query.toString();
-  return text ? `?${text}` : '';
-}
-
 export type CampaignListParams = { search?: string; status?: CampaignStatus; page: number; page_size: number };
 export type ApplicationListParams = {
   search?: string;
+  sort?: 'newest' | 'score';
+  needs_action?: boolean;
   stage?: string;
   job_id?: string;
   source?: string;
@@ -50,6 +54,12 @@ export type ApplicationListParams = {
   page: number;
   page_size: number;
 };
+
+export type BoardParams = { search?: string; job_id?: string };
+export type SavedQuestionParams = { search?: string; page: number; page_size: number };
+
+/** Checking and adding 1,000 people takes longer than other requests. */
+const UPLOAD_LIST_MS = 120_000;
 
 const { CAMPAIGNS, APPLICATIONS } = urls;
 const part = (id: string, name: string, jobId?: string) => `${CAMPAIGNS.PART(id, name)}${toQuery({ job_id: jobId })}`;
@@ -94,6 +104,26 @@ export const campaignsService = {
   addInterviewQuestion: (id: string, question: InterviewQuestionInput) =>
     api.post<unknown>(CAMPAIGNS.PART(id, 'interview-questions'), question),
   deleteInterviewQuestion: (questionId: string) => api.delete<unknown>(CAMPAIGNS.INTERVIEW_QUESTION(questionId)),
+  updateTestQuestion: (questionId: string, change: TestQuestionUpdate) =>
+    api.patch<unknown>(CAMPAIGNS.TEST_QUESTION(questionId), change),
+  updateInterviewQuestion: (questionId: string, change: Partial<InterviewQuestionInput>) =>
+    api.patch<unknown>(CAMPAIGNS.INTERVIEW_QUESTION(questionId), change),
+  /** Every test question of the job, in the new order. */
+  orderTestQuestions: (id: string, jobId: string, ids: string[]) =>
+    api.put<unknown>(part(id, 'test-questions/order', jobId), { ids }),
+  savedQuestions: (params: SavedQuestionParams, options?: Options) =>
+    api.get<Paged<SavedQuestion>>(`${CAMPAIGNS.SAVED_QUESTIONS}${toQuery(params)}`, options),
+  addFromSaved: (id: string, jobId: string, ids: string[], skillId?: string) =>
+    api.post<unknown>(part(id, 'test-questions/from-saved', jobId), { ids, ...(skillId && { skill_id: skillId }) }),
+  saveQuestion: (questionId: string) => api.post<unknown>(CAMPAIGNS.SAVED_QUESTIONS, { question_id: questionId }),
+  deleteSavedQuestion: (id: string) => api.delete<unknown>(CAMPAIGNS.SAVED_QUESTION(id)),
+
+  // What people read, and who rates them
+  notice: (id: string, jobId: string, options?: Options) => api.get<CampaignNotice>(part(id, 'notice', jobId), options),
+  reviewerOptions: (id: string, options?: Options) =>
+    api.get<{ items: ReviewerOption[] }>(CAMPAIGNS.PART(id, 'reviewer-options'), options),
+  saveReviewers: (id: string, userIds: string[]) =>
+    api.put<Campaign>(CAMPAIGNS.PART(id, 'reviewers'), { user_ids: userIds }),
 
   // A published campaign
   qr: (id: string, options?: Options) => api.get<{ svg: string }>(CAMPAIGNS.PART(id, 'qr'), options),
@@ -102,6 +132,22 @@ export const campaignsService = {
     api.get<Paged<ApplicationItem>>(`${CAMPAIGNS.PART(id, 'applications')}${toQuery(params)}`, options),
   addPerson: (id: string, jobId: string, row: PersonRow) =>
     api.post<AddResult>(CAMPAIGNS.PART(id, 'uploads/confirm'), { job_id: jobId, rows: [row] }),
+  checkUpload: (id: string, jobId: string, rows: ImportRow[]) =>
+    api.post<UploadCheck>(CAMPAIGNS.PART(id, 'uploads'), { job_id: jobId, rows }, { timeoutMs: UPLOAD_LIST_MS }),
+  confirmUpload: (id: string, jobId: string, rows: ImportRow[]) =>
+    api.post<AddResult>(CAMPAIGNS.PART(id, 'uploads/confirm'), { job_id: jobId, rows }, { timeoutMs: UPLOAD_LIST_MS }),
+  /** Each file is named after the person's email. */
+  uploadResumes: (id: string, files: File[]) => {
+    const form = new FormData();
+    for (const file of files) form.append('files', file);
+    return api.post<ResumeUploadResult>(CAMPAIGNS.PART(id, 'resumes'), form, { timeoutMs: UPLOAD_LIST_MS });
+  },
+  board: (id: string, params: BoardParams, options?: Options) =>
+    api.get<{ columns: BoardColumn[] }>(`${CAMPAIGNS.PART(id, 'board')}${toQuery(params)}`, options),
+  /** Everyone in the campaign: the server takes no filters here. */
+  exportCandidates: (id: string) => api.get<CampaignExport>(CAMPAIGNS.PART(id, 'export')),
+  decideMany: (id: string, input: BulkInput) =>
+    api.post<BulkResult>(CAMPAIGNS.PART(id, 'applications/bulk'), input, { timeoutMs: UPLOAD_LIST_MS }),
 
   // One application
   application: (id: string, options?: Options) => api.get<ApplicationDetail>(APPLICATIONS.ONE(id), options),

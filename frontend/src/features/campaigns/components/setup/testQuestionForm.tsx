@@ -15,32 +15,37 @@ import { FieldError } from '@/components/ui/field';
 import { notify } from '@/lib/notify';
 
 import { useAddTestQuestion } from '../../api/hooks/useAddTestQuestion';
+import { useUpdateTestQuestion } from '../../api/hooks/useUpdateTestQuestion';
 import { questionTypeLabels } from '../../display';
 import { applyApiErrors } from '../../formErrors';
 import { testQuestionSchema, type TestQuestionFormInput } from '../../schema';
-import type { Skill } from '../../types';
+import type { Skill, TestQuestion } from '../../types';
 import { useUnsavedChanges } from './unsavedChanges';
 
 const TYPES = (['choice', 'written', 'case'] as const).map((value) => ({ value, label: questionTypeLabels[value] }));
 
-export function TestQuestionForm({ campaignId, skills, onDone }: FormProps) {
+/** With `question`, changes that one. A code question cannot be written here. */
+export function TestQuestionForm({ campaignId, skills, question, onDone }: FormProps) {
   const form = useForm<TestQuestionFormInput>({
     resolver: zodResolver(testQuestionSchema),
     mode: 'all',
     defaultValues: {
-      type: 'choice',
-      skillId: skills.length === 1 ? skills[0].id : '',
-      body: '',
-      marks: '1',
-      options: [{ text: '' }, { text: '' }],
-      correct: '',
-      expected: '',
+      type: question && question.type !== 'code' ? question.type : 'choice',
+      skillId: question?.skill_id ?? (skills.length === 1 ? skills[0].id : ''),
+      body: question?.body ?? '',
+      marks: String(question?.marks ?? 1),
+      options: question?.options.length ? question.options.map((text) => ({ text })) : [{ text: '' }, { text: '' }],
+      correct: String(question?.correct_option ?? ''),
+      expected: question?.expected_points.join('\n') ?? '',
     },
   });
   const options = useFieldArray({ control: form.control, name: 'options' });
   const type = useWatch({ control: form.control, name: 'type' });
   const add = useAddTestQuestion(campaignId);
-  useUnsavedChanges(form.formState.isDirty);
+  const update = useUpdateTestQuestion(question?.id ?? '');
+  useUnsavedChanges(form.formState.isDirty, () => [
+    question ? 'the test question you changed' : 'the new test question',
+  ]);
 
   const submit = async (input: TestQuestionFormInput) => {
     const expected = input.expected
@@ -48,7 +53,7 @@ export function TestQuestionForm({ campaignId, skills, onDone }: FormProps) {
       .map((line) => line.trim())
       .filter(Boolean);
     try {
-      await add.mutateAsync({
+      const content = {
         type: input.type,
         body: input.body,
         marks: Number(input.marks),
@@ -56,8 +61,13 @@ export function TestQuestionForm({ campaignId, skills, onDone }: FormProps) {
         ...(input.type === 'choice'
           ? { options: input.options.map((option) => option.text), correct_option: Number(input.correct) }
           : { expected_points: expected }),
-      });
-      notify.success('Question added.');
+      };
+      if (question) {
+        // Another type leaves nothing of the old one behind.
+        const cleared = input.type === 'choice' ? { expected_points: [] } : { options: [], correct_option: null };
+        await update.mutateAsync({ ...cleared, ...content });
+      } else await add.mutateAsync(content);
+      notify.success(question ? 'Question changed.' : 'Question added.');
       onDone();
     } catch (error) {
       applyApiErrors(
@@ -144,8 +154,8 @@ export function TestQuestionForm({ campaignId, skills, onDone }: FormProps) {
             )}
             <FormError />
             <div className="flex flex-wrap gap-3">
-              <SubmitButton pendingLabel="Adding…" className="max-sm:w-full">
-                Add question
+              <SubmitButton pendingLabel="Saving…" className="max-sm:w-full">
+                {question ? 'Save question' : 'Add question'}
               </SubmitButton>
               <Button type="button" variant="outline" className="max-sm:w-full" onClick={onDone}>
                 Cancel
@@ -158,7 +168,7 @@ export function TestQuestionForm({ campaignId, skills, onDone }: FormProps) {
   );
 }
 
-type FormProps = { campaignId: string; skills: Skill[]; onDone: () => void };
+type FormProps = { campaignId: string; skills: Skill[]; question?: TestQuestion; onDone: () => void };
 
 function CorrectError() {
   const { errors } = useFormState<TestQuestionFormInput>();

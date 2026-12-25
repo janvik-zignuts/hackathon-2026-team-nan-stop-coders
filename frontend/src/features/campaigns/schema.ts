@@ -1,9 +1,9 @@
 // The limits are the backend's own: campaigns/schemas.py, jobs/schemas.py and candidates/schemas.py.
 import * as z from 'zod';
 
+import { CANDIDATE_SOURCES } from '@/lib/candidateStage';
+import { EMPLOYMENT_TYPES } from '@/lib/employmentType';
 import { emailField } from '@/lib/forms/emailField';
-
-import { CANDIDATE_SOURCES, EMPLOYMENT_TYPES } from './types';
 
 const text = (max: number) =>
   z
@@ -179,26 +179,102 @@ export const personSchema = z.object({
 });
 export type PersonInput = z.infer<typeof personSchema>;
 
+type AddIssue = (path: string, message: string) => void;
+
 /** A date and time as the browser's `datetime-local` input gives it, in the reader's own time zone. */
+const windowFields = { startsAt: z.string(), endsAt: z.string() };
+function checkWindow({ startsAt, endsAt }: { startsAt: string; endsAt: string }, add: AddIssue) {
+  if (!startsAt) add('startsAt', 'Choose when it opens.');
+  if (!endsAt) add('endsAt', 'Choose when it closes.');
+  else if (new Date(endsAt).getTime() <= Date.now()) add('endsAt', 'Choose a time in the future.');
+  else if (startsAt) {
+    const length = new Date(endsAt).getTime() - new Date(startsAt).getTime();
+    if (length <= 0) add('endsAt', 'Choose a time after it opens.');
+    else if (length > 60 * 24 * 60 * 60 * 1000) add('endsAt', 'Choose at most 60 days after it opens.');
+  }
+}
+
+const reason = text(2000).min(5, 'Write at least 5 characters. The candidate never sees it.');
+/** Empty: the server sends its standard text. */
+const message = text(5000);
+
 export const decisionSchema = z
   .object({
     needsReason: z.boolean(),
     needsWindow: z.boolean(),
     reason: text(2000),
-    startsAt: z.string(),
-    endsAt: z.string(),
+    message,
+    ...windowFields,
   })
-  .superRefine(({ needsReason, needsWindow, reason, startsAt, endsAt }, context) => {
-    const add = (path: string, message: string) => context.addIssue({ code: 'custom', path: [path], message });
-    if (needsReason && reason.length < 5) add('reason', 'Write at least 5 characters. The candidate never sees it.');
-    if (!needsWindow) return;
-    if (!startsAt) add('startsAt', 'Choose when it opens.');
-    if (!endsAt) add('endsAt', 'Choose when it closes.');
-    else if (new Date(endsAt).getTime() <= Date.now()) add('endsAt', 'Choose a time in the future.');
-    else if (startsAt) {
-      const length = new Date(endsAt).getTime() - new Date(startsAt).getTime();
-      if (length <= 0) add('endsAt', 'Choose a time after it opens.');
-      else if (length > 60 * 24 * 60 * 60 * 1000) add('endsAt', 'Choose at most 60 days after it opens.');
+  .superRefine((values, context) => {
+    const add: AddIssue = (path, text) => context.addIssue({ code: 'custom', path: [path], message: text });
+    if (values.needsReason && values.reason.length < 5) {
+      add('reason', 'Write at least 5 characters. The candidate never sees it.');
     }
+    if (values.needsWindow) checkWindow(values, add);
   });
 export type DecisionFormInput = z.infer<typeof decisionSchema>;
+
+export const bulkSchema = z
+  .object({ action: z.enum(['move_forward', 'hold', 'reject']), hasWindow: z.boolean(), reason, ...windowFields })
+  .superRefine((values, context) => {
+    if (values.action !== 'move_forward' || !values.hasWindow) return;
+    checkWindow(values, (path, text) => context.addIssue({ code: 'custom', path: [path], message: text }));
+  });
+export type BulkFormInput = z.infer<typeof bulkSchema>;
+
+export const windowSchema = z
+  .object({ ...windowFields, notify: z.boolean(), message })
+  .superRefine((values, context) =>
+    checkWindow(values, (path, text) => context.addIssue({ code: 'custom', path: [path], message: text })),
+  );
+export type WindowFormInput = z.infer<typeof windowSchema>;
+
+export const secondTrySchema = z
+  .object({ needsWindow: z.boolean(), ...windowFields })
+  .superRefine((values, context) => {
+    if (!values.needsWindow) return;
+    checkWindow(values, (path, text) => context.addIssue({ code: 'custom', path: [path], message: text }));
+  });
+export type SecondTryInput = z.infer<typeof secondTrySchema>;
+
+export const reasonSchema = z.object({ reason });
+export type ReasonInput = z.infer<typeof reasonSchema>;
+
+export const markSchema = z.object({ score: wholeNumber(0, 100), reason });
+export type MarkInput = z.infer<typeof markSchema>;
+
+export const noteSchema = z.object({ body: required(5000, 'Write the note.') });
+export type NoteInput = z.infer<typeof noteSchema>;
+
+export const warningReviewSchema = z
+  .object({
+    review: z.enum(['', 'concern', 'no_problem', 'not_sure']).refine((value): boolean => !!value, 'Choose one.'),
+    note: text(2000),
+  })
+  .refine(({ review, note }) => review !== 'concern' || !!note, {
+    path: ['note'],
+    message: 'Say what worries you.',
+  });
+export type WarningReviewInput = z.infer<typeof warningReviewSchema>;
+
+export const ratingsSchema = z.object({
+  ratings: z.array(
+    z.object({
+      skillId: z.string(),
+      value: z.string().min(1, 'Choose 1 to 5.'),
+      note: text(2000),
+    }),
+  ),
+});
+export type RatingsInput = z.infer<typeof ratingsSchema>;
+
+export const helpReplySchema = z
+  .object({ action: z.enum(['approve', 'talk', 'arrange']), reply: text(2000), meetingUrl: text(500) })
+  .superRefine(({ action, reply, meetingUrl }, context) => {
+    const add: AddIssue = (path, text) => context.addIssue({ code: 'custom', path: [path], message: text });
+    if (action === 'talk' && !reply) add('reply', 'Write your answer.');
+    if (action !== 'arrange') return;
+    if (!/^https:\/\/[^\s/]+\S*$/.test(meetingUrl)) add('meetingUrl', 'Add a link that starts with https://.');
+  });
+export type HelpReplyInput = z.infer<typeof helpReplySchema>;

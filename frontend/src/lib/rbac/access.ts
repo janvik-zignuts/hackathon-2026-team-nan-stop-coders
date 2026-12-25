@@ -12,6 +12,8 @@ export type AccessRule = {
   module?: Module;
   /** All of these permissions. */
   permissions?: readonly Permission[];
+  /** At least one of these permissions. */
+  anyPermission?: readonly Permission[];
 };
 
 export const hasPermission = (session: Session | null, permission: Permission) =>
@@ -29,5 +31,6 @@ export function canAccess(session: Session | null, rule: AccessRule): boolean {
   if (rule.accountType && rule.accountType !== getAccountType(session)) return false;
   if (rule.roles && !hasRole(session, ...rule.roles)) return false;
   if (rule.module && !hasModuleAccess(session, rule.module)) return false;
+  if (rule.anyPermission && !rule.anyPermission.some((permission) => hasPermission(session, permission))) return false;
   return (rule.permissions ?? []).every((permission) => hasPermission(session, permission));
 }

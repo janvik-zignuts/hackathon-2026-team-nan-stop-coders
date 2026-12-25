@@ -1,21 +1,14 @@
 import Link from 'next/link';
 
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
+import { StageBadges } from '@/components/stageBadges';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { sourceLabels } from '@/lib/candidateStage';
 import { formatDay } from '@/lib/formatDate';
 
-import { scoreText, sourceLabels, stageDisplay } from '../display';
+import { scoreText } from '../display';
 import type { ApplicationItem } from '../types';
-
-export function StageBadges({ stage, onHold }: { stage: ApplicationItem['stage']; onHold: boolean }) {
-  return (
-    <span className="inline-flex flex-wrap gap-1.5">
-      <Badge variant={stageDisplay[stage].variant}>{stageDisplay[stage].label}</Badge>
-      {onHold && <Badge variant="warning">On hold</Badge>}
-    </span>
-  );
-}
 
 const COLUMNS: Omit<DataTableColumn<ApplicationItem>, 'isRowHeader'>[] = [
   { id: 'source', header: 'Source', cell: ({ source }) => sourceLabels[source] },
@@ -36,8 +29,30 @@ const COLUMNS: Omit<DataTableColumn<ApplicationItem>, 'isRowHeader'>[] = [
   { id: 'next', header: 'Next', cell: ({ next_action }) => next_action.text },
 ];
 
+type ApplicationListProps = {
+  campaignId: string;
+  items: readonly ApplicationItem[];
+  /** Shows a checkbox for each person. */
+  selection?: {
+    has: (id: string) => boolean;
+    onToggle: (item: ApplicationItem) => void;
+    canChoose: (item: ApplicationItem) => boolean;
+  };
+};
+
 /** A table where there is room for one, and a card for each person where there is not. */
-export function ApplicationList({ campaignId, items }: { campaignId: string; items: readonly ApplicationItem[] }) {
+export function ApplicationList({ campaignId, items, selection }: ApplicationListProps) {
+  const box = (item: ApplicationItem) =>
+    selection && (
+      <input
+        type="checkbox"
+        aria-label={`Choose ${item.name}`}
+        className="size-6 shrink-0 accent-primary"
+        disabled={!selection.canChoose(item)}
+        checked={selection.has(item.id)}
+        onChange={() => selection.onToggle(item)}
+      />
+    );
   const open = ({ id, name }: ApplicationItem, className?: string) => (
     <Button
       variant="outline"
@@ -50,6 +65,7 @@ export function ApplicationList({ campaignId, items }: { campaignId: string; ite
     </Button>
   );
   const tableColumns: DataTableColumn<ApplicationItem>[] = [
+    ...(selection ? [{ id: 'choose', header: 'Choose', cell: box }] : []),
     {
       id: 'candidate',
       header: 'Candidate',
@@ -81,7 +97,8 @@ export function ApplicationList({ campaignId, items }: { campaignId: string; ite
         {items.map((item) => (
           <li key={item.id} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
+              {box(item)}
+              <div className="min-w-0 flex-1">
                 <strong className="wrap-break-word">{item.name}</strong>
                 <p className="text-muted-foreground">{item.job.title}</p>
               </div>

@@ -1,9 +1,12 @@
 import { parseAsString, parseAsStringLiteral } from 'nuqs/server';
 
-import { JOB_FIELDS } from './types';
+import { paginationSearchParams } from '@/lib/pagination';
 
-export const jobSearchParams = {
-  field: parseAsStringLiteral(['all', ...JOB_FIELDS]).withDefault('all'),
+import { JOB_STATUSES } from './types';
+
+export const jobListSearchParams = {
+  status: parseAsStringLiteral(['all', ...JOB_STATUSES]).withDefault('all'),
+  ...paginationSearchParams,
 };
 
 /** On the job form: the draft to continue. */
