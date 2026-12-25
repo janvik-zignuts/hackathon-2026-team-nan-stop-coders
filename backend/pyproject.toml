@@ -1,0 +1,24 @@
+# Tool settings only. Dependencies are in the requirements files.
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+extend-select = ["FAST", "ASYNC", "B", "I", "UP"]
+ignore = ["FAST003", "BLE001"]
+
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = "voice_agent.*"
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-m 'not network' --import-mode=importlib"
+markers = ["network: calls a paid provider; run with -m network"]

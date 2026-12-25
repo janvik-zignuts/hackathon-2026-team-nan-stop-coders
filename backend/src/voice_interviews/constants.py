@@ -1,0 +1,122 @@
+from enum import StrEnum
+
+
+class InterviewStatus(StrEnum):
+    SCHEDULED = "scheduled"
+    LIVE = "live"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+ENDED_STATUSES = (InterviewStatus.COMPLETED, InterviewStatus.FAILED)
+
+
+class CompletionStatus(StrEnum):
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class EndReason(StrEnum):
+    COMPLETED = "completed"
+    TIME_UP = "time_up"
+    ABUSIVE = "abusive"
+    CANDIDATE_LEFT = "candidate_left"
+    CANDIDATE_PAUSED = "candidate_paused"
+    CANDIDATE_ENDED = "candidate_ended"
+    ERROR = "error"
+
+
+class PlanItemStatus(StrEnum):
+    """What the agent can report. An item starts as pending, but never goes back to it."""
+
+    ASKED = "asked"
+    SKIPPED = "skipped"
+
+
+class Mode(StrEnum):
+    PRACTICE = "practice"
+    HIRING = "hiring"
+
+
+class HintPolicy(StrEnum):
+    NONE = "none"
+    REPHRASE = "rephrase"
+    ONE_NUDGE = "one_nudge"
+
+
+class RoleType(StrEnum):
+    HR = "hr"
+    TECHNICAL = "technical"
+    MANAGER = "manager"
+    CULTURE = "culture"
+    DOMAIN_EXPERT = "domain_expert"
+
+
+class RoundType(StrEnum):
+    CONVERSATION = "conversation"
+    CODING = "coding"
+
+
+class Difficulty(StrEnum):
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
+
+
+class PlanSourceType(StrEnum):
+    BANK = "bank"
+    RESUME = "resume"
+    JD = "jd"
+
+
+class QuestionSource(StrEnum):
+    BANK = "bank"
+    RESUME = "resume"
+    JD = "jd"
+    FOLLOW_UP = "follow_up"
+    PROBE = "probe"
+
+
+class Speaker(StrEnum):
+    CANDIDATE = "candidate"
+    AGENT = "agent"
+
+
+class EventType(StrEnum):
+    GUARDRAIL = "guardrail"
+    SYSTEM = "system"
+
+
+class AuditAction(StrEnum):
+    STARTED = "interview.started"
+    ENDED = "interview.ended"
+
+
+PLAN_INVALID_CATEGORY = "plan_invalid"
+# Enough to find the problem, without a very long event
+MAX_PLAN_ERRORS = 10
+
+ROOM_PREFIX = "interview-"
+# The agent uses its own sample plan when it gets this instead of an interview ID
+FIXTURE_INTERVIEW = "fixture"
+# Always the same, so a refreshed page replaces its old connection
+CANDIDATE_IDENTITY = "candidate"
+
+
+class InterviewMessage:
+    PLAN_FETCHED = "Interview plan fetched. The interview is live."
+    QUESTION_SAVED = "Question saved."
+    ANSWER_SAVED = "Answer saved."
+    PLAN_ITEM_SAVED = "Plan item saved."
+    TURNS_SAVED = "Transcript saved."
+    EVENT_SAVED = "Event saved."
+    ENDED = "The interview has ended."
+    VOICE_SESSION_READY = "The voice session is ready."
+
+    INTERVIEW_NOT_FOUND = "The interview was not found."
+    QUESTION_NOT_FOUND = "The question was not found in this interview."
+    PLAN_ITEM_NOT_FOUND = "The plan item was not found in this interview."
+    PLAN_INVALID = "The interview plan is missing or not valid."
+    ALREADY_ENDED = "The interview has already ended."
+    ID_IN_USE = "This ID already belongs to another interview."
+    UNKNOWN_REFERENCE = "The {name} does not belong to this interview."

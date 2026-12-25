@@ -9,6 +9,8 @@ class Settings(BaseSettings):
 
     PROJECT_NAME: str = "Hackathon API"
     API_V1_PREFIX: str = "/api/v1"
+    # Adds the /dev routes, which need no login. Never true in production
+    DEBUG: bool = False
 
     DATABASE_URL: str
     # Signs login tokens. A short key could be guessed, so it stops startup
@@ -17,6 +19,9 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     COOKIE_SECURE: bool = True
+
+    # Shared with the voice agent. Empty means that every /internal request is refused
+    INTERNAL_SERVICE_TOKEN: SecretStr = SecretStr("")
 
     FRONTEND_URL: str = "http://localhost:3000"
     CORS_ORIGINS: list[str] = ["http://localhost:3000"]

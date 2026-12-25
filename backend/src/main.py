@@ -35,6 +35,7 @@ from src.exceptions import (
 from src.files.router import router as files_router
 from src.interviews.router import router as interviews_router
 from src.jobs.router import router as jobs_router
+from src.livekit import client as livekit_client
 from src.messages.router import router as messages_router
 from src.organisations.router import router as organisations_router
 from src.payments.router import router as payments_router
@@ -46,6 +47,7 @@ from src.reports.router import router as reports_router
 from src.reviews.router import router as reviews_router
 from src.rounds.router import router as rounds_router
 from src.schemas import ApiResponse
+from src.voice_interviews.router import dev_router, internal_router
 
 logging.basicConfig(level=logging.INFO)
 
@@ -55,6 +57,7 @@ async def lifespan(app: FastAPI):
     yield
     await email_client.close()
     await razorpay_client.close()
+    await livekit_client.close()
     await engine.dispose()
 
 
@@ -130,6 +133,10 @@ api_v1.include_router(public_router)
 api_v1.include_router(candidate_router)
 api_v1.include_router(attempts_router)
 api_v1.include_router(interviews_router)
+if settings.DEBUG:
+    api_v1.include_router(dev_router)
 app.include_router(api_v1)
 # Razorpay sends no Origin header. Its signature proves who sent it
 app.include_router(webhook_router, prefix=settings.API_V1_PREFIX)
+# Called by the voice agent, which sends a service token instead of cookies and an Origin
+app.include_router(internal_router, prefix="/internal")
