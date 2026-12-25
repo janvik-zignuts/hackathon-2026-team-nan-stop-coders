@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
 
+import { BrandLoader } from '@/components/brandLoader';
 import { RouteErrorFallback } from '@/components/routeErrorFallback';
 import { useAuth } from '@/lib/auth/useAuth';
 
@@ -37,11 +38,7 @@ export function RouteGuard({ children, rule }: RouteGuardProps) {
 
   if (error) return <RouteErrorFallback error={error} retry={retry} title="Couldn't check your access" />;
   if (!isAllowed) {
-    return (
-      <p role="status" className="p-8 text-center text-muted-foreground">
-        Checking your access…
-      </p>
-    );
+    return <BrandLoader message="Checking your access…" />;
   }
   return children;
 }

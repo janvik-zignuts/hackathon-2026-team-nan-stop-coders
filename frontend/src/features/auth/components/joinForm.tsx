@@ -23,6 +23,7 @@ export function JoinForm({ token, invite, onJoined }: JoinFormProps) {
   const acceptInvite = useAcceptInvite();
   const form = useForm<JoinInput>({
     resolver: zodResolver(createJoinSchema(invite)),
+    mode: 'all',
     defaultValues: { organisation_name: invite.organisation_name, name: '', password: '' },
   });
 

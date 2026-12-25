@@ -22,6 +22,7 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
   const registerOrganisation = useRegisterOrganisation();
   const form = useForm<RegisterInput>({
     resolver: zodResolver(registerSchema),
+    mode: 'all',
     defaultValues: { organisation_name: '', name: '', email: '', password: '', industry: '', website: '', phone: '' },
   });
 
@@ -63,16 +64,16 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
             </div>
             <div className="grid items-start gap-4 @sm/field-group:grid-cols-2 @lg/field-group:grid-cols-3">
               <div className="@sm/field-group:col-span-2 @lg/field-group:col-span-1">
-                <TextField<RegisterInput> name="industry" label="Industry (optional)" autoComplete="off" />
+                <TextField<RegisterInput> name="industry" label="Industry" autoComplete="off" />
               </div>
               <TextField<RegisterInput>
                 name="website"
                 type="url"
-                label="Website (optional)"
+                label="Website"
                 placeholder="example.com"
                 autoComplete="url"
               />
-              <TextField<RegisterInput> name="phone" type="tel" label="Phone (optional)" autoComplete="tel" />
+              <TextField<RegisterInput> name="phone" type="tel" label="Phone" autoComplete="tel" />
             </div>
             <FormError />
             <SubmitButton pendingLabel="Sending your request…">Send request</SubmitButton>

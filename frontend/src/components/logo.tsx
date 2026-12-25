@@ -17,9 +17,21 @@ type LogoProps = {
   tone?: 'default' | 'onPrimary';
   /** Set the size with a font size: the mark and the spacing follow it. */
   className?: string;
+  /** Keeps the bars moving, for a loading screen. */
+  isSpeaking?: boolean;
+  /** Keeps the bars moving slowly, for a logo that stays on screen. */
+  isIdle?: boolean;
+  /** Styles the product name, for example to show the bars alone. */
+  wordmarkClassName?: string;
 };
 
-export function Logo({ tone = 'default', className }: LogoProps) {
+export function Logo({
+  tone = 'default',
+  className,
+  isSpeaking = false,
+  isIdle = false,
+  wordmarkClassName,
+}: LogoProps) {
   const isOnPrimary = tone === 'onPrimary';
   return (
     <span
@@ -39,17 +51,23 @@ export function Logo({ tone = 'default', className }: LogoProps) {
             height={22}
             rx={3}
             className={cn(
-              'origin-center animate-logo-bar [transform-box:fill-box] motion-reduce:animate-none',
-              // Hovering makes the bars speak, all together.
-              'motion-safe:group-hover/logo:animate-logo-say motion-safe:group-hover/logo:[animation-delay:0ms]!',
+              'origin-center [transform-box:fill-box] motion-reduce:animate-none',
+              // Speaking repeats until the loader goes. Otherwise the bars rise once, and speak on hover.
+              isSpeaking && 'animate-logo-wave',
+              !isSpeaking && isIdle && 'animate-logo-idle',
+              !isSpeaking &&
+                !isIdle &&
+                'animate-logo-bar motion-safe:group-hover/logo:animate-logo-say motion-safe:group-hover/logo:[animation-delay:0ms]!',
               index === MIDDLE && (isOnPrimary ? 'fill-sun' : 'fill-logo-accent'),
               index !== MIDDLE && (isOnPrimary ? 'fill-primary-foreground' : 'fill-primary'),
             )}
-            style={{ '--logo-bar-start': `${start}px`, animationDelay: `${index * 80}ms` } as CSSProperties}
+            style={
+              { '--logo-bar-start': `${start}px`, animationDelay: `${index * (isIdle ? 160 : 80)}ms` } as CSSProperties
+            }
           />
         ))}
       </svg>
-      Verviq AI
+      <span className={wordmarkClassName}>Verviq AI</span>
     </span>
   );
 }

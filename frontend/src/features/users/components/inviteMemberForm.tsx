@@ -1,14 +1,14 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useId } from 'react';
 import { Controller, FormProvider, useForm } from 'react-hook-form';
 
 import { FormError } from '@/components/form/formError';
 import { SubmitButton } from '@/components/form/submitButton';
 import { TextField } from '@/components/form/textField';
-import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SelectField } from '@/components/selectField';
+import { ModalCancel, ModalFooter } from '@/components/modal';
+import { FieldGroup } from '@/components/ui/field';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 
 import { useInviteMember } from '../api/hooks/useInviteMember';
@@ -19,13 +19,13 @@ import type { InviteLink } from '../types';
 export function InviteMemberForm({ onInvited }: { onInvited: (invite: InviteLink) => void }) {
   const inviteMember = useInviteMember();
   const roles = useRoles();
-  const id = useId();
   const form = useForm<InviteMemberInput>({
     resolver: zodResolver(inviteMemberSchema),
+    mode: 'all',
     defaultValues: { email: '', role_id: '' },
   });
 
-  const items = (roles.data?.items ?? []).map((role) => ({ value: role.id, label: role.name }));
+  const options = (roles.data?.items ?? []).map((role) => ({ value: role.id, label: role.name }));
 
   const onSubmit = async (values: InviteMemberInput) => {
     try {
@@ -44,39 +44,26 @@ export function InviteMemberForm({ onInvited }: { onInvited: (invite: InviteLink
             control={form.control}
             name="role_id"
             render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <FieldLabel htmlFor={id}>Role</FieldLabel>
-                <Select
-                  items={items}
-                  value={field.value || null}
-                  onValueChange={(value) => field.onChange(value ?? '')}
-                >
-                  <SelectTrigger
-                    id={id}
-                    ref={field.ref}
-                    onBlur={field.onBlur}
-                    className="w-full"
-                    disabled={!roles.data}
-                    aria-invalid={fieldState.invalid}
-                    aria-describedby={fieldState.error ? `${id}-error` : undefined}
-                  >
-                    <SelectValue placeholder={roles.isPending ? 'Loading roles…' : 'Choose a role'} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {items.map(({ value, label }) => (
-                      <SelectItem key={value} value={value}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FieldError id={`${id}-error`} errors={[fieldState.error]} />
-              </Field>
+              <SelectField
+                ref={field.ref}
+                label="Role"
+                required
+                options={options}
+                value={field.value || null}
+                onValueChange={(value) => field.onChange(value ?? '')}
+                onBlur={field.onBlur}
+                disabled={!roles.data}
+                placeholder={roles.isPending ? 'Loading roles…' : 'Choose a role'}
+                error={fieldState.error}
+              />
             )}
           />
           {roles.error && <p role="alert">{roles.error.message}</p>}
           <FormError />
-          <SubmitButton pendingLabel="Creating invite…">Create invite link</SubmitButton>
+          <ModalFooter isBusy={form.formState.isSubmitting}>
+            <ModalCancel />
+            <SubmitButton pendingLabel="Creating invite…">Create invite link</SubmitButton>
+          </ModalFooter>
         </FieldGroup>
       </form>
     </FormProvider>

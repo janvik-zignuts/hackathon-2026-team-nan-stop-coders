@@ -19,6 +19,15 @@ export const urls = {
     /** The organisation of the signed-in user. */
     CURRENT: '/organisation',
   },
+  /** Super admin only. */
+  PLATFORM: {
+    ORGANISATIONS: '/platform/organisations',
+    INVITE_ORGANISATION: '/platform/organisations/invite',
+    ORGANISATION: (id: string) => `/platform/organisations/${encodeURIComponent(id)}`,
+    RENEW_OWNER_INVITE: (id: string) => `/platform/organisations/${encodeURIComponent(id)}/renew-invite`,
+    APPROVE_ORGANISATION: (id: string) => `/platform/organisations/${encodeURIComponent(id)}/approve`,
+    REJECT_ORGANISATION: (id: string) => `/platform/organisations/${encodeURIComponent(id)}/reject`,
+  },
   TEAM: {
     MEMBERS: '/team/members',
     MEMBER: (id: string) => `/team/members/${encodeURIComponent(id)}`,

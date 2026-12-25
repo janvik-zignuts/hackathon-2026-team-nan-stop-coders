@@ -1,28 +1,25 @@
-import { useId } from 'react';
+import { CopyIcon } from 'lucide-react';
 
+import { ModalFooter } from '@/components/modal';
+import { TextInput } from '@/components/textInput';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 
 type InviteLinkViewProps = { link: string; onCopy: () => void; onDone: () => void };
 
+/** The content of a `Modal` that hands over an invite link. */
 export function InviteLinkView({ link, onCopy, onDone }: InviteLinkViewProps) {
-  const id = useId();
-
   return (
     <div className="flex flex-col gap-4">
-      <div className="space-y-2">
-        <Label htmlFor={id}>Invite link</Label>
-        <Input id={id} value={link} readOnly onFocus={(event) => event.target.select()} />
-      </div>
-      <div className="flex flex-wrap justify-end gap-2">
+      <TextInput label="Invite link" value={link} readOnly onFocus={(event) => event.target.select()} />
+      <ModalFooter>
         <Button type="button" variant="outline" onClick={onDone}>
           Done
         </Button>
         <Button type="button" onClick={onCopy}>
+          <CopyIcon aria-hidden />
           Copy link
         </Button>
-      </div>
+      </ModalFooter>
     </div>
   );
 }

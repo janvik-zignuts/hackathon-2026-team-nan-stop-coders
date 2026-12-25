@@ -1,8 +1,70 @@
+import { BanIcon, CheckIcon, Trash2Icon, UsersIcon } from 'lucide-react';
+
+import { DataTable, type DataTableColumn } from '@/components/dataTable';
+import { EmptyState } from '@/components/emptyState';
+import { RowAction, RowActions, RowActionsSkeleton } from '@/components/rowActions';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Skeleton } from '@/components/ui/skeleton';
 
 import type { Member } from '../types';
+
+type Actions = {
+  /** False for the owner and for yourself. */
+  isAllowed: (member: Member) => boolean;
+  onToggleStatus: (member: Member) => void;
+  onRemove: (member: Member) => void;
+  isBusy: boolean;
+};
+
+function getColumns(actions?: Actions): DataTableColumn<Member>[] {
+  const columns: DataTableColumn<Member>[] = [
+    {
+      id: 'name',
+      header: 'Name',
+      isRowHeader: true,
+      cell: (member) => member.name,
+      skeleton: <Skeleton className="h-4 w-36" />,
+    },
+    { id: 'email', header: 'Email', cell: (member) => member.email, skeleton: <Skeleton className="h-4 w-48" /> },
+    { id: 'role', header: 'Role', cell: (member) => member.roles.map(({ name }) => name).join(', ') },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: ({ status }) => (
+        <Badge variant={status === 'active' ? 'success' : 'secondary'}>
+          {status === 'active' ? 'Active' : 'Inactive'}
+        </Badge>
+      ),
+      skeleton: <Skeleton className="h-6 w-20 rounded-full" />,
+    },
+  ];
+  if (!actions) return columns;
+
+  return [
+    ...columns,
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'end',
+      cell: (member) =>
+        actions.isAllowed(member) && (
+          <RowActions>
+            <RowAction
+              icon={member.status === 'active' ? <BanIcon /> : <CheckIcon />}
+              disabled={actions.isBusy}
+              onClick={() => actions.onToggleStatus(member)}
+            >
+              {member.status === 'active' ? 'Deactivate' : 'Activate'} <span className="sr-only">{member.name}</span>
+            </RowAction>
+            <RowAction icon={<Trash2Icon />} isDanger onClick={() => actions.onRemove(member)}>
+              Remove <span className="sr-only">{member.name}</span>
+            </RowAction>
+          </RowActions>
+        ),
+      skeleton: <RowActionsSkeleton />,
+    },
+  ];
+}
 
 export type UsersTableViewProps = {
   members: Member[] | undefined;
@@ -11,86 +73,18 @@ export type UsersTableViewProps = {
   error?: { message: string } | null;
   onRetry?: () => void;
   /** Omit to hide the actions. */
-  actions?: {
-    /** False for the owner and for yourself. */
-    isAllowed: (member: Member) => boolean;
-    onToggleStatus: (member: Member) => void;
-    onRemove: (member: Member) => void;
-    isBusy: boolean;
-  };
+  actions?: Actions;
 };
 
-export function UsersTableView({
-  members,
-  isPending,
-  isRefreshing = false,
-  error,
-  onRetry,
-  actions,
-}: UsersTableViewProps) {
-  if (isPending) return <p role="status">Loading users…</p>;
-
-  if (error) {
-    return (
-      <div role="alert">
-        <p>{error.message}</p>
-        {onRetry && (
-          <Button type="button" variant="outline" onClick={onRetry}>
-            Try again
-          </Button>
-        )}
-      </div>
-    );
-  }
-
-  if (!members?.length) return <p>No users yet.</p>;
-
+export function UsersTableView({ members, actions, ...tableProps }: UsersTableViewProps) {
   return (
-    <Table aria-busy={isRefreshing}>
-      <TableCaption className="sr-only">Users</TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Name</TableHead>
-          <TableHead>Email</TableHead>
-          <TableHead>Role</TableHead>
-          <TableHead>Status</TableHead>
-          {actions && <TableHead className="text-right">Actions</TableHead>}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {members.map((member) => (
-          <TableRow key={member.id}>
-            <TableCell>{member.name}</TableCell>
-            <TableCell>{member.email}</TableCell>
-            <TableCell>{member.roles.map(({ name }) => name).join(', ')}</TableCell>
-            <TableCell>
-              <Badge variant={member.status === 'active' ? 'success' : 'secondary'}>
-                {member.status === 'active' ? 'Active' : 'Inactive'}
-              </Badge>
-            </TableCell>
-            {actions && (
-              <TableCell className="text-right">
-                {actions.isAllowed(member) && (
-                  <>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={actions.isBusy}
-                      onClick={() => actions.onToggleStatus(member)}
-                    >
-                      {member.status === 'active' ? 'Deactivate' : 'Activate'}
-                    </Button>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => actions.onRemove(member)}>
-                      Remove
-                    </Button>
-                  </>
-                )}
-              </TableCell>
-            )}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <DataTable
+      {...tableProps}
+      caption="Users"
+      columns={getColumns(actions)}
+      data={members}
+      getRowId={(member) => member.id}
+      emptyState={<EmptyState icon={<UsersIcon />} title="No users yet" />}
+    />
   );
 }

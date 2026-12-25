@@ -8,7 +8,8 @@ import { useAuth } from '@/lib/auth/useAuth';
 import { getAccountType, getRoleLabel } from '@/lib/rbac/roles';
 import { getNavItems } from '@/lib/rbac/routes';
 
-import { LogoutButton } from './logoutButton';
+import { NAV_ICONS } from './navIcons';
+import { SidebarAccount } from './sidebarAccount';
 
 /** The app shell filled with the signed-in user's details and the pages they can open. Use inside RouteGuard. */
 export function AuthenticatedShell({ children }: { children: ReactNode }) {
@@ -22,19 +23,21 @@ export function AuthenticatedShell({ children }: { children: ReactNode }) {
     .filter(({ href }) => pathname === href || pathname.startsWith(`${href}/`))
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
+  // A platform admin has no organisation, and the role then stands in its place.
+  const role = getRoleLabel(session);
+  const context = session.organisation?.name ?? role;
+
   return (
     <AppShell
-      context={session.organisation?.name ?? 'Platform administration'}
-      navItems={navItems}
+      context={context}
+      navItems={navItems.map((item) => ({ ...item, icon: NAV_ICONS[item.href] }))}
       currentHref={currentHref}
       account={
-        <div className="flex flex-wrap items-center gap-3">
-          <p className="text-sm">
-            {session.user.name}
-            <span className="text-muted-foreground"> · {getRoleLabel(session)}</span>
-          </p>
-          <LogoutButton accountType={getAccountType(session)} variant="outline" />
-        </div>
+        <SidebarAccount
+          name={session.user.name}
+          role={role === context ? undefined : role}
+          accountType={getAccountType(session)}
+        />
       }
     >
       {children}

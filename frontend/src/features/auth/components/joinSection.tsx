@@ -2,10 +2,12 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { toast } from 'sonner';
 
+import { Note } from '@/components/note';
 import { ApiError } from '@/lib/api/errors';
+import { useAuth } from '@/lib/auth/useAuth';
 import { useHashParam } from '@/lib/hooks/useHashParam';
+import { notify } from '@/lib/notify';
 import { getHomePath, getNotAuthorizedUrl } from '@/lib/rbac/routes';
 
 import type { JoinResult } from '../api/hooks/useAcceptInvite';
@@ -19,6 +21,8 @@ import { JoinStatusView, type JoinStatus } from './joinStatusView';
 export function JoinSection() {
   const router = useRouter();
   const token = useHashParam('token');
+  // Accepting logs in as the invited person, which replaces whoever is signed in here.
+  const { session } = useAuth();
   const [joined, setJoined] = useState<Extract<JoinStatus, 'opening' | 'ready'> | null>(null);
   // An accepted invite is used up, so checking it again would report a problem that is not there.
   const { data: invite, error, isFetching, refetch } = useInvitePreview(joined ? null : (token ?? null));
@@ -26,7 +30,7 @@ export function JoinSection() {
   const handleJoined = ({ session, isRenameFailed }: JoinResult) => {
     setJoined(session ? 'opening' : 'ready');
     if (!session) return;
-    if (isRenameFailed) toast.warning("Your account is ready, but the organisation's new name wasn't saved.");
+    if (isRenameFailed) notify.warning("Your account is ready, but the organisation's new name wasn't saved.");
     router.replace(getHomePath(session) ?? getNotAuthorizedUrl('/'));
   };
 
@@ -38,6 +42,14 @@ export function JoinSection() {
   return (
     <>
       <AuthHeader badge={`Invite for ${invite.email}`} {...getIntro(invite)} />
+      {session && (
+        <div role="status">
+          <Note>
+            You are signed in as {session.user.name} ({session.user.email}). If you continue, this browser switches to
+            the account for {invite.email}.
+          </Note>
+        </div>
+      )}
       <JoinForm key={token} token={token} invite={invite} onJoined={handleJoined} />
       {invite.is_owner && (
         <p className="text-sm text-muted-foreground">

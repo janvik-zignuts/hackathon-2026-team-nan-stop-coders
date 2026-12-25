@@ -1,18 +1,20 @@
+import { cookies } from 'next/headers';
 import { Suspense } from 'react';
 
+import { BrandLoader } from '@/components/brandLoader';
+import { SESSION_COOKIE } from '@/lib/auth/constants';
 import { GuestGuard } from '@/lib/rbac/guestGuard';
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
-    // GuestGuard reads the URL, which is known only at request time.
-    <Suspense
-      fallback={
-        <p role="status" className="p-8 text-center text-muted-foreground">
-          Loading…
-        </p>
-      }
-    >
-      <GuestGuard>{children}</GuestGuard>
+    // The cookie and the URL are known only at request time.
+    <Suspense fallback={<BrandLoader />}>
+      <GuestOnly>{children}</GuestOnly>
     </Suspense>
   );
+}
+
+async function GuestOnly({ children }: { children: React.ReactNode }) {
+  const hasSessionCookie = (await cookies()).has(SESSION_COOKIE);
+  return <GuestGuard hasSessionCookie={hasSessionCookie}>{children}</GuestGuard>;
 }

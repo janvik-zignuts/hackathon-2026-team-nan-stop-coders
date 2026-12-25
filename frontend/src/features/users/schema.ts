@@ -1,7 +1,9 @@
 import * as z from 'zod';
 
+import { emailField } from '@/lib/forms/emailField';
+
 export const inviteMemberSchema = z.object({
-  email: z.email('Enter a valid email.').max(200, 'Use 200 characters or fewer.'),
+  email: emailField('Enter their work email.'),
   role_id: z.string().min(1, 'Choose a role.'),
 });
 

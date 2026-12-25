@@ -2,7 +2,6 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { FormProvider, useForm } from 'react-hook-form';
-import { toast } from 'sonner';
 
 import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
@@ -12,6 +11,7 @@ import { TextField } from '@/components/form/textField';
 import { Button } from '@/components/ui/button';
 import { FieldGroup } from '@/components/ui/field';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
+import { notify } from '@/lib/notify';
 
 import { useLogin } from '../api/hooks/useLogin';
 import { loginFields, loginSchema, type LoginInput } from '../schema';
@@ -21,6 +21,7 @@ export function LoginForm() {
   const login = useLogin();
   const form = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
+    mode: 'all',
     defaultValues: { email: '', password: '' },
   });
 
@@ -49,7 +50,7 @@ export function LoginForm() {
                   type="button"
                   variant="link"
                   className="px-0 font-bold"
-                  onClick={() => toast.info("Password reset isn't available yet.")}
+                  onClick={() => notify.info("Password reset isn't available yet.")}
                 >
                   Forgot password?
                 </Button>
