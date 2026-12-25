@@ -20,8 +20,10 @@ from src.candidates.constants import (
     RuleResult,
     Stage,
 )
+from src.code_runs.schemas import CodeResult
 from src.interviews.constants import TurnKind
 from src.jobs.schemas import JobBrief
+from src.projects.schemas import ProjectResult
 from src.questions.constants import InterviewerRole, QuestionType
 from src.reports.constants import (
     ActionCode,
@@ -34,6 +36,7 @@ from src.reports.constants import (
     SkillGroup,
 )
 from src.reviews.constants import DecisionOutcome
+from src.work_tasks.schemas import WorkRead
 
 MARKS_HIDDEN = (
     "True for an interviewer who has not rated yet: show `Rate first, then see the AI "
@@ -44,6 +47,12 @@ APPLICATION_TYPE = "`CAMPAIGN`: applied inside a campaign. `NORMAL`: without one
 APPLICATION_SOURCE = "Where this application came from"
 CANDIDATE_TYPE = "How the person was first added. Later applications do not change it"
 CANDIDATE_SOURCE = "Where the person first came from. It does not change either"
+
+
+class StepRef(BaseModel):
+    id: str
+    kind: StepKind
+    name: str = Field(description="A job can have several rounds of the same kind")
 
 
 class ScoreParts(BaseModel):
@@ -59,6 +68,7 @@ class ScoreParts(BaseModel):
 class StepScore(BaseModel):
     step_id: str
     kind: StepKind
+    name: str
     score: int | None = Field(
         description="0 to 100. Null while the step is not finished or needs a mark"
     )
@@ -110,7 +120,11 @@ class ApplicationItem(BaseModel):
     source: CandidateSource = Field(description=APPLICATION_SOURCE)
     candidate_type: CandidateType = Field(description=CANDIDATE_TYPE)
     candidate_source: CandidateSource = Field(description=CANDIDATE_SOURCE)
-    stage: Stage
+    stage: Stage = Field(description="Has the name of the kind of round they are in")
+    current_step: StepRef | None = Field(
+        description="The round they are in now. Null before the first one and after the "
+        "decision"
+    )
     on_hold: bool
     version: int = Field(description="Send it back with a decision")
     rule_result: RuleResult
@@ -133,7 +147,8 @@ class BoardColumn(BaseModel):
 
 class Board(BaseModel):
     columns: list[BoardColumn] = Field(
-        description="In order. A step the campaign does not have has no column"
+        description="In order, one for each kind of round. `current_step` of a person says "
+        "which round of that kind"
     )
 
 
@@ -159,6 +174,7 @@ class StepResult(BaseModel):
 
     step_id: str
     kind: StepKind
+    name: str
     minutes: int
     weight: int = Field(description="Share of the overall score in percent")
     pass_mark: int
@@ -195,6 +211,9 @@ class SkillFinding(BaseModel):
     attempt_id: str | None = Field(description="Where the quote comes from")
     question_id: str | None = Field(description="Test question of the quote")
     turn_id: str | None = Field(description="Interview question of the quote")
+    criterion: int | None = Field(
+        description="Line of the scoring guide of the quote, from 0"
+    )
     question: str | None = Field(description="Text of that question")
 
 
@@ -229,6 +248,7 @@ class TeamRequest(BaseModel):
 
 
 class WindowRead(BaseModel):
+    step_id: str | None = Field(description="The interview round it is for")
     starts_at: datetime
     ends_at: datetime
     time_zone: str
@@ -240,11 +260,6 @@ class SecondTryRead(BaseModel):
     step_kind: StepKind
     offered_by: str | None = Field(description="Name")
     offered_at: datetime
-
-
-class StepRef(BaseModel):
-    id: str
-    kind: StepKind
 
 
 class AllowedActions(BaseModel):
@@ -274,6 +289,9 @@ class RecommendationReason(BaseModel):
     attempt_id: str
     question_id: str | None = Field(description="Test question, or null")
     turn_id: str | None = Field(description="Interview question, or null")
+    criterion: int | None = Field(
+        default=None, description="Line of the scoring guide, from 0, or null"
+    )
 
 
 class RecommendationRead(BaseModel):
@@ -318,7 +336,8 @@ class ApplicationDetail(BaseModel):
         description="Null for an uploaded person who has not accepted it yet"
     )
     withdrawn_at: datetime | None = Field(description="Personal data was removed")
-    stage: Stage
+    stage: Stage = Field(description="Has the name of the kind of round they are in")
+    current_step: StepRef | None = Field(description="The round they are in now")
     on_hold: bool
     version: int = Field(description="Send it back with a decision")
     rule: RuleRead
@@ -376,6 +395,10 @@ class TestAnswerRead(BaseModel):
     type: QuestionType
     skill_id: str
     body: str
+    shown_number: int = Field(
+        description="Which question it was for this person, from 1. Everyone gets their "
+        "own order, so `Question 3` in a warning is the one with `shown_number` 3"
+    )
     marks: int = Field(description="Weight inside the test")
     options: list[str]
     correct_option: int | None = Field(
@@ -388,6 +411,10 @@ class TestAnswerRead(BaseModel):
     )
     saved_at: datetime | None
     mark: MarkRead | None = Field(description="Null when hidden or not finished")
+    code_result: CodeResult | None = Field(
+        description="Only for `code`: the hidden tests. Null when hidden, not run yet, or "
+        "when a person has to mark it"
+    )
 
 
 class TurnRead(BaseModel):
@@ -420,6 +447,16 @@ class NotAskedQuestion(BaseModel):
     body: str
 
 
+class CriterionRead(BaseModel):
+    """One line of the scoring guide of a round without questions."""
+
+    criterion: int = Field(description="From 0")
+    skill_id: str
+    text: str
+    marks: int = Field(description="Weight. All lines together make 100")
+    mark: MarkRead | None = Field(description="Null when hidden or not finished")
+
+
 class AttemptAnswers(BaseModel):
     attempt: AttemptRead
     test_answers: list[TestAnswerRead] = Field(description="Empty for an interview")
@@ -431,6 +468,18 @@ class AttemptAnswers(BaseModel):
     not_asked: list[NotAskedQuestion] = Field(
         description="Must-ask questions of an ended interview that were never asked. "
         "Show `Not asked`, never a zero"
+    )
+    criteria: list[CriterionRead] = Field(
+        description="Only for a work task. Empty for a test and an interview"
+    )
+    work: WorkRead | None = Field(
+        description="Work task: what was handed in. Open a file with "
+        "`GET /applications/{application_id}/work-files/{file_id}/link`"
+    )
+    project_result: ProjectResult | None = Field(
+        description="Work task with a project: the hidden tests. Null before they ran, "
+        "without hidden tests, or while marks are hidden. Open the program with `POST "
+        "/applications/{application_id}/attempts/{attempt_id}/project/preview`"
     )
 
 
@@ -509,6 +558,7 @@ class DecisionRead(BaseModel):
     reason: str = Field(description="Never shown to the candidate")
     from_stage: Stage
     to_stage: Stage
+    step_id: str | None = Field(description="move_forward: the round it opened")
     unchecked_warnings: int = Field(description="Open warnings at that moment")
     decided_by: str | None = Field(description="Name")
     created_at: datetime

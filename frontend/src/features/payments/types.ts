@@ -9,7 +9,7 @@ export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 export type OrderTerms = 'customer_pays' | 'already_paid' | 'pay_later' | 'complimentary';
 
 /** Money is in paise everywhere. */
-export type AdminOrder = {
+export type Order = {
   id: string;
   reference: string;
   plan_name: string;
@@ -27,6 +27,9 @@ export type AdminOrder = {
   payment_reported_at: string | null;
   paid_at: string | null;
   created_at: string;
+};
+
+export type AdminOrder = Order & {
   organisation_id: string;
   organisation_name: string;
   reason: string;
@@ -62,7 +65,8 @@ export type Payment = {
   created_at: string;
 };
 
-export type RefundCreate = { amount_minor?: number; reference?: string; reason: string };
+/** `amount_minor` left out: the whole payment. `reference` is left out for Razorpay, which makes its own. */
+export type RefundCreate = { reason: string; amount_minor?: number; reference?: string };
 
 export type InvoiceItem = {
   id: string;
@@ -96,3 +100,60 @@ export type Invoice = InvoiceItem & {
   sgst_minor: number;
   igst_minor: number;
 };
+
+// The owner's own billing.
+
+export type CreditPack = {
+  id: string;
+  plan_name: string;
+  credits_total: number;
+  credits_left: number;
+  /** Its payment is overdue, so its credits cannot be used. */
+  is_blocked: boolean;
+  starts_at: string;
+  ends_at: string | null;
+};
+
+export type BillingDetails = { name: string; address: string; state_code: string; gst_number: string | null };
+export type StateOption = { code: string; name: string };
+/** Where to send a transfer. An empty value is not set up. */
+export type PaymentAccount = { account_name: string; account_number: string; ifsc: string; upi_id: string };
+
+export type BillingOverview = {
+  credits_left: number;
+  /** Running packs. The one that is used first comes first. */
+  packs: CreditPack[];
+  /** Of the newest running pack. */
+  plan: { code: string; name: string } | null;
+  /** The order that waits for a payment. An organisation has one at most. */
+  open_order: Order | null;
+  can_use_free_plan: boolean;
+  /** null: not set up yet, so Verviq emails the details. */
+  pay_to: PaymentAccount | null;
+  can_pay_online: boolean;
+  billing_details: BillingDetails | null;
+  states: StateOption[];
+};
+
+export type CreditChange = {
+  id: string;
+  kind: 'added' | 'used' | 'adjusted' | 'expired' | 'refunded' | 'cancelled';
+  amount: number;
+  plan_name: string;
+  candidate_name: string | null;
+  reason: string;
+  created_at: string;
+};
+
+/** What the payment window of Razorpay needs. */
+export type OnlinePayment = {
+  key_id: string;
+  razorpay_order_id: string;
+  amount_minor: number;
+  currency: string;
+  name: string;
+  description: string;
+};
+
+/** What the payment window answers. It goes to the API unchanged. */
+export type OnlinePaymentResult = { razorpay_payment_id: string; razorpay_signature: string };

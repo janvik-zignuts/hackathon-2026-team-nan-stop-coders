@@ -1,6 +1,5 @@
 import { isToday, isYesterday } from 'date-fns';
-import { DownloadIcon, ScaleIcon } from 'lucide-react';
-import Link from 'next/link';
+import { DownloadIcon } from 'lucide-react';
 
 import { BarList } from '@/components/barList';
 import { PageHeader } from '@/components/pageHeader';
@@ -44,16 +43,10 @@ export function ReportView({ report, onDecide, onDownload }: ReportViewProps) {
         title={name}
         description={`${report.jobTitle}. Interviewed ${describeDay(report.finishedAt)}, ${report.minutes} minutes.`}
         actions={
-          <>
-            <Button type="button" variant="outline" onClick={onDownload}>
-              <DownloadIcon aria-hidden />
-              Download PDF
-            </Button>
-            <Button variant="outline" nativeButton={false} render={<Link href="/compare" />}>
-              <ScaleIcon aria-hidden />
-              Compare
-            </Button>
-          </>
+          <Button type="button" variant="outline" onClick={onDownload}>
+            <DownloadIcon aria-hidden />
+            Download PDF
+          </Button>
         }
       />
 

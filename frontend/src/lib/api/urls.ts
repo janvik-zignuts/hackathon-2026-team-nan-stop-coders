@@ -71,8 +71,25 @@ export const urls = {
     /** The organisation of the signed-in user. */
     CURRENT: '/organisation',
   },
+  /** The organisation's own credits, orders and invoices. Owner only. */
+  BILLING: {
+    OVERVIEW: '/billing',
+    DETAILS: '/billing/details',
+    ORDERS: '/billing/orders',
+    CANCEL_ORDER: (id: string) => `/billing/orders/${encodeURIComponent(id)}/cancel`,
+    REPORT_PAYMENT: (id: string) => `/billing/orders/${encodeURIComponent(id)}/report-payment`,
+    ONLINE_PAYMENT: (id: string) => `/billing/orders/${encodeURIComponent(id)}/online-payment`,
+    CONFIRM_ONLINE_PAYMENT: (id: string) => `/billing/orders/${encodeURIComponent(id)}/online-payment/confirm`,
+    SWITCH_TO_FREE: '/billing/switch-to-free',
+    CREDIT_TRANSACTIONS: '/billing/credit-transactions',
+    INVOICES: '/billing/invoices',
+    INVOICE: (id: string) => `/billing/invoices/${encodeURIComponent(id)}`,
+    /** The plans anyone can buy. Public. */
+    PLANS: '/plans',
+  },
   ANALYTICS: {
     DASHBOARD: '/analytics/dashboard',
+    CAMPAIGN: (id: string) => `/analytics/campaigns/${encodeURIComponent(id)}`,
   },
   /** Super admin only. */
   PLATFORM: {

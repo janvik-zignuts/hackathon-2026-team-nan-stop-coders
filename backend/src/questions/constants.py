@@ -26,8 +26,10 @@ class CodeLanguage(StrEnum):
     PYTHON = "python"
     JAVASCRIPT = "javascript"
     JAVA = "java"
+    CPP = "cpp"
 
 
+# In one round
 MAX_TEST_QUESTIONS = 50
 MAX_INTERVIEW_QUESTIONS = 50
 MIN_OPTIONS = 2
@@ -63,7 +65,7 @@ class QuestionMessage:
     SAVED_ADDED = "Saved questions added successfully."
 
     LIST_CHANGED = "The questions have changed. Load them again and try once more."
-    LIMIT = "This job has too many questions. Remove some first."
+    LIMIT = "This round has too many questions. Remove some first."
     CHOOSE_ROUND = "Choose a round of this job for the question."
     LAST_QUESTION = (
         "A published campaign needs at least one question in each round. Add another "

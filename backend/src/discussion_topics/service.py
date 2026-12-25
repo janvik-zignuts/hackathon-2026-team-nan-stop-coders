@@ -122,6 +122,8 @@ async def list_available(
     *,
     owner: TopicOwner | None,
     category: TopicCategory | None,
+    field: WorkField | None = None,
+    level: Level | None = None,
     search: str | None,
     page: PaginationParams,
 ) -> tuple[list[AvailableTopic], int]:
@@ -140,6 +142,10 @@ async def list_available(
     )
     if category is not None:
         query = query.where(DiscussionTopic.category == category)
+    if field is not None:
+        query = query.where(DiscussionTopic.field == field)
+    if level is not None:
+        query = query.where(DiscussionTopic.level == level)
     if search:
         query = query.where(
             or_(

@@ -49,13 +49,17 @@ Login cookie, organisation of the session. Reading: `group_discussions.read` or 
 
 | Method and path | Permission | Purpose |
 |---|---|---|
-| `GET /discussion-topics` | read | Own topics first, then Verviq's. Filters `owner` (`own`, `verviq`), `category`, `search`, `page`, `page_size` |
+| `GET /discussion-topics` | read | Own topics first, then Verviq's. Filters `owner` (`own`, `verviq`), `category`, `field`, `level`, `search`, `page`, `page_size` |
 | `POST /discussion-topics` | `group_discussions.create` | Add an own topic. 409 when the organisation has the title already |
 | `PATCH /discussion-topics/{id}` | `group_discussions.manage` | Send only what changes. 404 for Verviq's topics |
 | `DELETE /discussion-topics/{id}` | `group_discussions.manage` | 404 for Verviq's topics |
 | `GET /discussion-voices` | read | `voices[{code, label, gender, accent}]` and `standard`, a complete setup to start the form with |
 
 Show "Edit" and "Delete" only when `owner` is `own`.
+
+This is the same `GET /discussion-topics` as in [campaign flow change 12](2026-12-26-campaign-flow-change-12.md), for both kinds of discussion. It now has `owner` and `category` too, own topics come first, and its operation ID is `list_available_discussion_topics`.
+
+**Two features have the name "group discussion".** The **round kind** `group_discussion` of change 12 is for several candidates with each other, and candidates cannot take it yet. This guide is about one candidate with AI people, as the first part of an **AI interview** round. Name them differently on the page, for example "Group discussion (candidates)" and "AI group discussion in the interview".
 
 ```json
 {"title": "Should support teams work at weekends?", "description": "Background for the group", "category": "business", "field": null, "level": "medium", "minutes": 10}

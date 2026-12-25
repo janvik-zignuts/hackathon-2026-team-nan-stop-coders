@@ -1,49 +1,30 @@
-import { KeyValueList } from '@/components/keyValueList';
-import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 
 const TYPES = [
-  {
-    tone: 'default',
-    badge: 'Normal',
-    variant: 'secondary',
-    title: 'Normal candidate',
-    text: 'Your team added this person for a job, without a campaign.',
-    source: 'Referral',
-  },
-  {
-    tone: 'sun',
-    badge: 'Campaign',
-    variant: 'plain',
-    title: 'Campaign candidate',
-    text: 'This person came in through a campaign. They used the link, or your team added them to it.',
-    source: 'Public link',
-  },
+  { label: 'Normal', variant: 'secondary', text: 'Your team added them for a job.' },
+  { label: 'Campaign', variant: 'sun', text: 'They came in through a campaign.' },
 ] as const;
 
+/** A short key to the two types. One person can have both, one for each application. */
 export function CandidateTypes() {
   return (
-    <section aria-labelledby="candidate-types" className="flex flex-col gap-4">
-      <h2 id="candidate-types">Two types of candidate</h2>
-      <div className="grid gap-4 md:grid-cols-2">
-        {TYPES.map(({ tone, badge, variant, title, text, source }) => (
-          <Panel key={title} as="div" tone={tone}>
-            <Badge variant={variant}>{badge}</Badge>
-            <h3>{title}</h3>
-            <p>{text}</p>
-            <KeyValueList
-              items={[
-                { label: 'Type', value: badge },
-                { label: 'Source', value: source },
-              ]}
-            />
-          </Panel>
+    <section
+      aria-labelledby="candidate-types"
+      className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border px-4 py-3 text-sm"
+    >
+      <h2 id="candidate-types" className="text-sm font-bold">
+        Candidate types
+      </h2>
+      <dl className="flex flex-wrap gap-x-6 gap-y-2">
+        {TYPES.map(({ label, variant, text }) => (
+          <div key={label} className="flex flex-wrap items-center gap-2">
+            <dt>
+              <Badge variant={variant}>{label}</Badge>
+            </dt>
+            <dd className="text-muted-foreground">{text}</dd>
+          </div>
         ))}
-      </div>
-      <p>
-        Every application has a type and a source. One person can have both types, for example when your team adds them
-        for one job and they apply for another through a campaign.
-      </p>
+      </dl>
     </section>
   );
 }

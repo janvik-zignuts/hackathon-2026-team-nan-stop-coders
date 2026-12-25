@@ -64,7 +64,7 @@ export function AppShell({ navItems, currentHref, parentPage, account, hasEntran
           ref={mainRef}
           id="main-content"
           tabIndex={-1}
-          className="mx-auto flex w-full max-w-308 min-w-0 flex-1 flex-col gap-6 p-4 outline-none md:p-8"
+          className="flex w-full min-w-0 flex-1 flex-col gap-6 p-4 outline-none md:p-8"
         >
           {children}
         </main>

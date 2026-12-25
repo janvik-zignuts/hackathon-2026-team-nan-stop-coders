@@ -1,4 +1,4 @@
-import { BotIcon, CaptionsIcon, CodeIcon, KeyboardIcon, LinkIcon, RefreshCwIcon } from 'lucide-react';
+import { BotIcon, KeyboardIcon, LifeBuoyIcon, LinkIcon, RefreshCwIcon, ShieldCheckIcon } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 
@@ -7,30 +7,40 @@ import { LandingSection, Lead, SectionTitle } from './landingSection';
 const PROMISES = [
   {
     title: 'Told that it is AI',
-    text: 'They see a clear notice and agree before anything starts.',
+    text: 'They read what is checked and how AI is used, and agree before a step starts.',
     Icon: BotIcon,
     tile: 'bg-secondary',
   },
   {
     title: 'Speak or type',
-    text: 'If the microphone fails, they type and carry on.',
+    text: 'They can answer the interviewer by voice or by text.',
     Icon: KeyboardIcon,
     tile: 'bg-coral-soft',
   },
-  { title: 'Read along', text: 'Captions show every question on screen.', Icon: CaptionsIcon, tile: 'bg-sun' },
+  {
+    title: 'No account',
+    text: 'The personal link in their email opens their page in the browser.',
+    Icon: LinkIcon,
+    tile: 'bg-sun',
+  },
   {
     title: 'Reconnect',
-    text: 'If the page closes, they can return to the same interview.',
+    text: 'After a lost connection, the interview goes on at the same question.',
     Icon: RefreshCwIcon,
     tile: 'bg-coral-soft',
   },
   {
-    title: 'Practise first',
-    text: 'Developers can try the code editor before the real test.',
-    Icon: CodeIcon,
+    title: 'Ask for help',
+    text: 'Extra time, fewer checks or an interview with a person: your team answers.',
+    Icon: LifeBuoyIcon,
     tile: 'bg-sun',
   },
-  { title: 'No account', text: 'The invite link is all they need.', Icon: LinkIcon, tile: 'bg-secondary' },
+  {
+    title: 'Their data, their choice',
+    text: 'They can ask to have their personal data deleted at any time.',
+    Icon: ShieldCheckIcon,
+    tile: 'bg-secondary',
+  },
 ];
 
 export function CandidatesSection() {

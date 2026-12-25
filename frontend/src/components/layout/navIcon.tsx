@@ -78,19 +78,35 @@ const SHAPES = {
       />
     </>
   ),
+  repeat: (
+    <>
+      <path className="ni-draw" pathLength={1} d="M3 11v-1a4 4 0 0 1 4-4h14" />
+      <path d="m17 2 4 4-4 4" />
+      <path className="ni-draw ni-d2" pathLength={1} d="M21 13v1a4 4 0 0 1-4 4H3" />
+      <path d="m7 22-4-4 4-4" />
+    </>
+  ),
+  file: (
+    <>
+      <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z" />
+      <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+      <path className="ni-draw" pathLength={1} d="M8 9h2" />
+      <path className="ni-draw ni-d2" pathLength={1} d="M8 13h8" />
+      <path className="ni-draw ni-d4" pathLength={1} d="M8 17h8" />
+    </>
+  ),
+  card: (
+    <>
+      <rect width="20" height="14" x="2" y="5" rx="3" />
+      <path className="ni-draw" pathLength={1} d="M2 10h20" />
+      <path className="ni-draw ni-d3" pathLength={1} d="M6 15h4" />
+    </>
+  ),
   message: (
     <path
       className="ni-settle"
       d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"
     />
-  ),
-  scale: (
-    <>
-      <path d="M12 3v18M7 21h10" />
-      <path d="M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1" />
-      <path className="ni-nod" d="m5 8 3 8a5 5 0 0 1-6 0zV7" />
-      <path className="ni-nod ni-d2" d="m19 8 3 8a5 5 0 0 1-6 0zV7" />
-    </>
   ),
   userCog: (
     <>

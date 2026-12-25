@@ -1,12 +1,11 @@
 'use client';
 
-import { SearchIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useRef } from 'react';
 
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
-import { TextInput } from '@/components/textInput';
+import { SearchInput } from '@/components/searchInput';
 import { Button } from '@/components/ui/button';
 import { useFlip } from '@/lib/motion/useFlip';
 import { REVEAL_GROUP } from '@/lib/motion/useRevealOnScroll';
@@ -41,10 +40,10 @@ type JobListViewProps = {
   isRefreshing: boolean;
   filters: JobFilters;
   onFiltersChange: (patch: Partial<JobFilters>) => void;
-  onReset: () => void;
+  onShowAll: () => void;
 };
 
-export function JobListView({ jobs, total, isRefreshing, filters, onFiltersChange, onReset }: JobListViewProps) {
+export function JobListView({ jobs, total, isRefreshing, filters, onFiltersChange, onShowAll }: JobListViewProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const capture = useFlip(listRef, filters.status);
 
@@ -64,16 +63,11 @@ export function JobListView({ jobs, total, isRefreshing, filters, onFiltersChang
 
   return (
     <div className="flex flex-col gap-4">
-      <TextInput
-        type="search"
+      <SearchInput
         label="Search by title"
         placeholder="Search openings"
-        startIcon={<SearchIcon />}
-        maxLength={200}
         value={filters.search}
-        debounceMs={300}
         onValueChange={(search) => onFiltersChange({ search })}
-        containerClassName="min-w-0 max-w-105"
       />
       <FilterPills
         label="Filter by status"
@@ -100,9 +94,9 @@ export function JobListView({ jobs, total, isRefreshing, filters, onFiltersChang
         </ul>
       ) : (
         <EmptyState
-          title="No openings match"
+          title={!filters.search && filters.status === 'active' ? 'No active openings' : 'No openings match'}
           actions={
-            <Button type="button" variant="outline" onClick={onReset}>
+            <Button type="button" variant="outline" onClick={onShowAll}>
               Show all openings
             </Button>
           }

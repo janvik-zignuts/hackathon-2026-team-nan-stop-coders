@@ -15,6 +15,7 @@ from src.billing import models as billing_models  # noqa: F401
 from src.campaigns import models as campaigns_models  # noqa: F401
 from src.candidate_portal import models as candidate_portal_models  # noqa: F401
 from src.candidates import models as candidates_models  # noqa: F401
+from src.code_runs import models as code_run_models  # noqa: F401
 from src.config import settings
 from src.direct_candidates import models as direct_candidates_models  # noqa: F401
 from src.discussion_topics import models as discussion_topics_models  # noqa: F401
@@ -25,12 +26,14 @@ from src.jobs import models as jobs_models  # noqa: F401
 from src.messages import models as messages_models  # noqa: F401
 from src.models import Base
 from src.organisations import models as organisations_models  # noqa: F401
+from src.projects import models as projects_models  # noqa: F401
 from src.questions import models as questions_models  # noqa: F401
 from src.recordings import models as recordings_models  # noqa: F401
 from src.reports import models as reports_models  # noqa: F401
 from src.reviews import models as reviews_models  # noqa: F401
 from src.templates import models as templates_models  # noqa: F401
 from src.voice_interviews import models as voice_interviews_models  # noqa: F401
+from src.work_tasks import models as work_tasks_models  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)

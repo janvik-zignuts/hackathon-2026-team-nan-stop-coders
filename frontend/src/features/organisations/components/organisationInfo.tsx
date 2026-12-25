@@ -123,7 +123,9 @@ export function OwnerPanel({
 }
 
 const RELATED = [
-  { path: '/admin/payments', label: 'Payments' },
+  { path: '/admin/subscriptions', label: 'Subscriptions' },
+  { path: '/admin/invoices', label: 'Invoices' },
+  { path: '/admin/transactions', label: 'Transaction history' },
   { path: '/admin/users', label: 'Users' },
   { path: '/admin/activity', label: 'Activity' },
 ] as const;

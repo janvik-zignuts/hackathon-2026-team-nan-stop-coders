@@ -1,11 +1,11 @@
-import { SearchIcon, SearchXIcon } from 'lucide-react';
+import { SearchXIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
 import { RowActions } from '@/components/rowActions';
-import { TextInput } from '@/components/textInput';
+import { SearchInput } from '@/components/searchInput';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -95,14 +95,11 @@ export function ProblemLibrary({
 
   return (
     <section aria-label="Problem library" className="flex min-w-0 flex-col gap-5">
-      <TextInput
-        type="search"
+      <SearchInput
         label="Search by name or topic"
         placeholder="Search problems"
-        startIcon={<SearchIcon />}
         value={filters.q}
         onValueChange={(q) => onFiltersChange({ q })}
-        containerClassName="min-w-0 max-w-105"
       />
       <FilterPills
         label="Level"

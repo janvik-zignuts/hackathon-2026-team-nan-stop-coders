@@ -280,7 +280,10 @@ async def seed_modules(session: AsyncSession) -> None:
 
 
 async def seed_starter_roles(session: AsyncSession) -> None:
-    """Add starter roles and their permissions that existing organisations lack."""
+    """Add starter roles and their permissions that existing organisations lack.
+
+    Each organisation has its own copy. One that it changed or deleted stays as it is.
+    """
     permissions = {
         row.code: row.id
         for row in await session.scalars(
@@ -292,13 +295,13 @@ async def seed_starter_roles(session: AsyncSession) -> None:
             select(Organisation.id).where(Organisation.deleted_at.is_(None))
         )
     )
-    # Deleted rows count too, so access that was taken away is not given again
-    granted = {
-        (role_id, permission_id)
-        for role_id, permission_id in await session.execute(
-            select(RolePermission.role_id, RolePermission.permission_id)
-        )
-    }
+    granted: set[tuple[str, str]] = set()
+    # Only a person in the organisation adds with a membership or takes access away
+    changed_role_ids: set[str] = set()
+    for row in await session.scalars(select(RolePermission)):
+        granted.add((row.role_id, row.permission_id))
+        if row.granted_by_membership_id is not None or row.deleted_at is not None:
+            changed_role_ids.add(row.role_id)
     roles = list(await session.scalars(select(OrganisationRole)))
     for organisation_id in organisation_ids:
         own = [role for role in roles if role.organisation_id == organisation_id]
@@ -323,7 +326,11 @@ async def seed_starter_roles(session: AsyncSession) -> None:
                 await session.flush()
             wanted.append((role, codes))
         for role, codes in wanted:
-            if role is None or role.deleted_at is not None:
+            if (
+                role is None
+                or role.deleted_at is not None
+                or role.id in changed_role_ids
+            ):
                 continue
             for code in codes:
                 if (role.id, permissions[code]) not in granted:

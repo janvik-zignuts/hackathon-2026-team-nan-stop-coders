@@ -8,7 +8,7 @@ from datetime import datetime
 from src.attempts.constants import AttemptState
 from src.campaigns.constants import StepKind
 from src.campaigns.models import CampaignSkill, CampaignStep
-from src.candidates.constants import FINAL_STAGES, Stage
+from src.candidates.constants import FINAL_STAGES, ROUND_STAGES, Stage
 from src.candidates.models import Application
 from src.reports.constants import (
     STEP_NAMES,
@@ -74,6 +74,7 @@ class ApplicationFacts:
     warnings_to_check: int = 0
     help_waiting: int = 0
     window_ends_at: datetime | None = None
+    window_step_id: str | None = None
     new_time_requested: bool = False
     second_tries: set[str] = field(default_factory=set)
     left_out: set[str] = field(default_factory=set)
@@ -212,6 +213,7 @@ def calculate_score(
             StepScore(
                 step_id=step.id,
                 kind=StepKind(step.kind),
+                name=step.name,
                 score=score,
                 below_pass_mark=score is not None and score < step.pass_mark,
                 not_asked=not_asked,
@@ -246,9 +248,11 @@ def calculate_score(
             )
             for skill in skills
         ],
-        below_pass_mark=[
-            result.kind.value for result in results if result.below_pass_mark
-        ],
+        below_pass_mark=list(
+            dict.fromkeys(
+                result.kind.value for result in results if result.below_pass_mark
+            )
+        ),
     )
 
 
@@ -259,13 +263,42 @@ def to_level(score: int | None) -> int | None:
     return min(5, max(1, round_ratio(score, 20)))
 
 
+def tally_criteria(
+    step: CampaignStep, scores: dict[int, int | None]
+) -> list[SkillTally]:
+    """The marks for the scoring guide of a round, added up for each skill."""
+    tallies: dict[str, SkillTally] = {}
+    for number, line in enumerate(step.content.get("criteria", [])):
+        skill_id, share = line["skill_id"], line["marks"]
+        tally = tallies.setdefault(skill_id, SkillTally(skill_id, 0, 0, 0, 0, 0))
+        tally.answers += 1
+        score = scores.get(number)
+        if score is not None:
+            tally.marked += 1
+            tally.weighted_sum += score * share
+            tally.weight += share
+            tally.plain_sum += score
+    return list(tallies.values())
+
+
 # Next action
 
 
 def find_current_step(
     application: Application, steps: Sequence[CampaignStep]
 ) -> CampaignStep | None:
-    return next((step for step in steps if step.kind == application.stage), None)
+    """The round they are in now. None before the first one and after the decision."""
+    if application.stage not in ROUND_STAGES:
+        return None
+    return next(
+        (step for step in steps if step.id == application.current_step_id), None
+    )
+
+
+def name_step(step: CampaignStep, steps: Sequence[CampaignStep]) -> str:
+    """`online test`, or its own name when the job has several of this kind."""
+    is_only = sum(other.kind == step.kind for other in steps) == 1
+    return STEP_NAMES[step.kind] if is_only or not step.name else f"“{step.name}”"
 
 
 def find_next_step(
@@ -289,16 +322,30 @@ def find_next_step(
     )
 
 
-def needs_interview_time(
+def find_interview_to_join(
     application: Application, facts: ApplicationFacts, steps: Sequence[CampaignStep]
-) -> bool:
-    """Whether the candidate still has to join the interview, so its time matters."""
-    if application.stage != Stage.INTERVIEW or application.withdrawn_at is not None:
-        return False
-    step = find_current_step(application, steps)
-    if step is None or step.id in facts.left_out or facts.is_running(step.id):
-        return False
-    return facts.counted(step.id) is None or step.id in facts.second_tries
+) -> CampaignStep | None:
+    """The interview the candidate still has to join, so its time matters."""
+    if application.stage in FINAL_STAGES or application.withdrawn_at is not None:
+        return None
+    current = find_current_step(application, steps)
+    for step in steps:
+        if (
+            step.kind == StepKind.INTERVIEW
+            and step.id not in facts.left_out
+            and not facts.is_running(step.id)
+            and (
+                step.id in facts.second_tries
+                or (step is current and facts.counted(step.id) is None)
+            )
+        ):
+            return step
+    return None
+
+
+def has_window_for(facts: ApplicationFacts, step: CampaignStep) -> bool:
+    """Whether the saved time is for this interview, and not for an earlier one."""
+    return facts.window_ends_at is not None and facts.window_step_id in (None, step.id)
 
 
 def is_time_missed(
@@ -307,18 +354,15 @@ def is_time_missed(
     steps: Sequence[CampaignStep],
     now: datetime,
 ) -> bool:
-    step = find_current_step(application, steps)
+    step = find_interview_to_join(application, facts, steps)
+    if step is None or facts.window_ends_at is None or not has_window_for(facts, step):
+        return False
     # They did join, and the team chooses how to go on
-    has_stopped = step is not None and any(
+    has_stopped = any(
         attempt.step_id == step.id and attempt.state == AttemptState.NEEDS_TEAM
         for attempt in facts.attempts
     )
-    return (
-        facts.window_ends_at is not None
-        and facts.window_ends_at < now
-        and not has_stopped
-        and needs_interview_time(application, facts, steps)
-    )
+    return facts.window_ends_at < now and not has_stopped
 
 
 def _count(number: int, noun: str) -> str:
@@ -361,24 +405,28 @@ def choose_next_action(
         for attempt in facts.attempts
     ):
         return team(ActionCode.SESSION_STOPPED, "Session stopped. Choose what happens")
-    needs_time = needs_interview_time(application, facts, steps)
+    to_join = find_interview_to_join(application, facts, steps)
     # A request from before a finished interview needs no answer any more
-    if facts.new_time_requested and needs_time:
+    if (
+        facts.new_time_requested
+        and to_join is not None
+        and has_window_for(facts, to_join)
+    ):
         return team(ActionCode.NEW_TIME_REQUESTED, "Asked for another time")
     for step in active:
         if step.id in facts.second_tries:
             return candidate(
                 ActionCode.SECOND_TRY_OPEN,
-                f"Waiting for the {STEP_NAMES[step.kind]} (second try)",
+                f"Waiting for the {name_step(step, steps)} (second try)",
             )
     if application.stage == Stage.APPLIED:
         return team(ActionCode.REVIEW_APPLICATION, "Review and move forward")
     if is_time_missed(application, facts, steps, now):
         return team(ActionCode.MISSED_TIME, "Missed the time. Offer a new one")
-    if needs_time and facts.window_ends_at is None:
+    if to_join is not None and not has_window_for(facts, to_join):
         return team(ActionCode.SET_INTERVIEW_TIME, "Set an interview time")
     if current is not None:
-        name = STEP_NAMES[current.kind]
+        name = name_step(current, steps)
         if facts.is_running(current.id):
             return candidate(ActionCode.STEP_RUNNING, f"Taking the {name}")
         if facts.counted(current.id) is None:

@@ -19,12 +19,13 @@ from src.billing.router import public_router as plans_router
 from src.campaigns.router import router as campaigns_router
 from src.candidate_portal.router import candidate_router, public_router, team_router
 from src.candidates.router import router as candidates_router
+from src.code_runs.router import router as code_runs_router
 from src.config import settings
 from src.constants import ResponseMessage
 from src.database import check_database_connection, engine
 from src.direct_candidates.router import router as direct_candidates_router
 from src.discussion_topics.router import router as discussion_topics_router
-from src.discussion_topics.router import team_router as own_topics_router
+from src.discussion_topics.router import team_router as team_topics_router
 from src.email import client as email_client
 from src.exceptions import (
     AppError,
@@ -45,6 +46,7 @@ from src.organisations.router import router as organisations_router
 from src.payments.router import router as payments_router
 from src.payments.router import webhook_router
 from src.platform_admin.router import router as platform_admin_router
+from src.projects.router import router as projects_router
 from src.questions.router import router as questions_router
 from src.razorpay import client as razorpay_client
 from src.recordings.router import router as recordings_router
@@ -58,6 +60,7 @@ from src.voice_interviews.router import candidate_router as voice_candidate_rout
 from src.voice_interviews.router import platform_router as voice_platform_router
 from src.voice_interviews.router import public_router as voice_public_router
 from src.voice_interviews.router import team_router as voice_team_router
+from src.work_tasks.router import router as work_tasks_router
 
 logging.basicConfig(level=logging.INFO)
 
@@ -126,11 +129,14 @@ api_v1.include_router(platform_admin_router)
 api_v1.include_router(platform_billing_router)
 api_v1.include_router(ai_interviewers_router)
 api_v1.include_router(discussion_topics_router)
-api_v1.include_router(own_topics_router)
+api_v1.include_router(team_topics_router)
 api_v1.include_router(group_discussions_router)
 api_v1.include_router(gd_evaluations_router)
 api_v1.include_router(analytics_router)
 api_v1.include_router(files_router)
+api_v1.include_router(work_tasks_router)
+api_v1.include_router(code_runs_router)
+api_v1.include_router(projects_router)
 api_v1.include_router(background_jobs_router)
 api_v1.include_router(campaigns_router)
 api_v1.include_router(rounds_router)

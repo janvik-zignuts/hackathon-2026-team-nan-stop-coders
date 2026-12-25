@@ -48,7 +48,10 @@ ShortText = Annotated[
 class InvitationQuestion(BaseModel):
     text: ShortText
     skill: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = (
-        Field(default="", description="Name of a skill of the job")
+        Field(
+            default="",
+            description="Name of a skill of the job. Empty means Communication",
+        )
     )
     asked_by: InterviewerRole = InterviewerRole.DOMAIN
     is_practical: bool = Field(

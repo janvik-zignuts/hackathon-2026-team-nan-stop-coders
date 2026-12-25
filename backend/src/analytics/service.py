@@ -17,8 +17,10 @@ from src.analytics.schemas import (
     Dashboard,
     Funnel,
     RecentInterview,
+    RoundAnalytics,
     ScoreRange,
     StepAnalytics,
+    StepNumbers,
 )
 from src.attempts.constants import AttemptState
 from src.attempts.models import Attempt
@@ -33,7 +35,7 @@ from src.campaigns.models import (
     CampaignStep,
 )
 from src.campaigns.schemas import StageCounts
-from src.candidates.constants import FINAL_STAGES, Stage
+from src.candidates.constants import FINAL_STAGES, ROUND_STAGES, Stage
 from src.candidates.models import Application
 from src.jobs.constants import CampaignJobStatus
 from src.jobs.models import Job
@@ -257,6 +259,14 @@ async def read_campaign_analytics(
         )
         completed += has_started and all(facts.counted(step.id) for step in needed)
 
+    job_ids = {
+        link_id: job_id
+        for link_id, job_id in await session.execute(
+            select(CampaignJob.id, CampaignJob.job_id).where(
+                CampaignJob.campaign_id == campaign.id
+            )
+        )
+    }
     marks_hidden = not _sees_all_candidates(context)
     totals = [
         overview.score.total
@@ -276,9 +286,29 @@ async def read_campaign_analytics(
         stages=StageCounts(**stages),
         completion_rate=round_ratio(100 * completed, invited) if invited else None,
         steps=[
-            _read_step(kind, steps, overviews.values(), marks_hidden=marks_hidden)
+            StepAnalytics(
+                kind=kind,
+                **_count_steps(
+                    {step.id for step in steps if step.kind == kind},
+                    overviews.values(),
+                    marks_hidden=marks_hidden,
+                ).model_dump(),
+            )
             for kind in StepKind
             if any(step.kind == kind for step in steps)
+        ],
+        rounds=[
+            RoundAnalytics(
+                step_id=step.id,
+                job_id=job_ids[step.campaign_job_id],
+                kind=StepKind(step.kind),
+                name=step.name,
+                position=step.position,
+                **_count_steps(
+                    {step.id}, overviews.values(), marks_hidden=marks_hidden
+                ).model_dump(),
+            )
+            for step in steps
         ],
         marks_hidden=marks_hidden,
         scored=None if marks_hidden else len(totals),
@@ -309,36 +339,35 @@ async def _list_moved_on(
     """Rejected people who had reached a step before, also without starting it."""
     if not application_ids:
         return set()
-    steps = (Stage.TEST, Stage.INTERVIEW)
     rows = await session.scalars(
         select(Decision.application_id)
         .where(
             Decision.application_id.in_(application_ids),
             Decision.deleted_at.is_(None),
-            or_(Decision.from_stage.in_(steps), Decision.to_stage.in_(steps)),
+            or_(
+                Decision.from_stage.in_(ROUND_STAGES),
+                Decision.to_stage.in_(ROUND_STAGES),
+            ),
         )
         .distinct()
     )
     return set(rows)
 
 
-def _read_step(
-    kind: StepKind,
-    steps: list[CampaignStep],
+def _count_steps(
+    step_ids: Collection[str],
     overviews: Collection[ApplicationOverview],
     *,
     marks_hidden: bool,
-) -> StepAnalytics:
-    """The same kind of step of every job, because each job has its own."""
-    step_ids = {step.id for step in steps if step.kind == kind}
+) -> StepNumbers:
+    """How these rounds go, together."""
     results = [
         result
         for overview in overviews
         for result in overview.score.steps
-        if result.kind == kind
+        if result.step_id in step_ids
     ]
-    return StepAnalytics(
-        kind=kind,
+    return StepNumbers(
         started=sum(
             any(attempt.step_id in step_ids for attempt in overview.facts.attempts)
             for overview in overviews

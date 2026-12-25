@@ -3,6 +3,9 @@ from enum import StrEnum
 
 # For all requests together. Shorter than the frontend's 15 seconds, so it gets our error
 START_TIMEOUT_SECONDS = 12
+# An agent that runs takes a call within a second or two. The page offers to try again
+# after 25 seconds, so an unanswered call must count as over before that
+CALL_MAX_AGE = timedelta(seconds=15)
 
 # Only needed to join: LiveKit renews the token of a connected person by itself
 TOKEN_LIFETIME = timedelta(minutes=10)

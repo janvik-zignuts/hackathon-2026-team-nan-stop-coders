@@ -10,7 +10,7 @@ import { getAccountType, getRoleLabel } from '@/lib/rbac/roles';
 import { getNavItems } from '@/lib/rbac/routes';
 
 import { HeaderAccount } from './headerAccount';
-import { NAV_ICONS } from './navIcons';
+import { NAV_GROUP_ICONS, NAV_ICONS } from './navIcons';
 
 /** The app shell filled with the signed-in user's details and the pages they can open. Use inside RouteGuard. */
 export function AuthenticatedShell({ children }: { children: ReactNode }) {
@@ -32,7 +32,12 @@ export function AuthenticatedShell({ children }: { children: ReactNode }) {
 
   return (
     <AppShell
-      navItems={navItems.map((item) => ({ ...item, icon: NAV_ICONS[item.href] }))}
+      navItems={navItems.map(({ href, label, group }) => ({
+        href,
+        label,
+        icon: NAV_ICONS[href],
+        group: group && { label: group, icon: NAV_GROUP_ICONS[group] },
+      }))}
       currentHref={currentHref}
       parentPage={getParentPage(pathname)}
       account={

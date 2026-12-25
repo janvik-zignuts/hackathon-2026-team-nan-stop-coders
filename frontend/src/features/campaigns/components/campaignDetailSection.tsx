@@ -25,6 +25,7 @@ import { campaignStatusDisplay, datesText, errorText, stepLabels } from '../disp
 import { type Campaign, type CampaignJob, type CampaignStatus } from '../types';
 import { ApplyLinkPanel } from './applyLinkPanel';
 import { CampaignCandidatesSection } from './campaignCandidatesSection';
+import { CampaignResultsSection } from './campaignResultsSection';
 import { ReviewersPanel } from './reviewersPanel';
 
 export function CampaignDetailSection({ campaignId }: { campaignId: string }) {
@@ -126,6 +127,12 @@ function CampaignDetail({ campaign }: { campaign: Campaign }) {
           {link && <ApplyLinkPanel campaign={campaign} link={link} />}
           <ProgressPanel campaignId={campaign.id} />
         </div>
+      )}
+
+      {!isDraft && (
+        <Can permissions={['dashboard.read']}>
+          <CampaignResultsSection campaign={campaign} />
+        </Can>
       )}
 
       {campaign.rules_in_words.length > 0 && (

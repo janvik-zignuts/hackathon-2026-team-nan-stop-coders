@@ -19,7 +19,13 @@ from src.reports.utils import (
 
 def score(discussion=None, *, interview=60, marked=True, not_asked=0):
     step = SimpleNamespace(
-        id="s", kind="interview", weight=100, pass_mark=65, interview_setup=None
+        id="s",
+        kind="interview",
+        name="Interview",
+        weight=100,
+        pass_mark=65,
+        content={},
+        interview_setup=None,
     )
     facts = ApplicationFacts(
         attempts=[AttemptFacts("a", "s", 1, "submitted")],

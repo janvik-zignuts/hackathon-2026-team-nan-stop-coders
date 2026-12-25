@@ -6,6 +6,8 @@ import { getAccountType, type AccountType, type RoleCode } from './roles';
 /** Every condition that is set must pass. */
 export type AccessRule = {
   accountType?: AccountType;
+  /** Only the owner of the organisation. Ownership is not a role, so no permission stands for it. */
+  ownerOnly?: boolean;
   /** Any one of these roles. Prefer `module` or `permissions`: an organisation can create its own roles. */
   roles?: readonly RoleCode[];
   /** This module is open to the user. */
@@ -29,6 +31,7 @@ export const hasRole = (session: Session | null, ...roles: readonly RoleCode[]) 
 export function canAccess(session: Session | null, rule: AccessRule): boolean {
   if (!session) return false;
   if (rule.accountType && rule.accountType !== getAccountType(session)) return false;
+  if (rule.ownerOnly && !session.is_owner) return false;
   if (rule.roles && !hasRole(session, ...rule.roles)) return false;
   if (rule.module && !hasModuleAccess(session, rule.module)) return false;
   if (rule.anyPermission && !rule.anyPermission.some((permission) => hasPermission(session, permission))) return false;

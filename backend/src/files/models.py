@@ -8,7 +8,7 @@ class FileAsset(AuditedBase):
     __tablename__ = "file_asset"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('job_description', 'resume', 'logo')",
+            "kind IN ('job_description', 'resume', 'logo', 'submission', 'task_file')",
             name="ck_file_asset_kind_allowed",
         ),
         {"comment": "Uploaded files; the file itself is in Backblaze"},
@@ -21,7 +21,7 @@ class FileAsset(AuditedBase):
         comment="Owner organisation",
     )
     kind: Mapped[str] = mapped_column(
-        String(20), comment="job_description / resume / logo"
+        String(20), comment="job_description / resume / logo / submission / task_file"
     )
     storage_key: Mapped[str] = mapped_column(
         String(500), unique=True, comment="Location in private storage"

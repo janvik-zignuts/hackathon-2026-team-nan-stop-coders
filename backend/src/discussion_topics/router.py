@@ -32,7 +32,11 @@ team_router = APIRouter(prefix="/discussion-topics", tags=["group discussions"])
 
 CanRead = Annotated[
     AuthContext,
-    Depends(require_any_permission("group_discussions.read", "campaigns.read")),
+    Depends(
+        require_any_permission(
+            "group_discussions.read", "campaigns.read", "campaigns.update"
+        )
+    ),
 ]
 CanCreate = Annotated[
     AuthContext, Depends(require_permission("group_discussions.create"))
@@ -58,8 +62,9 @@ TITLE_IN_USE = {409: TopicMessage.TITLE_IN_USE}
     operation_id="list_discussion_topics",
     summary="List group discussion topics",
     description=(
-        "Platform admin only. Newest first. All organisations can use these topics. "
-        "Topics that an organisation wrote itself are private and not in the list."
+        "Platform admin only. Newest first. All organisations share these topics, and "
+        "teams can choose one for a group discussion. Topics that an organisation "
+        "wrote itself are private and not in the list."
     ),
     responses=error_responses(ERRORS),
 )
@@ -148,8 +153,11 @@ async def delete_discussion_topic(
     operation_id="list_available_discussion_topics",
     summary="List the topics my organisation can use",
     description=(
-        "Requires `group_discussions.read` or `campaigns.read`. The organisation's own "
-        "topics first, then those of Verviq. Only `owner=own` can be changed."
+        "Requires `group_discussions.read`, `campaigns.read` or `campaigns.update`. The "
+        "organisation's own topics first, then those of Verviq. Only `owner=own` can be "
+        "changed. For a round of the kind `group_discussion`, copy `title` and "
+        "`description` into its content. For the discussion of an AI interview, send "
+        "`topic_id`."
     ),
     responses=error_responses(TEAM_ERRORS),
 )
@@ -163,6 +171,10 @@ async def list_available_discussion_topics(
     category: Annotated[
         TopicCategory | None, Query(description="Only this category")
     ] = None,
+    field: Annotated[
+        WorkField | None, Query(description="Only this field of work")
+    ] = None,
+    level: Annotated[Level | None, Query(description="Only this level")] = None,
     search: Annotated[
         str | None,
         Query(max_length=200, description="Part of the title or description"),
@@ -174,6 +186,8 @@ async def list_available_discussion_topics(
             context.organisation_id,
             owner=owner,
             category=category,
+            field=field,
+            level=level,
             search=search,
             page=page,
         )

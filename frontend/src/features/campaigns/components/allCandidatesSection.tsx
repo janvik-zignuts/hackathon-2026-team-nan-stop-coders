@@ -23,6 +23,7 @@ export function AllCandidatesSection() {
   return (
     <>
       <PageHeader title="All candidates" description="Choose a campaign to see who applied." />
+      <CandidateTypes />
       <AsyncContent
         data={campaigns.data}
         error={campaigns.error}
@@ -57,7 +58,6 @@ export function AllCandidatesSection() {
           );
         }}
       </AsyncContent>
-      <CandidateTypes />
     </>
   );
 }

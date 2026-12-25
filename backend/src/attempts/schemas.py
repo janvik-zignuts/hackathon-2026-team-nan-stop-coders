@@ -61,7 +61,7 @@ class NoticeAccept(BaseModel):
 class AttemptStart(BaseModel):
     mode: AttemptMode = Field(
         default=AttemptMode.TEXT,
-        description="Only for the interview. A test, and a person with approved text "
+        description="Only for the interview. The rest, and a person with approved text "
         "only, always get `text`",
     )
 
@@ -98,7 +98,9 @@ class CandidateQuestion(BaseModel):
     type: QuestionType
     body: str = Field(description="Plain text")
     marks: int = Field(description="Weight inside the test")
-    options: list[str] = Field(description="Only for `choice`, otherwise empty")
+    options: list[str] = Field(
+        description="Only for `choice`, otherwise empty. In this person's own order"
+    )
     starter: dict[str, str] = Field(
         description="Only for `code`: the first code for each language"
     )
@@ -115,8 +117,9 @@ class SavedAnswer(BaseModel):
 
 class AttemptRead(AttemptSummary):
     questions: list[CandidateQuestion] = Field(
-        description="Only for a test that is still running. For an interview use "
-        "`GET /candidate/attempts/{attempt_id}/interview`"
+        description="In this person's own order, the same after a reload. Only for a test that is still running. Every other "
+        "kind has its own API: `GET /candidate/attempts/{attempt_id}` with `/interview` "
+        "or `/work-task`"
     )
     answers: list[SavedAnswer] = Field(
         description="Saved answers of a test that is still running"
@@ -130,7 +133,8 @@ class ChoiceAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     option: Annotated[StrictInt, Field(ge=0)] | None = Field(
-        description="Index of the option, from 0. `null` clears the answer"
+        description="Index in the `options` this person got, from 0. `null` clears the "
+        "answer"
     )
 
 
@@ -179,25 +183,6 @@ class AnswerSave(
 class AnswerSaved(BaseModel):
     question_id: str
     saved_at: datetime
-
-
-class RunRequest(BaseModel):
-    question_id: IdStr
-    language: CodeLanguage
-    code: SafeText = Field(max_length=MAX_CODE_LENGTH)
-
-
-class RunResult(BaseModel):
-    input: str
-    expected: str
-    output: str
-    passed: bool
-
-
-class RunRead(BaseModel):
-    available: bool = Field(description="False: there is no safe place to run code")
-    message: str = Field(description="Show this to the candidate")
-    results: list[RunResult] = Field(description="Empty while `available` is false")
 
 
 # Warnings
@@ -301,6 +286,20 @@ class SubmitRead(BaseModel):
 
 
 # AI output
+
+
+class SuggestedCriterionMark(BaseModel):
+    number: int = Field(description="Of the line in `criteria`")
+    score: int | None = Field(description="0 to 100, or null when it cannot be seen")
+    reason: str
+    quote: str = Field(description="The candidate's exact words, or empty")
+    picture: int | None = Field(
+        description="Number of the picture that shows it best, from 1, or null"
+    )
+
+
+class SuggestedResult(BaseModel):
+    marks: list[SuggestedCriterionMark]
 
 
 class SuggestedMark(BaseModel):

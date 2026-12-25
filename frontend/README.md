@@ -64,6 +64,7 @@ The super admin has no modules, roles or permissions. Pages under `/admin` check
 | ------ | ------------------------------------- | --------------------------------------------------------------- |
 | Module | `lib/rbac/permissions.ts`             | `canAccessModule('campaigns')`                                  |
 | Role   | the role's permissions, from the API  | `hasRole('organisation_admin')`                                 |
+| Owner  | `ownerOnly` in a rule                 | `{ path: '/billing', ownerOnly: true }`                         |
 | Route  | `ROUTE_RULES` in `lib/rbac/routes.ts` | `{ path: '/campaigns/new', permissions: ['campaigns.create'] }` |
 
 | Need                                 | Use                                                                  |

@@ -196,7 +196,7 @@ async def build(
             minutes=30,
             weight=100,
             pass_mark=50,
-            content=[],
+            content={},
         ),
         Application(
             id=ids.application,

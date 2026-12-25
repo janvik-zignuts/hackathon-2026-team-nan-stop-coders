@@ -1,4 +1,6 @@
+import asyncio
 import logging
+from collections.abc import Collection
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -9,16 +11,24 @@ from src.auth.service import AuthContext
 from src.exceptions import NotFoundError, PermissionDeniedError
 from src.files.constants import (
     MAX_FILE_SIZE,
-    MIME_TYPES,
     READ_PERMISSIONS,
     UPLOAD_PERMISSIONS,
+    WORK_MIME_TYPES,
     AuditAction,
     FileKind,
 )
-from src.files.exceptions import FileNotSupportedError, FileTooLargeError
+from src.files.exceptions import (
+    FileNotSupportedError,
+    FileTooLargeError,
+    TaskFileNotSupportedError,
+)
 from src.files.models import FileAsset
 from src.files.schemas import FileLink
-from src.files.utils import clean_filename, detect_extension
+from src.files.utils import (
+    clean_filename,
+    detect_extension,
+    detect_work_extension,
+)
 from src.models import generate_id
 from src.storage import client as storage_client
 from src.storage import constants as storage_constants
@@ -40,9 +50,11 @@ async def upload_file(
         raise PermissionDeniedError
     if len(content) > MAX_FILE_SIZE:
         raise FileTooLargeError
-    extension = detect_extension(filename, content)
+    is_task_file = kind == FileKind.TASK_FILE
+    detect = detect_work_extension if is_task_file else detect_extension
+    extension = await asyncio.to_thread(detect, filename, content)
     if extension is None:
-        raise FileNotSupportedError
+        raise TaskFileNotSupportedError if is_task_file else FileNotSupportedError
 
     file_id = generate_id()
     file = FileAsset(
@@ -52,7 +64,7 @@ async def upload_file(
         # Only IDs, because a file name can hold a candidate's name
         storage_key=f"organisations/{organisation_id}/{kind}/{file_id}{extension}",
         filename=clean_filename(filename, extension),
-        mime_type=MIME_TYPES[extension],
+        mime_type=WORK_MIME_TYPES[extension],
         size=len(content),
     )
     file.mark_created(context.user.id)
@@ -103,6 +115,21 @@ async def get_file(
     if file is None:
         raise NotFoundError
     return file
+
+
+async def list_task_files(
+    session: AsyncSession, organisation_id: str, file_ids: Collection[str]
+) -> dict[str, FileAsset]:
+    """The files that HR may give to candidates, by ID. Unknown ones are left out."""
+    rows = await session.scalars(
+        select(FileAsset).where(
+            FileAsset.id.in_(file_ids),
+            FileAsset.organisation_id == organisation_id,
+            FileAsset.kind == FileKind.TASK_FILE,
+            FileAsset.deleted_at.is_(None),
+        )
+    )
+    return {row.id: row for row in rows}
 
 
 async def create_link(

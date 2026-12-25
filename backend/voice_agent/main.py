@@ -735,6 +735,11 @@ def _follow_page(room: rtc.Room, events: PageEvents, runner: CallRouter) -> None
     """Pass on what the candidate does on the page. Nothing in it is a fact by itself."""
     hiding: asyncio.TimerHandle | None = None
 
+    def on_hidden() -> None:
+        # Again, because sharing often starts after the page is already hidden
+        if not runner.is_sharing:
+            runner.on_pause("left_page")
+
     def on_visible(is_visible: bool) -> None:
         nonlocal hiding
         if hiding is not None:
@@ -743,7 +748,7 @@ def _follow_page(room: rtc.Room, events: PageEvents, runner: CallRouter) -> None
         # Whoever shares a screen has to look at other windows
         if not is_visible and not runner.is_sharing:
             loop = asyncio.get_running_loop()
-            hiding = loop.call_later(HIDDEN_LIMIT_S, runner.on_pause, "left_page")
+            hiding = loop.call_later(HIDDEN_LIMIT_S, on_hidden)
 
     def handle(event: RoomEvent) -> None:
         match event.type:
