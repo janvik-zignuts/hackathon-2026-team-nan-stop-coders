@@ -67,7 +67,8 @@ Put them in `.env`. `.env.example` lists all of them.
 | Setting | Meaning |
 |---|---|
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | From the LiveKit Cloud project settings. Used by the API and the agent |
-| `DEEPGRAM_API_KEY`, `OPEN_AI_KEY` | Agent only |
+| `DEEPGRAM_API_KEY` | Agent only |
+| `OPEN_AI_API_KEY` | The agent and the worker. The agent also reads the older name `OPEN_AI_KEY`, the worker does not |
 | `INTERNAL_SERVICE_TOKEN` | The same long random value for the API and the agent. While it is empty, `/internal` refuses everything |
 | `BACKEND_INTERNAL_URL` | Where the agent finds the API |
 | `PLAN_SOURCE` | `http` (default), or `fixture` to use the sample plan for every interview |
