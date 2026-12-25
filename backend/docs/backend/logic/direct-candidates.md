@@ -16,7 +16,10 @@ Code: `src/direct_candidates`, `src/jobs` (job endpoints and job skills).
 3. Several resumes for one job: each is read as in step 1, `GET /resume-readings?ids=…` refreshes them together, and `GET /resume-readings/{id}/preview` shows the file: a PDF as a link that opens in the browser for 5 minutes, a DOCX as its text. Download links elsewhere still always download. `POST /candidates/bulk` saves them, and reports a reason for each one not added.
 4. A list (`/candidates/imports/check` then `/confirm`) names the job of each row by title. Of two jobs with one title, the newest active one is used. Only name, email and job are required.
 
-Nothing sends a message. The invite is sent when HR sets the interview time.
+By default nothing is sent. `POST /candidates` can do two more things, in the same transaction:
+
+- `interview` creates the [voice invitation](voice-interviews.md). When that is refused, the person is not added.
+- `send_email` sends one email: `added_direct`, or the email of the invitation. Several people at once and lists never send one.
 
 ## Rules
 
@@ -34,7 +37,7 @@ Nothing sends a message. The invite is sent when HR sets the interview time.
 - People of the same job and template share it, so they can be compared. The person who chooses the template approves it, and it is locked at once.
 - The application stays `NORMAL` and gets `campaign_id` and `campaign_job_id`. Its job can no longer change.
 - The next step is `move_forward` with an interview time. This sends the invite.
-- Before this, a `NORMAL` application has no steps, and messages give 409.
+- Before this, a `NORMAL` application has no steps, and messages with a personal link give 409. The emails about a voice invitation work.
 - There is a second way: a [voice invitation](voice-interviews.md) without a template. It asks about the job's skills and gives an assessment, but no marks. Someone who has one of these cannot also get an interview from a template.
 
 ## Known limits

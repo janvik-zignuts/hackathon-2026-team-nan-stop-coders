@@ -6,6 +6,7 @@ sent them and what they hold, and decides itself what happens.
 
 import logging
 from collections import deque
+from collections.abc import Callable, Collection
 from typing import Any
 
 from pydantic import ValidationError
@@ -151,7 +152,11 @@ class PageEvents:
 
     def read(self, packet: rtc.DataPacket) -> RoomEvent | None:
         sender = packet.participant.identity if packet.participant else None
-        if sender != self._identity or packet.topic != ROOM_EVENT_TOPIC:
+        if (
+            sender is None
+            or not self._knows(sender)
+            or packet.topic != ROOM_EVENT_TOPIC
+        ):
             return None
         if len(packet.data) > MAX_BYTES:
             logger.warning("Page event too large")
@@ -161,7 +166,11 @@ class PageEvents:
         except ValidationError:
             logger.warning("Page event not valid")
             return None
-        if event.type not in FROM_PAGE or event.interview_id != self._interview_id:
+        if (
+            event.type not in FROM_PAGE
+            or event.interview_id != self._interview_id
+            or not self._allows(sender, event.type)
+        ):
             return None
         # A chat message that is sent again gets its receipt again, so the runner
         # handles those itself
@@ -170,3 +179,39 @@ class PageEvents:
                 return None
             self._seen.append(event.id)
         return event
+
+    def _knows(self, sender: str) -> bool:
+        return sender == self._identity
+
+    def _allows(self, _sender: str, _type: RoomEventType) -> bool:
+        return True
+
+
+# In person, the candidate can write on any computer. They answer, pause and end where
+# the microphone is
+FROM_ANY_STATION = frozenset(
+    {RoomEventType.READY, RoomEventType.CHAT, RoomEventType.TYPING}
+)
+
+
+class StationEvents(PageEvents):
+    """Reads the messages of the computers of an in-person interview."""
+
+    def __init__(
+        self,
+        interview_id: str,
+        identities: Collection[str],
+        microphone_identity: Callable[[], str | None],
+    ) -> None:
+        super().__init__(interview_id, "")
+        self._identities = frozenset(identities)
+        self._microphone_identity = microphone_identity
+
+    def _knows(self, sender: str) -> bool:
+        return sender in self._identities
+
+    def _allows(self, sender: str, type_: RoomEventType) -> bool:
+        if type_ is RoomEventType.VISIBILITY:
+            # These are computers of the company, so a hidden page says nothing
+            return False
+        return type_ in FROM_ANY_STATION or sender == self._microphone_identity()
