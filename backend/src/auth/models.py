@@ -1,6 +1,16 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.models import ID_LENGTH, AuditedBase
@@ -60,9 +70,39 @@ class UserSession(AuditedBase):
     token_hash: Mapped[str] = mapped_column(
         String(200), unique=True, comment="Hash of the cookie value"
     )
+    previous_token_hash: Mapped[str | None] = mapped_column(
+        String(200), comment="Hash of the refresh token replaced by the current one"
+    )
+    rotated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="When the refresh token was last replaced"
+    )
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), comment="Login ends at this time"
     )
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), comment="Set on logout or when access is removed"
+    )
+
+
+class OneTimeToken(AuditedBase):
+    __tablename__ = "one_time_token"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('password_reset')", name="ck_one_time_token_kind_allowed"
+        ),
+        {"comment": "Links that work once, such as a password reset"},
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), ForeignKey("app_user.id"), index=True, comment="The person"
+    )
+    kind: Mapped[str] = mapped_column(String(40), comment="password_reset")
+    token_hash: Mapped[str] = mapped_column(
+        String(200), unique=True, comment="Hash of the link's token"
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), comment="Link stops working after this"
+    )
+    used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="Set when the link is used; it works once"
     )

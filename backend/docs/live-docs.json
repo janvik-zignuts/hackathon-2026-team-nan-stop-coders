@@ -1,0 +1,15 @@
+{
+  "title": "Verviq API and database",
+  "artifact_url": "https://claude.ai/artifact/DDsVoyL67rFhGhcCdeHvTV",
+  "branch": "develop",
+  "swagger_url": "",
+  "app": "src.main:app",
+  "base": "src.models:Base",
+  "models_dir": "src",
+  "notes": ["docs/frontend/integrations/*.md"],
+  "guides": ["docs/backend/*.md", "docs/backend/logic/*.md"],
+  "build_env": {
+    "DATABASE_URL": "postgresql+asyncpg://docs:docs@localhost/docs",
+    "SECRET_KEY": "docs-build-only-not-a-real-secret"
+  }
+}

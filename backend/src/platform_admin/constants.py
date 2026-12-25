@@ -1,0 +1,11 @@
+class PlatformMessage:
+    ORGANISATIONS_LISTED = "Organisations fetched successfully."
+    ORGANISATION_FETCHED = "Organisation fetched successfully."
+    ORGANISATION_INVITED = "Invite sent by email. You can also copy the link now."
+    ORGANISATION_INVITED_NO_EMAIL = "Organisation invited, but the email was not sent. Copy the link now or renew it."
+    REMOVED = "Removed successfully. The email can be used again."
+    APPROVED = "Organisation approved successfully."
+    REJECTED = "Organisation rejected successfully."
+    ACTIVATED = "Organisation activated successfully."
+    DEACTIVATED = "Organisation deactivated. Everyone in it was logged out."
+    MODULES_UPDATED = "Modules updated successfully."
