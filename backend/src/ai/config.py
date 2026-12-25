@@ -14,6 +14,12 @@ class AISettings(BaseSettings):
     # Empty means that AI tasks fail with a clear code, so the app still runs without it
     OPEN_AI_API_KEY: SecretStr = SecretStr("")
     OPEN_AI_MODEL: str = "gpt-6.2-sol"
+    # For reading resumes and job descriptions. Empty means OPEN_AI_MODEL
+    EXTRACTION_OPEN_AI_MODEL: str = ""
+
+    @property
+    def extraction_model(self) -> str:
+        return self.EXTRACTION_OPEN_AI_MODEL.strip() or self.OPEN_AI_MODEL
 
 
 ai_settings = AISettings()

@@ -14,6 +14,11 @@ class RulesAlreadyMetError(AppError):
     message = CandidateMessage.RULES_ALREADY_MET
 
 
+class UploadChangedError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = CandidateMessage.UPLOAD_CHANGED
+
+
 class ResumeNotFoundError(NotFoundError):
     message = CandidateMessage.NO_RESUME
 

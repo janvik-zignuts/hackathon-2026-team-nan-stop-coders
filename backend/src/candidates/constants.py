@@ -142,7 +142,7 @@ class RowProblem:
     EMAIL_MISSING = "The email is missing"
     EMAIL_NOT_COMPLETE = "The email is not complete"
     EMAIL_TOO_LONG = "The email is too long"
-    ALREADY_ADDED = "Already added for this job"
+    ALREADY_ADDED = "Already in this campaign, or has another application in progress"
     PHONE_TOO_LONG = "The phone number is too long"
     DEGREE_TOO_LONG = "The degree is too long"
     LOCATION_TOO_LONG = "The location is too long"
@@ -171,6 +171,10 @@ class CandidateMessage:
     NOT_OPEN = "Candidates can be added only while the campaign is published."
     CLOSING_DATE_PASSED = "The closing date has passed, so nobody can be added."
     RULES_ALREADY_MET = "This person already meets every rule."
+    UPLOAD_CHANGED = (
+        "Someone in the list was added elsewhere at the same moment, so nobody was "
+        "added. Check the list again."
+    )
     NO_RESUME = "This person has no resume."
     RESUME_TOO_LARGE = "The resume is too large. The limit is 5 MB."
     RESUME_NOT_SUPPORTED = "The resume must be a PDF or DOCX file."

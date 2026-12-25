@@ -7,22 +7,47 @@ from decimal import Decimal
 from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.campaigns.constants import CampaignStatus
+from src.audit import service as audit_service
+from src.auth.service import AuthContext
+from src.campaigns.constants import CampaignStatus, SkillNeed
 from src.campaigns.exceptions import SetupFieldError
 from src.campaigns.models import Campaign, CampaignJob
+from src.candidates import utils as candidate_utils
+from src.candidates.constants import FINAL_STAGES
 from src.candidates.models import Application
 from src.jobs.constants import (
     DESCRIPTION_MIN_LENGTH,
+    SKILL_WEIGHTS,
     TITLE_MIN_LENGTH,
+    AuditAction,
     CampaignJobStatus,
     EmploymentType,
     JobMessage,
     JobStatus,
 )
-from src.jobs.exceptions import JobHasApplicationsError, JobInUseError, JobSharedError
-from src.jobs.models import Job
-from src.jobs.schemas import CampaignJobInput, CampaignJobRead, JobBrief, JobDetails
+from src.jobs.exceptions import (
+    JobHasApplicationsError,
+    JobInCampaignError,
+    JobInUseError,
+    JobNotFoundError,
+    JobSharedError,
+)
+from src.jobs.models import Job, JobSkill
+from src.jobs.schemas import (
+    CampaignJobInput,
+    CampaignJobRead,
+    JobBrief,
+    JobCreate,
+    JobDetails,
+    JobListItem,
+    JobRead,
+    JobSkillInput,
+    JobSkillRead,
+    JobUpdate,
+)
 from src.models import generate_id
+from src.organisations import service as organisation_service
+from src.pagination import PaginationParams
 
 # The fields that belong to the job itself, not to its place in one campaign
 JOB_FIELDS = (
@@ -427,3 +452,302 @@ async def count_applied(session: AsyncSession, campaign_id: str) -> dict[str, in
         .group_by(Application.job_id)
     )
     return {job_id: count for job_id, count in rows}
+
+
+# --- Jobs on their own, for people added without a campaign ---
+
+
+def _active_application_count():
+    return (
+        select(func.count())
+        .select_from(Application)
+        .where(
+            Application.job_id == Job.id,
+            Application.deleted_at.is_(None),
+            Application.withdrawn_at.is_(None),
+            Application.stage.not_in(FINAL_STAGES),
+        )
+        .correlate(Job)
+        .scalar_subquery()
+    )
+
+
+def _skill_count():
+    return (
+        select(func.count())
+        .select_from(JobSkill)
+        .where(JobSkill.job_id == Job.id, JobSkill.deleted_at.is_(None))
+        .correlate(Job)
+        .scalar_subquery()
+    )
+
+
+def _in_campaign(job_id: str):
+    """A campaign that is not deleted lists the job."""
+    return (
+        select(CampaignJob.id)
+        .join(Campaign, Campaign.id == CampaignJob.campaign_id)
+        .where(
+            CampaignJob.job_id == job_id,
+            CampaignJob.deleted_at.is_(None),
+            Campaign.deleted_at.is_(None),
+        )
+    )
+
+
+def _list_item(job: Job, skill_count: int, active: int) -> JobListItem:
+    return JobListItem(
+        id=job.id,
+        title=job.title,
+        department=job.department,
+        employment_type=job.employment_type,
+        experience_min=job.experience_min,
+        experience_max=job.experience_max,
+        openings=job.openings,
+        status=JobStatus(job.status),
+        skill_count=skill_count,
+        active_applications=active,
+        created_at=job.created_at,
+    )
+
+
+async def list_jobs(
+    session: AsyncSession,
+    context: AuthContext,
+    *,
+    page: PaginationParams,
+    search: str | None,
+    status: JobStatus | None,
+) -> tuple[list[JobListItem], int]:
+    """Every job of the organisation, from campaigns and created on its own."""
+    query = select(
+        Job,
+        _skill_count().label("skill_count"),
+        _active_application_count().label("active"),
+    ).where(Job.organisation_id == context.organisation_id, Job.deleted_at.is_(None))
+    if search:
+        query = query.where(Job.title.icontains(search, autoescape=True))
+    if status is not None:
+        query = query.where(Job.status == status)
+    query = query.order_by(Job.created_at.desc(), Job.id)
+    rows, total = await organisation_service.fetch_page(session, query, page)
+    return [_list_item(job, skills, active) for job, skills, active in rows], total
+
+
+async def _load_job(
+    session: AsyncSession, organisation_id: str, job_id: str, *, lock: bool = False
+) -> Job:
+    query = select(Job).where(
+        Job.id == job_id,
+        Job.organisation_id == organisation_id,
+        Job.deleted_at.is_(None),
+    )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    job = await session.scalar(query)
+    if job is None:
+        raise JobNotFoundError
+    return job
+
+
+async def _list_skills(session: AsyncSession, job_id: str) -> list[JobSkill]:
+    rows = await session.scalars(
+        select(JobSkill)
+        .where(JobSkill.job_id == job_id, JobSkill.deleted_at.is_(None))
+        .order_by(JobSkill.position, JobSkill.created_at)
+    )
+    return list(rows)
+
+
+async def get_job(session: AsyncSession, context: AuthContext, job_id: str) -> JobRead:
+    job = await _load_job(session, context.organisation_id, job_id)
+    skills = await _list_skills(session, job.id)
+    active = await session.scalar(
+        select(_active_application_count()).select_from(Job).where(Job.id == job.id)
+    )
+    campaigns = await session.scalar(
+        select(func.count()).select_from(_in_campaign(job.id).subquery())
+    )
+    has_applications = await session.scalar(
+        select(
+            exists().where(
+                Application.job_id == job.id, Application.deleted_at.is_(None)
+            )
+        )
+    )
+    item = _list_item(job, len(skills), active or 0)
+    return JobRead(
+        **item.model_dump(),
+        description=job.description,
+        skills=[JobSkillRead.model_validate(skill) for skill in skills],
+        campaign_count=campaigns or 0,
+        can_edit_details=not campaigns and not has_applications,
+    )
+
+
+def _save_skills(
+    session: AsyncSession,
+    job: Job,
+    current: Sequence[JobSkill],
+    wanted: Sequence[JobSkillInput],
+    actor_id: str,
+) -> bool:
+    """Make the job's skills the wanted list. Return whether anything changed."""
+    by_name = {skill.name.casefold(): skill for skill in current}
+    changed = False
+    for position, item in enumerate(wanted):
+        skill = by_name.pop(item.name.casefold(), None)
+        if skill is None:
+            skill = JobSkill(
+                organisation_id=job.organisation_id,
+                job_id=job.id,
+                name=item.name,
+                need=item.need,
+                position=position,
+            )
+            skill.mark_created(actor_id)
+            session.add(skill)
+            changed = True
+        elif (skill.name, skill.need, skill.position) != (
+            item.name,
+            item.need,
+            position,
+        ):
+            skill.name, skill.need, skill.position = item.name, item.need, position
+            skill.mark_updated(actor_id)
+            changed = True
+    for skill in by_name.values():
+        skill.mark_deleted(actor_id)
+        changed = True
+    return changed
+
+
+def _audit(
+    session: AsyncSession,
+    context: AuthContext,
+    job: Job,
+    action: AuditAction,
+    before: dict | None,
+    after: dict | None,
+) -> None:
+    audit_service.record_event(
+        session,
+        action=action,
+        entity_type=Job.__tablename__,
+        entity_id=job.id,
+        organisation_id=job.organisation_id,
+        actor_id=context.user.id,
+        actor_label=context.user.name,
+        before=before,
+        after=after,
+    )
+
+
+def _snapshot(job: Job) -> dict:
+    return {
+        "title": job.title,
+        "status": job.status,
+        "openings": job.openings,
+        "employment_type": job.employment_type,
+        "experience_min": None
+        if job.experience_min is None
+        else str(job.experience_min),
+        "experience_max": None
+        if job.experience_max is None
+        else str(job.experience_max),
+    }
+
+
+async def create_job(
+    session: AsyncSession, context: AuthContext, data: JobCreate
+) -> JobRead:
+    job = Job(
+        organisation_id=context.organisation_id,
+        **data.model_dump(include=set(JOB_FIELDS)),
+        openings=data.openings,
+        status=data.status,
+    )
+    job.mark_created(context.user.id)
+    session.add(job)
+    await session.flush()
+    _save_skills(session, job, [], data.skills, context.user.id)
+    after = _snapshot(job) | {"skills": [item.name for item in data.skills]}
+    _audit(session, context, job, AuditAction.JOB_CREATED, None, after)
+    await session.commit()
+    return await get_job(session, context, job.id)
+
+
+async def update_job(
+    session: AsyncSession, context: AuthContext, job_id: str, data: JobUpdate
+) -> JobRead:
+    """Status, openings and skills can always change. The details only while no
+    campaign uses the job and nobody has applied, like in a campaign."""
+    job = await _load_job(session, context.organisation_id, job_id, lock=True)
+    before = _snapshot(job)
+    sent = data.model_dump(exclude_unset=True, exclude={"skills"})
+    details = {
+        name: value
+        for name, value in sent.items()
+        if name in JOB_FIELDS and getattr(job, name) != value
+    }
+    if details:
+        if await session.scalar(select(_in_campaign(job.id).exists())):
+            raise JobInCampaignError
+        if await session.scalar(
+            select(
+                exists().where(
+                    Application.job_id == job.id, Application.deleted_at.is_(None)
+                )
+            )
+        ):
+            raise JobHasApplicationsError
+    changes = {
+        **details,
+        **{
+            name: sent[name]
+            for name in ("openings", "status")
+            if name in sent and getattr(job, name) != sent[name]
+        },
+    }
+    for name, value in changes.items():
+        setattr(job, name, value)
+    low, high = job.experience_min, job.experience_max
+    if low is not None and high is not None and high < low:
+        raise SetupFieldError("body.experience_max", JobMessage.EXPERIENCE_ORDER)
+    skills_changed = False
+    if data.skills is not None:
+        current = await _list_skills(session, job.id)
+        skills_changed = _save_skills(
+            session, job, current, data.skills, context.user.id
+        )
+    if changes or skills_changed:
+        job.mark_updated(context.user.id)
+        after = _snapshot(job)
+        if skills_changed:
+            after["skills"] = [item.name for item in data.skills or []]
+        _audit(session, context, job, AuditAction.JOB_UPDATED, before, after)
+    await session.commit()
+    return await get_job(session, context, job.id)
+
+
+async def list_skills_to_match(
+    session: AsyncSession, organisation_id: str, job_id: str
+) -> list[candidate_utils.SkillToMatch]:
+    """The job's own skills, for matching the resume of a person added directly."""
+    rows = await session.scalars(
+        select(JobSkill)
+        .where(
+            JobSkill.organisation_id == organisation_id,
+            JobSkill.job_id == job_id,
+            JobSkill.deleted_at.is_(None),
+        )
+        .order_by(JobSkill.position, JobSkill.created_at)
+    )
+    return [
+        candidate_utils.SkillToMatch(
+            id=skill.id,
+            name=skill.name,
+            weight=SKILL_WEIGHTS.get(skill.need, SKILL_WEIGHTS[SkillNeed.REQUIRED]),
+        )
+        for skill in rows
+    ]

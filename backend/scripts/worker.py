@@ -31,6 +31,8 @@ from src.campaigns.constants import SUGGEST_SETUP_JOB
 from src.candidate_portal import models as candidate_portal_models  # noqa: F401
 from src.candidates import tasks as candidate_tasks
 from src.database import async_session_factory, engine
+from src.direct_candidates import tasks as direct_candidate_tasks
+from src.direct_candidates.constants import READ_RESUME_JOB
 from src.email import client as email_client
 from src.exceptions import ExternalServiceError
 from src.interviews import models as interview_models  # noqa: F401
@@ -54,6 +56,7 @@ HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {
     "match_resume": candidate_tasks.match_resume,
     "mark_attempt": attempt_tasks.mark_attempt,
     "send_message": message_tasks.send_message,
+    READ_RESUME_JOB: direct_candidate_tasks.read_resume,
 }
 
 
