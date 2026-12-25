@@ -4,17 +4,18 @@ Goes from a job to a setup that is ready to publish. Code: `src/campaigns` (skil
 
 ## Kinds of round
 
-AI never invents a kind. It chooses from this list, and fills in the name, topics and content.
+AI never invents a kind. It chooses from this list, and fills in the name, topics and content. Candidates can take every kind except `group_discussion`.
 
-| Kind | Proof of a skill | Content | Candidates can take it |
+| Kind | Proof of a skill | Content | Code of the candidate's side |
 |---|---|---|---|
-| `test` | `know` | `test_question` rows | Yes |
-| `interview` | `explain` | `interview_question` rows | Yes |
-| `roleplay` | `handle_person` | `campaign_step.content` | Not yet |
-| `work_task` | `make` | `campaign_step.content` | Not yet |
-| `external` | `do_physically` | `campaign_step.content`: instructions and a scorecard | Not yet: the team cannot enter scores |
+| `test` | `know` | `test_question` rows | `src/attempts` |
+| `interview` | `explain` | `interview_question` rows | `src/interviews`, `src/voice_interviews` |
+| `work_task` | `make` | `campaign_step.content` | `src/work_tasks`, and `src/projects` for a project |
+| `group_discussion` | None of its own: also checks `explain` | `campaign_step.content` | Not built yet, see below |
 
-Content outside questions always has `criteria`: skill, what to look for and marks. The marks total 100.
+The content of a work task or a group discussion always has `criteria`: skill, what to look for and marks. The marks total 100.
+
+Handling people and work with hands have no round of their own. Candidates can only talk about them, so they use `explain`. When HR asks for such a round (`match_round_request`), AI gives the closest kind and says in `reason` what it does not cover.
 
 ## Order
 
@@ -31,8 +32,27 @@ Content outside questions always has `criteria`: skill, what to look for and mar
 ## Checks by code
 
 - AI answers go through `ai_service.generate_checked`: problems are sent back, up to 2 more tries. After that, what can be saved is saved, and the rest shows up as a problem for the person.
-- `rounds/utils.py` holds the rules: `find_plan_problems` (1 to 4 rounds, shares of 100, a skill for each round, every must-have skill in a round) and `find_content_problems`. Every must-have skill of a round needs a question or a line in the scoring guide.
-- `find_run_problems` decides what can be published. The stage of a candidate has the name of a kind, so one job can run one test and one interview, with the test first. To open another kind, build its candidate or scoring side, extend the stages, and add it to `RUNNABLE_KINDS`.
+- `rounds/utils.py` holds the rules: `find_plan_problems` (1 to 10 rounds, shares of 100, a skill for each round, every must-have skill in a round) and `find_content_problems`. Every must-have skill of a round needs a question or a line in the scoring guide.
+- `find_run_problems` decides what can be published: every kind in `RUNNABLE_KINDS`, in any order, and as often as needed. `application.stage` is the kind of the current round, and `application.current_step_id` says which one. Never find a round by its kind alone.
+
+## Group discussion: set up here, run elsewhere
+
+The setup is complete: HR adds the round, gets or writes the content, and approves it. Running it is a separate part that is not built yet. Until then `RUNNABLE_KINDS` leaves the kind out, which blocks publishing, starting it, and AI planning one by itself. HR can still add one, or ask for it in their own words.
+
+What the running part reads:
+
+| Where | What |
+|---|---|
+| `campaign_step.content` | `topic`, `background`, `min_people`, `max_people`, `criteria[]` (`skill_id`, `text`, `marks`) |
+| `campaign_step.minutes` | Length of the discussion |
+| `application.current_step_id` | Who is in this round. `stage` is `group_discussion` |
+
+What it has to do:
+
+1. Make groups, choose a time and tell the candidates. The candidate's page and the email now only say that a time will follow (`discussion_next`).
+2. Create one `attempt` for each person, and end it with `attempts.service.finish_attempt`. That adds one empty `mark` for each line of `criteria`, and `mark.criterion` is the number of the line, from 0.
+3. Fill in the suggested marks. `attempts.tasks._load_result` only reads work tasks, so AI marks of what was said need their own source there. Until then a person gives the marks. Scores, comparing and exports already work with `mark.criterion`.
+4. Remove the kind from the exception in `RUNNABLE_KINDS`. This opens publishing and the AI plan.
 
 ## Interviewers and must-ask questions
 
@@ -61,5 +81,5 @@ Content outside questions always has `criteria`: skill, what to look for and mar
 ## Known limits
 
 - With `AI_PROVIDER=demo`, all of it is prepared text, and a second rewrite of the same interview question fails.
-- AI suggests a code question when the job needs coding. People can add one to any test. Other coding goes to a work task, which cannot be published yet.
+- AI suggests a code question when the job needs coding. People can add one to any test. Other coding goes to a work task.
 - An uploaded job description file is stored, but not read.

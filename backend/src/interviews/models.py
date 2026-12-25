@@ -215,6 +215,12 @@ class InterviewWindow(AuditedBase):
         unique=True,
         comment="One window for each application",
     )
+    step_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("campaign_step.id"),
+        index=True,
+        comment="Interview round it is for. A later interview replaces it",
+    )
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), comment="From")
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), comment="Until")
     time_zone: Mapped[str] = mapped_column(

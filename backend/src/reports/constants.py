@@ -142,7 +142,12 @@ class AuditAction(StrEnum):
     REVIEW_REMOVED = "application.review_removed"
 
 
-STEP_NAMES = {"test": "online test", "interview": "interview"}
+STEP_NAMES = {
+    "test": "online test",
+    "interview": "interview",
+    "work_task": "work task",
+    "group_discussion": "group discussion",
+}
 
 
 class ReportMessage:

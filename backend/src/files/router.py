@@ -22,8 +22,10 @@ STORAGE_DOWN = "File storage is not set up or not available"
     summary="Upload a file",
     description=(
         "Send `multipart/form-data`. Requires `campaigns.create` or `campaigns.update` "
-        "for a `job_description`, and `candidates.create` or `candidates.update` for a "
-        "`resume`. Only PDF and DOCX, up to 10 MB. The file is stored privately. Use "
+        "for a `job_description` or a `task_file`, and `candidates.create` or `candidates.update` for a "
+        "`resume`. A `submission` is refused here: candidates hand it in themselves. "
+        "Only PDF and DOCX, up to 10 MB. A `task_file` can also be XLSX, CSV, PNG, JPG or "
+        "WEBP. Put its `id` in `content.attachments` of a work task. The file is stored privately. Use "
         "the returned `id` in other APIs."
     ),
     responses=error_responses(
@@ -31,7 +33,7 @@ STORAGE_DOWN = "File storage is not set up or not available"
             401: NOT_LOGGED_IN,
             403: "No permission for this kind of file, or wrong origin",
             413: "The file is larger than 10 MB",
-            415: "Not a real PDF or DOCX file",
+            415: "Not a type that this kind accepts, or the content does not fit the name",
             422: "Validation failed",
             503: STORAGE_DOWN,
         }
@@ -41,7 +43,7 @@ async def upload_file(
     context: ActiveUser,
     session: DbSession,
     kind: Annotated[FileKind, Form(description="What the file is")],
-    file: Annotated[UploadFile, File(description="PDF or DOCX, up to 10 MB")],
+    file: Annotated[UploadFile, File(description="Up to 10 MB")],
 ) -> ApiResponse[FileRead]:
     try:
         saved = await service.upload_file(
@@ -66,8 +68,8 @@ async def upload_file(
     operation_id="get_file_link",
     summary="Get a download link",
     description=(
-        "Requires `campaigns.read` for a `job_description` and `candidates.read` for a "
-        "`resume`. The link works for 5 minutes, for anyone who has it. Ask for a new "
+        "Requires `campaigns.read` for a `job_description` or a `task_file`, and `candidates.read` for a "
+        "`resume` or a `submission`. The link works for 5 minutes, for anyone who has it. Ask for a new "
         "one each time."
     ),
     responses=error_responses(

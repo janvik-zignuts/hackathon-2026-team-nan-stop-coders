@@ -199,10 +199,13 @@ async def _load_claims(session: AsyncSession, application_id: str) -> dict[str, 
 
 
 async def _plan_campaign(
-    session: AsyncSession, application: Application, skills: Sequence[_Skill]
+    session: AsyncSession,
+    application: Application,
+    step: CampaignStep,
+    skills: Sequence[_Skill],
 ) -> list[_Planned]:
     names = {skill.id: skill.name for skill in skills}
-    planned = await interview_service.build_question_plan(session, application)
+    planned = await interview_service.build_question_plan(session, application, step)
     return [
         _Planned(
             asked_by=question.asked_by,
@@ -399,9 +402,15 @@ def _shorten(text: str, limit: int) -> str:
 
 
 async def build_plan(
-    session: AsyncSession, application: Application, request: PlanRequest
+    session: AsyncSession,
+    application: Application,
+    step: CampaignStep | None,
+    request: PlanRequest,
 ) -> live_contract.LivePlan:
-    """The complete plan of one interview. It is saved once and never changes."""
+    """The complete plan of one interview. It is saved once and never changes.
+
+    `step` is the interview round, or None for an interview without a campaign.
+    """
     row = (
         await session.execute(
             select(Job, Organisation)
@@ -431,13 +440,11 @@ async def build_plan(
         )
         for question in request.questions
     ]
-    step = None
-    if application.campaign_job_id is not None:
-        step = await interview_service.find_interview_step(session, application)
-        if step is None:
-            raise PlanNotPossibleError
+    if application.campaign_job_id is not None and step is None:
+        raise PlanNotPossibleError
+    if step is not None:
         leads = round_utils.read_interview_setup(step).interviewers
-        questions = own + await _plan_campaign(session, application, skills)
+        questions = own + await _plan_campaign(session, application, step, skills)
         planned = _place_in_sections(questions, leads)
     else:
         planned = own + _plan_direct(title, skills, claims)

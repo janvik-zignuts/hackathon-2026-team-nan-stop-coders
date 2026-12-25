@@ -94,11 +94,17 @@ export function CodeAnswer({ attemptId, question, value, onChange }: CodeAnswerP
       <div role="status" className="flex flex-col gap-2">
         {run.error && <p>{errorText(run.error)}</p>}
         {run.data && <p>{run.data.message}</p>}
+        {run.data?.compile_error && (
+          <dl className="rounded-lg border p-3">
+            <Sample label="Error" text={run.data.compile_error} />
+          </dl>
+        )}
         {run.data?.results.map((result, index) => (
           <dl key={index} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-3">
             <Sample label={result.passed ? 'Passed' : 'Not passed'} text={result.input} />
-            <Sample label="Expected output" text={result.expected} />
+            <Sample label="Expected output" text={result.expected ?? ''} />
             <Sample label="Your output" text={result.output} />
+            {result.error && <Sample label="Error" text={result.error} />}
           </dl>
         ))}
       </div>

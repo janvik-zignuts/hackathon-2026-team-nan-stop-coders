@@ -32,8 +32,10 @@ from src.messages.constants import MessageTemplate
 from src.models import generate_id
 from src.reports import service as report_service
 from src.reports.constants import ScoreStatus
+from src.reports.utils import find_current_step
 from src.reviews.constants import (
     MIN_TIME_AFTER_CONTINUE,
+    OPEN_TEMPLATES,
     RETURN_LIMIT_AFTER_CONTINUE,
     AuditAction,
     BulkAction,
@@ -202,6 +204,7 @@ async def _set_window(
     await interview_service.set_window(
         session,
         application=application,
+        step=step,
         starts_at=window.starts_at,
         ends_at=window.ends_at,
         time_zone=window.time_zone,
@@ -302,19 +305,18 @@ async def _decide(
     from_stage = Stage(application.stage)
     stage = from_stage
     on_hold = False
+    opened: CampaignStep | None = None
     template: MessageTemplate | None = None
     values: dict[str, str] | None = None
 
     if outcome == DecisionOutcome.MOVE_FORWARD:
-        step = await _find_step_to_open(
+        opened = await _find_step_to_open(
             session, campaign, application, steps, overview.next_step
         )
-        stage = Stage(step.kind)
-        if step.kind == StepKind.INTERVIEW:
-            values = await _set_window(session, context, application, step, window)
-            template = MessageTemplate.INTERVIEW_INVITE
-        else:
-            template = MessageTemplate.TEST_OPEN
+        stage = Stage(opened.kind)
+        template = OPEN_TEMPLATES[StepKind(opened.kind)]
+        if opened.kind == StepKind.INTERVIEW:
+            values = await _set_window(session, context, application, opened, window)
     elif outcome == DecisionOutcome.HOLD:
         if application.on_hold:
             raise ReviewConflictError(ReviewMessage.ALREADY_ON_HOLD)
@@ -342,6 +344,8 @@ async def _decide(
 
     before = {"stage": from_stage, "on_hold": application.on_hold}
     application.stage = stage
+    if opened is not None:
+        application.current_step_id = opened.id
     application.on_hold = on_hold
     application.version += 1
     application.mark_updated(context.user.id)
@@ -353,6 +357,7 @@ async def _decide(
         reason=reason,
         from_stage=from_stage,
         to_stage=stage,
+        step_id=opened.id if opened else None,
         unchecked_warnings=overview.warnings_to_check,
     )
     decision.mark_created(context.user.id)
@@ -365,6 +370,7 @@ async def _decide(
         before=before,
         after={
             "stage": stage,
+            "step_id": application.current_step_id,
             "on_hold": on_hold,
             "outcome": outcome,
             "unchecked_warnings": overview.warnings_to_check,
@@ -408,7 +414,7 @@ async def _find_step_to_open(
     attempts = await attempt_service.latest_attempts(session, [application.id])
     if any(attempt.state != AttemptState.SUBMITTED for attempt in attempts.values()):
         raise ReviewConflictError(ReviewMessage.STEP_UNFINISHED)
-    current = next((step for step in steps if step.kind == application.stage), None)
+    current = find_current_step(application, steps)
     # A stage never moves backwards
     if next_step is None or (current and next_step.position <= current.position):
         raise ReviewConflictError(ReviewMessage.NO_NEXT_STEP)
@@ -506,12 +512,16 @@ async def _check_same_next_step(
     overviews = await report_service.load_overviews(
         session, applications, steps, skills
     )
-    # Each job has its own steps, so people of different jobs are compared by the kind
-    kinds = {
-        step.kind if (step := overviews[application.id].next_step) else None
+    # Each job has its own steps, so people of different jobs are compared by the kind.
+    # People of one job must also wait for the same round
+    next_steps = {
+        (application.campaign_job_id, step.id if step else None): step
         for application in applications
+        for step in [overviews[application.id].next_step]
     }
-    if len(kinds) != 1 or None in kinds:
+    kinds = {step.kind if step else None for step in next_steps.values()}
+    is_mixed = len({job_id for job_id, _ in next_steps}) != len(next_steps)
+    if len(kinds) != 1 or None in kinds or is_mixed:
         raise ReviewConflictError(ReviewMessage.DIFFERENT_STEPS)
     if StepKind.INTERVIEW in kinds and window is None:
         raise InvalidFieldError("body.window", ReviewMessage.WINDOW_REQUIRED)
@@ -791,7 +801,11 @@ async def leave_step_out(
         )
     if step.kind == StepKind.INTERVIEW:
         window = await interview_service.get_window(session, application.id)
-        if window is not None and window.new_time_request is not None:
+        if (
+            window is not None
+            and window.step_id in (None, step.id)
+            and window.new_time_request is not None
+        ):
             # Answered: there is no interview to find a time for
             window.new_time_request = None
             window.mark_updated(context.user.id)
