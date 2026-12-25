@@ -32,6 +32,11 @@ MIN_SUGGESTED_ROUNDS = 2
 DEFAULT_PASS_MARK = 50
 MAX_CRITERIA = 10
 REQUEST_MAX_LENGTH = 300
+# One interview question with its answer and a follow-up
+MINUTES_PER_QUESTION = 2
+MAX_RESUME_QUESTIONS = 10
+# How many AI writes. A person can add more
+MAX_MUST_ASK = 12
 
 
 class SubmitAs(StrEnum):
@@ -54,6 +59,7 @@ class AuditAction(StrEnum):
     PLAN_SUGGESTED = "round.plan_suggested"
     CONTENT_SUGGESTED = "round.content_suggested"
     CONTENT_CHANGED = "round.content_changed"
+    INTERVIEW_SETUP_CHANGED = "round.interview_setup_changed"
     QUESTION_REWRITTEN = "round.question_rewritten"
     APPROVED = "round.approved"
     REOPENED = "round.reopened"
@@ -81,6 +87,9 @@ class RoundMessage:
     FINALISED = "Job finalised successfully."
     JOB_REOPENED = "Job opened again."
 
+    INTERVIEW_SETUP_SAVED = "Interviewers saved successfully."
+
+    NOT_AN_INTERVIEW = "Only an AI interview has interviewers."
     SKILLS_FIRST = "Approve the skills first."
     PLAN_FIRST = "Approve the rounds first."
     HAS_QUESTIONS = "This round has questions. Change those instead."

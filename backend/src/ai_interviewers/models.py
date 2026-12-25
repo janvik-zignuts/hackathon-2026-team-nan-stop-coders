@@ -14,7 +14,8 @@ class AiInterviewer(AuditedBase):
     __tablename__ = "ai_interviewer"
     __table_args__ = (
         CheckConstraint(
-            "role IN ('hr', 'domain', 'manager')", name="ck_ai_interviewer_role_allowed"
+            "role IN ('hr', 'domain', 'manager', 'technical', 'culture')",
+            name="ck_ai_interviewer_role_allowed",
         ),
         CheckConstraint(
             "(version = 0) = (published IS NULL)", name="ck_ai_interviewer_published"
@@ -23,7 +24,9 @@ class AiInterviewer(AuditedBase):
     )
 
     name: Mapped[str] = mapped_column(String(120), comment="Name candidates see")
-    role: Mapped[str] = mapped_column(String(20), comment="hr / domain / manager")
+    role: Mapped[str] = mapped_column(
+        String(20), comment="hr / domain / manager / technical / culture"
+    )
     voice: Mapped[str] = mapped_column(
         String(20), comment="warm / clear / calm / lively"
     )

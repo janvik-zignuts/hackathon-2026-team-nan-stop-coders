@@ -95,7 +95,7 @@ from src.exceptions import ExternalServiceError, NotFoundError, UnauthorizedErro
 from src.files.models import FileAsset
 from src.files.utils import detect_extension
 from src.interviews.constants import TurnKind, WindowState
-from src.interviews.models import InterviewTurn, InterviewWindow
+from src.interviews.models import CandidateQuestion, InterviewTurn, InterviewWindow
 from src.interviews.utils import window_state
 from src.jobs import service as campaign_job_service
 from src.jobs.models import Job
@@ -108,6 +108,7 @@ from src.models import AuditedBase, generate_id
 from src.organisations.constants import OrganisationStatus
 from src.organisations.models import Organisation, OrganisationSettings
 from src.pagination import PaginatedData, PaginationParams
+from src.reports.models import Recommendation
 from src.reviews.models import Decision, Rating, StepLeftOut, TeamNote
 from src.storage import client as storage_client
 from src.storage.exceptions import StorageError
@@ -1147,7 +1148,10 @@ async def _remove_related_data(
             InterviewTurn,
             and_(
                 InterviewTurn.attempt_id.in_(attempt_ids),
-                InterviewTurn.kind.in_([TurnKind.OWN_ANSWER, TurnKind.FOLLOW_UP]),
+                or_(
+                    InterviewTurn.kind.in_([TurnKind.OWN_ANSWER, TurnKind.FOLLOW_UP]),
+                    InterviewTurn.candidate_question_id.is_not(None),
+                ),
             ),
             actor_id=actor_id,
             body=REMOVED,
@@ -1162,6 +1166,8 @@ async def _remove_related_data(
             first_score=None,
             reason="",
             quote="",
+            covered_points=None,
+            missed_points=None,
         )
         await _overwrite(
             session,
@@ -1174,6 +1180,28 @@ async def _remove_related_data(
             deleted_by=actor_id,
         )
 
+    await _overwrite(
+        session,
+        CandidateQuestion,
+        CandidateQuestion.application_id == application_id,
+        actor_id=actor_id,
+        body=REMOVED,
+        follow_up=REMOVED,
+        expected_points=[],
+        resume_quote="",
+        deleted_at=now,
+        deleted_by=actor_id,
+    )
+    await _overwrite(
+        session,
+        Recommendation,
+        Recommendation.application_id == application_id,
+        actor_id=actor_id,
+        summary="",
+        reasons=[],
+        deleted_at=now,
+        deleted_by=actor_id,
+    )
     await _overwrite(
         session,
         Rating,

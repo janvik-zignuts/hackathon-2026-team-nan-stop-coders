@@ -13,6 +13,11 @@ from src.campaigns.constants import (
     StepKind,
 )
 from src.campaigns.models import CampaignSkill, CampaignStep
+from src.campaigns.schemas import (
+    NEW_INTERVIEW_SETUP,
+    OLD_INTERVIEW_SETUP,
+    InterviewSetup,
+)
 from src.questions import utils as question_utils
 from src.questions.constants import InterviewerRole, QuestionType
 from src.questions.schemas import (
@@ -25,6 +30,9 @@ from src.rounds.constants import (
     DEFAULT_PASS_MARK,
     KIND_NAMES,
     KIND_OF_PROOF,
+    MAX_MUST_ASK,
+    MAX_RESUME_QUESTIONS,
+    MINUTES_PER_QUESTION,
     RUNNABLE_KINDS,
     FileType,
     SubmitAs,
@@ -161,6 +169,78 @@ def find_content_problems(
     if scored_ids - known:
         problems.append("Choose another skill where the old one was removed")
     return problems + find_uncovered(step, skills, scored_ids)
+
+
+def new_interview_setup(kind: str) -> dict[str, object]:
+    """The first choice for a new round. HR changes it before the questions."""
+    if kind != StepKind.INTERVIEW:
+        return {}
+    return NEW_INTERVIEW_SETUP.model_dump(mode="json")
+
+
+def read_interview_setup(step: CampaignStep) -> InterviewSetup:
+    if not step.interview_setup:
+        return OLD_INTERVIEW_SETUP
+    return InterviewSetup.model_validate(step.interview_setup)
+
+
+def choose_expert(roles: Sequence[InterviewerRole]) -> InterviewerRole:
+    """Who asks about the work itself, when nobody else was chosen."""
+    for role in (InterviewerRole.DOMAIN, InterviewerRole.TECHNICAL):
+        if role in roles:
+            return role
+    return roles[0]
+
+
+def count_resume_questions(setup: InterviewSetup, must_ask: int) -> int:
+    """How many questions about the resume make the chosen mix."""
+    if not setup.resume_percent or not must_ask:
+        return 0
+    wanted = round(must_ask * setup.resume_percent / (100 - setup.resume_percent))
+    return clamp(wanted, 1, MAX_RESUME_QUESTIONS)
+
+
+def count_must_ask(setup: InterviewSetup, minutes: int, skills: int) -> int:
+    """How many must-ask questions AI should write, so that the mix fits the time."""
+    total = max(1, minutes // MINUTES_PER_QUESTION)
+    wanted = round(total * (100 - setup.resume_percent) / 100)
+    lowest = min(max(skills, len(setup.interviewers)), MAX_MUST_ASK)
+    return clamp(wanted, lowest, MAX_MUST_ASK)
+
+
+def find_interviewer_problems(step: CampaignStep, asked_by: Sequence[str]) -> list[str]:
+    """Questions of an interviewer who is no longer in the interview."""
+    if step.kind != StepKind.INTERVIEW:
+        return []
+    roles = {lead.role for lead in read_interview_setup(step).interviewers}
+    left = sum(role not in roles for role in asked_by)
+    if not left:
+        return []
+    noun = "question" if left == 1 else "questions"
+    return [f"Choose another interviewer for {left} {noun}"]
+
+
+def find_interview_warnings(step: CampaignStep, asked_by: Sequence[str]) -> list[str]:
+    """What a person should know, although the round can be approved like this."""
+    setup = read_interview_setup(step)
+    warnings: list[str] = []
+    needed = len(asked_by) * MINUTES_PER_QUESTION
+    resume = count_resume_questions(setup, len(asked_by))
+    if needed > step.minutes:
+        warnings.append(
+            f"{len(asked_by)} must-ask questions need about {needed} minutes, and this "
+            f"interview has {step.minutes}. Add time or remove some questions"
+        )
+    elif needed + resume * MINUTES_PER_QUESTION > step.minutes:
+        warnings.append(
+            "Some resume questions may be left out, because the time may not be enough"
+        )
+    warnings += [
+        f"“{lead.section}” has no must-ask question yet"
+        for lead in setup.interviewers
+        if asked_by and lead.role not in asked_by
+    ]
+    return warnings
 
 
 def quote_name(step: CampaignStep) -> str:

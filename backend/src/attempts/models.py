@@ -213,6 +213,13 @@ class Mark(AuditedBase):
     quote: Mapped[str] = mapped_column(
         Text, server_default=text("''"), comment="Exact words from the answer"
     )
+    covered_points: Mapped[list[str] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        comment="Expected points the answer covers, from AI. Empty: not checked",
+    )
+    missed_points: Mapped[list[str] | None] = mapped_column(
+        JSONB(none_as_null=True), comment="Expected points that are missing, from AI"
+    )
     first_score: Mapped[int | None] = mapped_column(
         Integer, comment="The first value, kept when a person changes the mark"
     )

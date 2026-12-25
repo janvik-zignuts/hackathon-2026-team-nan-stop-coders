@@ -11,6 +11,7 @@ from src.attempts.constants import (
     WarningReview,
     WarningType,
 )
+from src.background_jobs import schemas as job_schemas
 from src.campaigns.constants import CampaignStatus, StepKind
 from src.candidate_portal.constants import HelpStatus, HelpType
 from src.candidates.constants import (
@@ -25,6 +26,9 @@ from src.questions.constants import InterviewerRole, QuestionType
 from src.reports.constants import (
     ActionCode,
     ActionOwner,
+    AnswerSource,
+    Confidence,
+    RecommendationLabel,
     RequestKind,
     ScoreStatus,
     SkillGroup,
@@ -230,6 +234,39 @@ class AllowedActions(BaseModel):
     )
 
 
+class SkillRef(BaseModel):
+    skill_id: str
+    name: str
+
+
+class RecommendationReason(BaseModel):
+    """One reason, with the answer it is about."""
+
+    text: str
+    attempt_id: str
+    question_id: str | None = Field(description="Test question, or null")
+    turn_id: str | None = Field(description="Interview question, or null")
+
+
+class RecommendationRead(BaseModel):
+    """What AI suggests. What a person decided is in the decisions."""
+
+    label: RecommendationLabel
+    label_text: str = Field(description="Ready to show, such as `Review further`")
+    confidence: Confidence
+    summary: str = Field(description="Can be empty")
+    reasons: list[RecommendationReason]
+    skills_not_covered: list[SkillRef] = Field(
+        description="No answer for them, so AI knows nothing about them"
+    )
+    note: str = Field(description="Always show it next to the label")
+    is_outdated: bool = Field(
+        description="A mark or a round changed since. Offer to ask again"
+    )
+    is_simulated: bool = Field(description="Made from the scores, without AI")
+    created_at: datetime
+
+
 class ApplicationDetail(BaseModel):
     id: str
     campaign_id: str
@@ -263,6 +300,12 @@ class ApplicationDetail(BaseModel):
     score: ScoreSummary | None = Field(description="Null when `marks_hidden` is true")
     steps: list[StepResult] = Field(description="`Why this score`, also left-out steps")
     skills: list[SkillFinding] = Field(description="Empty when `marks_hidden` is true")
+    recommendation: RecommendationRead | None = Field(
+        description="Null when `marks_hidden` is true, or while there is none"
+    )
+    recommendation_job: job_schemas.JobRead | None = Field(
+        description="The latest request to AI, or null. Always null for interviewers"
+    )
     warnings_to_check: int
     attempts: list[AttemptRead] = Field(description="Every try, oldest first")
     requests: list[TeamRequest] = Field(
@@ -282,6 +325,12 @@ class MarkRead(BaseModel):
     is_ai_suggestion: bool
     reason: str
     quote: str = Field(description="Exact words from the answer")
+    covered_points: list[str] | None = Field(
+        description="Expected points the answer covers, from AI. Null when not checked"
+    )
+    missed_points: list[str] | None = Field(
+        description="Expected points that are missing, from AI. Null when not checked"
+    )
     first_score: int | None = Field(description="Value before a person changed it")
     first_marked_by: MarkedBy | None
     changed_by: str | None = Field(description="Name")
@@ -314,6 +363,8 @@ class TurnRead(BaseModel):
     position: int
     asked_by: InterviewerRole
     kind: TurnKind
+    source: AnswerSource = Field(description="Where the question came from")
+    source_text: str = Field(description="Ready to show, such as `Resume`")
     parent_id: str | None = Field(description="follow_up: the question it belongs to")
     test_question_id: str | None = Field(
         description="own_answer: the test question it is about"
@@ -334,6 +385,10 @@ class AttemptAnswers(BaseModel):
     attempt: AttemptRead
     test_answers: list[TestAnswerRead] = Field(description="Empty for an interview")
     turns: list[TurnRead] = Field(description="Empty for a test")
+    skills_not_reached: list[SkillRef] = Field(
+        description="Interview: skills of this round without an answer. Empty for a "
+        "test, and until it is finished"
+    )
 
 
 class ApplicationAnswers(BaseModel):
@@ -453,3 +508,18 @@ class HomeActions(BaseModel):
         description="At most 50, the most urgent kind first, then the oldest"
     )
     total: int = Field(description="Everyone who needs this person")
+
+
+# What the AI returns. OpenAI needs every field to be required
+
+
+class SuggestedReason(BaseModel):
+    answer: int = Field(description="`number` of the answer it is about")
+    text: str
+
+
+class SuggestedRecommendation(BaseModel):
+    label: RecommendationLabel
+    confidence: Confidence
+    summary: str
+    reasons: list[SuggestedReason]

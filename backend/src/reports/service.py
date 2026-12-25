@@ -14,6 +14,9 @@ from src.audit import service as audit_service
 from src.audit.models import AuditEvent
 from src.auth.models import AppUser
 from src.auth.service import AuthContext
+from src.background_jobs import schemas as job_schemas
+from src.background_jobs import service as job_service
+from src.background_jobs.models import BackgroundJob
 from src.campaigns import service as campaign_service
 from src.campaigns.constants import CampaignStatus, StepKind
 from src.campaigns.models import (
@@ -36,7 +39,7 @@ from src.candidates.constants import (
 from src.candidates.models import Application, Candidate, Resume
 from src.exceptions import NotFoundError
 from src.interviews.constants import TurnKind
-from src.interviews.models import InterviewTurn, InterviewWindow
+from src.interviews.models import CandidateQuestion, InterviewTurn, InterviewWindow
 from src.jobs.models import Job
 from src.jobs.schemas import JobBrief
 from src.pagination import PaginatedData, PaginationParams
@@ -49,15 +52,24 @@ from src.reports.constants import (
     MAX_COMPUTED_APPLICATIONS,
     MAX_EXPORT_ROWS,
     MAX_HOME_ACTIONS,
+    RECOMMEND_JOB,
+    RECOMMENDATION_NOTE,
+    RECOMMENDATION_TEXTS,
+    SOURCE_TEXTS,
     STRENGTH_FROM,
     ActionCode,
     ActionOwner,
+    AnswerSource,
     ApplicationSort,
     AuditAction,
+    Confidence,
+    RecommendationLabel,
     RequestKind,
     ScoreStatus,
     SkillGroup,
 )
+from src.reports.exceptions import NothingFinishedError
+from src.reports.models import Recommendation
 from src.reports.schemas import (
     AllowedActions,
     ApplicationAnswers,
@@ -77,11 +89,14 @@ from src.reports.schemas import (
     NextAction,
     NoteRead,
     PersonRatings,
+    RecommendationRead,
+    RecommendationReason,
     RuleRead,
     SecondTryRead,
     SkillFinding,
     SkillLevel,
     SkillRating,
+    SkillRef,
     StepRef,
     StepResult,
     Support,
@@ -930,12 +945,7 @@ async def _find_skills(
 ) -> list[SkillFinding]:
     """Score per skill, with the best quote and the answer it comes from."""
     facts = overview.facts
-    counted = [
-        attempt.id
-        for step in steps
-        if step.id not in facts.left_out
-        and (attempt := facts.counted(step.id)) is not None
-    ]
+    counted = _list_counted(facts, steps)
     quotes: dict[str, tuple[Mark, str]] = {}
     if counted:
         rows = await session.execute(
@@ -1003,6 +1013,182 @@ async def _find_skills(
             )
         )
     return findings
+
+
+# What AI recommends
+
+
+@dataclass(frozen=True)
+class AnswerEvidence:
+    kind: str
+    skill: str
+    question: str
+    score: int | None
+    reason: str
+    quote: str
+    covered_points: list[str] | None
+    missed_points: list[str] | None
+    attempt_id: str
+    question_id: str | None
+    turn_id: str | None
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """Everything a recommendation may be based on."""
+
+    job_title: str
+    skills: list[CampaignSkill]
+    not_covered: list[CampaignSkill]
+    total: int | None
+    below_pass_mark: list[str]
+    answers: list[AnswerEvidence]
+
+
+def _list_counted(facts: ApplicationFacts, steps: Sequence[CampaignStep]) -> list[str]:
+    """The tries that count for the score, by ID."""
+    return [
+        attempt.id
+        for step in steps
+        if step.id not in facts.left_out
+        and (attempt := facts.counted(step.id)) is not None
+    ]
+
+
+async def load_evidence(session: AsyncSession, application: Application) -> Evidence:
+    overview, steps, skills = await _load_overview(session, application)
+    counted = _list_counted(overview.facts, steps)
+    names = {skill.id: skill.name for skill in skills}
+    kinds = {
+        attempt.id: step.kind
+        for step in steps
+        if (attempt := overview.facts.counted(step.id)) is not None
+    }
+    rows = await session.execute(
+        select(Mark, TestQuestion, InterviewTurn)
+        .outerjoin(TestQuestion, TestQuestion.id == Mark.question_id)
+        .outerjoin(InterviewTurn, InterviewTurn.id == Mark.turn_id)
+        .where(Mark.attempt_id.in_(counted), Mark.deleted_at.is_(None))
+        .order_by(TestQuestion.position, InterviewTurn.position, Mark.id)
+    )
+    answers: list[AnswerEvidence] = []
+    covered: set[str] = set()
+    for mark, question, turn in rows:
+        source = question or turn
+        # A skipped interview question says nothing about the skill
+        if source.skill_id not in names or (turn is not None and not turn.answer):
+            continue
+        covered.add(source.skill_id)
+        answers.append(
+            AnswerEvidence(
+                kind=kinds[mark.attempt_id],
+                skill=names[source.skill_id],
+                question=source.body,
+                score=mark.score,
+                reason=mark.reason,
+                quote=mark.quote,
+                covered_points=mark.covered_points,
+                missed_points=mark.missed_points,
+                attempt_id=mark.attempt_id,
+                question_id=mark.question_id,
+                turn_id=mark.turn_id,
+            )
+        )
+    job_title = await session.scalar(
+        select(Job.title).where(Job.id == application.job_id)
+    )
+    return Evidence(
+        job_title=job_title or "",
+        skills=skills,
+        not_covered=[skill for skill in skills if skill.id not in covered],
+        total=overview.score.total,
+        below_pass_mark=overview.score.below_pass_mark,
+        answers=answers,
+    )
+
+
+async def find_recommendation(
+    session: AsyncSession, application_id: str
+) -> Recommendation | None:
+    return await session.scalar(
+        select(Recommendation).where(
+            Recommendation.application_id == application_id,
+            Recommendation.deleted_at.is_(None),
+        )
+    )
+
+
+async def request_recommendation(
+    session: AsyncSession, context: AuthContext, application_id: str
+) -> BackgroundJob:
+    """Ask AI again, for example after a mark was changed."""
+    application = await candidate_service.get_application(
+        session, context, application_id
+    )
+    if application.campaign_job_id is None or application.withdrawn_at is not None:
+        raise NotFoundError
+    overview, steps, _ = await _load_overview(session, application)
+    if not _list_counted(overview.facts, steps):
+        raise NothingFinishedError
+    job = await job_service.add_job(
+        session,
+        kind=RECOMMEND_JOB,
+        subject_type=Application.__tablename__,
+        subject_id=application.id,
+        organisation_id=application.organisation_id,
+        actor_id=context.user.id,
+    )
+    audit_service.record_event(
+        session,
+        action=AuditAction.RECOMMENDATION_REQUESTED,
+        entity_type=Application.__tablename__,
+        entity_id=application.id,
+        organisation_id=application.organisation_id,
+        actor_id=context.user.id,
+        actor_label=context.user.name,
+        after={"job_id": job.id},
+    )
+    await session.commit()
+    return job
+
+
+async def _read_recommendation(
+    session: AsyncSession,
+    application_id: str,
+    counted: Sequence[str],
+    skills: Sequence[CampaignSkill],
+) -> RecommendationRead | None:
+    found = await find_recommendation(session, application_id)
+    if found is None:
+        return None
+    # `updated_at` of a mark also changes when a new try is marked
+    changed = await session.scalar(
+        select(
+            exists().where(
+                Mark.attempt_id.in_(counted),
+                Mark.updated_at > found.based_on_at,
+                Mark.deleted_at.is_(None),
+            )
+        )
+    )
+    label = RecommendationLabel(found.label)
+    return RecommendationRead(
+        label=label,
+        label_text=RECOMMENDATION_TEXTS[label],
+        confidence=Confidence(found.confidence),
+        summary=found.summary,
+        reasons=[RecommendationReason.model_validate(row) for row in found.reasons],
+        skills_not_covered=[
+            SkillRef(skill_id=skill.id, name=skill.name)
+            for skill in skills
+            if skill.id in found.skill_ids_not_covered
+        ],
+        note=RECOMMENDATION_NOTE,
+        is_outdated=bool(changed)
+        or bool({row["attempt_id"] for row in found.reasons} - set(counted)),
+        is_simulated=found.is_simulated,
+        created_at=found.created_at,
+    )
 
 
 async def _list_requests(
@@ -1201,6 +1387,14 @@ async def get_application_detail(
             )
         )
 
+    recommendation_job = None
+    if is_hr:
+        jobs = await campaign_service.list_background_jobs(
+            session, application.organisation_id, RECOMMEND_JOB, [application.id]
+        )
+        if found := jobs.get(application.id):
+            recommendation_job = job_schemas.JobRead.model_validate(found)
+
     is_active = application.withdrawn_at is None
     can_update = "candidates.update" in context.permissions and is_active
     next_step = overview.next_step
@@ -1248,6 +1442,12 @@ async def get_application_detail(
         skills=[]
         if marks_hidden
         else await _find_skills(session, overview, steps, skills),
+        recommendation=None
+        if marks_hidden
+        else await _read_recommendation(
+            session, application.id, _list_counted(facts, steps), skills
+        ),
+        recommendation_job=recommendation_job,
         warnings_to_check=overview.warnings_to_check,
         attempts=[_read_attempt(attempt, facts, kinds) for attempt in attempts],
         requests=requests,
@@ -1297,6 +1497,8 @@ def _read_mark(mark: Mark | None, names: dict[str | None, str]) -> MarkRead | No
         is_ai_suggestion=mark.marked_by == MarkedBy.AI,
         reason=mark.reason,
         quote=mark.quote,
+        covered_points=mark.covered_points,
+        missed_points=mark.missed_points,
         first_score=mark.first_score,
         first_marked_by=MarkedBy(mark.first_marked_by)
         if mark.first_marked_by
@@ -1306,6 +1508,33 @@ def _read_mark(mark: Mark | None, names: dict[str | None, str]) -> MarkRead | No
     )
 
 
+def _find_source(turn: InterviewTurn) -> AnswerSource:
+    if turn.kind == TurnKind.FOLLOW_UP:
+        return AnswerSource.FOLLOW_UP
+    if turn.kind == TurnKind.OWN_ANSWER:
+        return AnswerSource.OWN_ANSWER
+    if turn.candidate_question_id is not None:
+        return AnswerSource.RESUME
+    return AnswerSource.MUST_ASK
+
+
+def _find_not_reached(
+    attempt: Attempt,
+    step: CampaignStep,
+    skills: Sequence[CampaignSkill],
+    turns: Sequence[InterviewTurn],
+) -> list[SkillRef]:
+    """Skills of an interview that nobody answered a question about."""
+    if step.kind != StepKind.INTERVIEW or attempt.state != AttemptState.SUBMITTED:
+        return []
+    answered = {turn.skill_id for turn in turns if turn.answer}
+    return [
+        SkillRef(skill_id=skill.id, name=skill.name)
+        for skill in skills
+        if skill.id in step.skill_ids and skill.id not in answered
+    ]
+
+
 async def get_answers(
     session: AsyncSession, context: AuthContext, application_id: str
 ) -> ApplicationAnswers:
@@ -1313,8 +1542,9 @@ async def get_answers(
         session, context, application_id
     )
     marks_hidden = not await can_see_marks(session, context, application)
-    overview, steps, _ = await _load_overview(session, application)
+    overview, steps, skills = await _load_overview(session, application)
     kinds = {step.id: step.kind for step in steps}
+    steps_by_id = {step.id: step for step in steps}
     attempts = await _list_attempts(session, application_id)
     attempt_ids = [attempt.id for attempt in attempts]
 
@@ -1339,12 +1569,24 @@ async def get_answers(
     }
     turns: dict[str, list[tuple[InterviewTurn, list[str]]]] = {}
     for turn, expected_points in await session.execute(
-        select(InterviewTurn, InterviewQuestion.expected_points)
+        select(
+            InterviewTurn,
+            func.coalesce(
+                InterviewQuestion.expected_points, CandidateQuestion.expected_points
+            ),
+        )
         .outerjoin(
             InterviewQuestion,
             and_(
                 InterviewQuestion.id == InterviewTurn.question_id,
                 InterviewQuestion.deleted_at.is_(None),
+            ),
+        )
+        .outerjoin(
+            CandidateQuestion,
+            and_(
+                CandidateQuestion.id == InterviewTurn.candidate_question_id,
+                CandidateQuestion.deleted_at.is_(None),
             ),
         )
         .where(
@@ -1381,11 +1623,14 @@ async def get_answers(
         )
 
     def read_turn(turn: InterviewTurn, expected_points: list[str]) -> TurnRead:
+        source = _find_source(turn)
         return TurnRead(
             id=turn.id,
             position=turn.position,
             asked_by=InterviewerRole(turn.asked_by),
             kind=TurnKind(turn.kind),
+            source=source,
+            source_text=SOURCE_TEXTS[source],
             parent_id=turn.parent_id,
             test_question_id=turn.test_question_id,
             skill_id=turn.skill_id,
@@ -1406,6 +1651,12 @@ async def get_answers(
                 if kinds[attempt.step_id] == StepKind.TEST
                 else [],
                 turns=[read_turn(*entry) for entry in turns.get(attempt.id, [])],
+                skills_not_reached=_find_not_reached(
+                    attempt,
+                    steps_by_id[attempt.step_id],
+                    skills,
+                    [turn for turn, _ in turns.get(attempt.id, [])],
+                ),
             )
             for attempt in attempts
         ],

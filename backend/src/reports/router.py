@@ -1,9 +1,11 @@
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, status
 
 from src.auth.dependencies import DbSession, require_any_permission, require_permission
 from src.auth.service import AuthContext
+from src.background_jobs import schemas as job_schemas
+from src.background_jobs.constants import JobStatus
 from src.candidates.constants import CandidateSource, CandidateType, RuleResult, Stage
 from src.exceptions import raise_api_error
 from src.pagination import PaginatedData, PaginationParams, pagination_params
@@ -31,6 +33,7 @@ CanOpen = Annotated[
     AuthContext, Depends(require_any_permission("candidates.read", "candidates.review"))
 ]
 CanRead = Annotated[AuthContext, Depends(require_permission("candidates.read"))]
+CanCreate = Annotated[AuthContext, Depends(require_permission("reports.create"))]
 Page = Annotated[PaginationParams, Depends(pagination_params)]
 Search = Annotated[
     str | None, Query(max_length=200, description="Part of a name or email")
@@ -331,5 +334,35 @@ async def list_application_history(
     try:
         history = await service.list_history(session, context, application_id, page)
         return success(ReportMessage.HISTORY_FETCHED, history)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/applications/{application_id}/recommendation",
+    status_code=status.HTTP_202_ACCEPTED,
+    operation_id="request_recommendation",
+    summary="Ask AI for its recommendation again",
+    description=(
+        "Requires `reports.create`. AI recommends by itself after the last round. Use this "
+        "when `recommendation.is_outdated` is true, or to get one earlier. It replaces the "
+        "old one and never changes the stage: a person decides. Follow the job with `GET "
+        "/background-jobs/{job_id}`, then load the candidate again."
+    ),
+    responses={
+        **ERRORS,
+        **error_responses({409: "The candidate has not finished a round yet"}),
+    },
+)
+async def request_recommendation(
+    application_id: IdStr, context: CanCreate, session: DbSession
+) -> ApiResponse[job_schemas.JobQueued]:
+    try:
+        job = await service.request_recommendation(session, context, application_id)
+        return success(
+            ReportMessage.RECOMMENDATION_STARTED,
+            job_schemas.JobQueued(job_id=job.id, status=JobStatus(job.status)),
+            status.HTTP_202_ACCEPTED,
+        )
     except Exception as exc:
         raise_api_error(exc)

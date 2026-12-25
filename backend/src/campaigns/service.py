@@ -283,9 +283,9 @@ async def prepare_setup_change(
     """Lock the campaign for a change of the skills, steps or questions of one job.
 
     Refused when someone else saved first, when the campaign is closed, when the job is
-    finalised, and when its first candidate has started. Does not commit.
+    finalised, and once the first person applied or was invited. Does not commit.
     """
-    campaign = await _prepare_change(
+    campaign = await prepare_change(
         session, context, campaign_id, updated_at=updated_at
     )
     linked = await campaign_job_service.find_job(session, campaign.id, job_id)
@@ -443,7 +443,7 @@ async def list_background_jobs(
 # Shared parts of this module
 
 
-async def _prepare_change(
+async def prepare_change(
     session: AsyncSession,
     context: AuthContext,
     campaign_id: str,
@@ -708,6 +708,8 @@ async def _read_setup(
                     else None
                 ),
                 finalised_at=linked.link.finalised_at,
+                source_template_id=linked.link.source_template_id
+                or linked.link.source_template_code,
             )
             for linked in jobs
         ],
@@ -1066,7 +1068,7 @@ async def save_rules(
 ) -> Campaign:
     """Save who can apply. Still possible after someone has started."""
     actor_id = context.user.id
-    campaign = await _prepare_change(
+    campaign = await prepare_change(
         session, context, campaign_id, updated_at=data.updated_at
     )
     rule = await get_rule(session, campaign.id)
@@ -1130,6 +1132,7 @@ async def save_steps(
                 skill_ids=[],
                 topics=[],
                 content={},
+                interview_setup=round_utils.new_interview_setup(row.kind),
                 edited_at=datetime.now(UTC),
                 position=position,
                 minutes=row.minutes,
@@ -1144,6 +1147,7 @@ async def save_steps(
             emptied.append(step.id)
             step.kind = row.kind
             step.content = {}
+            step.interview_setup = round_utils.new_interview_setup(row.kind)
             step.content_edited_at = None
             step.reason = ""
         old = _step_values(step)
@@ -1263,7 +1267,7 @@ async def _prepare_approval(
 ) -> tuple[Campaign, LinkedJob | None]:
     """Lock the campaign. All jobs share the rules, so these have no job."""
     if part == ApprovalPart.RULES:
-        campaign = await _prepare_change(
+        campaign = await prepare_change(
             session, context, campaign_id, updated_at=updated_at
         )
         return campaign, None
@@ -1369,7 +1373,7 @@ async def set_monitoring(
 
     People who start later read a new notice.
     """
-    campaign = await _prepare_change(session, context, campaign_id)
+    campaign = await prepare_change(session, context, campaign_id)
     steps = await list_campaign_steps(session, [campaign.id])
     if not steps:
         raise NoStepsError
@@ -1659,6 +1663,15 @@ async def find_round_problems(
         )
         for step_id, skill_id in rows:
             scored[step_id].add(skill_id)
+    asked_by: dict[str | None, list[str]] = {}
+    for step_id, role in await session.execute(
+        select(InterviewQuestion.step_id, InterviewQuestion.asked_by).where(
+            InterviewQuestion.campaign_job_id == campaign_job_id,
+            InterviewQuestion.step_id.in_(scored),
+            InterviewQuestion.deleted_at.is_(None),
+        )
+    ):
+        asked_by.setdefault(step_id, []).append(role)
     problems: dict[str, list[str]] = {}
     for step in steps:
         if step.kind not in QUESTION_KINDS:
@@ -1668,7 +1681,7 @@ async def find_round_problems(
         else:
             problems[step.id] = round_utils.find_uncovered(
                 step, skills, scored[step.id]
-            )
+            ) + round_utils.find_interviewer_problems(step, asked_by.get(step.id, []))
     return problems
 
 
@@ -1987,7 +2000,8 @@ async def _copy_setup(
                     skill_ids[row] for row in step.skill_ids if row in skill_ids
                 ],
                 topics=step.topics,
-                content=_copy_content(step, skill_ids),
+                content=copy_content(step.content, skill_ids),
+                interview_setup=step.interview_setup,
                 edited_at=step.edited_at,
                 content_edited_at=step.content_edited_at,
                 position=step.position,
@@ -2002,16 +2016,18 @@ async def _copy_setup(
     return skill_ids, step_ids
 
 
-def _copy_content(step: CampaignStep, skill_ids: Mapping[str, str]) -> dict[str, Any]:
+def copy_content(
+    content: dict[str, Any], skill_ids: Mapping[str, str]
+) -> dict[str, Any]:
     """The content of a round, with its scoring guide on the copied skills."""
-    if not step.content:
+    if not content:
         return {}
     criteria = [
         {**row, "skill_id": skill_ids[row["skill_id"]]}
-        for row in step.content["criteria"]
+        for row in content["criteria"]
         if row["skill_id"] in skill_ids
     ]
-    return {**step.content, "criteria": criteria}
+    return {**content, "criteria": criteria}
 
 
 async def _copy_rule(

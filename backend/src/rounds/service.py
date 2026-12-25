@@ -22,7 +22,7 @@ from src.campaigns.exceptions import (
     SuggestionsNotAllowedError,
 )
 from src.campaigns.models import Campaign, CampaignJob, CampaignStep
-from src.campaigns.schemas import StepRead
+from src.campaigns.schemas import InterviewSetup, StepRead
 from src.exceptions import NotFoundError
 from src.jobs import service as campaign_job_service
 from src.jobs.service import LinkedJob
@@ -42,6 +42,7 @@ from src.rounds.constants import (
 )
 from src.rounds.exceptions import (
     JobPublishedError,
+    NotAnInterviewError,
     NothingToWriteError,
     PlanNotApprovedError,
     RoundHasQuestionsError,
@@ -205,6 +206,11 @@ async def _read_job_rounds(
                 ],
                 has_edits=step.content_edited_at is not None,
                 problems=problems[step.id],
+                warnings=utils.find_interview_warnings(
+                    step, [row.asked_by for row in interviews if row.step_id == step.id]
+                )
+                if step.kind == StepKind.INTERVIEW
+                else [],
                 can_run=step.kind in RUNNABLE_KINDS,
                 writing_job=_read_job(writing_jobs.get(step.id)),
             )
@@ -394,6 +400,54 @@ async def save_content(
             campaign,
             AuditAction.CONTENT_CHANGED,
             {"step_id": step.id},
+        )
+    await session.commit()
+    return await _read_job_rounds(session, campaign, linked)
+
+
+async def save_interview_setup(
+    session: AsyncSession,
+    context: AuthContext,
+    step_id: str,
+    setup: InterviewSetup,
+    updated_at: datetime,
+) -> JobRounds:
+    """Save the interviewers and the mix. The questions stay as they are."""
+    campaign, linked, step = await _lock_round(
+        session, context, step_id, updated_at=updated_at
+    )
+    if step.kind != StepKind.INTERVIEW:
+        raise NotAnInterviewError
+    values = setup.model_dump(mode="json", include=set(InterviewSetup.model_fields))
+    if values != step.interview_setup:
+        step.interview_setup = values
+        is_live = await campaign_service.must_stay_complete(
+            session, campaign, linked.link
+        )
+        if is_live:
+            asked_by = [
+                question.asked_by
+                for question in await question_service.list_interview_questions(
+                    session, linked.link.id, step_id=step.id
+                )
+            ]
+            if problems := utils.find_interviewer_problems(step, asked_by):
+                raise RoundNotReadyError(f"{problems[0]}.", data={"problems": problems})
+        else:
+            step.approved_at = step.approved_by = None
+        # A new plan would replace this choice, so AI asks first
+        step.edited_at = datetime.now(UTC)
+        step.mark_updated(context.user.id)
+        _record(
+            session,
+            context,
+            campaign,
+            AuditAction.INTERVIEW_SETUP_CHANGED,
+            {
+                "step_id": step.id,
+                "roles": [lead.role for lead in setup.interviewers],
+                "resume_percent": setup.resume_percent,
+            },
         )
     await session.commit()
     return await _read_job_rounds(session, campaign, linked)

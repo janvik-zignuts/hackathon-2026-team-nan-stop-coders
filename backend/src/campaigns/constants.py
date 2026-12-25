@@ -110,6 +110,9 @@ MAX_MINUTES = 90
 MAX_EXTERNAL_MINUTES = 480
 LAST_SETUP_STEP = 4
 FULL_SHARE = 100
+MAX_INTERVIEWERS = 5
+MAX_RESUME_PERCENT = 50
+DEFAULT_RESUME_PERCENT = 30
 
 DEFAULT_LENGTH = timedelta(days=30)
 COPY_PREFIX = "Copy of "
@@ -234,6 +237,10 @@ class CampaignMessage:
     )
     STEP_IN_USE = "Someone is at this round, so it cannot be removed."
     FINALISED = "This job is finalised. Reopen it to make changes."
+    JOB_LOCKED = (
+        "Someone has applied or was invited, so this job's setup cannot change. "
+        "Duplicate the job to make a new version."
+    )
     EDITS_WOULD_BE_LOST = (
         "Your own changes would be replaced by new suggestions. Confirm to continue."
     )

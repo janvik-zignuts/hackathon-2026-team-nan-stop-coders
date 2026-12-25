@@ -51,6 +51,24 @@ STARTER_INTERVIEWERS = (
             "what the candidate would do differently now."
         ),
     ),
+    (
+        "Rohan",
+        "technical",
+        Voice.CLEAR,
+        (
+            "Be exact and patient. Ask how things work and why the candidate chose them, and "
+            "go one step deeper when an answer is only a definition."
+        ),
+    ),
+    (
+        "Priya",
+        "culture",
+        Voice.WARM,
+        (
+            "Be open and respectful. Ask how the candidate works with others, handles "
+            "different opinions and learns from feedback. Never ask about private life."
+        ),
+    ),
 )
 
 

@@ -34,6 +34,12 @@ Content outside questions always has `criteria`: skill, what to look for and mar
 - `rounds/utils.py` holds the rules: `find_plan_problems` (1 to 4 rounds, shares of 100, a skill for each round, every must-have skill in a round) and `find_content_problems`. Every must-have skill of a round needs a question or a line in the scoring guide.
 - `find_run_problems` decides what can be published. The stage of a candidate has the name of a kind, so one job can run one test and one interview, with the test first. To open another kind, build its candidate or scoring side, extend the stages, and add it to `RUNNABLE_KINDS`.
 
+## Interviewers and must-ask questions
+
+- `campaign_step.interview_setup` holds 1 to 5 interviewers, the section each one leads, and `resume_percent`. An empty value means a round from before this choice: HR, domain and manager, without resume questions.
+- AI writes the questions for these interviewers. A question of a removed interviewer blocks the approval (`find_interviewer_problems`).
+- Approved questions are must-ask: everyone gets all of them. There is no limit and no random choice. `find_interview_warnings` tells HR when they do not fit the time, at 2 minutes each. It does not block.
+
 ## What an edit does
 
 | Edit | Needs approval again |
@@ -48,10 +54,11 @@ Content outside questions always has `criteria`: skill, what to look for and mar
 - `edited_at` (plan) and `content_edited_at` (content) say that a person changed something. AI then replaces it only with `replace_edits=true`.
 - AI work that started before a person's edit is thrown away: the background job fails with `setup_changed`.
 - A skill that AI suggests again under the same name keeps its ID, so its rounds stay.
+- From the first application or invite the setup is locked for good, also when that person leaves. See [campaign-flow.md](campaign-flow.md).
 - A finalised job is read only until it is reopened. Once people can apply, it cannot be reopened, and the older rules for published campaigns apply.
 
 ## Known limits
 
 - With `AI_PROVIDER=demo`, all of it is prepared text, and a second rewrite of the same interview question fails.
-- A code question is suggested only with the `campus` template. People can add one to any test. Other coding goes to a work task, which cannot be published yet.
+- AI suggests a code question when the job needs coding. People can add one to any test. Other coding goes to a work task, which cannot be published yet.
 - An uploaded job description file is stored, but not read.

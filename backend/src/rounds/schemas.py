@@ -13,7 +13,7 @@ from pydantic import (
 from src.background_jobs import schemas as job_schemas
 from src.background_jobs.constants import JobStatus
 from src.campaigns.constants import StepKind
-from src.campaigns.schemas import MissingItem, StepRead
+from src.campaigns.schemas import InterviewSetup, MissingItem, StepRead
 from src.questions.schemas import InterviewQuestionRead, TestQuestionRead
 from src.rounds.constants import (
     MAX_CRITERIA,
@@ -117,6 +117,10 @@ class RoundContentUpdate(BaseModel):
     content: RoundContent
 
 
+class InterviewSetupUpdate(InterviewSetup):
+    updated_at: LoadedVersion
+
+
 class VersionRequest(BaseModel):
     updated_at: LoadedVersion
 
@@ -147,6 +151,10 @@ class RoundRead(StepRead):
         "suggestions"
     )
     problems: list[str] = Field(description="What it needs before it can be approved")
+    warnings: list[str] = Field(
+        description="Worth a look, such as questions that do not fit the time. They "
+        "never block the approval"
+    )
     can_run: bool = Field(
         description="False while candidates cannot take this kind of round on Verviq. "
         "It can be finalised, but blocks publishing"
@@ -176,7 +184,9 @@ class JobRounds(BaseModel):
         "finalising"
     )
     finalised_at: datetime | None
-    is_locked: bool = Field(description="Someone has started: everything is read only")
+    is_locked: bool = Field(
+        description="Someone applied or was invited: everything is read only"
+    )
     campaign_updated_at: datetime = Field(
         description="Send it back, unchanged, as `updated_at` with the next save"
     )

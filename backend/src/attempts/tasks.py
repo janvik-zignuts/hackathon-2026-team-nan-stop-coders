@@ -30,15 +30,17 @@ from src.attempts.constants import (
 from src.attempts.models import Attempt, Mark, TestAnswer
 from src.attempts.schemas import SuggestedMark
 from src.attempts.utils import is_quote_in, mentions_honesty
+from src.background_jobs import service as job_service
 from src.background_jobs.models import BackgroundJob
 from src.campaigns.constants import StepKind
 from src.campaigns.models import CampaignSkill, CampaignStep
 from src.candidates.models import Application
 from src.database import async_session_factory
 from src.interviews.constants import TurnKind
-from src.interviews.models import InterviewTurn
+from src.interviews.models import CandidateQuestion, InterviewTurn
 from src.questions.constants import QuestionType
 from src.questions.models import InterviewQuestion, TestQuestion
+from src.reports.constants import RECOMMEND_JOB
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +89,49 @@ async def mark_attempt(job: BackgroundJob) -> None:
     if errors:
         # The other marks are saved, so a new try only asks for the missing ones
         raise next((error for error in errors if error.can_retry), errors[0])
+    await _queue_recommendation(job)
+
+
+async def _queue_recommendation(job: BackgroundJob) -> None:
+    """After the last round, AI sums up the whole application for the recruiter."""
+    async with async_session_factory() as session:
+        row = (
+            await session.execute(
+                select(Attempt.application_id, CampaignStep)
+                .join(CampaignStep, CampaignStep.id == Attempt.step_id)
+                .join(Application, Application.id == Attempt.application_id)
+                .where(
+                    Attempt.id == job.subject_id,
+                    Attempt.state == AttemptState.SUBMITTED,
+                    Attempt.deleted_at.is_(None),
+                    Application.organisation_id == job.organisation_id,
+                    Application.deleted_at.is_(None),
+                    Application.withdrawn_at.is_(None),
+                )
+            )
+        ).one_or_none()
+        if row is None or job.organisation_id is None:
+            return
+        application_id, step = row
+        later = await session.scalar(
+            select(
+                exists().where(
+                    CampaignStep.campaign_job_id == step.campaign_job_id,
+                    CampaignStep.position > step.position,
+                    CampaignStep.deleted_at.is_(None),
+                )
+            )
+        )
+        if not later:
+            await job_service.add_job(
+                session,
+                kind=RECOMMEND_JOB,
+                subject_type=Application.__tablename__,
+                subject_id=application_id,
+                organisation_id=job.organisation_id,
+                actor_id=None,
+            )
+            await session.commit()
 
 
 async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
@@ -145,6 +190,7 @@ async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
                 InterviewTurn,
                 CampaignSkill,
                 InterviewQuestion.expected_points,
+                CandidateQuestion.expected_points,
                 TestQuestion.expected_points,
                 follow_up,
             )
@@ -155,6 +201,13 @@ async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
                 and_(
                     InterviewQuestion.id == InterviewTurn.question_id,
                     InterviewQuestion.deleted_at.is_(None),
+                ),
+            )
+            .outerjoin(
+                CandidateQuestion,
+                and_(
+                    CandidateQuestion.id == InterviewTurn.candidate_question_id,
+                    CandidateQuestion.deleted_at.is_(None),
                 ),
             )
             # The question about the candidate's own test answer
@@ -180,14 +233,22 @@ async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
                 CampaignSkill.deleted_at.is_(None),
             )
         )
-        for mark_id, turn, skill, points, test_points, extra in turn_rows:
+        for (
+            mark_id,
+            turn,
+            skill,
+            points,
+            resume_points,
+            test_points,
+            extra,
+        ) in turn_rows:
             answers.append(
                 AnswerToMark(
                     mark_id=mark_id,
                     question=turn.body,
                     skill=skill.name,
                     score_guide=skill.score_guide,
-                    expected_points=points or test_points or [],
+                    expected_points=points or resume_points or test_points or [],
                     answer=turn.answer,
                     follow_up=extra.body if extra else None,
                     follow_up_answer=extra.answer if extra else "",
@@ -205,7 +266,10 @@ async def _mark_answer(
         "question": answer.question,
         "skill": answer.skill,
         "score_guide": answer.score_guide,
-        "expected_points": answer.expected_points,
+        "expected_points": [
+            {"number": number, "point": point}
+            for number, point in enumerate(answer.expected_points, start=1)
+        ],
         "answer": answer.answer,
     }
     if answer.follow_up is not None:
@@ -225,7 +289,7 @@ async def _mark_answer(
             # A declined answer is one for a person; asking again would not help
             return None if exc.code == AIErrorCode.DECLINED else exc
     if _is_usable(suggestion, answer):
-        await _save_suggestion(answer.mark_id, suggestion)
+        await _save_suggestion(answer, suggestion)
     return None
 
 
@@ -237,12 +301,14 @@ def _is_usable(suggestion: SuggestedMark, answer: AnswerToMark) -> bool:
     )
 
 
-async def _save_suggestion(mark_id: str, suggestion: SuggestedMark) -> None:
+async def _save_suggestion(answer: AnswerToMark, suggestion: SuggestedMark) -> None:
+    covered = set(suggestion.covered_points)
+    points = list(enumerate(answer.expected_points, start=1))
     async with async_session_factory() as session:
         await session.execute(
             update(Mark)
             .where(
-                Mark.id == mark_id,
+                Mark.id == answer.mark_id,
                 # A person may have marked it while the AI was working
                 UNTOUCHED,
                 # Or the candidate's data was removed
@@ -258,6 +324,10 @@ async def _save_suggestion(mark_id: str, suggestion: SuggestedMark) -> None:
                 marked_by=MarkedBy.AI,
                 reason=suggestion.reason.strip(),
                 quote=suggestion.quote.strip(),
+                covered_points=[point for number, point in points if number in covered],
+                missed_points=[
+                    point for number, point in points if number not in covered
+                ],
                 updated_by=None,
             )
             .execution_options(synchronize_session=False)

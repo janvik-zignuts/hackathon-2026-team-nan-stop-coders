@@ -104,6 +104,10 @@ class CampaignJobRead(JobDetails):
         description="False when someone applied for the job or another campaign uses "
         "it. Openings and status can still change"
     )
+    can_edit_title: bool = Field(
+        description="True also after someone applied. False when another campaign uses "
+        "the job"
+    )
 
 
 class JobCount(JobBrief):

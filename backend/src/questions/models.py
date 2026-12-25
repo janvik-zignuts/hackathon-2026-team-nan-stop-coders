@@ -97,7 +97,7 @@ class InterviewQuestion(AuditedBase):
     __tablename__ = "interview_question"
     __table_args__ = (
         CheckConstraint(
-            "asked_by IN ('hr', 'domain', 'manager')",
+            "asked_by IN ('hr', 'domain', 'manager', 'technical', 'culture')",
             name="ck_interview_question_asked_by_allowed",
         ),
         CheckConstraint(
@@ -127,7 +127,9 @@ class InterviewQuestion(AuditedBase):
     skill_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("campaign_skill.id"), index=True, comment="Skill"
     )
-    asked_by: Mapped[str] = mapped_column(String(20), comment="hr / domain / manager")
+    asked_by: Mapped[str] = mapped_column(
+        String(20), comment="hr / domain / manager / technical / culture"
+    )
     body: Mapped[str] = mapped_column(Text, comment="The question")
     follow_up: Mapped[str] = mapped_column(
         Text,

@@ -14,14 +14,17 @@ from pydantic import (
 )
 
 from src.attempts.constants import AttemptMode, AttemptState
+from src.background_jobs import schemas as job_schemas
 from src.interviews.constants import (
     MAX_ANSWER_LENGTH,
     MAX_MESSAGE_LENGTH,
     MAX_WINDOW_LENGTH,
+    QuestionsStatus,
     TurnKind,
     WindowState,
 )
 from src.questions.constants import InterviewerRole
+from src.questions.schemas import ExpectedPoints, FollowUp, QuestionBody, reject_null
 
 
 def _remove_null_characters(value: object) -> object:
@@ -112,6 +115,65 @@ class TurnAnswerResult(BaseModel):
         description="The next question, or null when the interview is over"
     )
     progress: InterviewProgress
+
+
+# Questions about the resume. Only for the team
+
+
+class ResumeQuestionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    skill_id: str
+    asked_by: InterviewerRole
+    body: str = Field(description="Show it as text, never as HTML")
+    follow_up: str
+    expected_points: list[str]
+    resume_quote: str = Field(description="The resume line it is about")
+    edited_at: datetime | None = Field(description="Null while it is all from AI")
+    position: int
+
+
+class ResumeQuestions(BaseModel):
+    status: QuestionsStatus = Field(
+        description="`off`: this interview has none. `no_resume`: only the must-ask "
+        "questions are asked. `not_started`: prepared when the interview time is set"
+    )
+    items: list[ResumeQuestionRead] = Field(description="In order")
+    must_ask: int = Field(description="Questions that everyone gets")
+    planned: int = Field(description="Resume questions that fit the approved mix")
+    can_edit: bool = Field(description="False once the interview has started")
+    job: job_schemas.JobRead | None = Field(
+        description="The latest AI request, or null"
+    )
+
+
+class ResumeQuestionUpdate(BaseModel):
+    """Send only what changed. No field can be null."""
+
+    asked_by: InterviewerRole | None = Field(
+        default=None, description="One of the interviewers of this interview"
+    )
+    body: QuestionBody | None = None
+    follow_up: FollowUp | None = None
+    expected_points: ExpectedPoints | None = None
+
+    _not_null = field_validator("*", mode="before")(reject_null)
+
+
+class SuggestedResumeQuestion(BaseModel):
+    """What the AI returns. OpenAI needs every field to be required."""
+
+    skill: str
+    asked_by: InterviewerRole
+    body: str
+    follow_up: str
+    expected_points: list[str]
+    resume_quote: str
+
+
+class SuggestedResumeQuestions(BaseModel):
+    questions: list[SuggestedResumeQuestion]
 
 
 # Team

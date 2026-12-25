@@ -169,7 +169,7 @@ class CampaignJob(AuditedBase):
     )
     scoring_locked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
-        comment="First candidate started: skills, steps and questions are read only",
+        comment="First application or invite: the setup is read only from then on",
     )
     suggestions_simulated: Mapped[bool] = mapped_column(
         server_default=text("false"),
@@ -181,6 +181,15 @@ class CampaignJob(AuditedBase):
     )
     finalised_by: Mapped[str | None] = mapped_column(
         String(ID_LENGTH), ForeignKey("app_user.id"), index=True, comment="Who did it"
+    )
+    source_template_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("job_template.id"),
+        index=True,
+        comment="Saved template it was made from. The job has its own copy",
+    )
+    source_template_code: Mapped[str | None] = mapped_column(
+        String(20), comment="Ready-made template it was made from"
     )
 
 
@@ -338,6 +347,12 @@ class CampaignStep(AuditedBase):
         server_default=text("'{}'::jsonb"),
         comment="roleplay, work_task, external: the scenario, brief or instructions, "
         "with the scoring guide. A test and an interview have questions instead",
+    )
+    interview_setup: Mapped[Any] = mapped_column(
+        JSONB,
+        server_default=text("'{}'::jsonb"),
+        comment="interview: who asks, which part each one leads, and the share of "
+        "questions about the resume. Empty: the three standard interviewers",
     )
     edited_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),

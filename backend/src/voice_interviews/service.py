@@ -19,6 +19,7 @@ from src.audit import service as audit_service
 from src.campaigns import service as campaign_service
 from src.campaigns.constants import StepKind
 from src.campaigns.models import CampaignJob, CampaignStep
+from src.campaigns.schemas import SectionLead
 from src.candidate_portal.dependencies import CandidateContext
 from src.candidates.models import Application
 from src.exceptions import NotFoundError
@@ -30,6 +31,7 @@ from src.livekit.config import livekit_settings
 from src.messages.utils import first_name
 from src.models import generate_id
 from src.organisations.models import Organisation
+from src.rounds import utils as round_utils
 from src.voice_interviews.constants import (
     CANDIDATE_IDENTITY,
     ENDED_STATUSES,
@@ -207,9 +209,19 @@ async def _build_plan(
         seconds_left=int(time_left.total_seconds()),
         questions=questions,
         skill_names={skill.id: skill.name for skill in skills},
+        leads=await _list_leads(session, attempt),
         interviewers=await _list_interviewers(session),
     )
     return plan.model_dump(mode="json")
+
+
+async def _list_leads(
+    session: AsyncSession, attempt: Attempt
+) -> dict[str, SectionLead]:
+    """The interviewers that HR chose for this round, by role."""
+    step = await session.get_one(CampaignStep, attempt.step_id)
+    setup = round_utils.read_interview_setup(step)
+    return {lead.role: lead for lead in setup.interviewers}
 
 
 async def _list_interviewers(session: AsyncSession) -> dict[str, AiInterviewer]:

@@ -18,7 +18,7 @@ from src.campaigns.models import Campaign, CampaignRule
 from src.campaigns.schemas import Notice, NoticeSection
 
 # Raise it when the text of the data notice changes
-DATA_NOTICE_VERSION = 1
+DATA_NOTICE_VERSION = 2
 
 STEP_WORDS = {
     StepKind.TEST: "online test",
@@ -134,6 +134,7 @@ def build_data_notice(
     ]
     if has_interview:
         ai_items.insert(0, "You will talk to an AI interviewer, not a person.")
+        ai_items.append("It can ask about the work in your resume.")
         ai_items.append("You can ask for an interview with a person instead.")
     return Notice(
         title="How your data is used",

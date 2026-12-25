@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, status
 
 from src.auth.dependencies import (
     DbSession,
@@ -8,12 +8,16 @@ from src.auth.dependencies import (
     require_permission,
 )
 from src.auth.service import AuthContext
+from src.background_jobs import schemas as job_schemas
+from src.background_jobs.constants import JobStatus
 from src.candidate_portal.dependencies import CurrentCandidate
 from src.exceptions import raise_api_error
 from src.interviews import service
 from src.interviews.constants import InterviewMessage
 from src.interviews.schemas import (
     InterviewRead,
+    ResumeQuestions,
+    ResumeQuestionUpdate,
     TurnAnswerRequest,
     TurnAnswerResult,
     WindowResult,
@@ -158,5 +162,147 @@ async def set_interview_window(
     try:
         saved = await service.offer_window(session, context, application_id, data)
         return success(InterviewMessage.WINDOW_SAVED, saved)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.get(
+    "/applications/{application_id}/resume-questions",
+    tags=["resume questions"],
+    operation_id="get_resume_questions",
+    summary="Get the interview questions about a resume",
+    description=(
+        "Requires `candidates.update`. The questions that AI prepared for this person, on top "
+        "of the must-ask questions that everyone gets. They need no approval, and can be "
+        "changed or removed until the interview starts. AI prepares them when the interview "
+        "time is set, or when a resume arrives after that. Includes expected points, so never "
+        "show it to a candidate."
+    ),
+    responses=error_responses(
+        {401: NOT_LOGGED_IN, 403: "No permission", 404: NOT_FOUND, 422: INVALID}
+    ),
+)
+async def get_resume_questions(
+    application_id: IdStr, context: CanUpdate, session: DbSession
+) -> ApiResponse[ResumeQuestions]:
+    try:
+        result = await service.read_resume_questions(session, context, application_id)
+        return success(InterviewMessage.QUESTIONS_FETCHED, result)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/applications/{application_id}/resume-questions/suggestions",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["resume questions"],
+    operation_id="suggest_resume_questions",
+    summary="Prepare the questions about a resume again",
+    description=(
+        "Requires `candidates.update`. New questions replace the old ones. When a person "
+        "changed one, the answer is 409 with `data.needs_confirmation`: ask, then send "
+        "`replace_edits=true`. Follow the job with `GET /background-jobs/{job_id}`, then load "
+        "the questions again."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: "No permission, or wrong origin",
+            404: NOT_FOUND,
+            409: (
+                "The interview has started, it has no questions about the resume, there is no "
+                "readable resume, or a person's changes would be lost"
+            ),
+            422: INVALID,
+        }
+    ),
+)
+async def suggest_resume_questions(
+    application_id: IdStr,
+    context: CanUpdate,
+    session: DbSession,
+    replace_edits: Annotated[
+        bool, Query(description="True after the person agreed to lose their changes")
+    ] = False,
+) -> ApiResponse[job_schemas.JobQueued]:
+    try:
+        job = await service.request_resume_questions(
+            session, context, application_id, replace_edits=replace_edits
+        )
+        return success(
+            InterviewMessage.QUESTIONS_STARTED,
+            job_schemas.JobQueued(job_id=job.id, status=JobStatus(job.status)),
+            status.HTTP_202_ACCEPTED,
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.patch(
+    "/applications/{application_id}/resume-questions/{question_id}",
+    tags=["resume questions"],
+    operation_id="update_resume_question",
+    summary="Change a question about a resume",
+    description=(
+        "Requires `candidates.update`. Not possible once the interview has started. A question "
+        "about something personal, such as age, family, religion or health, is refused with "
+        "422."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: "No permission, or wrong origin",
+            404: NOT_FOUND,
+            409: "The interview has started",
+            422: INVALID,
+        }
+    ),
+)
+async def update_resume_question(
+    application_id: IdStr,
+    question_id: IdStr,
+    data: ResumeQuestionUpdate,
+    context: CanUpdate,
+    session: DbSession,
+) -> ApiResponse[ResumeQuestions]:
+    try:
+        result = await service.update_resume_question(
+            session, context, application_id, question_id, data
+        )
+        return success(InterviewMessage.QUESTION_SAVED, result)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.delete(
+    "/applications/{application_id}/resume-questions/{question_id}",
+    tags=["resume questions"],
+    operation_id="remove_resume_question",
+    summary="Remove a question about a resume",
+    description=(
+        "Requires `candidates.update`. Not possible once the interview has started. The "
+        "must-ask questions are still asked."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: "No permission, or wrong origin",
+            404: NOT_FOUND,
+            409: "The interview has started",
+            422: INVALID,
+        }
+    ),
+)
+async def remove_resume_question(
+    application_id: IdStr,
+    question_id: IdStr,
+    context: CanUpdate,
+    session: DbSession,
+) -> ApiResponse[ResumeQuestions]:
+    try:
+        result = await service.remove_resume_question(
+            session, context, application_id, question_id
+        )
+        return success(InterviewMessage.QUESTION_REMOVED, result)
     except Exception as exc:
         raise_api_error(exc)

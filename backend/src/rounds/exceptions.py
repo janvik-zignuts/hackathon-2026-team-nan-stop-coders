@@ -14,6 +14,11 @@ class PlanNotApprovedError(AppError):
     message = RoundMessage.PLAN_FIRST
 
 
+class NotAnInterviewError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = RoundMessage.NOT_AN_INTERVIEW
+
+
 class RoundHasQuestionsError(AppError):
     status_code = status.HTTP_409_CONFLICT
     message = RoundMessage.HAS_QUESTIONS

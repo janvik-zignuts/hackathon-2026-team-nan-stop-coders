@@ -4,6 +4,7 @@ from uuid import UUID, uuid5
 
 from src.ai_interviewers.constants import STARTER_INTERVIEWERS
 from src.ai_interviewers.models import AiInterviewer
+from src.campaigns.schemas import SectionLead
 from src.interviews.service import PlannedQuestion
 from src.questions.constants import InterviewerRole
 from src.voice_interviews.constants import (
@@ -32,12 +33,10 @@ ROLE_TYPES = {
     InterviewerRole.HR: RoleType.HR,
     InterviewerRole.DOMAIN: RoleType.DOMAIN_EXPERT,
     InterviewerRole.MANAGER: RoleType.MANAGER,
+    InterviewerRole.TECHNICAL: RoleType.TECHNICAL,
+    InterviewerRole.CULTURE: RoleType.CULTURE,
 }
-ROUND_NAMES = {
-    InterviewerRole.HR: "Introduction",
-    InterviewerRole.DOMAIN: "Job knowledge",
-    InterviewerRole.MANAGER: "Working style",
-}
+DEFAULT_SECTION = "Interview"
 STARTERS = {role: (name, words) for name, role, _, words in STARTER_INTERVIEWERS}
 
 
@@ -47,12 +46,17 @@ def _make_id(attempt_id: str, name: str) -> str:
 
 
 def _build_agent(
-    attempt_id: str, role: InterviewerRole, interviewer: AiInterviewer | None
+    attempt_id: str,
+    role: InterviewerRole,
+    interviewer: AiInterviewer | None,
+    focus: str,
 ) -> PlanAgent:
     name, instructions = STARTERS[role]
     if interviewer is not None and interviewer.published:
         name = interviewer.published["name"]
         instructions = interviewer.published["instructions"]
+    if focus:
+        instructions = f"{instructions} Concentrate on: {focus}"
     return PlanAgent(
         agent_id=_make_id(attempt_id, f"agent-{role}"),
         role_type=ROLE_TYPES[role],
@@ -72,11 +76,12 @@ def build_live_plan(
     seconds_left: int,
     questions: Sequence[PlannedQuestion],
     skill_names: Mapping[str, str],
+    leads: Mapping[str, SectionLead],
     interviewers: Mapping[str, AiInterviewer],
 ) -> LivePlan:
     """What the voice agent reads. It never holds the points a good answer covers."""
     total = max(MIN_CALL_SECONDS, seconds_left)
-    # The questions come in the order HR, domain, manager
+    # The questions come in the order of the interviewers
     groups = [
         (InterviewerRole(role), list(rows))
         for role, rows in groupby(questions, key=lambda question: question.asked_by)
@@ -95,13 +100,19 @@ def build_live_plan(
             hint_policy=HintPolicy.NONE,
         ),
         agents=[
-            _build_agent(attempt_id, role, interviewers.get(role)) for role, _ in groups
+            _build_agent(
+                attempt_id,
+                role,
+                interviewers.get(role),
+                leads[role].focus if role in leads else "",
+            )
+            for role, _ in groups
         ],
         rounds=[
             PlanRound(
                 round_id=_make_id(attempt_id, f"round-{role}"),
                 ord=number,
-                name=ROUND_NAMES[role],
+                name=leads[role].section if role in leads else DEFAULT_SECTION,
                 type=RoundType.CONVERSATION,
                 lead_agent_id=_make_id(attempt_id, f"agent-{role}"),
                 duration_s=max(MIN_CALL_SECONDS, total * len(rows) // len(questions)),
@@ -111,11 +122,14 @@ def build_live_plan(
                     PlanItem(
                         plan_item_id=question.key,
                         ord=position,
-                        source=PlanSourceType.BANK,
+                        source=PlanSourceType.RESUME
+                        if question.is_about_resume
+                        else PlanSourceType.BANK,
                         text=question.body,
                         skill=skill_names[question.skill_id],
                         difficulty=Difficulty.MEDIUM,
-                        is_mandatory=True,
+                        # The agent asks the must-ask questions of a part first
+                        is_mandatory=not question.is_about_resume,
                     )
                     for position, question in enumerate(rows, start=1)
                 ],

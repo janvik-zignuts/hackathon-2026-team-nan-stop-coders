@@ -12,6 +12,7 @@ from src.jobs.schemas import SetupJobId
 from src.rounds import service
 from src.rounds.constants import RoundMessage
 from src.rounds.schemas import (
+    InterviewSetupUpdate,
     JobRounds,
     JobsQueued,
     RoundContentUpdate,
@@ -34,7 +35,7 @@ NOT_FOUND = "Not found in your organisation"
 INVALID = "Validation failed. `data.errors` lists each `field` and `error`"
 CONFLICT = (
     "Someone else saved first, the job is finalised, the campaign is closed, or someone "
-    "has started"
+    "applied or was invited"
 )
 AI_CONFLICT = (
     "The part before it is not approved yet, a person's changes would be lost "
@@ -333,6 +334,41 @@ async def save_round_content(
             session, context, step_id, data.content, data.updated_at
         )
         return success(RoundMessage.SAVED, result)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.put(
+    "/rounds/{step_id}/interview-setup",
+    operation_id="save_interview_setup",
+    summary="Save the interviewers of an AI interview",
+    description=(
+        "Requires `campaigns.update`. Choose 1 to 5 interviewers, the part each one leads, "
+        "and the share of questions about the resume. Do it before AI writes the questions: "
+        "it writes them for these interviewers. A change removes the approval of this round. "
+        "When a question belongs to an interviewer who was removed, `problems` says so."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: CONFLICT,
+            422: INVALID,
+        }
+    ),
+)
+async def save_interview_setup(
+    step_id: IdStr,
+    data: InterviewSetupUpdate,
+    context: CanUpdate,
+    session: DbSession,
+) -> ApiResponse[JobRounds]:
+    try:
+        result = await service.save_interview_setup(
+            session, context, step_id, data, data.updated_at
+        )
+        return success(RoundMessage.INTERVIEW_SETUP_SAVED, result)
     except Exception as exc:
         raise_api_error(exc)
 

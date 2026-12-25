@@ -16,10 +16,13 @@ from pydantic import (
 
 from src.background_jobs import schemas as job_schemas
 from src.campaigns.constants import (
+    DEFAULT_RESUME_PERCENT,
     DESCRIPTION_MAX_LENGTH,
     LAST_SETUP_STEP,
     MAX_EXTERNAL_MINUTES,
+    MAX_INTERVIEWERS,
     MAX_MINUTES,
+    MAX_RESUME_PERCENT,
     MAX_ROUNDS,
     MAX_SKILLS,
     MAX_TOPICS,
@@ -38,6 +41,7 @@ from src.campaigns.constants import (
 from src.candidates.constants import CandidateSource
 from src.jobs.constants import MAX_CAMPAIGN_JOBS
 from src.jobs.schemas import CampaignJobInput, CampaignJobRead, JobBrief, JobCount
+from src.questions.constants import InterviewerRole
 from src.schemas import IdStr
 
 
@@ -154,6 +158,51 @@ class CampaignListItem(BaseModel):
 # One campaign
 
 
+class SectionLead(BaseModel):
+    """One interviewer, and the part of the interview this one leads."""
+
+    role: InterviewerRole = Field(description="Each role can be used once")
+    section: RuleValue = Field(description="Name of the part", examples=["Job skills"])
+    focus: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=300),
+        BeforeValidator(_remove_null_characters),
+    ] = Field(default="", description="What to concentrate on. Can be empty")
+
+
+class InterviewSetup(BaseModel):
+    """Who asks what in an AI interview."""
+
+    interviewers: Annotated[
+        list[SectionLead], Field(min_length=1, max_length=MAX_INTERVIEWERS)
+    ] = Field(description="1 to 5, in the order they speak")
+    resume_percent: Annotated[int, Field(ge=0, le=MAX_RESUME_PERCENT)] = Field(
+        description="Share of questions about the candidate's own resume. The rest are "
+        "the must-ask questions, the same for everyone"
+    )
+
+    @field_validator("interviewers")
+    @classmethod
+    def _each_role_once(cls, value: list[SectionLead]) -> list[SectionLead]:
+        if len({lead.role for lead in value}) != len(value):
+            raise ValueError("Use each kind of interviewer only once.")
+        return value
+
+
+STANDARD_INTERVIEWERS = [
+    SectionLead(role=InterviewerRole.HR, section="Introduction"),
+    SectionLead(role=InterviewerRole.DOMAIN, section="Job knowledge"),
+    SectionLead(role=InterviewerRole.MANAGER, section="Working style"),
+]
+NEW_INTERVIEW_SETUP = InterviewSetup(
+    interviewers=STANDARD_INTERVIEWERS, resume_percent=DEFAULT_RESUME_PERCENT
+)
+# Rounds from before this choice existed. They never had questions about the resume
+OLD_INTERVIEW_SETUP = InterviewSetup(
+    interviewers=STANDARD_INTERVIEWERS, resume_percent=0
+)
+
+
 class StepRead(BaseModel):
     """One round of a job."""
 
@@ -173,6 +222,18 @@ class StepRead(BaseModel):
     weight: int = Field(description="Share of the overall score in percent")
     pass_mark: int = Field(description="Only adds a label. It never moves anyone")
     monitoring: Monitoring
+    interview_setup: InterviewSetup | None = Field(
+        description="Only for `interview`: the interviewers and the mix of questions"
+    )
+
+    @field_validator("interview_setup", mode="before")
+    @classmethod
+    def _empty_is_standard(cls, value: object, info: ValidationInfo) -> object:
+        if value:
+            return value
+        is_interview = info.data.get("kind") == StepKind.INTERVIEW
+        return OLD_INTERVIEW_SETUP if is_interview else None
+
     notice_version: int = Field(description="Goes up when monitoring changes")
 
 
@@ -235,8 +296,8 @@ class JobSetup(BaseModel):
         description="`skills` and `steps` of this job, only when approved"
     )
     is_locked: bool = Field(
-        description="Someone has started a step of this job: its skills, steps and "
-        "questions are read only"
+        description="Someone applied or was invited: the job details, skills, rounds, "
+        "interviewers and questions are read only. Duplicate the job to change them"
     )
     suggestions_simulated: bool = Field(
         description="The last suggestions came from a prepared template, not from AI"
@@ -246,6 +307,9 @@ class JobSetup(BaseModel):
     )
     finalised_at: datetime | None = Field(
         description="A person confirmed the whole setup. It is read only until reopened"
+    )
+    source_template_id: str | None = Field(
+        description="The template it was made from, saved or ready-made, or null"
     )
 
 
@@ -308,7 +372,11 @@ class CampaignRead(BaseModel):
 
 
 class CampaignCreate(BaseModel):
-    template: CampaignTemplate
+    template: CampaignTemplate = Field(
+        default=CampaignTemplate.BLANK,
+        description="Leave it out. A template is now chosen for each job, with "
+        "`POST /campaigns/{campaign_id}/jobs/from-template`",
+    )
 
 
 class CampaignUpdate(BaseModel):

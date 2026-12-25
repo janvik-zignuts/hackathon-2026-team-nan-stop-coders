@@ -18,12 +18,19 @@ There is one interview round. A candidate speaks it with the AI interviewers, or
 
 | Part | Where it comes from |
 |---|---|
-| Questions | The same as in the typed interview: up to 2 from HR, 3 about the job, one about the candidate's own test answer, and 1 or 2 from the manager |
-| Interviewers | The first published AI interviewer of each role, in English. Without one, the starter names |
+| Questions | The same as in the typed interview: the part of each interviewer in the chosen order. All must-ask questions, one about the candidate's own test answer, and those about the resume. Only the last ones are not mandatory |
+| Interviewers | The roles in `interview_setup` of the round, with the first published AI interviewer of each role, in English. Without one, the starter names |
 | Time | What is left of the attempt, shared by the number of questions |
 | Follow-ups | At most 1 for each question, because each answer is marked together with one follow-up |
 
 The points a good answer covers and the prepared follow-up are never sent. The agent writes its own follow-up from what the candidate said.
+
+## Questions about the resume
+
+- `prepare_resume_questions` starts when the interview time is set, and when a resume arrives after that. The number follows the mix that HR approved.
+- Name, contact details and personal lines are removed before AI reads the resume. Each question needs a skill of the round and a quote that is really in the resume. `interviews/utils.is_personal` refuses personal topics, also when a person edits.
+- They are saved in `candidate_question`. HR can change or remove them until the first try starts. Nobody has to approve them.
+- Without a readable resume, only the must-ask questions are asked. When time gets short, must-ask questions come first.
 
 ## How a call ends
 

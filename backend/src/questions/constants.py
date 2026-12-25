@@ -18,6 +18,8 @@ class InterviewerRole(StrEnum):
     HR = "hr"
     DOMAIN = "domain"
     MANAGER = "manager"
+    TECHNICAL = "technical"
+    CULTURE = "culture"
 
 
 class CodeLanguage(StrEnum):

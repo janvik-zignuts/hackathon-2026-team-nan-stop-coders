@@ -2,9 +2,10 @@
 
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import service as audit_service
@@ -17,6 +18,7 @@ from src.candidates.constants import FINAL_STAGES
 from src.candidates.models import Application
 from src.jobs.constants import (
     DESCRIPTION_MIN_LENGTH,
+    MAX_CAMPAIGN_JOBS,
     SKILL_WEIGHTS,
     TITLE_MIN_LENGTH,
     AuditAction,
@@ -31,6 +33,7 @@ from src.jobs.exceptions import (
     JobInUseError,
     JobNotFoundError,
     JobSharedError,
+    TooManyJobsError,
 )
 from src.jobs.models import Job, JobSkill
 from src.jobs.schemas import (
@@ -133,6 +136,22 @@ async def find_job(
     return found[0]
 
 
+async def lock_setup(session: AsyncSession, campaign_job_ids: Collection[str]) -> None:
+    """Make the setup read only from the first application or invite. Does not commit.
+
+    It stays locked when that person leaves again. The database refuses changes too.
+    """
+    await session.execute(
+        update(CampaignJob)
+        .where(
+            CampaignJob.id.in_(campaign_job_ids),
+            CampaignJob.scoring_locked_at.is_(None),
+        )
+        .values(scoring_locked_at=datetime.now(UTC), updated_by=None)
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def has_applications(session: AsyncSession, campaign_job_id: str) -> bool:
     return bool(
         await session.scalar(
@@ -179,15 +198,15 @@ async def read_campaign_jobs(
     session: AsyncSession, campaign_id: str, jobs: Sequence[LinkedJob]
 ) -> list[CampaignJobRead]:
     ids = [linked.job.id for linked in jobs]
-    fixed = await _find_shared(session, campaign_id, ids) | await _find_applied(
-        session, ids
-    )
+    shared = await _find_shared(session, campaign_id, ids)
+    fixed = shared | await _find_applied(session, ids)
     return [
         CampaignJobRead(
             **read_details(linked).model_dump(),
             status=CampaignJobStatus(linked.link.status),
             job_status=JobStatus(linked.job.status),
             can_edit=linked.job.id not in fixed,
+            can_edit_title=linked.job.id not in shared,
         )
         for linked in jobs
     ]
@@ -234,7 +253,15 @@ async def _find_applied(session: AsyncSession, job_ids: Collection[str]) -> set[
         .where(Application.job_id.in_(job_ids), Application.deleted_at.is_(None))
         .distinct()
     )
-    return set(rows)
+    # A setup stays locked when that person is gone
+    locked = await session.scalars(
+        select(CampaignJob.job_id).where(
+            CampaignJob.job_id.in_(job_ids),
+            CampaignJob.scoring_locked_at.is_not(None),
+            CampaignJob.deleted_at.is_(None),
+        )
+    )
+    return {*rows, *locked}
 
 
 async def save_campaign_jobs(
@@ -280,6 +307,30 @@ async def save_campaign_jobs(
     await _remove_links(session, removed, actor_id)
     await session.flush()
     return removed
+
+
+async def add_job_to_campaign(
+    session: AsyncSession, campaign: Campaign, item: CampaignJobInput, actor_id: str
+) -> LinkedJob:
+    """Add one new job after the others. The caller holds the lock of the campaign."""
+    current = await list_jobs_of(session, campaign.id)
+    if len(current) >= MAX_CAMPAIGN_JOBS:
+        raise TooManyJobsError
+    job = _create_job(session, campaign, item, actor_id)
+    # Before the link, which points to it
+    await session.flush()
+    link = CampaignJob(
+        organisation_id=campaign.organisation_id,
+        campaign_id=campaign.id,
+        job_id=job.id,
+        openings=item.openings,
+        status=item.status,
+        position=max((linked.link.position for linked in current), default=-1) + 1,
+    )
+    link.mark_created(actor_id)
+    session.add(link)
+    await session.flush()
+    return LinkedJob(link, job)
 
 
 async def _lock_jobs(
@@ -344,7 +395,8 @@ def _change_job(
     }
     if not changes:
         return
-    if job.id in applied:
+    # The title does not change what anyone is measured on
+    if job.id in applied and changes.keys() != {"title"}:
         raise JobHasApplicationsError
     if job.id in shared:
         raise JobSharedError
@@ -400,7 +452,7 @@ async def _remove_links(
             )
         )
     )
-    if in_use:
+    if in_use or any(linked.link.scoring_locked_at for linked in removed):
         raise JobInUseError
     for linked in removed:
         linked.link.mark_deleted(actor_id)

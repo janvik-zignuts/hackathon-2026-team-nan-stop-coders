@@ -36,7 +36,7 @@ from src.questions import constants as question_constants
 from src.questions import schemas as question_schemas
 from src.questions import service as question_service
 from src.questions import utils as question_utils
-from src.questions.constants import QuestionSource, QuestionType
+from src.questions.constants import InterviewerRole, QuestionSource, QuestionType
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.rounds import utils
 from src.rounds.constants import (
@@ -62,18 +62,15 @@ from src.rounds.schemas import (
 from src.rounds.utils import clamp, clean, clean_list, to_hundred
 
 FEATURE = "round_setup"
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
 
 MIN_TEST_QUESTIONS = 3
-MIN_INTERVIEW_QUESTIONS = 4
 MAX_SUGGESTED_QUESTIONS = 12
 MAX_NAME_LENGTH = 120
 MAX_SUGGESTED_TOPICS = 6
 MAX_TOPIC_LENGTH = 200
 MAX_LONG_TEXT = 5000
 MAX_SHORT_TEXT = 500
-# The other templates have no coding in the test
-CODE_TEMPLATES = {CampaignTemplate.CAMPUS}
 
 CONTENT: TypeAdapter[RoundContent] = TypeAdapter(RoundContent)
 
@@ -119,6 +116,13 @@ ROUND_RULE = """\
 The user message is JSON with the job, the round and its skills. Write simple English,
 and make everything fit this job, its industry and the topics and minutes of the round.
 Use skill names exactly as they are in the list. Do not repeat what `other_rounds` check."""
+CODE_RULE = (
+    "Add exactly one easy `code` question only when people in this job write programs. For "
+    "every other job write none. The program reads standard input and prints "
+    "its answer. `code` has starter code for python and javascript that does not solve "
+    "the task, 2 sample tests and 4 hidden tests with correct outputs. `code` is null "
+    "for every other question."
+)
 TEST_INSTRUCTIONS = f"""\
 You write the questions of one test of a hiring process. {ROUND_RULE}
 
@@ -130,22 +134,17 @@ You write the questions of one test of a hiring process. {ROUND_RULE}
   options and a null `correct_option`.
   Every type except `choice` has 2 to 5 short `expected_points`: what a good answer
   covers.
-- {{code_rule}}
+- {CODE_RULE}
 - The text of a question must not give away its answer.
 
 {campaign_tasks.FAIRNESS_RULE}"""
-CODE_RULE = (
-    "Add exactly one easy `code` question. The program reads standard input and prints "
-    "its answer. `code` has starter code for python and javascript that does not solve "
-    "the task, 2 sample tests and 4 hidden tests with correct outputs. `code` is null "
-    "for every other question."
-)
-NO_CODE_RULE = "Do not write `code` questions. `code` is always null."
 INTERVIEW_INSTRUCTIONS = f"""\
 You write the questions of one interview of a hiring process. {ROUND_RULE}
 
-- 7 questions: 2 asked by `hr`, 3 by `domain` and 2 by `manager`. Every skill has a
-  question. They are spoken aloud, so keep each to one or two sentences.
+- Everyone gets exactly these questions. Write `number_of_questions` of them. Every skill
+  has a question. They are spoken aloud, so keep each to one or two sentences.
+- `interviewers` says who asks. `asked_by` is only a `role` from that list, every
+  interviewer has at least one question, and it fits their `section` and `focus`.
 - Each has one `follow_up` question and 2 to 5 `expected_points`: what a good answer
   covers.
 - The text of a question must not give away its answer.
@@ -410,6 +409,7 @@ async def suggest_rounds(job: BackgroundJob) -> None:
                     skill_ids=[known[name.casefold()].id for name in item.skills],
                     topics=item.topics,
                     content={},
+                    interview_setup=utils.new_interview_setup(item.kind),
                     position=index,
                     minutes=item.minutes,
                     weight=share,
@@ -606,7 +606,6 @@ async def _write_test(
     found: RoundToWrite,
 ) -> list[tuple[str, question_schemas.TestQuestionContent]]:
     names = [skill.name for skill in found.skills]
-    has_code = found.campaign.template in CODE_TEMPLATES
     if _is_demo():
         answer = utils.prepare_test(CampaignTemplate(found.campaign.template), names)
     else:
@@ -614,23 +613,16 @@ async def _write_test(
             question_schemas.SuggestedTest,
             find_problems=lambda answer: _find_unused(
                 found,
-                [
-                    skill
-                    for skill, _ in _check_test_questions(
-                        answer.questions, names, has_code=has_code
-                    )
-                ],
+                [skill for skill, _ in _check_test_questions(answer.questions, names)],
                 minimum=MIN_TEST_QUESTIONS,
             ),
-            instructions=TEST_INSTRUCTIONS.format(
-                code_rule=CODE_RULE if has_code else NO_CODE_RULE
-            ),
+            instructions=TEST_INSTRUCTIONS,
             content=_describe_round(found),
             feature=FEATURE,
             prompt_version=PROMPT_VERSION,
             organisation_id=found.campaign.organisation_id,
         )
-    questions = _check_test_questions(answer.questions, names, has_code=has_code)
+    questions = _check_test_questions(answer.questions, names)
     if not questions:
         raise JobFailedError(AIErrorCode.ANSWER_NOT_VALID, can_retry=True)
     return questions
@@ -640,6 +632,20 @@ async def _write_interview(
     found: RoundToWrite,
 ) -> list[tuple[str, question_schemas.InterviewQuestionCreate]]:
     names = [skill.name for skill in found.skills]
+    setup = utils.read_interview_setup(found.step)
+    roles = [lead.role for lead in setup.interviewers]
+    wanted = utils.count_must_ask(setup, found.step.minutes, len(names))
+
+    def find_problems(answer: question_schemas.SuggestedInterview) -> list[str]:
+        kept = _check_interview_questions(answer.questions, names, roles)
+        problems = _find_unused(found, [skill for skill, _ in kept], minimum=wanted)
+        asking = {question.asked_by for _, question in kept}
+        return problems + [
+            f"The interviewer `{role}` has no question."
+            for role in roles
+            if role not in asking
+        ]
+
     if _is_demo():
         answer = utils.prepare_interview(
             CampaignTemplate(found.campaign.template), names
@@ -647,21 +653,20 @@ async def _write_interview(
     else:
         answer = await ai_service.generate_checked(
             question_schemas.SuggestedInterview,
-            find_problems=lambda answer: _find_unused(
-                found,
-                [
-                    skill
-                    for skill, _ in _check_interview_questions(answer.questions, names)
-                ],
-                minimum=MIN_INTERVIEW_QUESTIONS,
-            ),
+            find_problems=find_problems,
             instructions=INTERVIEW_INSTRUCTIONS,
-            content=_describe_round(found),
+            content={
+                **_describe_round(found),
+                "interviewers": [
+                    lead.model_dump(mode="json") for lead in setup.interviewers
+                ],
+                "number_of_questions": wanted,
+            },
             feature=FEATURE,
             prompt_version=PROMPT_VERSION,
             organisation_id=found.campaign.organisation_id,
         )
-    questions = _check_interview_questions(answer.questions, names)
+    questions = _check_interview_questions(answer.questions, names, roles)
     if not questions:
         raise JobFailedError(AIErrorCode.ANSWER_NOT_VALID, can_retry=True)
     return questions
@@ -670,8 +675,6 @@ async def _write_interview(
 def _check_test_questions(
     suggested: Sequence[question_schemas.SuggestedTestQuestion],
     skills: Sequence[str],
-    *,
-    has_code: bool,
 ) -> list[tuple[str, question_schemas.TestQuestionContent]]:
     """The usable questions, each with the name of its skill."""
     names = {name.casefold(): name for name in skills}
@@ -679,7 +682,7 @@ def _check_test_questions(
     bodies: set[str] = set()
     for item in suggested:
         skill = names.get(clean(item.skill).casefold())
-        if skill is None or (item.type == QuestionType.CODE and not has_code):
+        if skill is None:
             continue
         content = _check_test_question(item)
         if content is None or content.body.casefold() in bodies:
@@ -718,6 +721,7 @@ def _check_test_question(
 def _check_interview_questions(
     suggested: Sequence[question_schemas.SuggestedInterviewQuestion],
     skills: Sequence[str],
+    roles: Sequence[InterviewerRole],
 ) -> list[tuple[str, question_schemas.InterviewQuestionCreate]]:
     names = {name.casefold(): name for name in skills}
     kept: list[tuple[str, question_schemas.InterviewQuestionCreate]] = []
@@ -727,6 +731,9 @@ def _check_interview_questions(
         if skill is None:
             continue
         values = item.model_dump(exclude={"skill"})
+        if item.asked_by not in roles:
+            # Someone who is not in this interview cannot ask it
+            values["asked_by"] = utils.choose_expert(roles)
         if not item.follow_up.strip():
             values["follow_up"] = question_constants.DEFAULT_FOLLOW_UP
         try:
@@ -976,6 +983,7 @@ async def _rewrite_interview(
                 )
             ],
             [skill.name],
+            [InterviewerRole(question.asked_by)],
         )
         if not kept or kept[0][1].body.casefold() in taken:
             return None

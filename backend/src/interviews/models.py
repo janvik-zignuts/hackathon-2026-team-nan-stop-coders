@@ -10,6 +10,7 @@ from sqlalchemy import (
     Text,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.models import ID_LENGTH, AuditedBase
@@ -21,7 +22,7 @@ class InterviewTurn(AuditedBase):
     __tablename__ = "interview_turn"
     __table_args__ = (
         CheckConstraint(
-            "asked_by IN ('hr', 'domain', 'manager')",
+            "asked_by IN ('hr', 'domain', 'manager', 'technical', 'culture')",
             name="ck_interview_turn_asked_by_allowed",
         ),
         CheckConstraint(
@@ -53,7 +54,7 @@ class InterviewTurn(AuditedBase):
         String(ID_LENGTH),
         ForeignKey("interview_question.id"),
         index=True,
-        comment="Empty for the question about the candidate's own test answer",
+        comment="Must-ask question. Empty for one about the resume or own test answer",
     )
     test_question_id: Mapped[str | None] = mapped_column(
         String(ID_LENGTH),
@@ -61,7 +62,15 @@ class InterviewTurn(AuditedBase):
         index=True,
         comment="own_answer: the test question it is about",
     )
-    asked_by: Mapped[str] = mapped_column(String(20), comment="hr / domain / manager")
+    candidate_question_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("candidate_question.id"),
+        index=True,
+        comment="The question about the candidate's resume, or empty",
+    )
+    asked_by: Mapped[str] = mapped_column(
+        String(20), comment="hr / domain / manager / technical / culture"
+    )
     kind: Mapped[str] = mapped_column(
         String(20), comment="question / follow_up / own_answer"
     )
@@ -86,6 +95,72 @@ class InterviewTurn(AuditedBase):
     )
     request_id: Mapped[str | None] = mapped_column(
         String(64), comment="A repeated send does not add a second answer"
+    )
+
+
+class CandidateQuestion(AuditedBase):
+    """An interview question for one person, about their resume."""
+
+    __tablename__ = "candidate_question"
+    __table_args__ = (
+        CheckConstraint(
+            "asked_by IN ('hr', 'domain', 'manager', 'technical', 'culture')",
+            name="ck_candidate_question_asked_by_allowed",
+        ),
+        Index(
+            "ix_candidate_question_application_id_step_id_position",
+            "application_id",
+            "step_id",
+            "position",
+        ),
+        {"comment": "Interview questions about the resume of one candidate"},
+    )
+
+    organisation_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("organisation.id"),
+        index=True,
+        comment="Owner organisation",
+    )
+    application_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), ForeignKey("application.id"), comment="Candidate and job"
+    )
+    step_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("campaign_step.id"),
+        index=True,
+        comment="Interview round",
+    )
+    skill_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("campaign_skill.id"),
+        index=True,
+        comment="An approved skill of the job",
+    )
+    file_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("file_asset.id"),
+        index=True,
+        comment="The resume it was made from",
+    )
+    asked_by: Mapped[str] = mapped_column(
+        String(20), comment="hr / domain / manager / technical / culture"
+    )
+    body: Mapped[str] = mapped_column(Text, comment="The question")
+    follow_up: Mapped[str] = mapped_column(
+        Text, comment="Asked at most once after the answer"
+    )
+    expected_points: Mapped[list[str]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb"), comment="What a good answer covers"
+    )
+    resume_quote: Mapped[str] = mapped_column(
+        Text, server_default=text("''"), comment="The resume line it is about"
+    )
+    edited_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="A person last changed it. Empty: all from AI"
+    )
+    position: Mapped[int] = mapped_column(
+        Integer, server_default=text("0"), comment="Order in the interview"
     )
 
 

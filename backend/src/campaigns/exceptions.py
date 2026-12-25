@@ -11,7 +11,7 @@ class CampaignChangedError(AppError):
 
 class CampaignLockedError(AppError):
     status_code = status.HTTP_409_CONFLICT
-    message = "This is locked because someone has started."
+    message = CampaignMessage.JOB_LOCKED
 
 
 class SetupFinalisedError(AppError):
