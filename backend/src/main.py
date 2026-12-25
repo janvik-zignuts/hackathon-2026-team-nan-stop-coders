@@ -9,6 +9,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.auth.dependencies import verify_origin
 from src.auth.exceptions import SessionEndedError, session_ended_handler
 from src.auth.router import router as auth_router
+from src.background_jobs.router import router as background_jobs_router
 from src.config import settings
 from src.constants import ResponseMessage
 from src.database import check_database_connection, engine
@@ -20,6 +21,7 @@ from src.exceptions import (
     unhandled_exception_handler,
     validation_exception_handler,
 )
+from src.files.router import router as files_router
 from src.organisations.router import router as organisations_router
 from src.platform_admin.router import router as platform_admin_router
 from src.schemas import ApiResponse
@@ -74,4 +76,6 @@ api_v1 = APIRouter(prefix=settings.API_V1_PREFIX, dependencies=[Depends(verify_o
 api_v1.include_router(auth_router)
 api_v1.include_router(organisations_router)
 api_v1.include_router(platform_admin_router)
+api_v1.include_router(files_router)
+api_v1.include_router(background_jobs_router)
 app.include_router(api_v1)
