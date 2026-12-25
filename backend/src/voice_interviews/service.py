@@ -5,6 +5,7 @@ in the tables that written interviews use, so reports and reviews work for both.
 """
 
 import hashlib
+import hmac
 import json
 import logging
 import math
@@ -57,12 +58,19 @@ from src.interview_plans.schemas import OwnQuestion, PlanRequest
 from src.interviews import service as interview_service
 from src.interviews.models import InterviewTurn, InterviewWindow
 from src.jobs.models import Job, JobSkill
+from src.live_view import service as live_view_service
+from src.live_view.config import live_view_settings
 from src.livekit import client as livekit_client
 from src.livekit.config import livekit_settings
 from src.messages.utils import first_name
 from src.models import generate_id
 from src.organisations.constants import OrganisationStatus
 from src.organisations.models import Organisation, OrganisationSettings
+from src.proctoring import service as proctoring_service
+from src.proctoring import utils as proctoring_utils
+from src.proctoring.constants import OPEN_STATES
+from src.proctoring.schemas import ProctoringSetup, ScanCheck, ScanTask
+from src.proctoring.utils import build_camera_notice
 from src.recordings import service as recording_service
 from src.recordings import utils as recording_utils
 from src.recordings.models import InterviewRecording
@@ -78,7 +86,10 @@ from src.voice_interviews.constants import (
     INVITATION_PATH,
     MAX_EVENTS_PER_SESSION,
     MAX_WINDOW,
+    REPEAT_AFTER,
+    REPEATED_EVENTS,
     RUNNING_STATUSES,
+    SCAN_CHECK_SECONDS,
     SESSION_SUBJECT,
     AuditAction,
     BrowserEvent,
@@ -86,6 +97,7 @@ from src.voice_interviews.constants import (
     EvaluationStatus,
     ExportFormat,
     InvitationState,
+    LinkUnavailableReason,
     RecordingMode,
     SessionStatus,
     VoiceMessage,
@@ -125,6 +137,8 @@ from src.voice_interviews.schemas import (
     InvitationCreate,
     InvitationCreated,
     InvitationDiscussion,
+    InvitationLink,
+    InvitationLinkResult,
     InvitationQuestion,
     InvitationRead,
     InvitationResult,
@@ -140,7 +154,8 @@ from src.voice_interviews.schemas import (
 )
 from src.voice_interviews.utils import (
     build_consent_notice,
-    create_code,
+    derive_code,
+    derive_link_token,
     describe_event,
     format_clock,
     hash_code,
@@ -325,6 +340,7 @@ async def _read_invitation(
         recording_mode=RecordingMode(invitation.recording_mode),
         questions=[InvitationQuestion.model_validate(q) for q in invitation.questions],
         group_discussion=_read_discussion(invitation),
+        proctoring=proctoring_utils.read_setup(invitation),
         consented_at=invitation.consent_at,
         # A later time from the team makes the invitation usable again
         is_no_show=invitation.no_show_at is not None and state is None,
@@ -442,6 +458,19 @@ async def _choose_discussion(
     )
 
 
+def _choose_proctoring(
+    step: CampaignStep | None, choice: ProctoringSetup | None
+) -> ProctoringSetup:
+    """The box of the invitation decides. Everyone in a round gets the same details."""
+    if step is None:
+        return proctoring_utils.choose_setup(choice, None)
+    if choice is not None and choice.settings is not None:
+        raise VoiceConflictError(VoiceMessage.OWN_PROCTORING, "own_proctoring")
+    return proctoring_utils.choose_setup(
+        choice, round_utils.read_interview_setup(step).proctoring
+    )
+
+
 async def create_invitation(
     session: AsyncSession,
     context: AuthContext,
@@ -464,6 +493,7 @@ async def create_invitation(
     discussion = await _choose_discussion(
         session, application, step, data.group_discussion, times.minutes
     )
+    proctoring = _choose_proctoring(step, data.proctoring)
 
     now = datetime.now(UTC)
     actor_id = context.user.id
@@ -478,9 +508,10 @@ async def create_invitation(
             _submit_direct(session, application, stopped, SubmittedBy.TEAM)
     await session.flush()
 
-    token = auth_utils.create_link_token()
+    invitation_id = generate_id()
+    token = derive_link_token(invitation_id)
     invitation = InterviewInvitation(
-        id=generate_id(),
+        id=invitation_id,
         application_id=application.id,
         step_id=step.id if step else None,
         token_hash=auth_utils.hash_token(token),
@@ -491,6 +522,7 @@ async def create_invitation(
         recording_mode=data.recording_mode,
         questions=[question.model_dump(mode="json") for question in data.questions],
         group_discussion=discussion.model_dump(mode="json") if discussion else None,
+        proctoring=proctoring.model_dump(mode="json"),
     )
     invitation.mark_created(actor_id)
     code = await _save_with_code(session, invitation)
@@ -506,6 +538,7 @@ async def create_invitation(
             "invitation_id": invitation.id,
             "recording": data.recording_mode,
             "has_group_discussion": discussion is not None,
+            "has_proctoring": proctoring.is_enabled,
         },
     )
     url = auth_utils.build_link(INVITATION_PATH, token)
@@ -522,7 +555,7 @@ async def _save_with_code(
     session: AsyncSession, invitation: InterviewInvitation
 ) -> str:
     for attempt in range(1, CODE_TRIES + 1):
-        code = create_code()
+        code = derive_code(invitation.id, attempt)
         invitation.code_hash = hash_code(code)
         try:
             async with session.begin_nested():
@@ -549,6 +582,49 @@ async def read_invitation(
             else None
         )
     )
+
+
+async def read_invitation_link(
+    session: AsyncSession, context: AuthContext, application_id: str
+) -> InvitationLinkResult:
+    """The link and the code again. They are worked out, because only hashes are saved."""
+    application = await candidate_service.get_application(
+        session, context, application_id
+    )
+    invitation = await _active_invitation(session, application.id)
+    if invitation is None:
+        return _no_link(LinkUnavailableReason.NONE)
+    step = await _get_step(session, application, invitation)
+    window = await interview_service.get_window(session, application.id)
+    times = _get_times(invitation, application, step, window)
+    latest = await _find_current(session, invitation)
+    if _find_state(times, latest, datetime.now(UTC)) not in (
+        InvitationState.UPCOMING,
+        InvitationState.OPEN,
+        InvitationState.RUNNING,
+    ):
+        return _no_link(LinkUnavailableReason.CLOSED)
+    link = _recover_link(invitation)
+    if link is None:
+        return _no_link(LinkUnavailableReason.NOT_RECOVERABLE)
+    return InvitationLinkResult(link=link, unavailable_reason=None)
+
+
+def _no_link(reason: LinkUnavailableReason) -> InvitationLinkResult:
+    return InvitationLinkResult(link=None, unavailable_reason=reason)
+
+
+def _recover_link(invitation: InterviewInvitation) -> InvitationLink | None:
+    """None for an older invitation, or after SECRET_KEY has changed."""
+    token = derive_link_token(invitation.id)
+    if not hmac.compare_digest(auth_utils.hash_token(token), invitation.token_hash):
+        return None
+    for attempt in range(1, CODE_TRIES + 1):
+        code = derive_code(invitation.id, attempt)
+        if hmac.compare_digest(hash_code(code), invitation.code_hash):
+            url = auth_utils.build_link(INVITATION_PATH, token)
+            return InvitationLink(url=url, code=code)
+    return None
 
 
 async def revoke_invitation(
@@ -670,6 +746,7 @@ async def get_info(session: AsyncSession, candidate: VoiceCandidate) -> Intervie
     if latest is not None and latest[0].status in RUNNING_STATUSES:
         # What they agreed to does not change any more
         mode = RecordingMode(latest[0].recording_mode)
+    checks = proctoring_utils.find_setup(invitation, application)
     return InterviewInfo(
         state=_find_state(times, latest, now) or InvitationState.FINISHED,
         first_name=first_name(application.name),
@@ -682,6 +759,8 @@ async def get_info(session: AsyncSession, candidate: VoiceCandidate) -> Intervie
         time_zone=times.time_zone,
         server_now=now,
         recording_mode=mode,
+        needs_camera=mode == RecordingMode.VIDEO
+        or (checks is not None and checks.state in OPEN_STATES),
         interviewers=[
             InterviewerIntro(name=persona.name, role=persona.role)
             for persona in personas
@@ -735,14 +814,29 @@ async def _read_consent(
         notice = await attempt_service.get_notice(session, context, candidate.step.id)
         monitoring_notice = None if notice.accepted else notice.notice
     is_accepted = candidate.invitation.consent_version == CONSENT_VERSION
+    proctoring_notice = None
+    checks = proctoring_utils.find_setup(candidate.invitation, candidate.application)
+    if checks is not None and checks.can_ask and not is_accepted:
+        proctoring_notice = build_camera_notice(
+            checks.settings,
+            retention_days=await proctoring_service.get_retention_days(
+                session, candidate.organisation.id, checks.settings
+            ),
+            version=CONSENT_VERSION,
+        )
     return ConsentRead(
         is_needed=not is_accepted
         or data_notice is not None
         or monitoring_notice is not None,
         version=CONSENT_VERSION,
-        notice=build_consent_notice(mode, has_discussion=has_discussion),
+        notice=build_consent_notice(
+            mode,
+            has_discussion=has_discussion,
+            can_be_watched=live_view_settings.LIVE_VIEW_MAX_VIEWERS > 0,
+        ),
         data_notice=data_notice,
         monitoring_notice=monitoring_notice,
+        proctoring_notice=proctoring_notice,
     )
 
 
@@ -782,6 +876,11 @@ async def accept_consent(
         invitation.consent_at = now
         invitation.consent_version = CONSENT_VERSION
         invitation.consent_recording = _get_recording_mode(invitation, application)
+        checks = proctoring_utils.find_setup(invitation, application)
+        # A page that does not know the question sends no answer, which is a no
+        invitation.consent_proctoring = (
+            bool(data.accept_proctoring) if checks and checks.can_ask else None
+        )
         invitation.mark_updated(None)
         record_event(
             session,
@@ -794,6 +893,7 @@ async def accept_consent(
                 "invitation_id": invitation.id,
                 "version": CONSENT_VERSION,
                 "recording": invitation.consent_recording,
+                "proctoring": invitation.consent_proctoring,
             },
         )
     await session.commit()
@@ -812,18 +912,43 @@ async def join(session: AsyncSession, candidate: VoiceCandidate) -> JoinDetails:
     now = datetime.now(UTC)
     session_id, room = voice.id, voice.room
     needs_agent = voice.lease_expires_at is None or voice.lease_expires_at < now
+    checks = await proctoring_service.prepare_join(
+        session, voice, candidate.invitation, candidate.application
+    )
+    needs_scan = checks is not None and proctoring_service.needs_scan(checks, voice)
+    scan_seconds = checks.settings["scan_seconds"] if checks else 0
     # Ends the transaction, so none is open while LiveKit is called
     await session.commit()
-    if needs_agent:
+    if needs_scan:
+        # The interviewer comes after the look around the room
+        await livekit_client.open_room(room)
+    elif needs_agent:
         await livekit_client.open_room_with_agent(
             room, json.dumps({"interview_id": session_id})
         )
+    if checks is not None:
+        await proctoring_service.request_proctor(session_id)
     return JoinDetails(
         session_id=session_id,
         url=livekit_settings.LIVEKIT_URL,
-        token=livekit_client.create_join_token(room, f"candidate-{session_id}"),
+        token=livekit_client.create_join_token(
+            room, livekit_client.get_candidate_identity(session_id)
+        ),
         is_new=is_new,
+        scan=(
+            ScanTask(seconds=scan_seconds, check_every_seconds=SCAN_CHECK_SECONDS)
+            if needs_scan
+            else None
+        ),
     )
+
+
+async def check_scan(session: AsyncSession, candidate: VoiceCandidate) -> ScanCheck:
+    """Where the look around the room is. It also sends the interviewer in time."""
+    latest = await _find_latest_session(session, candidate.application.id)
+    if latest is None or latest[0].status not in RUNNING_STATUSES:
+        raise NotFoundError
+    return await proctoring_service.check_scan(session, latest[0])
 
 
 async def _find_or_create(
@@ -1022,6 +1147,9 @@ async def _create_session(
     voice.mark_created(None)
     session.add(voice)
     await session.flush()
+    await proctoring_service.create_session(
+        session, voice, candidate.invitation, candidate.application
+    )
     return voice
 
 
@@ -1101,6 +1229,21 @@ async def read_state(session: AsyncSession, candidate: VoiceCandidate) -> Sessio
     )
 
 
+async def _find_last_events(
+    session: AsyncSession, session_id: str
+) -> dict[str, datetime]:
+    """When each kind that can come very often was last saved."""
+    rows = await session.execute(
+        select(InterviewEvent.category, func.max(InterviewEvent.happened_at))
+        .where(
+            InterviewEvent.session_id == session_id,
+            InterviewEvent.category.in_(REPEATED_EVENTS),
+        )
+        .group_by(InterviewEvent.category)
+    )
+    return {row[0]: row[1] for row in rows}
+
+
 async def save_browser_events(
     session: AsyncSession, candidate: VoiceCandidate, data: BrowserEvents
 ) -> None:
@@ -1118,7 +1261,13 @@ async def save_browser_events(
         return
     now = datetime.now(UTC)
     rows = []
-    for event in data.events:
+    last_at = await _find_last_events(session, voice.id)
+    for event in sorted(data.events, key=lambda event: event.at):
+        if event.kind in REPEATED_EVENTS:
+            last = last_at.get(event.kind)
+            if last is not None and event.at - last < REPEAT_AFTER:
+                continue
+            last_at[event.kind] = event.at
         # Choosing a window to share always leaves the page for a moment
         is_expected = event.is_sharing and event.kind != BrowserEvent.FULLSCREEN_LEFT
         is_integrity = event.kind in INTEGRITY_EVENTS and not is_expected
@@ -1135,6 +1284,8 @@ async def save_browser_events(
                 "happened_at": min(max(event.at, voice.created_at), now),
             }
         )
+    if not rows:
+        return
     await session.execute(
         insert(InterviewEvent)
         .values(rows)
@@ -1207,6 +1358,8 @@ async def end_session(
     voice.lease_expires_at = None
     voice.mark_updated(None)
     await recording_service.request_stop(session, voice.id)
+    await proctoring_service.finish(session, voice.id)
+    await live_view_service.end_all(session, voice.id)
     # Also after an early end: what was said until then can be enough
     await discussion_score_service.queue_first(session, voice)
     attempt = await session.get(

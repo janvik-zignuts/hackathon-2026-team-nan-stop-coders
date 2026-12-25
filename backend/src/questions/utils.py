@@ -37,7 +37,7 @@ def find_content_errors(content: TestQuestionContent) -> dict[str, str]:
         elif content.correct_option >= len(content.options):
             errors["correct_option"] = "The correct option is not in the list."
     if content.type == QuestionType.CODE and content.code is None:
-        errors["code"] = "Add starter code, sample tests and hidden tests."
+        errors["code"] = "Add starter code for at least one language."
     return errors
 
 
@@ -301,12 +301,6 @@ _CAMPUS = (
                     sample_tests=[
                         SuggestedCodeTest(input="1 2 3 4", output="6"),
                         SuggestedCodeTest(input="1 3 5", output="0"),
-                    ],
-                    hidden_tests=[
-                        SuggestedCodeTest(input="10", output="10"),
-                        SuggestedCodeTest(input="-2 -3 4 8", output="10"),
-                        SuggestedCodeTest(input="0 0 7", output="0"),
-                        SuggestedCodeTest(input="100 200 301 400", output="700"),
                     ],
                 ),
             ),

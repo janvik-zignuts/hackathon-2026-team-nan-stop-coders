@@ -67,8 +67,9 @@ Login cookies; the organisation of the session. Reading needs `candidates.read`,
 
 | Method and path | Purpose |
 |---|---|
-| `POST /applications/{id}/voice-invitation` | Invite. The answer has `url` and `code` **once** |
+| `POST /applications/{id}/voice-invitation` | Invite. The answer has `url` and `code` |
 | `GET /applications/{id}/voice-invitation` | The current one, without link and code |
+| `GET /applications/{id}/voice-invitation/link` | The same `url` and `code` again. Needs `candidates.update`. See [change 02](2026-12-26-voice-interview-change-02.md) |
 | `POST /applications/{id}/voice-invitation/revoke` | Withdraw |
 | `GET /applications/{id}/voice-interviews` | Every try |
 | `GET /voice-interviews/{id}/transcript` | Questions, answers, lines and chat |

@@ -46,6 +46,8 @@ from src.candidates.constants import (
 )
 from src.candidates.models import Application, Candidate, Resume
 from src.code_runs import service as code_run_service
+from src.code_runs.schemas import CodeResult
+from src.code_runs.utils import list_code_tests
 from src.exceptions import NotFoundError
 from src.gd_evaluations.constants import EvaluationStatus as DiscussionStatus
 from src.gd_evaluations.models import DiscussionEvaluation
@@ -2297,6 +2299,15 @@ async def get_answers(
             for number, line in enumerate(content.get("criteria", []))
         ]
 
+    def read_code(attempt: Attempt) -> CodeResult | None:
+        run = final_runs.get((attempt.id, None))
+        if run is None:
+            return None
+        content = steps_by_id[attempt.step_id].content
+        return code_run_service.read_final_run(
+            run, list_code_tests(content, "hidden_tests")
+        )
+
     def read_project(attempt: Attempt) -> ProjectResult | None:
         run = project_runs.get(attempt.id)
         if run is None:
@@ -2372,6 +2383,7 @@ async def get_answers(
                 not_asked=not_asked.get(attempt.id, []),
                 criteria=read_criteria(attempt),
                 work=work.get(attempt.id),
+                code_result=read_code(attempt),
                 project_result=read_project(attempt),
             )
             for attempt in attempts

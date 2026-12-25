@@ -14,3 +14,6 @@ venv/
 
 # Local records of the voice agent, which hold candidate answers
 .interview-records/
+
+# Models of the proctor worker, which are large and made at build time
+/proctor_worker/models/

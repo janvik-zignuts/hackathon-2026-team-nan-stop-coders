@@ -21,6 +21,8 @@ COPY scripts ./scripts
 COPY src ./src
 # Only the contract that the API shares with the voice agent, not the agent itself
 COPY voice_agent/__init__.py voice_agent/contract.py ./voice_agent/
+# The same for the proctor worker
+COPY proctor_worker/__init__.py proctor_worker/contract.py ./proctor_worker/
 
 RUN useradd --system --no-create-home appuser
 USER appuser

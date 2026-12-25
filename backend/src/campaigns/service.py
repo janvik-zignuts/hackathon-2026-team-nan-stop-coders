@@ -121,6 +121,7 @@ from src.organisations.models import (
     RolePermission,
 )
 from src.pagination import PaginationParams, fetch_page
+from src.proctoring import utils as proctoring_utils
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.reviews.models import StepLeftOut
 from src.rounds import utils as round_utils
@@ -1427,6 +1428,9 @@ async def read_notice(
                     kind=StepKind(step.kind),
                     monitoring=Monitoring(step.monitoring),
                     version=step.notice_version,
+                    has_camera_checks=proctoring_utils.is_ticked_in_round(
+                        step.interview_setup
+                    ),
                 ),
             )
             for step in steps

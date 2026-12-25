@@ -63,7 +63,7 @@ async def get_work_task(
         "Requires the candidate session. Send everything that is written, because it "
         "replaces what was saved. Save every few seconds while typing. Files have their "
         "own API and are not changed here. The files of a project do belong here."
-        " `code` is read, never run."
+        " It does not run the code: use `POST /candidate/attempts/{attempt_id}/run`."
     ),
     responses=error_responses(
         {

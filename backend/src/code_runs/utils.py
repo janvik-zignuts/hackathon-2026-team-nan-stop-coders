@@ -1,5 +1,7 @@
 """The small judge: which command to run, and whether an output is right."""
 
+from typing import Any
+
 from src.code_runs.constants import (
     BASIC_LANGUAGES,
     ERROR_FILE,
@@ -14,12 +16,27 @@ from src.code_runs.constants import (
     TestStatus,
 )
 from src.e2b.config import e2b_settings
+from src.questions.constants import CodeLanguage
+from src.rounds.constants import SubmitAs
 
 
 def can_run(language: str) -> bool:
     if language in BASIC_LANGUAGES:
         return e2b_settings.is_configured
     return e2b_settings.has_kits
+
+
+def list_languages(content: dict[str, Any]) -> list[CodeLanguage]:
+    """The languages of a work task with code. HR can leave the choice open."""
+    starter = (content.get("code_task") or {}).get("starter")
+    return [language for language in CodeLanguage if not starter or language in starter]
+
+
+def list_code_tests(content: dict[str, Any], field: str) -> list[dict[str, Any]]:
+    """The `sample_tests` or `hidden_tests` of a work task. Empty when it has none."""
+    if SubmitAs.CODE not in content.get("submit_as", []):
+        return []
+    return (content.get("code_task") or {}).get(field) or []
 
 
 def build_command(program: Program) -> str:

@@ -10,7 +10,7 @@ AI never invents a kind. It chooses from this list, and fills in the name, topic
 |---|---|---|---|
 | `test` | `know` | `test_question` rows | `src/attempts` |
 | `interview` | `explain` | `interview_question` rows | `src/interviews`, `src/voice_interviews` |
-| `work_task` | `make` | `campaign_step.content` | `src/work_tasks`, and `src/projects` for a project |
+| `work_task` | `make` | `campaign_step.content` | `src/work_tasks`, `src/code_runs` for code, and `src/projects` for a project |
 | `group_discussion` | None of its own: also checks `explain` | `campaign_step.content` | Not built yet, see below |
 
 The content of a work task or a group discussion always has `criteria`: skill, what to look for and marks. The marks total 100.
@@ -81,5 +81,5 @@ What it has to do:
 ## Known limits
 
 - With `AI_PROVIDER=demo`, all of it is prepared text, and a second rewrite of the same interview question fails.
-- AI suggests a code question when the job needs coding. People can add one to any test. Other coding goes to a work task.
+- AI suggests a code question for the test when the job needs coding, which AI reads and nobody runs. Code that runs is a work task: `code` for one program, `project` for several files.
 - An uploaded job description file is stored, but not read.

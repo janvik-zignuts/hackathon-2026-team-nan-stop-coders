@@ -11,6 +11,7 @@ from src.auth.dependencies import (
 from src.auth.service import AuthContext
 from src.candidate_portal.dependencies import limit_requests
 from src.exceptions import raise_api_error
+from src.proctoring.schemas import ScanCheck
 from src.schemas import ApiResponse, EmptyData, IdStr, error_responses, success
 from src.voice_interviews import service
 from src.voice_interviews.constants import (
@@ -31,6 +32,7 @@ from src.voice_interviews.schemas import (
     InterviewInfo,
     InvitationCreate,
     InvitationCreated,
+    InvitationLinkResult,
     InvitationOpen,
     InvitationResult,
     JoinDetails,
@@ -179,6 +181,27 @@ async def join_voice_interview(
         raise_api_error(exc)
 
 
+@candidate_router.post(
+    "/scan/check",
+    operation_id="check_voice_interview_scan",
+    summary="Check whether the interviewer is on the way",
+    description=(
+        CANDIDATE_ONLY + "Call it every 5 seconds while joining returned `scan`, until "
+        "`is_interviewer_sent` is true. It also sends the interviewer when the scan "
+        "takes too long, so do not join again for that."
+    ),
+    responses=error_responses({**CANDIDATE_ERRORS, 404: "No interview is going on"}),
+)
+async def check_voice_interview_scan(
+    candidate: CurrentVoiceCandidate, session: DbSession
+) -> ApiResponse[ScanCheck]:
+    try:
+        check = await service.check_scan(session, candidate)
+        return success(VoiceMessage.SCAN_CHECKED, check)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
 @candidate_router.get(
     "/session",
     operation_id="get_voice_interview_session",
@@ -249,11 +272,12 @@ async def end_voice_interview(
     operation_id="create_voice_invitation",
     summary="Invite a candidate to a voice interview",
     description=(
-        "Requires `candidates.update`. Returns the link and the code once; only their "
-        "hashes are saved. An earlier invitation stops working. In a campaign the "
-        "offered interview time and the minutes of the step are used. Without a "
-        "campaign, send `starts_at` and `ends_at`, and pass the link on yourself: "
-        "Verviq cannot email these people yet. `group_discussion` changes or removes the "
+        "Requires `candidates.update`. Returns the link and the code; "
+        "`GET .../voice-invitation/link` returns them again. Only their hashes are "
+        "saved. An earlier invitation stops working. In a campaign the offered "
+        "interview time and the minutes of the step are used. Without a campaign, send "
+        "`starts_at` and `ends_at`, and pass the link on yourself: Verviq cannot email "
+        "these people yet. `group_discussion` changes or removes the "
         "discussion of the round for this person. Its topic is copied, so later changes "
         "do not reach the call."
     ),
@@ -293,6 +317,29 @@ async def get_voice_invitation(
     try:
         result = await service.read_invitation(session, context, application_id)
         return success(VoiceMessage.INVITATIONS_FETCHED, result)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@team_router.get(
+    "/applications/{application_id}/voice-invitation/link",
+    operation_id="get_voice_invitation_link",
+    summary="The link and the code of the current invitation again",
+    description=(
+        "Requires `candidates.update`, because whoever has the link can take the "
+        "interview. The same values that creating the invitation returned, as often as "
+        "needed. When they are not available, the status is still 200, `link` is null "
+        "and `unavailable_reason` says why. Never cached: do not store the answer."
+    ),
+    responses=error_responses(TEAM_ERRORS),
+)
+async def get_voice_invitation_link(
+    application_id: IdStr, context: CanUpdate, session: DbSession, response: Response
+) -> ApiResponse[InvitationLinkResult]:
+    try:
+        response.headers["Cache-Control"] = "no-store"
+        result = await service.read_invitation_link(session, context, application_id)
+        return success(VoiceMessage.LINK_FETCHED, result)
     except Exception as exc:
         raise_api_error(exc)
 
