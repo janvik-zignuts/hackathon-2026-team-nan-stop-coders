@@ -13,10 +13,9 @@ import { useSaveMonitoring } from '../../api/hooks/useSaveMonitoring';
 import { usePublishCampaign } from '../../api/hooks/usePublishCampaign';
 import { useMissing } from '../../api/hooks/useMissing';
 import { errorText } from '../../display';
-import type { SetupStepName } from '../../searchParams';
-import { isSuggested } from '../../suggested';
 import { ReviewersPanel } from '../reviewersPanel';
 import { NoticePreview } from './noticePreview';
+import { PreparationPanel } from './preparationPanel';
 import type { Campaign, MissingItem, Monitoring, Setup } from '../../types';
 
 const MONITORING: { value: Monitoring; label: string; text: string }[] = [
@@ -24,43 +23,34 @@ const MONITORING: { value: Monitoring; label: string; text: string }[] = [
   { value: 'screen_camera', label: 'Screen and camera', text: 'The camera is checked too. People are told first.' },
 ];
 
-/** Which screen fixes each missing item. */
-const FIX_STEPS: Record<MissingItem['step'], SetupStepName> = {
-  job: 'details',
-  suggestions: 'skills',
-  questions: 'questions',
-};
+type PublishStepProps = { campaign: Campaign; setup: Setup; onBack: () => void };
 
-type PublishStepProps = {
-  campaign: Campaign;
-  setup: Setup;
-  onFix: (step: SetupStepName, jobId: string | null) => void;
-};
-
-/** The server says "approve". Where there is no Approve button, the person saves instead. */
-function missingText({ text, job_id: jobId }: MissingItem, setup: Setup) {
-  const jobs = jobId ? setup.jobs.filter((job) => job.job_id === jobId) : setup.jobs;
-  if (jobs.some(isSuggested)) return text;
-  return text
-    .replace('Approve who can apply', 'Save who can apply')
-    .replace('Approve the skills', 'Save the skills')
-    .replace('Approve what candidates will do', 'Save the hiring steps');
-}
-
-export function PublishStep({ campaign, setup, onFix }: PublishStepProps) {
+export function PublishStep({ campaign, setup, onBack }: PublishStepProps) {
   const router = useRouter();
-  const missing = useMissing(campaign.id);
+  const missing = useMissing(campaign.id, setup.updated_at);
   const monitoring = useSaveMonitoring(campaign.id);
   const publish = usePublishCampaign();
   const isDraft = campaign.status === 'draft';
   const chosen = monitoring.isPending ? monitoring.variables : setup.monitoring;
+  const states = new Map(setup.jobs.map((job) => [job.job_id, job.preparation]));
+  const jobs = campaign.jobs.map((job) => ({ job, preparation: states.get(job.job_id) ?? 'none' }));
+  // A job that takes people already works. A paused one in a draft is left out of the campaign.
+  const toPrepare = jobs.filter(({ job, preparation }) =>
+    isDraft ? job.status === 'active' : job.status === 'inactive' && preparation !== 'ready',
+  );
+  const ready = jobs.filter(({ preparation }) => preparation === 'ready').map(({ job }) => job);
+  // What a job lacks until AI is done is not something to fix by hand.
+  const canFix = (item: MissingItem) => item.step === 'job' || !item.job_id || states.get(item.job_id) === 'ready';
 
   return (
     <>
+      {toPrepare.length > 0 && <PreparationPanel campaignId={campaign.id} jobs={toPrepare} />}
+
       <Panel aria-labelledby="monitoring-title">
         <h2 id="monitoring-title">Monitoring</h2>
         <p>The same for every step. Warnings are checked by a person, and never reject anyone by themselves.</p>
-        <fieldset disabled={monitoring.isPending} className="flex min-w-0 flex-col gap-3">
+        {!setup.monitoring && <p className="text-muted-foreground">You can choose once a job is prepared.</p>}
+        <fieldset disabled={monitoring.isPending || !setup.monitoring} className="flex min-w-0 flex-col gap-3">
           <legend className="sr-only">Monitoring</legend>
           {MONITORING.map(({ value, label, text }) => (
             <OptionCard
@@ -78,7 +68,7 @@ export function PublishStep({ campaign, setup, onFix }: PublishStepProps) {
       </Panel>
 
       <ReviewersPanel campaign={campaign} reviewers={setup.reviewers} />
-      <NoticePreview campaign={campaign} />
+      <NoticePreview key={ready.map((job) => job.job_id).join()} campaign={{ ...campaign, jobs: ready }} />
 
       {isDraft && (
         <Panel tone="sun" aria-labelledby="publish-title">
@@ -91,28 +81,22 @@ export function PublishStep({ campaign, setup, onFix }: PublishStepProps) {
           >
             {({ missing: items }) => (
               <>
-                {items.length ? (
+                {items.some(canFix) && (
                   <>
                     <p>These are still missing:</p>
-                    <ul className="flex flex-col gap-2">
-                      {items.map((item) => (
-                        <li
-                          key={`${item.step}-${item.job_id}-${item.text}`}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3 text-foreground"
-                        >
-                          <span className="min-w-0 wrap-break-word">{missingText(item, setup)}</span>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => onFix(FIX_STEPS[item.step], item.job_id)}
-                          >
-                            Fix<span className="sr-only">: {missingText(item, setup)}</span>
-                          </Button>
+                    <ul className="list-disc pl-5">
+                      {items.filter(canFix).map((item) => (
+                        <li key={`${item.step}-${item.job_id}-${item.text}`} className="wrap-break-word">
+                          {item.text}
                         </li>
                       ))}
                     </ul>
                   </>
-                ) : (
+                )}
+                {items.length > 0 && !items.some(canFix) && (
+                  <p>You can publish when the test and interview of every job are ready.</p>
+                )}
+                {!items.length && (
                   <p>Everything is ready. After publishing, people can apply with the campaign&apos;s link.</p>
                 )}
                 <Button
@@ -140,6 +124,9 @@ export function PublishStep({ campaign, setup, onFix }: PublishStepProps) {
           </AsyncContent>
         </Panel>
       )}
+      <Button type="button" variant="outline" className="self-start max-sm:w-full" onClick={onBack}>
+        Back: details and jobs
+      </Button>
     </>
   );
 }

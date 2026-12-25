@@ -35,6 +35,7 @@ from src.campaigns.constants import (
     FirstStepAccess,
     InterviewerVoice,
     Monitoring,
+    Preparation,
     Proof,
     SetupStep,
     SkillNeed,
@@ -372,6 +373,11 @@ class JobSetup(BaseModel):
     source_template_id: str | None = Field(
         description="The template it was made from, saved or ready-made, or null"
     )
+    preparation: Preparation = Field(
+        description="Of `suggestions?prepare_all=true`. `none`: ask for it. `working`: "
+        "load the campaign again in a few seconds. `ready`: the job can be published. "
+        "`failed`: ask again"
+    )
 
 
 class CampaignSetup(BaseModel):
@@ -379,12 +385,14 @@ class CampaignSetup(BaseModel):
 
     setup_step: int = Field(description="Setup screen to reopen, 0 to 4")
     first_step_access: FirstStepAccess = Field(
-        description="`open`: start at once. `approval`: wait for a person"
+        description="Read only. `open`: start at once. `approval`: wait for a person, "
+        "only in campaigns published with that older choice"
     )
     jobs: list[JobSetup] = Field(description="In the order of `jobs`")
     rules: RuleRead = Field(description="Who can apply, the same for every job")
     rules_approval: ApprovalRead | None = Field(
-        description="Null while who can apply still needs approval"
+        description="Saving who can apply approves it. Null while nobody saved it, or "
+        "after AI suggested it"
     )
     monitoring: Monitoring | None = Field(
         description="The choice for every step. Null when there is no step"
@@ -475,7 +483,6 @@ class CampaignUpdate(BaseModel):
     setup_step: Annotated[int, Field(ge=0, le=LAST_SETUP_STEP)] | None = Field(
         default=None, description="Can be saved in every status"
     )
-    first_step_access: FirstStepAccess | None = None
 
     @field_validator(
         "name",
@@ -483,7 +490,6 @@ class CampaignUpdate(BaseModel):
         "jobs",
         "registration_enabled",
         "setup_step",
-        "first_step_access",
         mode="before",
     )
     @classmethod

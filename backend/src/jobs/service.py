@@ -616,6 +616,16 @@ async def _list_skills(session: AsyncSession, job_id: str) -> list[JobSkill]:
     return list(rows)
 
 
+async def list_wanted_skills(
+    session: AsyncSession, job_id: str
+) -> list[dict[str, str]]:
+    """The skills the team chose for the job itself, for AI to start from."""
+    return [
+        {"name": skill.name, "need": skill.need}
+        for skill in await _list_skills(session, job_id)
+    ]
+
+
 async def get_job(session: AsyncSession, context: AuthContext, job_id: str) -> JobRead:
     job = await _load_job(session, context.organisation_id, job_id)
     skills = await _list_skills(session, job.id)

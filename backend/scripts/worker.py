@@ -28,7 +28,7 @@ from src.background_jobs.exceptions import JobFailedError
 from src.background_jobs.models import BackgroundJob
 from src.billing import tasks as billing_tasks
 from src.campaigns import tasks as campaign_tasks
-from src.campaigns.constants import SUGGEST_SETUP_JOB
+from src.campaigns.constants import PREPARE_JOB, SUGGEST_SETUP_JOB
 from src.candidate_portal import models as candidate_portal_models  # noqa: F401
 from src.candidates import tasks as candidate_tasks
 from src.code_runs import tasks as code_run_tasks
@@ -91,6 +91,7 @@ CLOSE_EXPIRED_SECONDS = 60
 # See docs/backend/files-jobs-ai.md
 HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {
     SUGGEST_SETUP_JOB: campaign_tasks.suggest_setup,
+    PREPARE_JOB: round_tasks.prepare_job,
     SUGGEST_ROUNDS_JOB: round_tasks.suggest_rounds,
     WRITE_ROUND_JOB: round_tasks.write_round,
     CHECK_PROJECT_JOB: round_tasks.check_project,

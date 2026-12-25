@@ -27,12 +27,11 @@ export const candidateListSearchParams = {
 /** On "All candidates": whose candidates to show. */
 export const campaignChoiceSearchParams = { campaign: parseAsString };
 
-export const SETUP_STEPS = ['details', 'skills', 'questions', 'publish'] as const;
+export const SETUP_STEPS = ['details', 'publish'] as const;
 export type SetupStepName = (typeof SETUP_STEPS)[number];
 
 export const setupSearchParams = {
   step: parseAsStringLiteral(SETUP_STEPS),
-  job: parseAsString,
 };
 
 export const messageListSearchParams = {

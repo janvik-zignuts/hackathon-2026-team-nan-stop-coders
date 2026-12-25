@@ -65,6 +65,15 @@ class SetupStep(StrEnum):
     REVIEW = "review"
 
 
+class Preparation(StrEnum):
+    """Whether the skills, rounds and questions of a job are ready for candidates."""
+
+    NONE = "none"
+    WORKING = "working"
+    READY = "ready"
+    FAILED = "failed"
+
+
 class CampaignSort(StrEnum):
     NEWEST = "newest"
     END_DATE = "end_date"
@@ -89,10 +98,13 @@ class AuditAction(StrEnum):
     MONITORING_CHANGED = "campaign.monitoring_changed"
     REVIEWERS_CHANGED = "campaign.reviewers_changed"
     SKILLS_SUGGESTED = "campaign.skills_suggested"
+    JOB_PREPARED = "campaign.job_prepared"
 
 
 # Handled by src/campaigns/tasks.py
 SUGGEST_SETUP_JOB = "suggest_setup"
+# Handled by src/rounds/tasks.py
+PREPARE_JOB = "prepare_job"
 
 NAME_MIN_LENGTH = 2
 NAME_MAX_LENGTH = 120
@@ -214,6 +226,7 @@ class CampaignMessage:
     FETCHED = "Campaign fetched successfully."
     SAVED = "Campaign saved successfully."
     SUGGESTIONS_STARTED = "AI is preparing the skills."
+    PREPARATION_STARTED = "AI is preparing the test and interview."
     PART_APPROVED = "Approved successfully."
     APPROVAL_REMOVED = "This part is open again."
     NOTICE_FETCHED = "Notice fetched successfully."

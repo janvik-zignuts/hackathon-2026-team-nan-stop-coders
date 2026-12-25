@@ -13,6 +13,7 @@ from src.auth.models import AppUser
 from src.auth.service import AuthContext
 from src.background_jobs import schemas as job_schemas
 from src.background_jobs import service as job_service
+from src.background_jobs.constants import JobStatus
 from src.background_jobs.models import BackgroundJob
 from src.campaigns.constants import (
     COPY_PREFIX,
@@ -20,6 +21,7 @@ from src.campaigns.constants import (
     FULL_SHARE,
     NAME_MAX_LENGTH,
     NAME_MIN_LENGTH,
+    PREPARE_JOB,
     REVIEWER_PERMISSIONS,
     SLUG_BYTES,
     STATUS_CHANGES,
@@ -32,6 +34,7 @@ from src.campaigns.constants import (
     CampaignTemplate,
     FirstStepAccess,
     Monitoring,
+    Preparation,
     SetupStep,
     StepKind,
 )
@@ -331,6 +334,27 @@ async def remove_approval(
     approval = await _get_approval(session, campaign_id, campaign_job_id, part)
     if approval is not None:
         approval.mark_deleted(actor_id)
+
+
+async def add_approval(
+    session: AsyncSession,
+    campaign: Campaign,
+    campaign_job_id: str | None,
+    part: ApprovalPart,
+    actor_id: str,
+) -> bool:
+    """Approve one part. False when it already was: the first approval stays."""
+    if await _get_approval(session, campaign.id, campaign_job_id, part) is not None:
+        return False
+    approval = CampaignApproval(
+        campaign_id=campaign.id,
+        campaign_job_id=campaign_job_id,
+        part=part,
+        approved_by=actor_id,
+        approved_at=datetime.now(UTC),
+    )
+    _add(session, approval, actor_id)
+    return True
 
 
 async def describe_job(
@@ -681,6 +705,12 @@ async def _read_setup(
         SUGGEST_SETUP_JOB,
         [linked.link.id for linked in jobs],
     )
+    preparing_jobs = await list_background_jobs(
+        session,
+        campaign.organisation_id,
+        PREPARE_JOB,
+        [linked.link.id for linked in jobs],
+    )
     reviewers = await session.execute(
         select(AppUser.id, AppUser.name)
         .join(CampaignReviewer, CampaignReviewer.user_id == AppUser.id)
@@ -717,6 +747,9 @@ async def _read_setup(
                 finalised_at=linked.link.finalised_at,
                 source_template_id=linked.link.source_template_id
                 or linked.link.source_template_code,
+                preparation=_read_preparation(
+                    linked.link, preparing_jobs.get(linked.link.id)
+                ),
             )
             for linked in jobs
         ],
@@ -734,6 +767,17 @@ async def _read_setup(
         has_applications=await _has_applications(session, campaign.id),
         updated_at=campaign.updated_at,
     )
+
+
+def _read_preparation(link: CampaignJob, job: BackgroundJob | None) -> Preparation:
+    if link.finalised_at is not None or link.scoring_locked_at is not None:
+        return Preparation.READY
+    if job is None:
+        return Preparation.NONE
+    if job.status in (JobStatus.QUEUED, JobStatus.RUNNING):
+        return Preparation.WORKING
+    # A finished one was followed by a change of the job
+    return Preparation.FAILED if job.status == JobStatus.FAILED else Preparation.NONE
 
 
 # Create and edit
@@ -816,11 +860,16 @@ async def _save_jobs(
     """Save the jobs, and keep the setup of each one with it."""
     before = await campaign_job_service.list_jobs_of(session, campaign.id)
     active_ids = {linked.link.id for linked in before if linked.is_active}
+    old_needs = {linked.link.id: read_needs(linked.job) for linked in before}
     removed = await campaign_job_service.save_campaign_jobs(
         session, campaign, items, actor_id
     )
     await _remove_job_setups(session, removed, actor_id)
     jobs = await campaign_job_service.list_jobs_of(session, campaign.id)
+    for linked in jobs:
+        needs = old_needs.get(linked.link.id)
+        if needs is not None and needs != read_needs(linked.job):
+            await _discard_preparation(session, campaign, linked, actor_id)
     if campaign.status == CampaignStatus.DRAFT:
         return
     active = [linked for linked in jobs if linked.is_active]
@@ -836,6 +885,39 @@ async def _save_jobs(
         raise SetupIncompleteError(data=missing_data(missing))
 
 
+def read_needs(job: Job) -> tuple[object, ...]:
+    """What AI bases the skills and questions on. A corrected title is not a new job."""
+    return (
+        job.description,
+        tuple(job.requirements),
+        job.experience_min,
+        job.experience_max,
+    )
+
+
+async def _discard_preparation(
+    session: AsyncSession, campaign: Campaign, linked: LinkedJob, actor_id: str
+) -> None:
+    """The job is a different one now, so what AI prepared for it no longer fits.
+
+    Work of a person stays, and so does the setup of a job that people can apply for.
+    """
+    link = linked.link
+    if link.scoring_locked_at is not None or await must_stay_complete(
+        session, campaign, link
+    ):
+        return
+    skills = await list_job_skills(session, link.id)
+    steps = await list_job_steps(session, link.id)
+    if any(skill.updated_by for skill in skills) or any(
+        step.edited_at or step.content_edited_at for step in steps
+    ):
+        return
+    link.finalised_at = link.finalised_by = None
+    link.mark_updated(actor_id)
+    await _remove_job_setups(session, [linked], actor_id)
+
+
 async def get_monitoring(session: AsyncSession, campaign_id: str) -> str:
     steps = await list_campaign_steps(session, [campaign_id])
     return steps[0].monitoring if steps else Monitoring.SCREEN
@@ -844,7 +926,7 @@ async def get_monitoring(session: AsyncSession, campaign_id: str) -> str:
 async def _remove_job_setups(
     session: AsyncSession, jobs: Sequence[LinkedJob], actor_id: str
 ) -> None:
-    """Remove everything that was prepared for jobs that left the campaign."""
+    """Remove everything that was prepared for these jobs."""
     if not jobs:
         return
     now = datetime.now(UTC)
@@ -915,6 +997,33 @@ async def request_suggestions(
     job = await job_service.add_job(
         session,
         kind=SUGGEST_SETUP_JOB,
+        subject_type=CampaignJob.__tablename__,
+        subject_id=linked.link.id,
+        organisation_id=campaign.organisation_id,
+        actor_id=context.user.id,
+    )
+    await session.commit()
+    return job
+
+
+async def request_preparation(
+    session: AsyncSession, context: AuthContext, campaign_id: str, job_id: str | None
+) -> BackgroundJob:
+    """Queue everything a job still needs before it can be published.
+
+    What is complete already stays. The person who asks is saved as the one who approved.
+    """
+    campaign, linked = await prepare_setup_change(
+        session, context, campaign_id, job_id=job_id, updated_at=None
+    )
+    if not await can_suggest(session, campaign, linked.link):
+        raise SuggestionsNotAllowedError
+    problems = campaign_job_service.find_problems(linked.job)
+    if problems:
+        raise SetupFieldError("jobs", f"{problems[0]}.")
+    job = await job_service.add_job(
+        session,
+        kind=PREPARE_JOB,
         subject_type=CampaignJob.__tablename__,
         subject_id=linked.link.id,
         organisation_id=campaign.organisation_id,
@@ -1100,6 +1209,8 @@ async def save_rules(
             from src.candidates import service as candidate_service
 
             await candidate_service.recheck_rules(session, campaign)
+    # The person has just written them, so a second click would add nothing
+    await add_approval(session, campaign, None, ApprovalPart.RULES, actor_id)
     touch_campaign(campaign, actor_id)
     await session.commit()
     return campaign
@@ -1314,16 +1425,7 @@ async def approve_part(
         if problems:
             raise SetupFieldError(part, f"{problems[0]}.")
 
-    # A second click keeps the first approval
-    if await _get_approval(session, campaign.id, link_id, part) is None:
-        approval = CampaignApproval(
-            campaign_id=campaign.id,
-            campaign_job_id=link_id,
-            part=part,
-            approved_by=context.user.id,
-            approved_at=datetime.now(UTC),
-        )
-        _add(session, approval, context.user.id)
+    if await add_approval(session, campaign, link_id, part, context.user.id):
         _record(
             session,
             context,
@@ -1587,7 +1689,12 @@ async def find_missing(session: AsyncSession, campaign: Campaign) -> list[Missin
         add(SetupStep.JOB, "Choose a closing date after the opening date")
     elif campaign.closes_on < today_in(settings.timezone):
         add(SetupStep.JOB, "Choose a closing date that has not passed")
-    if await _get_approval(session, campaign.id, None, ApprovalPart.RULES) is None:
+    rule = await get_rule(session, campaign.id)
+    if (
+        # Without a rule everyone can apply, and there is nothing to approve
+        describe_rules(rule)
+        and await _get_approval(session, campaign.id, None, ApprovalPart.RULES) is None
+    ):
         add(SetupStep.SUGGESTIONS, "Approve who can apply")
 
     # An inactive job can wait until it is made active
@@ -1832,6 +1939,8 @@ async def publish_campaign(
     campaign.status = CampaignStatus.PUBLISHED
     campaign.public_slug = secrets.token_urlsafe(SLUG_BYTES)
     campaign.published_at = datetime.now(UTC)
+    # Nobody can choose the older `approval` any more
+    campaign.first_step_access = FirstStepAccess.OPEN
     await campaign_job_service.activate_jobs(session, campaign.id, context.user.id)
     touch_campaign(campaign, context.user.id)
     _record(
@@ -1967,7 +2076,7 @@ async def copy_campaign(
         closes_on=today + DEFAULT_LENGTH,
         status=CampaignStatus.DRAFT,
         setup_step=0,
-        first_step_access=source.first_step_access,
+        first_step_access=FirstStepAccess.OPEN,
         copied_from_id=source.id,
     )
     _add(session, campaign, actor_id)
