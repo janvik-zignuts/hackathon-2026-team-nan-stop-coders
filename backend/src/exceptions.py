@@ -39,6 +39,18 @@ class UnauthorizedError(AppError):
     message = ResponseMessage.UNAUTHORIZED
 
 
+class ExternalServiceError(AppError):
+    """A provider call failed. `code` is safe to save and show; it holds no personal data."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    message = ResponseMessage.SERVICE_UNAVAILABLE
+
+    def __init__(self, code: str, *, can_retry: bool) -> None:
+        super().__init__()
+        self.code = code
+        self.can_retry = can_retry
+
+
 def _envelope(status_code: int, message: str, data: dict | None = None) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
