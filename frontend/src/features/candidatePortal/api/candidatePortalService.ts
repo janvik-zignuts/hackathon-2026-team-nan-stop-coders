@@ -1,0 +1,22 @@
+import { api } from '@/lib/api/client';
+import { urls } from '@/lib/api/urls';
+
+import type { ApplyResult, CandidatePage, PublicCampaign } from '../types';
+
+type Options = { signal?: AbortSignal };
+
+const { PUBLIC, CANDIDATE } = urls;
+
+export const candidatePortalService = {
+  campaign: (slug: string, options?: Options) => api.get<PublicCampaign>(PUBLIC.CAMPAIGN(slug), options),
+  apply: (slug: string, form: FormData) => api.post<ApplyResult>(PUBLIC.APPLY(slug), form),
+  /** Always answers the same, so nobody can find out who applied. */
+  sendLink: (slug: string, email: string) => api.post<unknown>(PUBLIC.LINKS, { slug, email }),
+
+  signIn: (token: string) => api.post<unknown>(CANDIDATE.SESSION, { token }),
+  signOut: () => api.post<unknown>(CANDIDATE.LOGOUT),
+  me: (options?: Options) => api.get<CandidatePage>(CANDIDATE.ME, options),
+  acceptDataNotice: () => api.post<unknown>(CANDIDATE.DATA_NOTICE),
+  requestDeletion: () => api.post<unknown>(CANDIDATE.DELETION_REQUEST),
+  askNewTime: (text: string) => api.post<unknown>(CANDIDATE.ASK_NEW_TIME, { text }),
+};
