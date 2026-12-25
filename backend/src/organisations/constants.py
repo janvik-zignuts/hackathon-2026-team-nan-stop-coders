@@ -1,6 +1,7 @@
 from datetime import timedelta
 from enum import StrEnum
 
+SLUG_MAX_LENGTH = 200
 INVITE_LIFETIME = timedelta(days=7)
 # The token follows a #, which browsers never send to a server, so it stays out of logs
 INVITE_LINK_PATH = "/join#token="

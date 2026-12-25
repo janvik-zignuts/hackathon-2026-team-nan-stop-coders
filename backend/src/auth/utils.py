@@ -11,7 +11,6 @@ from fastapi.concurrency import run_in_threadpool
 
 from src.auth.constants import ACCESS_COOKIE, SESSION_COOKIE, TokenType
 from src.config import settings
-from src.models import generate_id
 
 _password_hasher = PasswordHasher()
 
@@ -24,8 +23,7 @@ SESSION_COOKIE_PATH = "/"
 class SessionTokens:
     access_token: str
     access_expires_at: datetime
-    # None when another tab has just replaced it and the browser already has the new one
-    refresh_token: str | None
+    refresh_token: str
     session_expires_at: datetime
 
 
@@ -46,14 +44,19 @@ def hash_token(token: str) -> str:
 
 
 def create_token(
-    token_type: TokenType, *, user_id: str, session_id: str, expires_at: datetime
+    token_type: TokenType,
+    *,
+    user_id: str,
+    session_id: str,
+    token_id: str,
+    expires_at: datetime,
 ) -> str:
+    """Sign a token. The same values always give the same token."""
     claims = {
         "sub": user_id,
         "sid": session_id,
         "type": token_type.value,
-        "jti": generate_id(),
-        "iat": datetime.now(UTC),
+        "jti": token_id,
         "exp": expires_at,
     }
     return jwt.encode(
@@ -100,16 +103,15 @@ def set_session_cookies(response: Response, tokens: SessionTokens) -> None:
         httponly=True,
         samesite="lax",
     )
-    if tokens.refresh_token is not None:
-        response.set_cookie(
-            SESSION_COOKIE,
-            tokens.refresh_token,
-            max_age=_seconds_until(tokens.session_expires_at),
-            path=SESSION_COOKIE_PATH,
-            secure=settings.COOKIE_SECURE,
-            httponly=True,
-            samesite="lax",
-        )
+    response.set_cookie(
+        SESSION_COOKIE,
+        tokens.refresh_token,
+        max_age=_seconds_until(tokens.session_expires_at),
+        path=SESSION_COOKIE_PATH,
+        secure=settings.COOKIE_SECURE,
+        httponly=True,
+        samesite="lax",
+    )
 
 
 def clear_session_cookies(response: Response) -> None:

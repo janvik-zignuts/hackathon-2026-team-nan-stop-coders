@@ -747,7 +747,7 @@ async def _open_invite(
                 Organisation.deleted_at.is_(None),
                 OrganisationRole.deleted_at.is_(None),
             )
-            .with_for_update(of=[TeamInvite.id, Organisation.id])
+            .with_for_update(of=[TeamInvite.id, Organisation.id], key_share=True)
         )
     ).first()
     if row is None:
@@ -1407,7 +1407,9 @@ async def _load_organisation(
         )
     )
     if lock:
-        query = query.with_for_update().execution_options(populate_existing=True)
+        query = query.with_for_update(key_share=True).execution_options(
+            populate_existing=True
+        )
     row = (await session.execute(query)).first()
     if row is None:
         raise NotFoundError
