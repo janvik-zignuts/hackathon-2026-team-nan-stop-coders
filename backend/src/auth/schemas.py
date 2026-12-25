@@ -9,7 +9,11 @@ from pydantic import (
     StringConstraints,
 )
 
-from src.auth.constants import PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH
+from src.auth.constants import (
+    PASSWORD_MAX_LENGTH,
+    PASSWORD_MIN_LENGTH,
+    LoginPortal,
+)
 
 EmailAddress = Annotated[
     str,
@@ -58,6 +62,11 @@ class LoginRequest(BaseModel):
         examples=["asha@example.com"],
     )
     password: ExistingPassword = Field(description="The account's current password")
+    portal: LoginPortal | None = Field(
+        default=None,
+        description="The login page. `platform`: only platform admins can log in. "
+        "`organisation`: everyone else. Left out: not checked",
+    )
 
 
 class ChangePasswordRequest(BaseModel):
