@@ -1,4 +1,4 @@
-import { toApiError } from './errors';
+import { toApiError, toNetworkError } from './errors';
 import { urls } from './urls';
 
 type Options = { body?: unknown; signal?: AbortSignal };
@@ -8,14 +8,21 @@ const TIMEOUT_MS = 15_000;
 // A 401 from these is the answer itself, not an expired session.
 const NEVER_REFRESH: readonly string[] = [urls.AUTH.LOGIN, urls.AUTH.REFRESH];
 
-function sendJson(method: string, path: string, { body, signal }: Options = {}): Promise<Response> {
+async function sendJson(method: string, path: string, { body, signal }: Options = {}): Promise<Response> {
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
-  return fetch(`/api/v1${path}`, {
-    method,
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  try {
+    return await fetch(`/api/v1${path}`, {
+      method,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    // The caller's own signal (unmount, query cancellation) aborted this: let TanStack Query see
+    // that, not a network error. Anything else — refused connection, DNS, our timeout — is one.
+    if (signal?.aborted) throw error;
+    throw toNetworkError(error);
+  }
 }
 
 let refreshing: Promise<boolean> | undefined;
