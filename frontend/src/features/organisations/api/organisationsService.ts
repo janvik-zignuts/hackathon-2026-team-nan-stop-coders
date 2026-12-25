@@ -1,7 +1,7 @@
 import { api } from '@/lib/api/client';
 import { urls } from '@/lib/api/urls';
 
-import type { ApproveOrganisationInput, InviteOrganisationInput, RejectOrganisationInput } from '../schema';
+import type { InviteOrganisationInput } from '../schema';
 import type { OrganisationInvite, OrganisationPage, OrganisationStatus, OwnerInviteLink } from '../types';
 
 export type OrganisationListParams = {
@@ -20,10 +20,8 @@ export const organisationsService = {
     return api.get<OrganisationPage>(`${urls.PLATFORM.ORGANISATIONS}?${params}`, options);
   },
   invite: (body: InviteOrganisationInput) => api.post<OrganisationInvite>(urls.PLATFORM.INVITE_ORGANISATION, body),
-  approve: (id: string, body: ApproveOrganisationInput) => api.post<void>(urls.PLATFORM.APPROVE_ORGANISATION(id), body),
-  reject: (id: string, body: RejectOrganisationInput) => api.post<void>(urls.PLATFORM.REJECT_ORGANISATION(id), body),
   /** For an invited organisation. The old link stops working. */
   renewInvite: (id: string) => api.post<OwnerInviteLink>(urls.PLATFORM.RENEW_OWNER_INVITE(id)),
-  /** For one that never became active. Cancels its invite and frees the email. */
+  /** Used here only to cancel an invite. It also removes its link and frees the email. */
   remove: (id: string) => api.delete<void>(urls.PLATFORM.ORGANISATION(id)),
 };

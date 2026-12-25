@@ -70,7 +70,8 @@ function toProblem(error: Error): JoinStatus {
 }
 
 function getIntro({ is_owner, has_account, organisation_name, role_name }: InvitePreview) {
-  const title = is_owner ? 'Set up your organisation' : `Join ${organisation_name}`;
+  const ownerTitle = has_account ? 'Set up your organisation' : 'Set your password';
+  const title = is_owner ? ownerTitle : `Join ${organisation_name}`;
   if (has_account)
     return { title, description: 'You already have a Verviq AI account. Enter its password to continue.' };
   if (is_owner) return { title, description: 'It takes about a minute.' };

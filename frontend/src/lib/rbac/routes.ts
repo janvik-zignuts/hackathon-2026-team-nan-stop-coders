@@ -15,6 +15,11 @@ export const LOGIN_PATHS: Record<AccountType, string> = {
   organisation: '/login',
 };
 
+export const ACCOUNT_PATHS: Record<AccountType, string> = {
+  super_admin: '/admin/account',
+  organisation: '/account',
+};
+
 export const NOT_AUTHORIZED_PATH = '/not-authorized';
 
 /**
@@ -27,7 +32,10 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/admin', accountType: 'super_admin' },
   { path: '/admin/organisations', accountType: 'super_admin' },
   { path: '/admin/users', accountType: 'super_admin' },
+  // The account pages are reached from the name in the sidebar, so they are not in the menu.
+  { path: '/admin/account', accountType: 'super_admin' },
 
+  { path: '/account', accountType: 'organisation' },
   { path: '/dashboard', accountType: 'organisation', module: 'dashboard' },
   { path: '/jobs', accountType: 'organisation', module: 'campaigns' },
   { path: '/jobs/new', accountType: 'organisation', permissions: ['campaigns.create'] },

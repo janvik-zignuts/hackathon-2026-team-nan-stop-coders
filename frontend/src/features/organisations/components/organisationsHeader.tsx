@@ -18,7 +18,7 @@ export function OrganisationsHeader({ total }: { total?: number }) {
           </span>
         </span>
       }
-      description="Invite organisations and review requests to join."
+      description="Invite organisations and see who has joined."
     />
   );
 }

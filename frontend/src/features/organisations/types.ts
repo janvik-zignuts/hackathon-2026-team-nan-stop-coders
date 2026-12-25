@@ -1,4 +1,4 @@
-export const ORGANISATION_STATUSES = ['pending', 'invited', 'active', 'inactive', 'rejected'] as const;
+export const ORGANISATION_STATUSES = ['invited', 'active', 'inactive'] as const;
 
 export type OrganisationStatus = (typeof ORGANISATION_STATUSES)[number];
 
@@ -10,7 +10,7 @@ export type Organisation = {
   status: OrganisationStatus;
   join_method: 'request' | 'platform_invite';
   /** Null while an invited owner has not joined yet. */
-  owner: { name: string; email: string } | null;
+  owner: { name: string; email: string; phone: string | null } | null;
   created_at: string;
 };
 

@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import { Suspense } from 'react';
 
 import { BrandLoader } from '@/components/brandLoader';
+import { SuperAdminNotice } from '@/features/auth/components/superAdminNotice';
 import { SESSION_COOKIE } from '@/lib/auth/constants';
 import { GuestGuard } from '@/lib/rbac/guestGuard';
 
@@ -16,5 +17,9 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
 async function GuestOnly({ children }: { children: React.ReactNode }) {
   const hasSessionCookie = (await cookies()).has(SESSION_COOKIE);
-  return <GuestGuard hasSessionCookie={hasSessionCookie}>{children}</GuestGuard>;
+  return (
+    <GuestGuard hasSessionCookie={hasSessionCookie} superAdminNotice={<SuperAdminNotice />}>
+      {children}
+    </GuestGuard>
+  );
 }

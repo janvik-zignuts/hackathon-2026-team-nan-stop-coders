@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { Building2Icon, CheckIcon, SearchXIcon, SendIcon, XIcon } from 'lucide-react';
+import { Building2Icon, SearchXIcon, SendIcon, XIcon } from 'lucide-react';
 
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
@@ -11,8 +11,6 @@ import { STATUS_DISPLAY } from '../status';
 import type { Organisation } from '../types';
 
 type Actions = {
-  onApprove: (organisation: Organisation) => void;
-  onReject: (organisation: Organisation) => void;
   onResendInvite: (organisation: Organisation) => void;
   onCancelInvite: (organisation: Organisation) => void;
 };
@@ -54,7 +52,7 @@ const getColumns = (actions?: Actions): DataTableColumn<Organisation>[] => [
       </>
     ),
   },
-  { id: 'joinMethod', header: 'Joined by', cell: (row) => (row.join_method === 'request' ? 'Request' : 'Invite') },
+  { id: 'joinMethod', header: 'Joined by', cell: (row) => (row.join_method === 'request' ? 'Registration' : 'Invite') },
   { id: 'createdAt', header: 'Created', cell: (row) => format(new Date(row.created_at), 'd MMM yyyy') },
   {
     id: 'status',
@@ -66,31 +64,17 @@ const getColumns = (actions?: Actions): DataTableColumn<Organisation>[] => [
     id: 'actions',
     header: 'Actions',
     align: 'end',
-    // The API approves pending and rejected requests, and rejects only pending ones.
-    cell: (organisation) => (
-      <RowActions>
-        {(organisation.status === 'pending' || organisation.status === 'rejected') && (
-          <RowAction icon={<CheckIcon />} onClick={() => actions?.onApprove(organisation)}>
-            Approve <span className="sr-only">{organisation.name}</span>
+    cell: (organisation) =>
+      organisation.status === 'invited' && (
+        <RowActions>
+          <RowAction icon={<SendIcon />} onClick={() => actions?.onResendInvite(organisation)}>
+            Resend invite <span className="sr-only">to {organisation.name}</span>
           </RowAction>
-        )}
-        {organisation.status === 'invited' && (
-          <>
-            <RowAction icon={<SendIcon />} onClick={() => actions?.onResendInvite(organisation)}>
-              Resend invite <span className="sr-only">to {organisation.name}</span>
-            </RowAction>
-            <RowAction icon={<XIcon />} isDanger onClick={() => actions?.onCancelInvite(organisation)}>
-              Cancel invite <span className="sr-only">to {organisation.name}</span>
-            </RowAction>
-          </>
-        )}
-        {organisation.status === 'pending' && (
-          <RowAction icon={<XIcon />} isDanger onClick={() => actions?.onReject(organisation)}>
-            Reject <span className="sr-only">{organisation.name}</span>
+          <RowAction icon={<XIcon />} isDanger onClick={() => actions?.onCancelInvite(organisation)}>
+            Cancel invite <span className="sr-only">to {organisation.name}</span>
           </RowAction>
-        )}
-      </RowActions>
-    ),
+        </RowActions>
+      ),
     skeleton: <RowActionsSkeleton />,
   },
 ];
@@ -108,8 +92,6 @@ export type OrganisationsTableViewProps = Actions & {
 export function OrganisationsTableView({
   organisations,
   isFiltered,
-  onApprove,
-  onReject,
   onResendInvite,
   onCancelInvite,
   ...tableProps
@@ -118,7 +100,7 @@ export function OrganisationsTableView({
     <DataTable
       {...tableProps}
       caption="Organisations"
-      columns={getColumns({ onApprove, onReject, onResendInvite, onCancelInvite })}
+      columns={getColumns({ onResendInvite, onCancelInvite })}
       data={organisations}
       getRowId={(organisation) => organisation.id}
       emptyState={

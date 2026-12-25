@@ -20,7 +20,7 @@ src/
 ├── app/                          routes only
 │   ├── (auth)/login/             organisation login
 │   ├── (auth)/admin/login/       super admin login
-│   ├── (auth)/register/          a new organisation asks to join
+│   ├── (auth)/register/          a new organisation registers
 │   ├── (protected)/              every page behind a login; the super admin's are in admin/
 │   ├── join/page.tsx             public entry for invited owners and team members
 │   ├── invite/[token]/page.tsx   public entry for candidates
@@ -86,7 +86,11 @@ A new module or action goes in `MODULES` first.
 
 ### Joining
 
-There are two ways in. An organisation asks to join at `/register`, and can log in once a super admin approves it. Everyone else opens the link in their invite, `/join#token=<token>`. The token follows a `#`, so browsers never send it to a server.
+There are two ways in. An organisation registers at `/register`, and its admin goes straight on to set a password; no approval is needed. Everyone else opens the link in their invite, `/join#token=<token>`. The token follows a `#`, so browsers never send it to a server.
+
+A forgotten password starts at `/forgot-password`. The emailed link opens `/reset-password#token=<token>`; saving a new password logs out every device and does not log in. Both pages are public and outside the `(auth)` group.
+
+Signed-in people change their name and password, or log out of all devices, at `/account` (`/admin/account` for the super admin).
 
 A link works once.
 

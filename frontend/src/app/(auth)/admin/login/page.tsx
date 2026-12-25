@@ -8,10 +8,7 @@ export const metadata: Metadata = { title: 'Super admin log in' };
 
 export default function AdminLoginPage() {
   return (
-    <LoginView
-      title="Log in to the admin panel"
-      description="For the Verviq AI super admin only."
-    >
+    <LoginView portal="platform" title="Log in to the admin panel" description="For the Verviq AI super admin only.">
       <p className="text-muted-foreground">
         Not the super admin? <TextLink href={LOGIN_PATHS.organisation}>Go to the organisation log in</TextLink>
       </p>

@@ -22,22 +22,19 @@ import { useRemoveOrganisation } from '../api/hooks/useRemoveOrganisation';
 import { useRenewOrganisationInvite } from '../api/hooks/useRenewOrganisationInvite';
 import { organisationSearchParams } from '../searchParams';
 import type { Organisation, OrganisationInvite, OwnerInviteLink } from '../types';
-import { ApproveOrganisationForm } from './approveOrganisationForm';
 import { InviteOrganisationForm } from './inviteOrganisationForm';
 import { OrganisationFilters } from './organisationFilters';
 import { OrganisationsHeader } from './organisationsHeader';
 import { OrganisationsTableView } from './organisationsTableView';
-import { RejectOrganisationForm } from './rejectOrganisationForm';
 
-type Review = { action: 'approve' | 'reject'; organisation: Organisation };
 type InviteAction = { action: 'resend' | 'cancel'; organisation: Organisation };
 
 /** What to do with a link that was just made. */
 const describeLink = ({ email_sent, expires_at }: OwnerInviteLink) =>
   `${
     email_sent
-      ? 'The invite was emailed to the owner.'
-      : 'The email could not be sent. Copy this link and send it to the owner.'
+      ? 'The invite was emailed to the admin.'
+      : 'The email could not be sent. Copy this link and send it to the admin.'
   } The link is shown only once and expires on ${format(new Date(expires_at), 'd MMM yyyy')}.`;
 
 // The only file here that knows about both the data and the view.
@@ -54,16 +51,10 @@ export function OrganisationsSection() {
 
   const [isInviting, setIsInviting] = useState(false);
   const [invite, setInvite] = useState<OrganisationInvite | null>(null);
-  const [review, setReview] = useState<Review | null>(null);
 
   const closeInvite = () => {
     setIsInviting(false);
     setInvite(null);
-  };
-
-  const finishReview = (message: string) => {
-    notify.success(message);
-    setReview(null);
   };
 
   const renewInvite = useRenewOrganisationInvite();
@@ -102,7 +93,7 @@ export function OrganisationsSection() {
       <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-primary p-5 text-primary-foreground md:p-6">
         <div className="space-y-1">
           <h2>Invite an organisation</h2>
-          <p>They get a link by email to register and sign in.</p>
+          <p>Its admin gets a link by email to set a password.</p>
         </div>
         <Button
           type="button"
@@ -136,8 +127,6 @@ export function OrganisationsSection() {
           isFiltered={!!search || !!status}
           error={error}
           onRetry={() => void refetch()}
-          onApprove={(organisation) => setReview({ action: 'approve', organisation })}
-          onReject={(organisation) => setReview({ action: 'reject', organisation })}
           onResendInvite={(organisation) => setInviteAction({ action: 'resend', organisation })}
           onCancelInvite={(organisation) => setInviteAction({ action: 'cancel', organisation })}
         />
@@ -149,7 +138,7 @@ export function OrganisationsSection() {
         open={isInviting}
         onOpenChange={(open) => !open && closeInvite()}
         title={invite ? 'Invite created' : 'Invite an organisation'}
-        description={invite ? describeLink(invite) : 'The owner sets up their account from the link in the email.'}
+        description={invite ? describeLink(invite) : 'The admin sets a password from the link in the email.'}
         size={invite ? 'md' : 'lg'}
       >
         {invite ? (
@@ -163,39 +152,13 @@ export function OrganisationsSection() {
         )}
       </Modal>
 
-      <Modal
-        open={review?.action === 'approve'}
-        onOpenChange={(open) => !open && setReview(null)}
-        title="Approve request"
-        size="lg"
-        description={review ? `${review.organisation.name} becomes active and its owner can sign in.` : undefined}
-      >
-        {review && (
-          <ApproveOrganisationForm
-            id={review.organisation.id}
-            onApproved={() => finishReview('Organisation approved.')}
-          />
-        )}
-      </Modal>
-
-      <Modal
-        open={review?.action === 'reject'}
-        onOpenChange={(open) => !open && setReview(null)}
-        title="Reject request"
-        description={review ? `${review.organisation.name} cannot sign in. You can still approve it later.` : undefined}
-      >
-        {review && (
-          <RejectOrganisationForm id={review.organisation.id} onRejected={() => finishReview('Request rejected.')} />
-        )}
-      </Modal>
-
       <ConfirmDialog
         open={inviteAction?.action === 'resend'}
         onOpenChange={(open) => !open && setInviteAction(null)}
         title="Resend invite"
         description={
           inviteAction
-            ? `The owner of ${inviteAction.organisation.name} gets a new link by email. The old link stops working.`
+            ? `The admin of ${inviteAction.organisation.name} gets a new link by email. The old link stops working.`
             : undefined
         }
         confirmLabel="Resend invite"

@@ -6,14 +6,16 @@ import { FormProvider, useForm } from 'react-hook-form';
 import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
 import { SubmitButton } from '@/components/form/submitButton';
-import { TextField } from '@/components/form/textField';
+import { OrganisationAndAdminFields } from '@/components/form/organisationAndAdminFields';
 import { ModalCancel, ModalFooter } from '@/components/modal';
 import { FieldGroup, FieldSeparator } from '@/components/ui/field';
+import { ApiError } from '@/lib/api/errors';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
+import { EMPTY_ORGANISATION_AND_ADMIN, organisationAndAdminFields } from '@/lib/forms/organisationFields';
 
 import { useInviteOrganisation } from '../api/hooks/useInviteOrganisation';
 import { ALL_MODULE_CODES } from '../modules';
-import { inviteOrganisationFields, inviteOrganisationSchema, type InviteOrganisationInput } from '../schema';
+import { inviteOrganisationSchema, type InviteOrganisationInput } from '../schema';
 import type { OrganisationInvite } from '../types';
 import { ModuleCheckboxes } from './moduleCheckboxes';
 
@@ -22,21 +24,19 @@ export function InviteOrganisationForm({ onInvited }: { onInvited: (invite: Orga
   const form = useForm<InviteOrganisationInput>({
     resolver: zodResolver(inviteOrganisationSchema),
     mode: 'all',
-    defaultValues: {
-      organisation_name: '',
-      owner_email: '',
-      industry: '',
-      website: '',
-      phone: '',
-      modules: ALL_MODULE_CODES,
-    },
+    defaultValues: { ...EMPTY_ORGANISATION_AND_ADMIN, modules: ALL_MODULE_CODES },
   });
 
   const onSubmit = async (values: InviteOrganisationInput) => {
     try {
       onInvited(await inviteOrganisation.mutateAsync(values));
     } catch (error) {
-      applyServerErrors(error, inviteOrganisationFields, form.setError);
+      // The API answers 409, without a field, when the admin's email is already taken.
+      if (error instanceof ApiError && error.status === 409) {
+        form.setError('admin.email', { type: 'server', message: error.message }, { shouldFocus: true });
+      } else {
+        applyServerErrors(error, organisationAndAdminFields, form.setError);
+      }
     }
   };
 
@@ -45,26 +45,7 @@ export function InviteOrganisationForm({ onInvited }: { onInvited: (invite: Orga
       <form method="post" noValidate onSubmit={form.handleSubmit(onSubmit)}>
         <FormFields>
           <FieldGroup>
-            <div className="grid items-start gap-4 sm:grid-cols-2">
-              <TextField<InviteOrganisationInput> name="organisation_name" label="Organisation name" required />
-              <TextField<InviteOrganisationInput>
-                name="owner_email"
-                type="email"
-                label="Owner's email"
-                autoComplete="off"
-                required
-              />
-              <TextField<InviteOrganisationInput> name="industry" label="Industry" />
-              <TextField<InviteOrganisationInput> name="phone" type="tel" label="Phone" autoComplete="off" />
-              <div className="sm:col-span-2">
-                <TextField<InviteOrganisationInput>
-                  name="website"
-                  type="url"
-                  label="Website"
-                  placeholder="example.com"
-                />
-              </div>
-            </div>
+            <OrganisationAndAdminFields />
             <FieldSeparator />
             <ModuleCheckboxes />
             <FormError />

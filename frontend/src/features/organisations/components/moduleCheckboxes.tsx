@@ -7,7 +7,7 @@ import { FieldDescription, FieldLegend, FieldSet } from '@/components/ui/field';
 
 import { OPTIONAL_MODULES } from '../modules';
 
-/** The `modules` field of the invite and approve forms. Use inside FormProvider. */
+/** The `modules` field of the invite form. Use inside FormProvider. */
 export function ModuleCheckboxes() {
   const { control } = useFormContext<{ modules: string[] }>();
 
