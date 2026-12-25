@@ -1,0 +1,83 @@
+'use client';
+
+import { zodResolver } from '@hookform/resolvers/zod';
+import { FormProvider, useForm } from 'react-hook-form';
+
+import { FormError } from '@/components/form/formError';
+import { PasswordField } from '@/components/form/passwordField';
+import { PasswordLengthHint } from '@/components/form/passwordLengthHint';
+import { SubmitButton } from '@/components/form/submitButton';
+import { TextField } from '@/components/form/textField';
+import { FieldGroup } from '@/components/ui/field';
+import { ApiError } from '@/lib/api/errors';
+import { applyServerErrors } from '@/lib/forms/applyServerErrors';
+
+import { useAcceptInvite, type JoinResult } from '../api/hooks/useAcceptInvite';
+import { createJoinSchema, joinFields, NEW_PASSWORD_MIN_LENGTH, type JoinInput } from '../schema';
+import type { InvitePreview } from '../types';
+
+type JoinFormProps = { token: string; invite: InvitePreview; onJoined: (result: JoinResult) => void };
+
+/** Asks only for what this invite needs: an existing account already has a name and a password. */
+export function JoinForm({ token, invite, onJoined }: JoinFormProps) {
+  const acceptInvite = useAcceptInvite();
+  const form = useForm<JoinInput>({
+    resolver: zodResolver(createJoinSchema(invite)),
+    defaultValues: { organisation_name: invite.organisation_name, name: '', password: '' },
+  });
+
+  const onSubmit = async (values: JoinInput) => {
+    try {
+      onJoined(await acceptInvite.mutateAsync({ token, invite, values }));
+    } catch (error) {
+      // The API answers 400, without a field, when the existing password is wrong.
+      if (invite.has_account && error instanceof ApiError && error.status === 400) {
+        form.setError('password', { type: 'server', message: error.message }, { shouldFocus: true });
+      } else {
+        applyServerErrors(error, joinFields, form.setError);
+      }
+    }
+  };
+
+  return (
+    <FormProvider {...form}>
+      <form method="post" noValidate onSubmit={form.handleSubmit(onSubmit)}>
+        {/* Tells password managers which account the password is for. */}
+        <input type="email" autoComplete="username" value={invite.email} readOnly hidden />
+        <FieldGroup>
+          {invite.is_owner && (
+            <TextField<JoinInput>
+              name="organisation_name"
+              label="Organisation name"
+              autoComplete="organization"
+              required
+            />
+          )}
+          {invite.has_account ? (
+            <PasswordField<JoinInput>
+              name="password"
+              label="Your current password"
+              autoComplete="current-password"
+              required
+            />
+          ) : (
+            <>
+              <TextField<JoinInput> name="name" label="Your full name" autoComplete="name" required />
+              <PasswordField<JoinInput>
+                name="password"
+                label="Password"
+                autoComplete="new-password"
+                required
+                description={<PasswordLengthHint<JoinInput> name="password" minLength={NEW_PASSWORD_MIN_LENGTH} />}
+              />
+            </>
+          )}
+          <FormError />
+          <SubmitButton pendingLabel="Setting up your account…">
+            {invite.has_account ? 'Accept invite' : 'Create account'}
+          </SubmitButton>
+        </FieldGroup>
+      </form>
+    </FormProvider>
+  );
+}

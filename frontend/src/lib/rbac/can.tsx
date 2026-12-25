@@ -11,7 +11,7 @@ type CanProps = AccessRule & {
   fallback?: ReactNode;
 };
 
-/** Hides part of a page: `<Can permissions={['jobs:create']}>`. Presentation only; the API decides access. */
+/** Hides part of a page: `<Can permissions={['campaigns.create']}>`. Presentation only; the API decides access. */
 export function Can({ children, fallback = null, ...rule }: CanProps) {
   const { canAccess } = usePermissions();
   return canAccess(rule) ? children : fallback;

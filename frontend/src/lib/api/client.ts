@@ -1,26 +1,54 @@
-import { toApiError } from './errors';
+import { toApiError, toNetworkError } from './errors';
+import { urls } from './urls';
 
 type Options = { body?: unknown; signal?: AbortSignal };
 
 const TIMEOUT_MS = 15_000;
 
-/** Sends to the browser mock when it is switched on. Otherwise the mock is not in the bundle. */
-async function send(url: string, init: RequestInit): Promise<Response> {
-  if (process.env.NEXT_PUBLIC_API_MOCKING === 'true') {
-    const { mockFetch } = await import('@/mocks/mockFetch');
-    return mockFetch(url, init);
+// A 401 from these is the answer itself, not an expired session.
+const NEVER_REFRESH: readonly string[] = [urls.AUTH.LOGIN, urls.AUTH.REFRESH];
+
+async function sendJson(method: string, path: string, { body, signal }: Options = {}): Promise<Response> {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  try {
+    return await fetch(`/api/v1${path}`, {
+      method,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    // The caller's own signal (unmount, query cancellation) aborted this: let TanStack Query see
+    // that, not a network error. Anything else — refused connection, DNS, our timeout — is one.
+    if (signal?.aborted) throw error;
+    throw toNetworkError(error);
   }
-  return fetch(url, init);
 }
 
-async function request<T>(method: string, path: string, { body, signal }: Options = {}): Promise<T> {
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
-  const response = await send(`/api/v1${path}`, {
-    method,
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+let refreshing: Promise<boolean> | undefined;
+
+/**
+ * The access cookie lasts minutes and the session days, so a 401 often means "refresh and ask again".
+ * Requests that fail together share one refresh. False means that the session is really over.
+ * A failure to reach the server throws, so a bad connection does not log anyone out.
+ */
+function refreshSession(): Promise<boolean> {
+  refreshing ??= sendJson('POST', urls.AUTH.REFRESH)
+    .then(async (response) => {
+      if (response.status >= 500) throw toApiError(await response.json().catch(() => undefined), response.status);
+      return response.ok;
+    })
+    .finally(() => {
+      refreshing = undefined;
+    });
+  return refreshing;
+}
+
+async function request<T>(method: string, path: string, options?: Options): Promise<T> {
+  let response = await sendJson(method, path, options);
+  if (response.status === 401 && !NEVER_REFRESH.includes(path) && (await refreshSession())) {
+    response = await sendJson(method, path, options);
+  }
 
   // The backend wraps every answer: { status_code, message, data }.
   const envelope = await response.json().catch(() => undefined);
@@ -30,7 +58,8 @@ async function request<T>(method: string, path: string, { body, signal }: Option
 
 export const api = {
   get: <T>(path: string, options?: Pick<Options, 'signal'>) => request<T>('GET', path, options),
-  post: <T>(path: string, body?: unknown) => request<T>('POST', path, { body }),
+  post: <T>(path: string, body?: unknown, options?: Pick<Options, 'signal'>) =>
+    request<T>('POST', path, { ...options, body }),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, { body }),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, { body }),
   delete: <T>(path: string) => request<T>('DELETE', path),

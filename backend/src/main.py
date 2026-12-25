@@ -62,7 +62,16 @@ app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(Exception, unhandled_exception_handler)
 
 
-@app.get("/health", tags=["health"], operation_id="health_check", summary="Health check")
+@app.get(
+    "/health",
+    tags=["health"],
+    operation_id="health_check",
+    summary="Health check",
+    description=(
+        "No login needed. Checks the application and its database connection, and "
+        "returns 503 when the database cannot be reached."
+    ),
+)
 async def health_check(response: Response) -> ApiResponse[dict]:
     try:
         await check_database_connection()

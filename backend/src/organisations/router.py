@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 
 from src.auth.dependencies import DbSession, Owner, require_permission
 from src.auth.service import AuthContext
@@ -49,6 +49,11 @@ CanReadSettings = Annotated[AuthContext, Depends(require_permission("settings.re
 CanUpdateSettings = Annotated[
     AuthContext, Depends(require_permission("settings.update"))
 ]
+MemberId = Annotated[
+    IdStr, Path(description="Membership ID: `id` in the member list, not `user_id`")
+]
+InviteId = Annotated[IdStr, Path(description="Invite ID from the invite list")]
+RoleId = Annotated[IdStr, Path(description="Role ID from the role list")]
 Page = Annotated[PaginationParams, Depends(pagination_params)]
 Search = Annotated[
     str | None, Query(max_length=200, description="Part of a name or email")
@@ -169,7 +174,10 @@ async def list_members(
     session: DbSession,
     page: Page,
     search: Search = None,
-    member_status: Annotated[MembershipStatus | None, Query(alias="status")] = None,
+    member_status: Annotated[
+        MembershipStatus | None,
+        Query(alias="status", description="Only members with this status"),
+    ] = None,
 ) -> ApiResponse[PaginatedData[MemberRead]]:
     try:
         items, total = await service.list_members(
@@ -206,7 +214,7 @@ async def list_members(
     ),
 )
 async def update_member(
-    member_id: IdStr, data: MemberUpdate, context: CanUpdate, session: DbSession
+    member_id: MemberId, data: MemberUpdate, context: CanUpdate, session: DbSession
 ) -> ApiResponse[MemberRead]:
     try:
         member = await service.update_member_status(
@@ -237,7 +245,7 @@ async def update_member(
     ),
 )
 async def remove_member(
-    member_id: IdStr, context: CanUpdate, session: DbSession
+    member_id: MemberId, context: CanUpdate, session: DbSession
 ) -> ApiResponse[EmptyData]:
     try:
         await service.remove_member(session, context, member_id)
@@ -266,7 +274,10 @@ async def remove_member(
     ),
 )
 async def set_member_modules(
-    member_id: IdStr, data: MemberModulesUpdate, context: CanUpdate, session: DbSession
+    member_id: MemberId,
+    data: MemberModulesUpdate,
+    context: CanUpdate,
+    session: DbSession,
 ) -> ApiResponse[MemberRead]:
     try:
         member = await service.set_member_modules(
@@ -298,7 +309,7 @@ async def set_member_modules(
     ),
 )
 async def set_member_roles(
-    member_id: IdStr,
+    member_id: MemberId,
     data: MemberRolesUpdate,
     context: CanManageRoles,
     session: DbSession,
@@ -326,7 +337,10 @@ async def list_invites(
     context: CanRead,
     session: DbSession,
     page: Page,
-    invite_status: Annotated[InviteStatus | None, Query(alias="status")] = None,
+    invite_status: Annotated[
+        InviteStatus | None,
+        Query(alias="status", description="Only invites with this status"),
+    ] = None,
 ) -> ApiResponse[PaginatedData[InviteRead]]:
     try:
         items, total = await service.list_invites(
@@ -394,7 +408,7 @@ async def create_invite(
     ),
 )
 async def renew_invite(
-    invite_id: IdStr, context: CanInvite, session: DbSession
+    invite_id: InviteId, context: CanInvite, session: DbSession
 ) -> ApiResponse[InviteLink]:
     try:
         link = await service.renew_invite(session, context, invite_id)
@@ -426,7 +440,7 @@ async def renew_invite(
     ),
 )
 async def cancel_invite(
-    invite_id: IdStr, context: CanInvite, session: DbSession
+    invite_id: InviteId, context: CanInvite, session: DbSession
 ) -> ApiResponse[EmptyData]:
     try:
         await service.cancel_invite(session, context, invite_id)
@@ -522,7 +536,7 @@ async def create_role(
     ),
 )
 async def update_role(
-    role_id: IdStr, data: RoleUpdate, context: CanManageRoles, session: DbSession
+    role_id: RoleId, data: RoleUpdate, context: CanManageRoles, session: DbSession
 ) -> ApiResponse[RoleRead]:
     try:
         role = await service.update_role(session, context, role_id, data)
@@ -552,7 +566,7 @@ async def update_role(
     ),
 )
 async def set_role_permissions(
-    role_id: IdStr,
+    role_id: RoleId,
     data: RolePermissionsUpdate,
     context: CanManageRoles,
     session: DbSession,
@@ -582,7 +596,7 @@ async def set_role_permissions(
     ),
 )
 async def delete_role(
-    role_id: IdStr, context: CanManageRoles, session: DbSession
+    role_id: RoleId, context: CanManageRoles, session: DbSession
 ) -> ApiResponse[EmptyData]:
     try:
         await service.delete_role(session, context, role_id)

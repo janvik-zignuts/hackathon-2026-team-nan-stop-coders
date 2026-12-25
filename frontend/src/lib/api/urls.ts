@@ -5,12 +5,24 @@ export const urls = {
     LOGIN: '/auth/login',
     LOGOUT: '/auth/logout',
     ME: '/auth/me',
+    REFRESH: '/auth/refresh',
   },
   INVITES: {
+    /** A candidate's interview link. */
     BY_TOKEN: (token: string) => `/invites/${encodeURIComponent(token)}`,
+    /** A team member's link to join an organisation. */
+    PREVIEW: '/invites/preview',
+    ACCEPT: '/invites/accept',
   },
-  USERS: {
-    LIST: '/users',
-    BY_ID: (id: string) => `/users/${id}`,
+  ORGANISATION: {
+    REGISTER: '/organisations/register',
+    /** The organisation of the signed-in user. */
+    CURRENT: '/organisation',
+  },
+  TEAM: {
+    MEMBERS: '/team/members',
+    MEMBER: (id: string) => `/team/members/${encodeURIComponent(id)}`,
+    INVITES: '/team/invites',
+    ROLES: '/team/roles',
   },
 } as const;

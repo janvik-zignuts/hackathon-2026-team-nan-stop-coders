@@ -21,19 +21,20 @@ export const NOT_AUTHORIZED_PATH = '/not-authorized';
  * Every protected route. A page inside a guarded layout with no rule here is refused,
  * so forgetting to add one cannot expose it.
  * Everything for the super admin lives under /admin. Only its login page, /admin/login, is public.
+ * The super admin has no modules or permissions, so those rules check only the account type.
  */
 export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/admin', accountType: 'super_admin' },
-  { path: '/admin/organisations', accountType: 'super_admin', permissions: ['organisations:read'] },
-  { path: '/admin/users', accountType: 'super_admin', permissions: ['platform_users:read'] },
+  { path: '/admin/organisations', accountType: 'super_admin' },
+  { path: '/admin/users', accountType: 'super_admin' },
 
   { path: '/dashboard', accountType: 'organisation', module: 'dashboard' },
-  { path: '/jobs', accountType: 'organisation', module: 'jobs' },
-  { path: '/jobs/new', accountType: 'organisation', permissions: ['jobs:create'] },
+  { path: '/jobs', accountType: 'organisation', module: 'campaigns' },
+  { path: '/jobs/new', accountType: 'organisation', permissions: ['campaigns.create'] },
   { path: '/candidates', accountType: 'organisation', module: 'candidates' },
   { path: '/reports', accountType: 'organisation', module: 'reports' },
-  { path: '/users', accountType: 'organisation', permissions: ['users:read'] },
-  { path: '/settings', accountType: 'organisation', roles: ['org_admin'], module: 'settings' },
+  { path: '/users', accountType: 'organisation', permissions: ['team.read'] },
+  { path: '/settings', accountType: 'organisation', permissions: ['settings.read'] },
 ];
 
 /** Shown in this order, after removing the ones the user cannot open. */

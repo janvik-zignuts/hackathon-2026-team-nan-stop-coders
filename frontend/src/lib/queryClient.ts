@@ -18,8 +18,9 @@ function makeQueryClient(): QueryClient {
     defaultOptions: {
       queries: {
         staleTime: 30_000,
-        // Do not retry 4xx answers. Retry anything else twice.
-        retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
+        // Do not retry 4xx answers. Retry anything else — 5xx and network failures (status 0) — twice.
+        retry: (count, error) =>
+          !(error instanceof ApiError && error.status !== 0 && error.status < 500) && count < 2,
       },
     },
   });

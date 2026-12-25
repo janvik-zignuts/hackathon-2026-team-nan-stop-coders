@@ -23,3 +23,15 @@ export function toApiError(body: unknown, status: number): ApiError {
   }
   return new ApiError(status, message || 'Something went wrong. Please try again.');
 }
+
+// `fetch` itself rejecting (no connection, DNS, CORS) or our own timeout, as opposed to an HTTP error
+// response. Status 0 marks "never reached the server" so UI and retry logic can tell the two apart.
+export function toNetworkError(cause: unknown): ApiError {
+  const timedOut = cause instanceof DOMException && cause.name === 'TimeoutError';
+  return new ApiError(
+    0,
+    timedOut
+      ? 'The request took too long. Please try again.'
+      : 'Unable to reach the server. Check your connection and try again.',
+  );
+}

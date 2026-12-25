@@ -2,34 +2,31 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { FormProvider, useForm } from 'react-hook-form';
+import { toast } from 'sonner';
 
 import { FormError } from '@/components/form/formError';
+import { FormFields } from '@/components/form/formFields';
+import { PasswordField } from '@/components/form/passwordField';
 import { SubmitButton } from '@/components/form/submitButton';
 import { TextField } from '@/components/form/textField';
+import { Button } from '@/components/ui/button';
 import { FieldGroup } from '@/components/ui/field';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
-import type { AccountType } from '@/lib/rbac/roles';
 
 import { useLogin } from '../api/hooks/useLogin';
 import { loginFields, loginSchema, type LoginInput } from '../schema';
 
-type LoginFormProps = {
-  accountType: AccountType;
-  /** Test account to start with. Leave out for empty fields. */
-  defaultValues?: LoginInput;
-};
-
 /** Does not redirect: GuestGuard does, as soon as `useLogin` stores the session. */
-export function LoginForm({ accountType, defaultValues }: LoginFormProps) {
+export function LoginForm() {
   const login = useLogin();
   const form = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
-    defaultValues: defaultValues ?? { email: '', password: '' },
+    defaultValues: { email: '', password: '' },
   });
 
   const onSubmit = async (values: LoginInput) => {
     try {
-      await login.mutateAsync({ ...values, account_type: accountType });
+      await login.mutateAsync(values);
     } catch (error) {
       applyServerErrors(error, loginFields, form.setError);
     }
@@ -38,12 +35,30 @@ export function LoginForm({ accountType, defaultValues }: LoginFormProps) {
   return (
     <FormProvider {...form}>
       <form method="post" noValidate onSubmit={form.handleSubmit(onSubmit)}>
-        <FieldGroup>
-          <TextField<LoginInput> name="email" type="email" label="Email" autoComplete="email" />
-          <TextField<LoginInput> name="password" type="password" label="Password" autoComplete="current-password" />
-          <FormError />
-          <SubmitButton size="lg">Log in</SubmitButton>
-        </FieldGroup>
+        <FormFields>
+          <FieldGroup>
+            <TextField<LoginInput> name="email" type="email" label="Work email" autoComplete="email" required />
+            <PasswordField<LoginInput>
+              name="password"
+              label="Password"
+              autoComplete="current-password"
+              required
+              labelAction={
+                // Placeholder: becomes a link when the reset pages are built.
+                <Button
+                  type="button"
+                  variant="link"
+                  className="px-0 font-bold"
+                  onClick={() => toast.info("Password reset isn't available yet.")}
+                >
+                  Forgot password?
+                </Button>
+              }
+            />
+            <FormError />
+            <SubmitButton pendingLabel="Logging in…">Log in</SubmitButton>
+          </FieldGroup>
+        </FormFields>
       </form>
     </FormProvider>
   );

@@ -6,67 +6,145 @@ import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/confirmDialog';
 import { Modal } from '@/components/modal';
 import { Button } from '@/components/ui/button';
+import { useClampPage } from '@/lib/hooks/useClampPage';
+import { usePagination } from '@/lib/hooks/usePagination';
+import { getPageCount } from '@/lib/pagination';
+import { useAuth } from '@/lib/auth/useAuth';
 import { Can } from '@/lib/rbac/can';
 import { usePermissions } from '@/lib/rbac/usePermissions';
 
-import { useDeleteUser } from '../api/hooks/useDeleteUser';
-import { useUsers } from '../api/hooks/useUsers';
-import type { User } from '../types';
-import { UserForm } from './userForm';
+import { useMembers } from '../api/hooks/useMembers';
+import { useRemoveMember } from '../api/hooks/useRemoveMember';
+import { useSetMemberStatus } from '../api/hooks/useSetMemberStatus';
+import type { InviteLink, Member } from '../types';
+import { InviteLinkView } from './inviteLinkView';
+import { InviteMemberForm } from './inviteMemberForm';
 import { UsersTableView } from './usersTableView';
-
-// undefined: closed. null: creating a user. User: editing that user.
-type FormTarget = User | null | undefined;
 
 // The only file here that knows about both the data and the view.
 export function UsersSection() {
-  const { data, error, isPending, refetch } = useUsers();
-  const deleteUser = useDeleteUser();
+  const { page, pageSize, setPage } = usePagination();
+  const { data, error, isPending, isPlaceholderData, refetch } = useMembers({ page, page_size: pageSize });
+  useClampPage(isPlaceholderData ? undefined : data?.total);
+  const setStatus = useSetMemberStatus();
+  const removeMember = useRemoveMember();
+  const { session } = useAuth();
   const { can } = usePermissions();
 
-  const [formTarget, setFormTarget] = useState<FormTarget>(undefined);
-  const [deletingUser, setDeletingUser] = useState<User | null>(null);
+  const [isInviting, setIsInviting] = useState(false);
+  const [invite, setInvite] = useState<InviteLink | null>(null);
+  const [removing, setRemoving] = useState<Member | null>(null);
+
+  const pageCount = data ? getPageCount(data.total, pageSize) : 1;
+
+  const closeInvite = () => {
+    setIsInviting(false);
+    setInvite(null);
+  };
+
+  const copyLink = async (link: string) => {
+    try {
+      await navigator.clipboard.writeText(link);
+      toast.success('Link copied.');
+    } catch {
+      toast.error('Could not copy. Select the link and copy it.');
+    }
+  };
 
   return (
     <>
-      <Can permissions={['users:create']}>
+      <Can permissions={['team.invite']}>
         <div className="flex justify-end">
-          <Button type="button" onClick={() => setFormTarget(null)}>
-            Add user
+          <Button type="button" onClick={() => setIsInviting(true)}>
+            Invite a member
           </Button>
         </div>
       </Can>
 
       <UsersTableView
-        users={data}
+        members={data?.items}
         isPending={isPending}
+        isRefreshing={isPlaceholderData}
         error={error}
         onRetry={() => void refetch()}
-        onEdit={can('users:update') ? setFormTarget : undefined}
-        onDelete={can('users:delete') ? setDeletingUser : undefined}
+        actions={
+          can('team.update')
+            ? {
+                isAllowed: (member) => !member.is_owner && member.user_id !== session?.user.id,
+                isBusy: setStatus.isPending,
+                onRemove: setRemoving,
+                onToggleStatus: (member) => {
+                  const status = member.status === 'active' ? 'inactive' : 'active';
+                  setStatus.mutate(
+                    { id: member.id, status },
+                    {
+                      onSuccess: () => toast.success(status === 'active' ? 'User activated.' : 'User deactivated.'),
+                      onError: (mutationError) => toast.error(mutationError.message),
+                    },
+                  );
+                },
+              }
+            : undefined
+        }
       />
 
+      {pageCount > 1 && (
+        <nav aria-label="Pages" className="flex items-center justify-end gap-3">
+          <Button type="button" variant="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>
+            Previous
+          </Button>
+          <span>
+            Page {page} of {pageCount}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={page >= pageCount}
+            onClick={() => setPage((value) => value + 1)}
+          >
+            Next
+          </Button>
+        </nav>
+      )}
+
       <Modal
-        open={formTarget !== undefined}
-        onOpenChange={(open) => !open && setFormTarget(undefined)}
-        title={formTarget ? 'Edit user' : 'Add user'}
+        open={isInviting}
+        onOpenChange={(open) => !open && closeInvite()}
+        title="Invite a member"
+        description={
+          invite
+            ? 'No email is sent. Copy this link now: it is shown only once, works once and lasts 7 days.'
+            : 'You get a link to send to this person.'
+        }
       >
-        <UserForm user={formTarget ?? undefined} onSuccess={() => setFormTarget(undefined)} />
+        {invite ? (
+          <InviteLinkView
+            link={invite.invite_link}
+            onCopy={() => void copyLink(invite.invite_link)}
+            onDone={closeInvite}
+          />
+        ) : (
+          <InviteMemberForm onInvited={setInvite} />
+        )}
       </Modal>
 
       <ConfirmDialog
-        open={!!deletingUser}
-        onOpenChange={(open) => !open && setDeletingUser(null)}
-        title="Delete user"
-        description={deletingUser ? `This permanently deletes ${deletingUser.name}.` : undefined}
-        confirmLabel="Delete"
-        isConfirming={deleteUser.isPending}
+        open={!!removing}
+        onOpenChange={(open) => !open && setRemoving(null)}
+        title="Remove user"
+        description={
+          removing
+            ? `${removing.name} is logged out and leaves your organisation. You can invite them again.`
+            : undefined
+        }
+        confirmLabel="Remove"
+        isConfirming={removeMember.isPending}
         onConfirm={() => {
-          if (!deletingUser) return;
-          deleteUser.mutate(deletingUser.id, {
+          if (!removing) return;
+          removeMember.mutate(removing.id, {
             onSuccess: () => {
-              toast.success('User deleted.');
-              setDeletingUser(null);
+              toast.success('User removed.');
+              setRemoving(null);
             },
             onError: (mutationError) => toast.error(mutationError.message),
           });

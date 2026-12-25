@@ -15,7 +15,8 @@ const nextConfig: NextConfig = {
 
   // Forward API calls to the backend, so CORS is not needed.
   async rewrites() {
-    const apiOrigin = process.env.API_ORIGIN;
+    // The paths already start with /api/v1, so a trailing slash or /api in the address is removed.
+    const apiOrigin = process.env.NEXT_PUBLIC_BACKEND_BASE_URL?.replace(/\/+$/, '').replace(/\/api(\/v1)?$/, '');
     if (!apiOrigin) return [];
     return [{ source: '/api/v1/:path*', destination: `${apiOrigin}/api/v1/:path*` }];
   },

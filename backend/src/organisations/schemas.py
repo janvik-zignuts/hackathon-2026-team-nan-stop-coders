@@ -79,26 +79,32 @@ def reject_null(value: object) -> object:
 class OrganisationDetails(BaseModel):
     """What is known about a company when it joins."""
 
-    organisation_name: OrganisationName
-    industry: Industry = ""
-    website: Website = Field(default=None, examples=["https://example.com"])
-    phone: Phone = Field(default=None, examples=["+91 98765 43210"])
+    organisation_name: OrganisationName = Field(description="Company name")
+    industry: Industry = Field(default="", description="Type of business; may be empty")
+    website: Website = Field(
+        description="Company website; https:// is added when it is missing",
+        default=None,
+        examples=["https://example.com"],
+    )
+    phone: Phone = Field(
+        description="Company phone number", default=None, examples=["+91 98765 43210"]
+    )
 
 
 class RegisterRequest(OrganisationDetails):
     name: PersonName = Field(description="The person who becomes the owner")
-    email: EmailAddress
-    password: NewPassword
+    email: EmailAddress = Field(description="Login email of the owner")
+    password: NewPassword = Field(description="Password for the owner's new account")
 
 
 class InvitePreviewRequest(BaseModel):
-    token: LinkToken
+    token: LinkToken = Field(description="Token from the invite link")
 
 
 class InvitePreview(BaseModel):
-    organisation_name: str
-    email: str
-    role_name: str
+    organisation_name: str = Field(description="Organisation the person is invited to")
+    email: str = Field(description="Email the invite is for")
+    role_name: str = Field(description="Role the person gets when they accept")
     is_owner: bool = Field(
         description="True when this person will own the organisation"
     )
@@ -106,11 +112,11 @@ class InvitePreview(BaseModel):
         description="True: ask for the existing password. False: ask for a name and a "
         "new password"
     )
-    expires_at: datetime
+    expires_at: datetime = Field(description="When the link stops working")
 
 
 class InviteAcceptRequest(BaseModel):
-    token: LinkToken
+    token: LinkToken = Field(description="Token from the invite link")
     name: PersonName | None = Field(
         default=None, description="Required for a new account, otherwise ignored"
     )
@@ -124,20 +130,26 @@ class InviteAcceptRequest(BaseModel):
 
 class MemberRead(BaseModel):
     id: str = Field(description="Membership ID; use it in the member APIs")
-    user_id: str
-    name: str
-    email: str
-    status: str
-    is_owner: bool
-    roles: list[RoleSummary]
+    user_id: str = Field(
+        description="ID of the person's account; the member APIs do not use it"
+    )
+    name: str = Field(description="Full name")
+    email: str = Field(description="Login email")
+    status: str = Field(
+        description="`active` or `inactive`; an inactive member cannot use the organisation"
+    )
+    is_owner: bool = Field(description="True for the organisation's one owner")
+    roles: list[RoleSummary] = Field(description="Roles in this organisation")
     disabled_modules: list[str] = Field(
         description="Codes of modules switched off for this person"
     )
-    joined_at: datetime
+    joined_at: datetime = Field(description="When the person became a member")
 
 
 class MemberUpdate(BaseModel):
-    status: MembershipStatus
+    status: MembershipStatus = Field(
+        description="`inactive` blocks the member; `active` lets them back in"
+    )
 
 
 class MemberModulesUpdate(BaseModel):
@@ -156,28 +168,38 @@ class MemberRolesUpdate(BaseModel):
 
 
 class InviteCreate(BaseModel):
-    email: EmailAddress
-    role_id: IdStr
+    email: EmailAddress = Field(description="Who to invite")
+    role_id: IdStr = Field(
+        description="ID of the role the person gets when they accept"
+    )
     disabled_modules: ModuleCodes = Field(
         default=[], description="Codes of modules this person should not have"
     )
 
 
 class InviteRead(BaseModel):
-    id: str
-    email: str
-    role: RoleSummary
-    disabled_modules: list[str]
-    status: InviteStatus
-    invited_by_name: str | None
-    expires_at: datetime
-    created_at: datetime
+    id: str = Field(description="Invite ID; use it to renew or cancel the invite")
+    email: str = Field(description="Who is invited")
+    role: RoleSummary = Field(description="Role the person gets when they accept")
+    disabled_modules: list[str] = Field(
+        description="Codes of modules this person will not have"
+    )
+    status: InviteStatus = Field(
+        description="A pending invite shows as `expired` once `expires_at` has passed"
+    )
+    invited_by_name: str | None = Field(
+        description="Who sent the invite; null if not known"
+    )
+    expires_at: datetime = Field(description="When the link stops working")
+    created_at: datetime = Field(description="When the invite was first created")
 
 
 class InviteLink(BaseModel):
-    invite_id: str
+    invite_id: str = Field(
+        description="Invite ID; use it to renew or cancel the invite"
+    )
     invite_link: str = Field(description="Shown only in this answer; it is not stored")
-    expires_at: datetime
+    expires_at: datetime = Field(description="When the link stops working")
     email_sent: bool = Field(
         default=False, description="False: tell the admin to copy the link or renew it"
     )
@@ -187,24 +209,32 @@ class InviteLink(BaseModel):
 
 
 class RoleRead(BaseModel):
-    id: str
+    id: str = Field(description="Role ID, a UUID as text")
     code: str | None = Field(description="Null for a custom role")
-    name: str
-    description: str | None
+    name: str = Field(description="Role name, unique in the organisation")
+    description: str | None = Field(description="What the role is for; null if not set")
     is_system: bool = Field(description="A starter role, which cannot be changed")
-    permissions: list[str]
-    member_count: int
+    permissions: list[str] = Field(description="Allowed actions as `module.action`")
+    member_count: int = Field(
+        description="Members with this role, including inactive ones"
+    )
 
 
 class RoleCreate(BaseModel):
-    name: RoleName
-    description: RoleDescription | None = None
-    permissions: PermissionCodes = Field(min_length=1)
+    name: RoleName = Field(description="Role name, unique in the organisation")
+    description: RoleDescription | None = Field(
+        default=None, description="What the role is for"
+    )
+    permissions: PermissionCodes = Field(
+        description="Allowed actions as `module.action`; at least one", min_length=1
+    )
 
 
 class RoleUpdate(BaseModel):
     name: RoleName | None = Field(default=None, description="Cannot be null")
-    description: RoleDescription | None = None
+    description: RoleDescription | None = Field(
+        default=None, description="What the role is for; null clears it"
+    )
 
     _name_not_null = field_validator("name", mode="before")(reject_null)
 
@@ -216,17 +246,21 @@ class RolePermissionsUpdate(BaseModel):
 
 
 class PermissionOption(BaseModel):
-    code: str
-    description: str | None
+    code: str = Field(description="The action as `module.action`")
+    description: str | None = Field(
+        description="What the action allows; null if not described"
+    )
     can_give: bool = Field(
         description="False when the logged-in person does not have it"
     )
 
 
 class ModuleOption(BaseModel):
-    code: str
-    name: str
-    permissions: list[PermissionOption]
+    code: str = Field(description="Stable module key")
+    name: str = Field(description="Label to show in the menu")
+    permissions: list[PermissionOption] = Field(
+        description="Actions that exist in this module"
+    )
 
 
 class AccessOptions(BaseModel):
@@ -241,33 +275,52 @@ class AccessOptions(BaseModel):
 class OrganisationRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: str
-    name: str
-    slug: str
-    industry: str
-    website: str | None
-    phone: str | None
-    brand_colour: str
-    timezone: str
-    locale: str
+    id: str = Field(description="Organisation ID, a UUID as text")
+    name: str = Field(description="Organisation name")
+    slug: str = Field(description="Short name for web addresses, made from the name")
+    industry: str = Field(description="Type of business; may be empty")
+    website: str | None = Field(description="Company website; null if not set")
+    phone: str | None = Field(description="Company phone number; null if not set")
+    brand_colour: str = Field(
+        description="Hex colour of their workspace; empty if not set"
+    )
+    timezone: str = Field(description="IANA timezone")
+    locale: str = Field(description="Language and format, such as `en-IN`")
 
 
 class OrganisationUpdate(BaseModel):
     """Every field is optional. Only `website` and `phone` may be null, to clear them."""
 
-    name: OrganisationName | None = None
-    industry: Industry | None = None
-    website: Website = None
-    phone: Phone = None
+    name: OrganisationName | None = Field(default=None, description="Organisation name")
+    industry: Industry | None = Field(
+        default=None, description="Type of business; may be empty"
+    )
+    website: Website = Field(
+        default=None,
+        description="Company website; https:// is added when it is missing; null clears it",
+    )
+    phone: Phone = Field(
+        default=None, description="Company phone number; null clears it"
+    )
     brand_colour: (
         Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
         | Literal[""]
         | None
-    ) = Field(default=None, examples=["#1A73E8"])
-    timezone: str | None = Field(default=None, examples=["Asia/Kolkata"])
+    ) = Field(
+        description="Hex colour of their workspace; an empty string clears it",
+        default=None,
+        examples=["#1A73E8"],
+    )
+    timezone: str | None = Field(
+        description="IANA timezone", default=None, examples=["Asia/Kolkata"]
+    )
     locale: (
         Annotated[str, StringConstraints(pattern=r"^[a-z]{2,3}(-[A-Z]{2})?$")] | None
-    ) = Field(default=None, examples=["en-IN"])
+    ) = Field(
+        description="Language, with an optional country",
+        default=None,
+        examples=["en-IN"],
+    )
 
     _not_null = field_validator(
         "name", "industry", "brand_colour", "timezone", "locale", mode="before"

@@ -1,13 +1,27 @@
 import type { Metadata } from 'next';
-import { LoginForm } from '@/features/auth/components/loginForm';
 
-export const metadata: Metadata = { title: 'Organisation login' };
+import { Note } from '@/components/note';
+import { TextLink } from '@/components/textLink';
+import { LoginView } from '@/features/auth/components/loginView';
+import { LOGIN_PATHS } from '@/lib/rbac/routes';
+
+export const metadata: Metadata = { title: 'Log in' };
 
 export default function LoginPage() {
   return (
-    <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-6 p-4">
-      <h1 className="text-2xl font-semibold">Login</h1>
-      <LoginForm accountType="organisation" />
-    </main>
+    <LoginView
+      title="Log in"
+      description="For the super admin, organisation admins and recruiters."
+    >
+      <Note>Coming for an interview? You do not need an account. Open the link in your invite.</Note>
+      <div className="text-muted-foreground">
+        <p>
+          New here? <TextLink href="/register">Register your organisation</TextLink>
+        </p>
+        <p>
+          Super admin? <TextLink href={LOGIN_PATHS.super_admin}>Go to the admin panel</TextLink>
+        </p>
+      </div>
+    </LoginView>
   );
 }
