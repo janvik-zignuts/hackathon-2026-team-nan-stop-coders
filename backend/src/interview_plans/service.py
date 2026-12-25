@@ -552,6 +552,7 @@ async def build_plan(
             ),
             next_steps=NEXT_STEPS,
             recording=live_contract.RecordingMode(request.recording),
+            place=live_contract.Place(request.place),
             settings=live_contract.PlanSettings(
                 total_duration_s=total,
                 answer_time_limit_s=ANSWER_LIMIT_SECONDS,
