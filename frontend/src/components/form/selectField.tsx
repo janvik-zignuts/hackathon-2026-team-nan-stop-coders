@@ -1,0 +1,66 @@
+'use client';
+
+import { useId, type ReactNode } from 'react';
+import { Controller, useFormContext, type FieldValues, type Path } from 'react-hook-form';
+
+import { SelectBox, type SelectOption } from '@/components/selectBox';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+
+type SelectFieldProps<T extends FieldValues> = {
+  name: Path<T>;
+  label: string;
+  options: readonly SelectOption[];
+  placeholder?: string;
+  description?: ReactNode;
+  /** Shown at the end of the label's row. */
+  labelAction?: ReactNode;
+  /** Adds "(optional)" to the label. */
+  isOptional?: boolean;
+  disabled?: boolean;
+};
+
+/** Use inside FormProvider. */
+export function SelectField<T extends FieldValues>({
+  name,
+  label,
+  description,
+  labelAction,
+  isOptional,
+  ...selectProps
+}: SelectFieldProps<T>) {
+  const id = useId();
+  const { control } = useFormContext<T>();
+
+  return (
+    <Controller
+      control={control}
+      name={name}
+      render={({ field, fieldState }) => (
+        <Field data-invalid={fieldState.invalid}>
+          <div className="flex flex-wrap items-center justify-between gap-x-3">
+            <FieldLabel htmlFor={id}>
+              {label}
+              {isOptional && <span className="font-normal text-muted-foreground">(optional)</span>}
+            </FieldLabel>
+            {labelAction}
+          </div>
+          <SelectBox
+            {...selectProps}
+            id={id}
+            ref={field.ref}
+            value={field.value ?? ''}
+            onValueChange={field.onChange}
+            onBlur={field.onBlur}
+            aria-invalid={fieldState.invalid}
+            aria-describedby={
+              [description && `${id}-description`, fieldState.error && `${id}-error`].filter(Boolean).join(' ') ||
+              undefined
+            }
+          />
+          {description && <FieldDescription id={`${id}-description`}>{description}</FieldDescription>}
+          <FieldError id={`${id}-error`} errors={[fieldState.error]} />
+        </Field>
+      )}
+    />
+  );
+}
