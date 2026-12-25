@@ -36,6 +36,8 @@ flowchart LR
     I --> P[(PostgreSQL)]
 ```
 
+A candidate's interview round is where the questions come from and where the answers are marked: see [the voice interview rules](docs/backend/logic/voice-interview.md).
+
 The agent is a separate process in `voice_agent/`. It never opens the database, and `src/` never imports it.
 
 **Plain Python runs the interview; the language model only chooses words.**
@@ -181,7 +183,7 @@ python -m voice_agent.report agent.log
 
 ### Known limits
 
-- If the agent process stops in the middle of an interview and the candidate rejoins, the interview starts from the beginning.
+- If the agent process stops in the middle of a candidate's interview, a new agent greets them again and goes on with the questions that are still open. The sample interview starts from the beginning.
 - Coding rounds are skipped.
 - Speech recognition is English only, so Hinglish can be written down wrongly.
 - The Docker image runs only the API. The agent needs its own process and is not deployed yet.

@@ -43,6 +43,7 @@
 ## Time
 
 - The server owns the clock. The worker submits tests that ran out of time.
+- A candidate speaks the interview with AI interviewers, or types it: see [voice-interview.md](voice-interview.md).
 - An interview pauses after 20 seconds without contact. After 10 minutes the state is `needs_team`, and a person chooses: continue (24 hours to come back), end, or a second try.
 - An interview needs 1 credit of the organisation, see [billing](billing.md). Without one, the candidate gets `interview_limit_reached` when starting. Another try of the same candidate is free.
 - A person on hold cannot start a step, but can finish one that is already running. The API answers `step_not_available`, so the hold stays hidden.

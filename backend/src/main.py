@@ -47,6 +47,7 @@ from src.reports.router import router as reports_router
 from src.reviews.router import router as reviews_router
 from src.rounds.router import router as rounds_router
 from src.schemas import ApiResponse
+from src.voice_interviews.router import candidate_router as voice_candidate_router
 from src.voice_interviews.router import dev_router, internal_router
 
 logging.basicConfig(level=logging.INFO)
@@ -133,6 +134,7 @@ api_v1.include_router(public_router)
 api_v1.include_router(candidate_router)
 api_v1.include_router(attempts_router)
 api_v1.include_router(interviews_router)
+api_v1.include_router(voice_candidate_router)
 if settings.DEBUG:
     api_v1.include_router(dev_router)
 app.include_router(api_v1)

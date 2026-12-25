@@ -46,6 +46,12 @@ class Interview(AuditedBase):
     organisation_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("organisation.id"), comment="The organisation"
     )
+    attempt_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("attempt.id"),
+        index=True,
+        comment="The candidate's try at the interview round. A lost call can add a row",
+    )
     status: Mapped[str] = mapped_column(
         String(20),
         server_default=text("'scheduled'"),
@@ -158,9 +164,7 @@ class VoiceQuestion(AuditedBase):
             "difficulty IN ('easy', 'medium', 'hard')",
             name="ck_voice_question_difficulty_allowed",
         ),
-        Index(
-            "ix_voice_question_interview_id_asked_at", "interview_id", "asked_at"
-        ),
+        Index("ix_voice_question_interview_id_asked_at", "interview_id", "asked_at"),
         Index(
             "ix_voice_question_interview_id_plan_item_id",
             "interview_id",
@@ -200,6 +204,12 @@ class VoiceQuestion(AuditedBase):
     )
     answered_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), comment="End of the last part of the answer"
+    )
+    turn_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("interview_turn.id"),
+        index=True,
+        comment="The same question in the interview round, which is what gets marked",
     )
 
 

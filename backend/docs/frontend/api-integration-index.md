@@ -10,4 +10,4 @@
 | Files and background jobs | [2026-12-25 initial](integrations/2026-12-25-files-and-jobs-initial.md) |
 | Campaign flow | [2026-12-25 initial](integrations/2026-12-25-campaign-flow-initial.md)<br>[2026-12-25 change 01: several jobs, candidate type and source](integrations/2026-12-25-campaign-flow-change-01.md)<br>[2026-12-25 change 02: separate setup for each job](integrations/2026-12-25-campaign-flow-change-02.md)<br>[2026-12-25 change 03: one application in progress per person](integrations/2026-12-25-campaign-flow-change-03.md)<br>[2026-12-25 change 04: rounds of five kinds, content, finalising](integrations/2026-12-25-campaign-flow-change-04.md) |
 | Jobs and candidates without a campaign | [2026-12-25 initial](integrations/2026-12-25-direct-candidates-initial.md) |
-| Live voice interview | [2026-12-25 initial](integrations/2026-12-25-live-interview-initial.md) |
+| Live voice interview | [2026-12-25 initial](integrations/2026-12-25-live-interview-initial.md)<br>[2026-12-25 change 01: candidates speak their interview round](integrations/2026-12-25-live-interview-change-01.md) |

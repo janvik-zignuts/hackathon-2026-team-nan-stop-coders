@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 
 from src.auth.dependencies import DbSession
+from src.candidate_portal.dependencies import CurrentCandidate
 from src.exceptions import raise_api_error
 from src.schemas import ApiResponse, EmptyData, IdStr, error_responses, success
 from src.voice_interviews import service
@@ -24,6 +25,7 @@ internal_router = APIRouter(
     tags=["internal"],
     dependencies=[Depends(require_service_token)],
 )
+candidate_router = APIRouter(prefix="/candidate", tags=["candidate interview"])
 # Registered only when DEBUG is true
 dev_router = APIRouter(prefix="/dev", tags=["dev"])
 
@@ -198,6 +200,45 @@ async def complete_interview(
     try:
         await service.complete_interview(session, interview_id, data)
         return success(InterviewMessage.ENDED, EmptyData())
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@candidate_router.post(
+    "/attempts/{attempt_id}/voice-session",
+    operation_id="start_candidate_voice_session",
+    summary="Speak with the AI interviewers, or join the call again",
+    description=(
+        "Requires the candidate cookie. Start the interview round first, with "
+        "`POST /candidate/steps/{step_id}/attempts`. Returns what the browser needs to "
+        "join the call; the token works for 10 minutes and is only needed to join. "
+        "Questions that are already answered are not asked again. Calling it again "
+        "returns a new token, and never a second agent for a running call. While the "
+        "call runs, keep sending the heartbeat, the same as in a typed interview. When it "
+        "ends normally, the round is submitted. After a lost call, the candidate can "
+        "come back or go on by typing."
+    ),
+    responses=error_responses(
+        {
+            401: "No candidate session. Open the personal link again",
+            403: "Wrong origin",
+            404: "Not an interview of this candidate",
+            409: "The interview is finished, its time is over, every question is "
+            "answered, it stopped and the company must decide, or this candidate "
+            "can only type",
+            422: INVALID,
+            503: "Voice calls are not available. Offer to type instead",
+        }
+    ),
+)
+async def start_candidate_voice_session(
+    attempt_id: IdStr, candidate: CurrentCandidate, session: DbSession
+) -> ApiResponse[VoiceSessionRead]:
+    try:
+        voice_session = await service.start_candidate_session(
+            session, candidate, attempt_id
+        )
+        return success(InterviewMessage.VOICE_SESSION_READY, voice_session)
     except Exception as exc:
         raise_api_error(exc)
 

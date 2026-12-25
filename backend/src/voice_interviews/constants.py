@@ -103,6 +103,16 @@ FIXTURE_INTERVIEW = "fixture"
 CANDIDATE_IDENTITY = "candidate"
 
 
+# Joining with less time than this left would only hear the greeting
+MIN_CALL_SECONDS = 60
+ANSWER_LIMIT_SECONDS = 150
+# When the agent offers to repeat the question, and when it moves on
+SILENCE_PROMPT_SECONDS = (12, 30)
+# Each answer is marked together with one follow-up
+MAX_FOLLOW_UPS = 1
+PLAN_LANGUAGE = "en"
+
+
 class InterviewMessage:
     PLAN_FETCHED = "Interview plan fetched. The interview is live."
     QUESTION_SAVED = "Question saved."
@@ -118,5 +128,7 @@ class InterviewMessage:
     PLAN_ITEM_NOT_FOUND = "The plan item was not found in this interview."
     PLAN_INVALID = "The interview plan is missing or not valid."
     ALREADY_ENDED = "The interview has already ended."
+    TIME_IS_UP = "The time for this interview is over. Please submit it."
+    ALL_ANSWERED = "You have answered every question. Please submit the interview."
     ID_IN_USE = "This ID already belongs to another interview."
     UNKNOWN_REFERENCE = "The {name} does not belong to this interview."

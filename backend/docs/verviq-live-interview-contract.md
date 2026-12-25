@@ -148,6 +148,8 @@ All writes are **asynchronous** from the agent's side (never block speech) and *
 
 ### Scoring
 
+This part is for interviews without an `attempt_id`. A candidate's interview round is marked by the campaign flow as soon as it is submitted, see [voice-interview.md](backend/logic/voice-interview.md).
+
 Scoring **polls** `interview` for rows with `status = 'completed'` that it has not scored yet. Nothing notifies it. With every `end_reason` except `completed`, some questions may never have been asked or answered.
 
 **Interviews that ended early (note for layer 4).** They have the status `completed`, so they are scored. The report must make clear that they are incomplete:

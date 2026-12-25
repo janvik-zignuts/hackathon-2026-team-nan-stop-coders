@@ -111,6 +111,12 @@ from src.pagination import PaginatedData, PaginationParams
 from src.reviews.models import Decision, Rating, StepLeftOut, TeamNote
 from src.storage import client as storage_client
 from src.storage.exceptions import StorageError
+from src.voice_interviews.models import (
+    Interview,
+    InterviewEvent,
+    TranscriptTurn,
+    VoiceQuestion,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1057,6 +1063,44 @@ async def _overwrite(
     )
 
 
+async def _remove_voice_data(
+    session: AsyncSession, attempt_ids: list[str], *, now: datetime, actor_id: str
+) -> None:
+    calls = select(Interview.id).where(Interview.attempt_id.in_(attempt_ids))
+    await _overwrite(
+        session,
+        VoiceQuestion,
+        VoiceQuestion.interview_id.in_(calls),
+        actor_id=actor_id,
+        text=REMOVED,
+        answer_text=None,
+    )
+    await _overwrite(
+        session,
+        TranscriptTurn,
+        TranscriptTurn.interview_id.in_(calls),
+        actor_id=actor_id,
+        text=REMOVED,
+    )
+    await _overwrite(
+        session,
+        InterviewEvent,
+        InterviewEvent.interview_id.in_(calls),
+        actor_id=actor_id,
+        detail="",
+    )
+    # The agent of a running call can save nothing more after this
+    await _overwrite(
+        session,
+        Interview,
+        Interview.attempt_id.in_(attempt_ids),
+        actor_id=actor_id,
+        live_plan=None,
+        deleted_at=now,
+        deleted_by=actor_id,
+    )
+
+
 async def _remove_related_data(
     session: AsyncSession,
     application_id: str,
@@ -1097,17 +1141,18 @@ async def _remove_related_data(
             actor_id=actor_id,
             answer="",
         )
-        # This question quotes the candidate's test answer
+        # These questions can quote the candidate
         await _overwrite(
             session,
             InterviewTurn,
             and_(
                 InterviewTurn.attempt_id.in_(attempt_ids),
-                InterviewTurn.kind == TurnKind.OWN_ANSWER,
+                InterviewTurn.kind.in_([TurnKind.OWN_ANSWER, TurnKind.FOLLOW_UP]),
             ),
             actor_id=actor_id,
             body=REMOVED,
         )
+        await _remove_voice_data(session, attempt_ids, now=now, actor_id=actor_id)
         await _overwrite(
             session,
             Mark,

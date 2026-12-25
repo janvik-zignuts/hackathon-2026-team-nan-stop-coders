@@ -36,3 +36,13 @@ class UnknownReferenceError(AppError):
 
     def __init__(self, name: str) -> None:
         super().__init__(InterviewMessage.UNKNOWN_REFERENCE.format(name=name))
+
+
+class InterviewTimeUpError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = InterviewMessage.TIME_IS_UP
+
+
+class AllAnsweredError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = InterviewMessage.ALL_ANSWERED
