@@ -13,6 +13,7 @@ from livekit.agents import (
     AgentSession,
     AgentStateChangedEvent,
     CloseEvent,
+    CloseReason,
     JobContext,
     JobProcess,
     UserInputTranscribedEvent,
@@ -179,6 +180,7 @@ async def _run_interview(
         timeline=timeline,
     )
     task: asyncio.Task[None] | None = None
+    ending: asyncio.Task[None] | None = None
 
     async def cancel_interview() -> None:
         if task is not None:
@@ -188,6 +190,9 @@ async def _run_interview(
     async def finish(_reason: str) -> None:
         # Also runs when the process is stopped in the middle of an interview. LiveKit
         # runs shutdown callbacks at the same time, so everything in order is in this one
+        if ending is not None:
+            ending.cancel()
+            await asyncio.gather(ending, return_exceptions=True)
         await cancel_interview()
         await runner.stop(EndReason.ERROR)
         await recorder.aclose()
@@ -227,17 +232,30 @@ async def _run_interview(
         _follow_candidate(ctx.room, candidate, runner)
 
     task = asyncio.create_task(runner.run(), name="interview")
-    waiting: set[asyncio.Future[Any]] = {task, closed}
-    await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
-    if not task.done():
-        event = closed.result()
-        logger.error("The session closed early", extra={"reason": event.reason.value})
-        timeline.mark("session_closed", reason=event.reason.value)
-        await cancel_interview()
-        await runner.stop(EndReason.ERROR)
-    await asyncio.sleep(LEAVE_DELAY_S)
-    await ctx.delete_room()
-    ctx.shutdown("interview ended")
+
+    async def leave_at_the_end(interview: asyncio.Task[None]) -> None:
+        waiting: set[asyncio.Future[Any]] = {interview, closed}
+        await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+        if not interview.done():
+            reason = closed.result().reason
+            timeline.mark("session_closed", reason=reason.value)
+            await cancel_interview()
+            if reason is CloseReason.JOB_SHUTDOWN:
+                # The process is being stopped, so `finish` does the rest
+                return
+            logger.error("The session closed early", extra={"reason": reason.value})
+            try:
+                await runner.stop(EndReason.ERROR)
+            except Exception:
+                # The job must still end. `finish` tries again
+                logger.exception("The interview could not be completed")
+        await asyncio.sleep(LEAVE_DELAY_S)
+        await ctx.delete_room()
+        ctx.shutdown("interview ended")
+
+    # Not awaited: LiveKit waits up to 15 seconds for this function when the process is
+    # stopped, and closes the session only after that
+    ending = asyncio.create_task(leave_at_the_end(task), name="leave")
 
 
 def create_timeline(plan: LivePlan) -> Timeline:

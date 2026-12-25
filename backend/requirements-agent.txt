@@ -1,6 +1,6 @@
 # The live interview agent. It runs as its own process, so the API image does not install this.
 # Shared packages take their version from requirements.txt
--c requirements.txt
+-r requirements.txt
 pydantic
 pydantic-settings
 httpx
