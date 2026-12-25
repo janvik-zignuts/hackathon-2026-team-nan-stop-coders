@@ -1,5 +1,7 @@
 import * as z from 'zod';
 
+import { findDescriptionProblem } from '@/lib/jobDescription';
+
 export const EMPLOYMENT_TYPES = ['full_time', 'part_time', 'contract', 'internship'] as const;
 export const SKILL_NEEDS = ['required', 'preferred'] as const;
 /** Every status an opening can be in. The create form only offers `draft` and `active`. */
@@ -58,7 +60,8 @@ const jobObjectSchema = z.object({
   skills: skillsSchema,
 });
 
-export const jobSchema = jobObjectSchema.superRefine(({ experience_min, experience_max }, context) => {
+type Experience = { experience_min?: number; experience_max?: number };
+function checkExperience({ experience_min, experience_max }: Experience, context: z.RefinementCtx) {
   if (experience_min !== undefined && experience_max !== undefined && experience_max < experience_min) {
     context.addIssue({
       code: 'custom',
@@ -66,7 +69,19 @@ export const jobSchema = jobObjectSchema.superRefine(({ experience_min, experien
       message: 'Use a number at least as large as the minimum.',
     });
   }
-});
+}
+
+/** For a locked opening, which keeps its description, also a short one from before the word rule. */
+export const jobSchema = jobObjectSchema.superRefine(checkExperience);
+/** For an opening whose details can change. The rule is on the field, so it shows together with every other error. */
+export const editableJobSchema = jobObjectSchema
+  .extend({
+    description: jobObjectSchema.shape.description.superRefine((text, context) => {
+      const message = findDescriptionProblem(text);
+      if (message) context.addIssue({ code: 'custom', message });
+    }),
+  })
+  .superRefine(checkExperience);
 
 /** What the form holds while typing: every number is still text. */
 export type JobInput = z.input<typeof jobSchema>;

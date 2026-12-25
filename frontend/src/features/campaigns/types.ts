@@ -34,7 +34,15 @@ export type CampaignListItem = {
 export type TemplateStep = { kind: StepKind; minutes: number; weight: number; pass_mark: number };
 export type Template = { code: CampaignTemplate; title: string; notes: string; steps: TemplateStep[] };
 
-export type Step = TemplateStep & { id: string; position: number; monitoring: Monitoring; notice_version: number };
+export type Step = TemplateStep & {
+  id: string;
+  /** Skills of this job that the step checks. */
+  skill_ids: string[];
+  position: number;
+  monitoring: Monitoring;
+  notice_version: number;
+};
+export type StepInput = TemplateStep & Pick<Step, 'skill_ids'>;
 
 export type CampaignJob = {
   job_id: string;
