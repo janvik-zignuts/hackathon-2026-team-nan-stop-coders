@@ -14,6 +14,7 @@ from src.background_jobs.exceptions import JobFailedError
 from src.background_jobs.models import BackgroundJob
 from src.campaigns import service
 from src.campaigns.constants import (
+    SUGGEST_SETUP_JOB,
     ApprovalPart,
     AuditAction,
     CampaignStatus,
@@ -37,7 +38,7 @@ from src.questions import utils as question_utils
 from src.rounds.utils import clean, clean_list, to_hundred
 
 FEATURE = "setup_draft"
-PROMPT_VERSION = "5"
+PROMPT_VERSION = "6"
 
 MIN_SKILLS = 4
 MAX_SKILLS = 7
@@ -56,12 +57,15 @@ FAIRNESS_RULE = (
 )
 SETUP_INSTRUCTIONS = f"""\
 You help a hiring team prepare one job of a hiring campaign. The job can be in any
-industry. The user message is JSON with the industry, title, description, experience and
-must-have requirements. Write simple English.
+industry. The user message is JSON with the industry, title, description, experience,
+must-have requirements and the skills the team already chose. Write simple English.
 
 - skills: {MIN_SKILLS} to {MAX_SKILLS} different skills the job really needs. Each must-have
   requirement that a person can show becomes a `required` skill or part of one; a degree
   or a number of years is a rule and not a skill.
+  When `chosen_skills` is not empty, use those first, with the same name and need. Add
+  others only to reach {MIN_SKILLS}, and keep the most important ones when there are too
+  many.
   `need` is `required` for a must-have, or `preferred`. At least one is `required`.
   `weight` is the share in percent; all weights together make 100.
   `reason` is one sentence that says what in the job asks for it.
@@ -87,7 +91,15 @@ async def suggest_setup(job: BackgroundJob) -> None:
             session, job, job.subject_id, for_update=False
         )
         position = await service.describe_job(session, campaign, linked.job)
-        before = _versions(await service.list_job_skills(session, linked.link.id))
+        saved = await service.list_job_skills(session, linked.link.id)
+        # Saved skills are copied to the job, so with them AI would only repeat itself
+        position["chosen_skills"] = (
+            []
+            if saved
+            else await campaign_job_service.list_wanted_skills(session, linked.job.id)
+        )
+        before = _versions(saved)
+        needs = service.read_needs(linked.job)
 
     simulated = ai_settings.AI_PROVIDER == "demo"
     if simulated:
@@ -107,8 +119,11 @@ async def suggest_setup(job: BackgroundJob) -> None:
     async with async_session_factory() as session:
         campaign, linked = await load_job(session, job, job.subject_id, for_update=True)
         link = linked.link
-        if _versions(await service.list_job_skills(session, link.id)) != before:
-            # Someone edited the skills in the meantime, and their work comes first
+        if (
+            _versions(await service.list_job_skills(session, link.id)) != before
+            or service.read_needs(linked.job) != needs
+        ):
+            # Someone edited the skills or the job in the meantime, and that comes first
             raise JobFailedError("setup_changed")
         await _save_skills(session, campaign, link, skills)
         await session.flush()
@@ -118,7 +133,8 @@ async def suggest_setup(job: BackgroundJob) -> None:
         await service.remove_approval(
             session, campaign.id, link.id, ApprovalPart.SKILLS, None
         )
-        if await _can_replace_rule(session, campaign):
+        # Nobody reads the rules before they are public when the whole job is prepared
+        if job.kind == SUGGEST_SETUP_JOB and await _can_replace_rule(session, campaign):
             await _save_rule(session, campaign.id, setup.rules)
             await service.remove_approval(
                 session, campaign.id, None, ApprovalPart.RULES, None

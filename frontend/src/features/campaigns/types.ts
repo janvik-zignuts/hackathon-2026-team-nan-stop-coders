@@ -73,6 +73,9 @@ export type Skill = {
 
 export type Approval = { part: ApprovalPart; approved_by: { id: string; name: string }; approved_at: string };
 
+/** Whether AI has made the test and the interview of a job. */
+export type Preparation = 'none' | 'working' | 'ready' | 'failed';
+
 export type BackgroundJob = { id: string; status: BackgroundJobStatus; error_code: string };
 
 export type JobSetup = {
@@ -83,6 +86,7 @@ export type JobSetup = {
   is_locked: boolean;
   suggestions_simulated: boolean;
   suggestion_job: BackgroundJob | null;
+  preparation: Preparation;
 };
 
 export type Rules = {
@@ -126,6 +130,9 @@ export type Campaign = {
   /** null for people without `campaigns.update`. */
   setup: Setup | null;
 };
+
+/** A job of the organisation, as `GET /jobs` lists it. */
+export type Opening = { id: string; title: string; openings: number; status: 'draft' | 'active' | 'closed' };
 
 export type JobInput = {
   job_id?: string;
@@ -239,7 +246,11 @@ export type CampaignNotice = { data_notice: Notice; steps: { step_id: string; ki
 export type ReviewerOption = { id: string; name: string; roles: string[] };
 
 /** A step of the setup that still has something to do. */
-export type MissingItem = { step: 'job' | 'suggestions' | 'questions'; job_id: string | null; text: string };
+export type MissingItem = {
+  step: 'job' | 'suggestions' | 'rounds' | 'questions' | 'review';
+  job_id: string | null;
+  text: string;
+};
 
 export type Progress = {
   applied: number;
