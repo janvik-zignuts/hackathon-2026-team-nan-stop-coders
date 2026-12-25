@@ -21,6 +21,7 @@ docs/
     api-conventions.md              # pagination, errors, timezone, IDs, versions
     openapi.json                    # generated snapshot, if repository policy tracks it
     integrations/                   # outbound services, configuration and limits
+    logic/                          # one page per workflow or business rule
   frontend/
     architecture.md                # routes, client, state and session handling
     api-integration-index.md        # current mapping by feature and latest notes
@@ -30,6 +31,8 @@ docs/
 ```
 
 Each integration's initial note explains how frontend calls the implemented backend. Once the original integration note has been committed or deployed, preserve it and create a NEW dated change note for every later contract change, even when related to the same feature. Keep a pending, uncommitted initial note current while it is being developed. Maintain the index so the frontend and future agents can find the initial note and all later change notes in chronological order. Never overwrite published history or infer deployment from a commit. Existing approved templates take precedence.
+
+The notes also appear in the team's shared API and database artifact. Follow `verviq-live-docs` for that. It is updated from `develop` after the merge, never from a feature branch.
 
 ## Integration note content
 

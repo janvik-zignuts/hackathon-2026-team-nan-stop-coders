@@ -80,6 +80,12 @@ class Membership(AuditedBase):
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
+        Index(
+            "uq_membership_organisation_id_owner",
+            "organisation_id",
+            unique=True,
+            postgresql_where=text("is_owner AND deleted_at IS NULL"),
+        ),
         {"comment": "Links a person to an organisation"},
     )
 
@@ -94,6 +100,11 @@ class Membership(AuditedBase):
     )
     status: Mapped[str] = mapped_column(
         String(20), server_default=text("'active'"), comment="active / inactive"
+    )
+    is_owner: Mapped[bool] = mapped_column(
+        Boolean,
+        server_default=text("false"),
+        comment="The organisation's one owner; changes only by transfer",
     )
 
 
@@ -202,6 +213,11 @@ class TeamInvite(AuditedBase):
         ForeignKey("organisation_role.id"),
         index=True,
         comment="Role the person gets when they accept",
+    )
+    disabled_modules: Mapped[list[str]] = mapped_column(
+        JSONB,
+        server_default=text("'[]'::jsonb"),
+        comment="IDs of modules switched off for this person when they accept",
     )
     token_hash: Mapped[str] = mapped_column(
         String(200), unique=True, comment="Hash of the invite link"
