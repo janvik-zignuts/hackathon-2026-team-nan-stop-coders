@@ -1,6 +1,7 @@
 """Rules and helpers for rounds. No queries, so campaigns can use them too."""
 
 from collections.abc import Collection, Sequence
+from typing import Any
 
 from pydantic import TypeAdapter
 
@@ -18,6 +19,7 @@ from src.campaigns.schemas import (
     OLD_INTERVIEW_SETUP,
     InterviewSetup,
 )
+from src.projects.utils import can_run as can_run_project
 from src.questions import utils as question_utils
 from src.questions.constants import InterviewerRole, QuestionType
 from src.questions.schemas import (
@@ -27,11 +29,13 @@ from src.questions.schemas import (
     SuggestedTestQuestion,
 )
 from src.rounds.constants import (
+    DEFAULT_GROUP,
     DEFAULT_PASS_MARK,
     KIND_NAMES,
     KIND_OF_PROOF,
     MAX_MUST_ASK,
     MAX_RESUME_QUESTIONS,
+    MAX_SUGGESTED_ROUNDS,
     MINUTES_PER_QUESTION,
     RUNNABLE_KINDS,
     FileType,
@@ -39,10 +43,9 @@ from src.rounds.constants import (
 )
 from src.rounds.schemas import (
     SuggestedCriterion,
-    SuggestedExternal,
+    SuggestedDiscussion,
     SuggestedOption,
     SuggestedPlan,
-    SuggestedRoleplay,
     SuggestedRound,
     SuggestedWorkTask,
 )
@@ -118,22 +121,36 @@ def find_plan_problems(
 def find_run_problems(steps: Sequence[CampaignStep]) -> list[str]:
     """Why candidates could not take these rounds on Verviq today.
 
-    The stage of a candidate has the name of a kind of round, so one job can run each
-    kind once, with the test before the interview.
+    Any order works, and a job can have several rounds of the same kind.
     """
-    problems: list[str] = []
-    kinds = [StepKind(step.kind) for step in steps]
-    for kind in dict.fromkeys(kinds):
-        if kind not in RUNNABLE_KINDS:
-            problems.append(f"{KIND_NAMES[kind]} is not available for candidates yet")
-        elif kinds.count(kind) > 1:
-            problems.append(
-                f"Only one round of this kind can run for now: {KIND_NAMES[kind]}"
-            )
-    runnable = [kind for kind in dict.fromkeys(kinds) if kind in RUNNABLE_KINDS]
-    if runnable != sorted(runnable, key=RUNNABLE_KINDS.index):
-        problems.append("Put the online test before the AI interview")
-    return problems
+    return [
+        f"{KIND_NAMES[kind]} is not available for candidates yet"
+        for kind in dict.fromkeys(StepKind(step.kind) for step in steps)
+        if kind not in RUNNABLE_KINDS
+    ]
+
+
+def choose_interview_step(
+    steps: Sequence[CampaignStep],
+    current_step_id: str | None,
+    second_tries: Collection[str] = (),
+) -> CampaignStep | None:
+    """The interview that is about to happen for a candidate, or happened last.
+
+    One they may take again comes first, then the round they are in, then the next
+    interview after it. `steps` are the rounds of their job, in order.
+    """
+    interviews = [step for step in steps if step.kind == StepKind.INTERVIEW]
+    for step in interviews:
+        if step.id in second_tries:
+            return step
+    current = next((step for step in steps if step.id == current_step_id), None)
+    if current is None:
+        return next(iter(interviews), None)
+    for step in interviews:
+        if step.position >= current.position:
+            return step
+    return interviews[-1] if interviews else None
 
 
 def find_uncovered(
@@ -164,11 +181,56 @@ def find_content_problems(
         problems.append(
             f"The marks of the scoring guide add up to {total}. Make them {FULL_SHARE}"
         )
+    problems += _find_project_problems(step.content)
     known = {skill.id for skill in skills}
     scored_ids = {row["skill_id"] for row in criteria}
     if scored_ids - known:
         problems.append("Choose another skill where the old one was removed")
     return problems + find_uncovered(step, skills, scored_ids)
+
+
+def _find_project_problems(content: dict[str, Any]) -> list[str]:
+    if SubmitAs.PROJECT not in content.get("submit_as", []):
+        return []
+    project = content.get("project")
+    if not project:
+        return ["Choose a kit for the project"]
+    problems = []
+    if not project["starter_files"]:
+        problems.append("Add the files that the candidate starts with")
+    has_tests = bool(project["hidden_tests"])
+    is_used = any(row.get("by_tests") for row in content["criteria"])
+    if is_used and not has_tests:
+        problems.append(
+            "Add hidden tests, because a line of the scoring guide uses them"
+        )
+    if has_tests and not is_used:
+        problems.append("Choose which lines of the scoring guide the hidden tests mark")
+    return problems
+
+
+def find_work_task_warnings(step: CampaignStep) -> list[str]:
+    content = step.content or {}
+    project = content.get("project")
+    if not project or SubmitAs.PROJECT not in content.get("submit_as", []):
+        return []
+    warnings = []
+    if project.get("check_problems"):
+        warnings.append(
+            "The hidden tests do not work with the solution. Fix the tests or the "
+            "solution, and check again. A wrong test lowers the marks of everyone"
+        )
+    elif project["hidden_tests"] and project.get("test_count") is None:
+        warnings.append(
+            "The hidden tests were not checked with a right solution. A wrong test lowers "
+            "the marks of everyone, so read them carefully"
+        )
+    if not can_run_project():
+        warnings.append(
+            "Projects cannot run right now. Candidates cannot test their work, and a "
+            "person has to mark it"
+        )
+    return warnings
 
 
 def new_interview_setup(kind: str) -> dict[str, object]:
@@ -294,7 +356,7 @@ def prepare_plan(skills: Sequence[CampaignSkill]) -> SuggestedPlan:
     # The order of the menu, and the most important ones when there are too many
     chosen = sorted(
         groups, key=lambda kind: -sum(skill.weight for skill in groups[kind])
-    )[:MAX_ROUNDS]
+    )[:MAX_SUGGESTED_ROUNDS]
     return SuggestedPlan(
         rounds=[
             SuggestedRound(
@@ -376,47 +438,50 @@ def prepare_interview_question(skill: str) -> SuggestedInterviewQuestion:
     )
 
 
-def prepare_content(
-    step: CampaignStep, skills: Sequence[str]
-) -> SuggestedRoleplay | SuggestedWorkTask | SuggestedExternal:
+def prepare_content(skills: Sequence[str]) -> SuggestedWorkTask:
     shares = to_hundred([1] * len(skills))
-    criteria = [
-        SuggestedCriterion(
-            skill=skill, text=f"Shows {skill} clearly and without help", marks=marks
-        )
-        for skill, marks in zip(skills, shares, strict=True)
-    ]
-    if step.kind == StepKind.ROLEPLAY:
-        return SuggestedRoleplay(
-            situation="You meet a customer who is not sure about your offer. Talk with "
-            "them and find out what they need.",
-            character_name="The customer",
-            character="A polite customer who had a bad experience before. They agree "
-            "when their questions get a clear answer.",
-            opening_line="I have heard promises like this before. Why should I trust you?",
-            goal="Agree on a clear next step with the customer.",
-            criteria=criteria,
-        )
-    if step.kind == StepKind.WORK_TASK:
-        return SuggestedWorkTask(
-            brief="Prepare a short example of the work this job needs. Explain your "
-            "choices in a few sentences.",
-            submit_as=[SubmitAs.TEXT, SubmitAs.FILE, SubmitAs.LINK],
-            file_types=list(FileType),
-            criteria=criteria,
-        )
-    return SuggestedExternal(
-        instructions="Ask the candidate to show a typical task of this job. Prepare the "
-        "tools and check that the place is safe. Watch the whole task, then fill in the "
-        "scorecard.",
-        criteria=criteria,
+    return SuggestedWorkTask(
+        brief="Prepare a short example of the work this job needs. Explain your "
+        "choices in a few sentences.",
+        submit_as=[SubmitAs.TEXT, SubmitAs.FILE, SubmitAs.LINK],
+        file_types=list(FileType),
+        project=None,
+        criteria=[
+            SuggestedCriterion(
+                by_tests=False,
+                skill=skill,
+                text=f"Shows {skill} clearly and without help",
+                marks=marks,
+            )
+            for skill, marks in zip(skills, shares, strict=True)
+        ],
     )
 
 
-def prepare_option(request: str, kind: StepKind) -> SuggestedOption:
-    reason = (
-        "Your team runs it outside Verviq and enters the scores here."
-        if kind == StepKind.EXTERNAL
-        else "The candidate gets a brief and hands in the result."
+def prepare_discussion(skills: Sequence[str]) -> SuggestedDiscussion:
+    shares = to_hundred([1] * len(skills))
+    return SuggestedDiscussion(
+        topic="Should every team decide on its own how it works?",
+        background="Some companies let each team choose its own way of working. Others "
+        "have one way for everyone. Discuss both sides, and try to agree on one advice.",
+        min_people=DEFAULT_GROUP[0],
+        max_people=DEFAULT_GROUP[1],
+        criteria=[
+            SuggestedCriterion(
+                by_tests=False,
+                skill=skill,
+                text=f"Shows {skill} in what they say and how they answer others",
+                marks=marks,
+            )
+            for skill, marks in zip(skills, shares, strict=True)
+        ],
     )
-    return SuggestedOption(kind=kind, name=request, reason=reason, skills=[])
+
+
+def prepare_option(request: str) -> SuggestedOption:
+    return SuggestedOption(
+        kind=StepKind.WORK_TASK,
+        name=request,
+        reason="The candidate gets a brief and hands in the result.",
+        skills=[],
+    )

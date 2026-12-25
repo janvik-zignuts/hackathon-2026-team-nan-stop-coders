@@ -1,7 +1,7 @@
 import json
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
@@ -33,12 +33,14 @@ async def generate[T: BaseModel](
     organisation_id: str | None,
     model: str | None = None,
     file: client.InputFile | None = None,
+    pictures: Sequence[client.InputFile] = (),
 ) -> T:
     """Ask the AI for an answer in a fixed shape, and record what the call used.
 
     Call it from a background job, with no database session open. Text from users and
     files goes in `content`, never in `instructions`. `model` defaults to
-    OPEN_AI_MODEL; `file` is only for a file with no readable text. Raises AIError.
+    OPEN_AI_MODEL; `file` is only for a file with no readable text, and
+    `pictures` are shown to the AI in this order. Raises AIError.
     """
     model = model or ai_settings.OPEN_AI_MODEL
     event = AIUsageEvent(
@@ -57,6 +59,7 @@ async def generate[T: BaseModel](
             instructions=f"{instructions}\n\n{CONTENT_RULE}",
             content=content,
             file=file,
+            pictures=pictures,
         )
         event.input_units = answer.input_tokens
         event.output_units = answer.output_tokens

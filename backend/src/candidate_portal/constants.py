@@ -1,6 +1,8 @@
 from datetime import timedelta
 from enum import StrEnum
 
+from src.campaigns.constants import StepKind
+
 CANDIDATE_COOKIE = "verviq_candidate"
 CANDIDATE_TOKEN_TYPE = "candidate"
 CANDIDATE_SESSION_LIFETIME = timedelta(days=7)
@@ -107,6 +109,10 @@ class NextStepCode(StrEnum):
     INTERVIEW_IN_PROGRESS = "interview_in_progress"
     INTERVIEW_TIME_PASSED = "interview_time_passed"
     INTERVIEW_STOPPED = "interview_stopped"
+    WORK_TASK_OPEN = "work_task_open"
+    WORK_TASK_IN_PROGRESS = "work_task_in_progress"
+    DISCUSSION_NEXT = "discussion_next"
+    DISCUSSION_IN_PROGRESS = "discussion_in_progress"
     CAMPAIGN_PAUSED = "campaign_paused"
     CAMPAIGN_CLOSED = "campaign_closed"
     HUMAN_INTERVIEW = "human_interview"
@@ -114,6 +120,24 @@ class NextStepCode(StrEnum):
     SELECTED = "selected"
     REJECTED = "rejected"
 
+
+# An interview and a group discussion have their own rules, because they have a time
+OPEN_CODES = {
+    StepKind.TEST: NextStepCode.TEST_OPEN,
+    StepKind.WORK_TASK: NextStepCode.WORK_TASK_OPEN,
+}
+RUNNING_CODES = {
+    StepKind.TEST: NextStepCode.TEST_IN_PROGRESS,
+    StepKind.INTERVIEW: NextStepCode.INTERVIEW_IN_PROGRESS,
+    StepKind.WORK_TASK: NextStepCode.WORK_TASK_IN_PROGRESS,
+    StepKind.GROUP_DISCUSSION: NextStepCode.DISCUSSION_IN_PROGRESS,
+}
+CAN_START_CODES = frozenset(
+    {
+        *OPEN_CODES.values(),
+        NextStepCode.INTERVIEW_OPEN,
+    }
+)
 
 ASK_FOR_TIME = "Ask for another time"
 
@@ -171,6 +195,32 @@ NEXT_STEPS: dict[NextStepCode, tuple[str, str, str | None]] = {
             "what happens next."
         ),
         None,
+    ),
+    NextStepCode.WORK_TASK_OPEN: (
+        "Do your work task",
+        (
+            "You read what is needed and hand in your result. The clock starts when you "
+            "open the task."
+        ),
+        "Get ready",
+    ),
+    NextStepCode.WORK_TASK_IN_PROGRESS: (
+        "Continue your work task",
+        "What you saved is still there. The clock is still running.",
+        "Continue",
+    ),
+    NextStepCode.DISCUSSION_NEXT: (
+        "Your group discussion is next",
+        (
+            "You will discuss a topic with other candidates. The company will send you "
+            "the time."
+        ),
+        None,
+    ),
+    NextStepCode.DISCUSSION_IN_PROGRESS: (
+        "Continue your group discussion",
+        "The discussion is still running.",
+        "Continue",
     ),
     NextStepCode.CAMPAIGN_PAUSED: (
         "This job is paused",

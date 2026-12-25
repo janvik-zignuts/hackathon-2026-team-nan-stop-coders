@@ -4,10 +4,13 @@ import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import PurePosixPath
 from typing import Any
 
 from sqlalchemy import ColumnElement, and_, exists, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.ai.client import InputFile
 from src.ai.config import ai_settings
 from src.ai.constants import AIErrorCode
 from src.ai.exceptions import AIError
@@ -16,33 +19,66 @@ from src.attempts import service
 from src.attempts.constants import (
     AI_CALLS_AT_ONCE,
     CLOSE_EXPIRED_BATCH,
+    CODE_NOTE_FEATURE,
+    CODE_NOTE_INSTRUCTIONS,
+    CODE_NOTE_PROMPT_VERSION,
+    CRITERIA_KINDS,
     DROP_AFTER,
     INTERVIEW_OVERTIME,
     LATE_ANSWER_ALLOWANCE,
     MARKING_FEATURE,
     MARKING_INSTRUCTIONS,
     MARKING_PROMPT_VERSION,
+    MAX_GIVEN_FOR_AI,
+    MAX_PROJECT_FOR_AI,
+    QUOTE_NEEDED_FROM,
     RECONNECT_LIMIT,
+    RESULT_MARKING_FEATURE,
+    RESULT_MARKING_INSTRUCTIONS,
+    RESULT_MARKING_PROMPT_VERSION,
     AttemptState,
     MarkedBy,
     SubmittedBy,
 )
 from src.attempts.models import Attempt, Mark, TestAnswer
-from src.attempts.schemas import SuggestedMark
+from src.attempts.schemas import (
+    SuggestedCriterionMark,
+    SuggestedMark,
+    SuggestedResult,
+)
 from src.attempts.utils import is_quote_in, mentions_honesty
 from src.background_jobs import service as job_service
 from src.background_jobs.models import BackgroundJob
 from src.campaigns.constants import StepKind
 from src.campaigns.models import CampaignSkill, CampaignStep
 from src.candidates.models import Application
+from src.code_runs import service as code_run_service
+from src.code_runs import tasks as code_run_tasks
+from src.code_runs.constants import CodeRunMessage
+from src.code_runs.models import CodeRun
+from src.code_runs.schemas import SuggestedNote
+from src.code_runs.utils import can_run
 from src.database import async_session_factory
+from src.e2b.exceptions import E2BError
+from src.exceptions import ExternalServiceError
+from src.files import service as file_service
+from src.files.constants import WORK_MIME_TYPES
+from src.files.models import FileAsset
 from src.interviews.constants import TurnKind
 from src.interviews.models import CandidateQuestion, InterviewTurn
+from src.projects import tasks as project_tasks
+from src.projects import utils as project_utils
+from src.projects.constants import ProjectKit, ProjectMessage, RunKind
+from src.projects.models import ProjectRun
 from src.questions.constants import QuestionType
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.reports.constants import RECOMMEND_JOB
+from src.storage import client as storage_client
+from src.storage.exceptions import StorageError
 from src.voice_interviews.constants import RUNNING_STATUSES
 from src.voice_interviews.models import VoiceSession
+from src.work_tasks.models import WorkFile, WorkSubmission
+from src.work_tasks.utils import prepare_picture, read_text
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +99,21 @@ class AnswerToMark:
     follow_ups: list[tuple[str, str]] = field(default_factory=list)
 
 
+@dataclass
+class ResultToMark:
+    """A whole round that is marked with its scoring guide. Never a name."""
+
+    # By line of the scoring guide, only those without a mark
+    mark_ids: dict[int, str]
+    content: dict[str, Any]
+    own_words: list[str]
+    # Handed in by the candidate: place in the storage
+    picture_keys: list[str] = field(default_factory=list)
+    # Given by HR: place in the storage, by name
+    given_keys: dict[str, str] = field(default_factory=dict)
+    pictures: list[InputFile] = field(default_factory=list)
+
+
 # A person's mark, or an earlier suggestion, is never replaced
 UNTOUCHED = and_(
     Mark.score.is_(None),
@@ -74,12 +125,28 @@ UNTOUCHED = and_(
 
 
 async def mark_attempt(job: BackgroundJob) -> None:
-    """Suggest marks for written and interview answers. The rest waits for a person."""
+    """Mark code with its hidden tests, and suggest the marks that need judgement.
+
+    A person can change every mark.
+    """
+    code_error = await _mark_code(job) or await _mark_project(job)
     if (
         ai_settings.AI_PROVIDER == "demo"
         or not ai_settings.OPEN_AI_API_KEY.get_secret_value()
     ):
+        if code_error is not None:
+            raise code_error
         return
+    result = await _load_result(job)
+    if result is not None:
+        if result.mark_ids:
+            await _load_files(result, job)
+        await _mark_result(result, job.organisation_id)
+        if code_error is not None:
+            raise code_error
+        await _queue_recommendation(job)
+        return
+    await _write_code_notes(job)
     answers = await _load_answers(job)
     limit = asyncio.Semaphore(AI_CALLS_AT_ONCE)
     async with asyncio.TaskGroup() as group:
@@ -87,7 +154,11 @@ async def mark_attempt(job: BackgroundJob) -> None:
             group.create_task(_mark_answer(answer, job.organisation_id, limit))
             for answer in answers
         ]
-    errors = [error for task in tasks if (error := task.result()) is not None]
+    errors: list[ExternalServiceError] = [
+        error for task in tasks if (error := task.result()) is not None
+    ]
+    if code_error is not None:
+        errors.append(code_error)
     if errors:
         # The other marks are saved, so a new try only asks for the missing ones
         raise next((error for error in errors if error.can_retry), errors[0])
@@ -252,6 +323,519 @@ async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
     return [answer for answer in answers if answer.answer.strip()]
 
 
+# Code
+
+
+async def _mark_code(job: BackgroundJob) -> E2BError | None:
+    """Run the hidden tests of each code answer. A problem of E2B is returned.
+
+    Each mark is saved at once, so a new try only runs the missing ones.
+    """
+    async with async_session_factory() as session:
+        rows = (
+            await session.execute(
+                select(Mark.id, Mark.attempt_id, TestQuestion, TestAnswer.value)
+                .join(TestQuestion, TestQuestion.id == Mark.question_id)
+                .join(
+                    TestAnswer,
+                    and_(
+                        TestAnswer.attempt_id == Mark.attempt_id,
+                        TestAnswer.question_id == TestQuestion.id,
+                    ),
+                )
+                .join(Attempt, Attempt.id == Mark.attempt_id)
+                .join(Application, Application.id == Attempt.application_id)
+                .where(
+                    Mark.attempt_id == job.subject_id,
+                    UNTOUCHED,
+                    TestQuestion.type == QuestionType.CODE,
+                    TestQuestion.deleted_at.is_(None),
+                    TestAnswer.deleted_at.is_(None),
+                    Attempt.state == AttemptState.SUBMITTED,
+                    Attempt.deleted_at.is_(None),
+                    Application.organisation_id == job.organisation_id,
+                    Application.deleted_at.is_(None),
+                    Application.withdrawn_at.is_(None),
+                )
+                .order_by(TestQuestion.position)
+            )
+        ).all()
+    for mark_id, attempt_id, question, value in rows:
+        language, code = value.get("language", ""), value.get("code", "")
+        tests = (question.code or {}).get("hidden_tests") or []
+        if not code.strip() or not tests or not can_run(language):
+            # It waits for a person
+            continue
+        try:
+            outcome = await code_run_tasks.run_tests(language, code, tests)
+        except E2BError as exc:
+            # The next answer would have the same problem
+            return exc
+        await _save_test_result(
+            mark_id, attempt_id, question.id, language, code, len(tests), outcome
+        )
+    return None
+
+
+async def _save_test_result(
+    mark_id: str,
+    attempt_id: str,
+    question_id: str,
+    language: str,
+    code: str,
+    total: int,
+    outcome: code_run_tasks.Outcome,
+) -> None:
+    passed = code_run_service.count_passed(outcome.results)
+    reason = CodeRunMessage.TESTS_PASSED.format(passed=passed, total=total)
+    if outcome.compile_error:
+        reason = CodeRunMessage.TESTS_NOT_COMPILED
+    async with async_session_factory() as session:
+        is_saved = await _save_mark(
+            session,
+            mark_id,
+            marked_by=MarkedBy.TESTS,
+            # Rounded down, so only code that passes everything gets 100
+            score=passed * 100 // total,
+            reason=reason,
+        )
+        if is_saved:
+            run = CodeRun(
+                attempt_id=attempt_id,
+                question_id=question_id,
+                is_final=True,
+                language=language,
+                code=code,
+                results=outcome.results,
+                compile_error=outcome.compile_error,
+                finished_at=datetime.now(UTC),
+            )
+            run.mark_created(None)
+            session.add(run)
+        await session.commit()
+
+
+async def _mark_project(job: BackgroundJob) -> E2BError | None:
+    """Run the hidden tests of a project. They mark the lines with `by_tests`."""
+    async with async_session_factory() as session:
+        row = (
+            await session.execute(
+                select(Attempt.id, CampaignStep.content, WorkSubmission.project_files)
+                .join(CampaignStep, CampaignStep.id == Attempt.step_id)
+                .join(Application, Application.id == Attempt.application_id)
+                .join(WorkSubmission, WorkSubmission.attempt_id == Attempt.id)
+                .where(
+                    Attempt.id == job.subject_id,
+                    Attempt.state == AttemptState.SUBMITTED,
+                    Attempt.deleted_at.is_(None),
+                    CampaignStep.kind == StepKind.WORK_TASK,
+                    WorkSubmission.deleted_at.is_(None),
+                    WorkSubmission.project_files.is_not(None),
+                    Application.organisation_id == job.organisation_id,
+                    Application.deleted_at.is_(None),
+                    Application.withdrawn_at.is_(None),
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        attempt_id, content, saved = row
+        project = content.get("project")
+        lines = _list_test_lines(content)
+        mark_ids = (
+            await session.scalars(
+                select(Mark.id).where(
+                    Mark.attempt_id == attempt_id, Mark.criterion.in_(lines), UNTOUCHED
+                )
+            )
+        ).all()
+    if not project or not project_utils.can_run():
+        return None
+    await project_tasks.close_preview(attempt_id)
+    hidden = project_utils.as_files(project["hidden_tests"])
+    if not mark_ids or not hidden:
+        return None
+    kit = ProjectKit(project["kit"])
+    # A file of the start that the candidate removed stays removed
+    files = project_utils.add_hidden_tests(kit, project_utils.as_files(saved), hidden)
+    try:
+        outcome = await project_tasks.run_tests(kit, files)
+    except E2BError as exc:
+        return exc
+    passed = project_utils.count_passed(outcome.results)
+    total = project_utils.count_total(outcome.results, project.get("test_count"))
+    reason = ProjectMessage.TESTS_NOT_RUN
+    if outcome.results:
+        reason = ProjectMessage.TESTS_PASSED.format(passed=passed, total=total)
+    async with async_session_factory() as session:
+        is_saved = False
+        for mark_id in mark_ids:
+            is_saved |= await _save_mark(
+                session,
+                mark_id,
+                marked_by=MarkedBy.TESTS,
+                # Rounded down, so only a project that passes everything gets 100
+                score=passed * 100 // total if total else 0,
+                reason=reason,
+            )
+        if is_saved:
+            run = ProjectRun(
+                attempt_id=attempt_id,
+                kind=RunKind.FINAL,
+                results=outcome.results,
+                output=outcome.output,
+                finished_at=datetime.now(UTC),
+            )
+            run.mark_created(None)
+            session.add(run)
+        await session.commit()
+    return None
+
+
+def _list_test_lines(content: dict[str, Any]) -> list[int]:
+    """The lines of the scoring guide that the hidden tests mark."""
+    if not (content.get("project") or {}).get("hidden_tests"):
+        return []
+    return [
+        number
+        for number, line in enumerate(content.get("criteria", []))
+        if line.get("by_tests")
+    ]
+
+
+async def _write_code_notes(job: BackgroundJob) -> None:
+    """Ask AI about the quality of the code. It is extra, so a problem is no failure."""
+    async with async_session_factory() as session:
+        rows = (
+            await session.execute(
+                select(CodeRun, TestQuestion)
+                .join(TestQuestion, TestQuestion.id == CodeRun.question_id)
+                .join(Attempt, Attempt.id == CodeRun.attempt_id)
+                .join(Application, Application.id == Attempt.application_id)
+                .where(
+                    CodeRun.attempt_id == job.subject_id,
+                    CodeRun.is_final.is_(True),
+                    CodeRun.note == "",
+                    CodeRun.deleted_at.is_(None),
+                    Attempt.deleted_at.is_(None),
+                    Application.organisation_id == job.organisation_id,
+                    Application.deleted_at.is_(None),
+                    Application.withdrawn_at.is_(None),
+                )
+            )
+        ).all()
+    for run, question in rows:
+        task = question.code or {}
+        content = {
+            "question": question.body,
+            "language": run.language,
+            "starter_code": (task.get("starter") or {}).get(run.language, ""),
+            "code": run.code,
+            "tests_passed": code_run_service.count_passed(run.results or []),
+            "tests_total": len(task.get("hidden_tests") or []),
+            "compile_error": run.compile_error,
+        }
+        try:
+            suggestion = await generate(
+                SuggestedNote,
+                instructions=CODE_NOTE_INSTRUCTIONS,
+                content=json.dumps(content, ensure_ascii=False),
+                feature=CODE_NOTE_FEATURE,
+                prompt_version=CODE_NOTE_PROMPT_VERSION,
+                organisation_id=job.organisation_id,
+            )
+        except AIError as exc:
+            logger.warning("No note about the code: %s", exc.code)
+            return
+        note = suggestion.note.replace("\x00", "").strip()
+        if not note or mentions_honesty(note):
+            continue
+        async with async_session_factory() as session:
+            await session.execute(
+                update(CodeRun)
+                .where(CodeRun.id == run.id, CodeRun.deleted_at.is_(None))
+                .values(note=note, updated_by=None)
+            )
+            await session.commit()
+
+
+async def _load_result(job: BackgroundJob) -> ResultToMark | None:
+    """What the candidate did in a round with a scoring guide. None for other rounds."""
+    async with async_session_factory() as session:
+        row = (
+            await session.execute(
+                select(Attempt.id, CampaignStep)
+                .join(CampaignStep, CampaignStep.id == Attempt.step_id)
+                .join(Application, Application.id == Attempt.application_id)
+                .where(
+                    Attempt.id == job.subject_id,
+                    Attempt.state == AttemptState.SUBMITTED,
+                    Attempt.deleted_at.is_(None),
+                    CampaignStep.kind.in_(CRITERIA_KINDS),
+                    Application.organisation_id == job.organisation_id,
+                    Application.deleted_at.is_(None),
+                    Application.withdrawn_at.is_(None),
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        attempt_id, step = row
+        marks = await session.execute(
+            select(Mark.criterion, Mark.id).where(
+                Mark.attempt_id == attempt_id, Mark.criterion.is_not(None), UNTOUCHED
+            )
+        )
+        mark_ids = {number: mark_id for number, mark_id in marks if number is not None}
+        if not mark_ids:
+            return ResultToMark(mark_ids={}, content={}, own_words=[])
+        skills = {
+            skill.id: skill
+            for skill in await session.scalars(
+                select(CampaignSkill).where(
+                    CampaignSkill.campaign_job_id == step.campaign_job_id,
+                    CampaignSkill.deleted_at.is_(None),
+                )
+            )
+        }
+        content, own_words = await _read_work(session, attempt_id, step)
+        picture_keys = await _list_picture_keys(session, attempt_id)
+        given_keys = await _list_given_keys(session, job, step)
+
+    # Without a sandbox, a person marks those lines: AI cannot say what works
+    for number in _list_test_lines(step.content):
+        mark_ids.pop(number, None)
+    criteria = []
+    for number, line in enumerate(step.content.get("criteria", [])):
+        if number not in mark_ids:
+            continue
+        skill = skills.get(line["skill_id"])
+        criteria.append(
+            {
+                "number": number,
+                "look_for": line["text"],
+                "skill": skill.name if skill else "",
+                "score_guide": skill.score_guide if skill else None,
+            }
+        )
+    return ResultToMark(
+        mark_ids=mark_ids,
+        content={"round": step.name, "criteria": criteria, **content},
+        own_words=[words for words in own_words if words.strip()],
+        picture_keys=picture_keys,
+        given_keys=given_keys,
+    )
+
+
+async def _list_picture_keys(session: AsyncSession, attempt_id: str) -> list[str]:
+    return list(
+        await session.scalars(
+            select(FileAsset.storage_key)
+            .join(WorkFile, WorkFile.file_id == FileAsset.id)
+            .where(
+                WorkFile.attempt_id == attempt_id,
+                WorkFile.deleted_at.is_(None),
+                FileAsset.deleted_at.is_(None),
+                FileAsset.mime_type.startswith("image/"),
+            )
+            .order_by(WorkFile.created_at, WorkFile.id)
+        )
+    )
+
+
+async def _list_given_keys(
+    session: AsyncSession, job: BackgroundJob, step: CampaignStep
+) -> dict[str, str]:
+    attachments = step.content.get("attachments") or []
+    if not attachments or job.organisation_id is None:
+        return {}
+    files = await file_service.list_task_files(
+        session, job.organisation_id, [row["id"] for row in attachments]
+    )
+    return {file.filename: file.storage_key for file in files.values()}
+
+
+async def _load_files(result: ResultToMark, job: BackgroundJob) -> None:
+    """Get the pictures of the candidate and the text of the files of HR.
+
+    No database session is open. A file that cannot be read is named as such, and a
+    person marks the lines that need it.
+    """
+    not_readable = result.content.get("not_readable", [])
+    for key in result.picture_keys:
+        content = await _download(key, job)
+        data = await asyncio.to_thread(prepare_picture, content) if content else None
+        if data is None:
+            not_readable.append("A picture")
+            continue
+        number = len(result.pictures) + 1
+        result.pictures.append(InputFile(f"{number}.jpg", "image/jpeg", data))
+    if result.pictures:
+        result.content["pictures"] = len(result.pictures)
+    given = []
+    room = MAX_GIVEN_FOR_AI
+    for name, key in result.given_keys.items():
+        extension = PurePosixPath(key).suffix
+        content = None
+        if not WORK_MIME_TYPES.get(extension, "").startswith("image/"):
+            content = await _download(key, job)
+        text = await asyncio.to_thread(read_text, content, extension) if content else ""
+        given.append({"name": name, "text": text[:room]})
+        room = max(0, room - len(text))
+    if given:
+        result.content["given_files"] = given
+
+
+async def _download(key: str, job: BackgroundJob) -> bytes | None:
+    try:
+        return await storage_client.download(key)
+    except StorageError as exc:
+        if exc.can_retry and job.attempts < job.max_attempts:
+            raise
+        # The rest of the work can still be marked
+        logger.warning("A file was not read for marking: %s", exc.code)
+        return None
+
+
+async def _read_work(
+    session: AsyncSession, attempt_id: str, step: CampaignStep
+) -> tuple[dict[str, Any], list[str]]:
+    saved = await session.scalar(
+        select(WorkSubmission).where(
+            WorkSubmission.attempt_id == attempt_id, WorkSubmission.deleted_at.is_(None)
+        )
+    )
+    files = (
+        await session.execute(
+            select(FileAsset.mime_type, WorkFile.text_content)
+            .join(FileAsset, FileAsset.id == WorkFile.file_id)
+            .where(WorkFile.attempt_id == attempt_id, WorkFile.deleted_at.is_(None))
+            .order_by(WorkFile.created_at, WorkFile.id)
+        )
+    ).all()
+    # Without the file name, which can hold the candidate's name
+    not_readable = [
+        f"A file ({mime})"
+        for mime, text in files
+        # Pictures are shown to the AI
+        if not text.strip() and not mime.startswith("image/")
+    ]
+    if saved is not None and saved.link:
+        not_readable.append("A web page that the candidate linked")
+    texts = [text for _, text in files if text.strip()]
+    project = _read_project(step, saved)
+    return (
+        {
+            "brief": step.content.get("brief", ""),
+            "text": saved.body if saved else "",
+            "code": {"language": saved.language, "code": saved.code}
+            if saved and saved.code.strip()
+            else None,
+            "files": texts,
+            "project": project,
+            "not_readable": not_readable,
+        },
+        [
+            *([saved.body, saved.code] if saved else []),
+            *texts,
+            *(file["content"] for file in project),
+        ],
+    )
+
+
+def _read_project(
+    step: CampaignStep, saved: WorkSubmission | None
+) -> list[dict[str, str]]:
+    """The files that the candidate made or changed, cut when they are very long."""
+    project = step.content.get("project")
+    if not project or saved is None or not saved.project_files:
+        return []
+    starter = project_utils.as_files(project["starter_files"])
+    room = MAX_PROJECT_FOR_AI
+    files = []
+    for file in project_utils.list_changed(
+        starter, project_utils.as_files(saved.project_files)
+    ):
+        if room <= 0:
+            break
+        files.append({"path": file.path, "content": file.content[:room]})
+        room -= len(file.content)
+    return files
+
+
+async def _mark_result(result: ResultToMark, organisation_id: str | None) -> None:
+    # Only a link, for example: a person has to look at it
+    if not result.mark_ids or not (result.own_words or result.pictures):
+        return
+    try:
+        answer = await _ask_marks(result, organisation_id)
+    except AIError as exc:
+        if exc.code == AIErrorCode.REQUEST_REFUSED and result.pictures:
+            # The chosen model may not accept pictures. The text can still be marked
+            logger.warning("AI refused the pictures of a work task")
+            result.pictures = []
+            result.content["not_readable"].append("The pictures")
+            result.content.pop("pictures")
+            await _mark_result(result, organisation_id)
+            return
+        if exc.code == AIErrorCode.DECLINED:
+            return
+        raise
+    async with async_session_factory() as session:
+        for suggestion in answer.marks:
+            # Each line once: the first suggestion counts
+            mark_id = result.mark_ids.pop(suggestion.number, None)
+            if mark_id is not None and _is_usable_line(suggestion, result):
+                await _save_mark(
+                    session,
+                    mark_id,
+                    score=suggestion.score,
+                    reason=_describe_reason(suggestion, result),
+                    quote=suggestion.quote.strip(),
+                )
+        await session.commit()
+
+
+async def _ask_marks(
+    result: ResultToMark, organisation_id: str | None
+) -> SuggestedResult:
+    return await generate(
+        SuggestedResult,
+        instructions=RESULT_MARKING_INSTRUCTIONS,
+        content=json.dumps(result.content, ensure_ascii=False),
+        feature=RESULT_MARKING_FEATURE,
+        prompt_version=RESULT_MARKING_PROMPT_VERSION,
+        organisation_id=organisation_id,
+        pictures=result.pictures,
+    )
+
+
+def _shows_picture(suggestion: SuggestedCriterionMark, result: ResultToMark) -> bool:
+    return suggestion.picture is not None and 1 <= suggestion.picture <= len(
+        result.pictures
+    )
+
+
+def _describe_reason(suggestion: SuggestedCriterionMark, result: ResultToMark) -> str:
+    reason = suggestion.reason.strip()
+    if _shows_picture(suggestion, result) and not suggestion.quote.strip():
+        # In place of a quote, so a person knows where to look
+        return f"Picture {suggestion.picture}: {reason}"
+    return reason
+
+
+def _is_usable_line(suggestion: SuggestedCriterionMark, result: ResultToMark) -> bool:
+    if suggestion.score is None or not 0 <= suggestion.score <= 100:
+        return False
+    if mentions_honesty(suggestion.reason):
+        return False
+    if not suggestion.quote.strip():
+        return suggestion.score < QUOTE_NEEDED_FROM or _shows_picture(
+            suggestion, result
+        )
+    return is_quote_in(suggestion.quote, result.own_words)
+
+
 async def _mark_answer(
     answer: AnswerToMark, organisation_id: str | None, limit: asyncio.Semaphore
 ) -> AIError | None:
@@ -308,41 +892,52 @@ async def _save_suggestion(answer: AnswerToMark, suggestion: SuggestedMark) -> N
     covered = set(suggestion.covered_points)
     points = list(enumerate(answer.expected_points, start=1))
     async with async_session_factory() as session:
-        await session.execute(
-            update(Mark)
-            .where(
-                Mark.id == answer.mark_id,
-                # A person may have marked it while the AI was working
-                UNTOUCHED,
-                # Or the candidate's data was removed
-                exists().where(
-                    Attempt.id == Mark.attempt_id,
-                    Attempt.deleted_at.is_(None),
-                    Application.id == Attempt.application_id,
-                    Application.withdrawn_at.is_(None),
-                ),
-            )
-            .values(
-                score=suggestion.score,
-                marked_by=MarkedBy.AI,
-                reason=suggestion.reason.strip(),
-                quote=suggestion.quote.strip(),
-                covered_points=[point for number, point in points if number in covered],
-                missed_points=[
-                    point for number, point in points if number not in covered
-                ],
-                updated_by=None,
-            )
-            .execution_options(synchronize_session=False)
+        await _save_mark(
+            session,
+            answer.mark_id,
+            score=suggestion.score,
+            reason=suggestion.reason.strip(),
+            quote=suggestion.quote.strip(),
+            covered_points=[point for number, point in points if number in covered],
+            missed_points=[point for number, point in points if number not in covered],
         )
         await session.commit()
+
+
+async def _save_mark(
+    session: AsyncSession,
+    mark_id: str,
+    *,
+    marked_by: MarkedBy = MarkedBy.AI,
+    **values: Any,
+) -> bool:
+    """False when it was not saved, because a person was faster."""
+    result = await session.execute(
+        update(Mark)
+        .where(
+            Mark.id == mark_id,
+            # A person may have marked it while the AI was working
+            UNTOUCHED,
+            # Or the candidate's data was removed
+            exists().where(
+                Attempt.id == Mark.attempt_id,
+                Attempt.deleted_at.is_(None),
+                Application.id == Attempt.application_id,
+                Application.withdrawn_at.is_(None),
+            ),
+        )
+        .values(marked_by=marked_by, updated_by=None, **values)
+        .returning(Mark.id)
+        .execution_options(synchronize_session=False)
+    )
+    return result.scalar_one_or_none() is not None
 
 
 # Time limits
 
 
 def _is_due(now: datetime) -> ColumnElement[bool]:
-    """Attempts that need a change now. Test and interview follow different rules.
+    """Attempts that need a change now. Only an interview can pause.
 
     A live voice interview has its own clock: `src/voice_interviews/tasks.py`.
     """
@@ -352,7 +947,7 @@ def _is_due(now: datetime) -> ColumnElement[bool]:
     )
     return ~is_by_voice & or_(
         and_(
-            CampaignStep.kind == StepKind.TEST,
+            CampaignStep.kind != StepKind.INTERVIEW,
             Attempt.state == AttemptState.OPEN,
             Attempt.deadline_at < now - LATE_ANSWER_ALLOWANCE,
         ),
@@ -373,7 +968,7 @@ def _is_due(now: datetime) -> ColumnElement[bool]:
 
 
 async def close_expired() -> None:
-    """Submit tests whose time is over, and notice interviews that lost contact."""
+    """Submit steps whose time is over, and notice interviews that lost contact."""
     last_id = ""
     while True:
         async with async_session_factory() as session:
@@ -424,7 +1019,7 @@ async def _close_one(attempt_id: str) -> None:
             return
         attempt, step = row[0], row[1]
         silent = now - attempt.last_seen_at
-        if step.kind == StepKind.TEST or silent <= DROP_AFTER:
+        if step.kind != StepKind.INTERVIEW or silent <= DROP_AFTER:
             await service.finish_attempt(session, attempt, step, SubmittedBy.TIME)
         elif silent > RECONNECT_LIMIT:
             service.stop_session(attempt)

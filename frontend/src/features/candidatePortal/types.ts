@@ -112,7 +112,7 @@ export type AttemptSummary = {
   submitted_at: string | null;
 };
 
-export const CODE_LANGUAGES = ['python', 'javascript', 'java'] as const;
+export const CODE_LANGUAGES = ['python', 'javascript', 'java', 'cpp'] as const;
 export type CodeLanguage = (typeof CODE_LANGUAGES)[number];
 
 export type TestQuestion = {
@@ -134,10 +134,21 @@ export type Attempt = AttemptSummary & {
 };
 
 export type RunResult = {
-  /** False: there is no safe place to run code yet. */
-  available: boolean;
+  id: string;
+  /** The code runs in the background: load it again while it is `running`. */
+  status: 'running' | 'done' | 'failed';
   message: string;
-  results: { input: string; expected: string; output: string; passed: boolean }[];
+  /** Only for Java. Then there are no results. */
+  compile_error: string;
+  results: {
+    input: string;
+    /** Null for the candidate's own input. */
+    expected: string | null;
+    output: string;
+    error: string;
+    status: 'passed' | 'wrong_output' | 'too_slow' | 'crashed' | 'finished';
+    passed: boolean;
+  }[];
 };
 
 export type WarningType =

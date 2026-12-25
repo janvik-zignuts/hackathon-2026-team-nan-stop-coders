@@ -33,14 +33,17 @@ from src.campaigns.schemas import Notice
 from src.campaigns.utils import accepts_applications, build_data_notice, today_in
 from src.candidate_portal.constants import (
     APPROVED_SETTINGS,
+    CAN_START_CODES,
     CANDIDATE_ACTOR,
     DEFAULT_REPLIES,
     HELP_STATUS_AFTER,
     LEFT_OUT_REASON,
     MAX_WAITING_HELP_REQUESTS,
     NEXT_STEPS,
+    OPEN_CODES,
     REMOVED,
     REMOVED_EMAIL,
+    RUNNING_CODES,
     ApplyStatus,
     AuditAction,
     DeletionStatus,
@@ -91,6 +94,7 @@ from src.candidates.constants import (
 from src.candidates.exceptions import ResumeNotSupportedError, ResumeTooLargeError
 from src.candidates.models import Application, Candidate, Resume
 from src.candidates.schemas import ApplicantDetails
+from src.code_runs.models import CodeRun
 from src.exceptions import (
     AppError,
     ExternalServiceError,
@@ -114,10 +118,12 @@ from src.models import AuditedBase, generate_id
 from src.organisations.constants import OrganisationStatus
 from src.organisations.models import Organisation, OrganisationSettings
 from src.pagination import PaginatedData, PaginationParams
+from src.projects.models import ProjectRun
 from src.recordings import service as recording_service
 from src.recordings.models import InterviewRecording
 from src.reports.models import Recommendation
 from src.reviews.models import Decision, Rating, StepLeftOut, TeamNote
+from src.rounds.utils import choose_interview_step
 from src.storage import client as storage_client
 from src.storage.exceptions import StorageError
 from src.voice_interviews.constants import (
@@ -135,6 +141,8 @@ from src.voice_interviews.models import (
     TranscriptLine,
     VoiceSession,
 )
+from src.work_tasks import service as work_task_service
+from src.work_tasks.models import WorkFile, WorkSubmission
 
 logger = logging.getLogger(__name__)
 
@@ -243,7 +251,8 @@ def _read_public_job(
     return PublicJob(
         **campaign_job_service.read_details(linked).model_dump(),
         steps=[
-            PublicStep(kind=StepKind(step.kind), minutes=step.minutes) for step in steps
+            PublicStep(kind=StepKind(step.kind), name=step.name, minutes=step.minutes)
+            for step in steps
         ],
         has_interview=any(step.kind == StepKind.INTERVIEW for step in steps),
         data_notice=_build_notice(found.organisation, found.settings, steps),
@@ -509,7 +518,7 @@ def _find_running(
             continue
         # The worker submits it within a minute, so there is nothing left to do
         if (
-            step.kind == StepKind.TEST
+            step.kind != StepKind.INTERVIEW
             and now > attempt.deadline_at + LATE_ANSWER_ALLOWANCE
         ):
             continue
@@ -528,7 +537,7 @@ def _find_open_step(
         ):
             return step
     for step in facts.steps:
-        if step.kind == application.stage and step.id not in facts.attempts:
+        if step.id == application.current_step_id and step.id not in facts.attempts:
             return step
     return None
 
@@ -576,16 +585,14 @@ def _find_next_step(
     running = _find_running(facts, now)
     if running is not None:
         step, attempt = running
-        if step.kind == StepKind.TEST:
-            code = NextStepCode.TEST_IN_PROGRESS
-        elif (
+        if step.kind == StepKind.INTERVIEW and (
             attempt.state == AttemptState.NEEDS_TEAM
             or now - attempt.last_seen_at > RECONNECT_LIMIT
         ):
             return _build_next_step(NextStepCode.INTERVIEW_STOPPED, step=step)
-        else:
-            code = NextStepCode.INTERVIEW_IN_PROGRESS
-        return _build_next_step(code, step=step, attempt=attempt)
+        return _build_next_step(
+            RUNNING_CODES[StepKind(step.kind)], step=step, attempt=attempt
+        )
 
     open_step = None if application.on_hold else _find_open_step(application, facts)
     arranged = next(
@@ -613,9 +620,11 @@ def _find_next_step(
         return _build_next_step(NextStepCode.CAMPAIGN_PAUSED)
     if campaign.status == CampaignStatus.CLOSED:
         return _build_next_step(NextStepCode.CAMPAIGN_CLOSED)
-    if open_step.kind == StepKind.TEST:
-        return _build_next_step(NextStepCode.TEST_OPEN, step=open_step)
-    if facts.window is None:
+    if open_step.kind == StepKind.GROUP_DISCUSSION:
+        return _build_next_step(NextStepCode.DISCUSSION_NEXT, step=open_step)
+    if open_step.kind != StepKind.INTERVIEW:
+        return _build_next_step(OPEN_CODES[StepKind(open_step.kind)], step=open_step)
+    if facts.window is None or facts.window.step_id not in (None, open_step.id):
         # The team has not chosen a time yet
         return _build_next_step(NextStepCode.NOTHING_TO_DO)
     code = {
@@ -634,10 +643,7 @@ def _find_progress(
         return ProgressState.DONE
     if attempt is not None and attempt.state != AttemptState.SUBMITTED:
         return ProgressState.IN_PROGRESS
-    if next_step.step_id == step.id and next_step.code in {
-        NextStepCode.TEST_OPEN,
-        NextStepCode.INTERVIEW_OPEN,
-    }:
+    if next_step.step_id == step.id and next_step.code in CAN_START_CODES:
         return ProgressState.OPEN
     return ProgressState.WAITING
 
@@ -680,6 +686,7 @@ async def get_page(session: AsyncSession, candidate: CandidateContext) -> Candid
             ProgressStep(
                 step_id=step.id,
                 kind=StepKind(step.kind),
+                name=step.name,
                 minutes=math.ceil(step.minutes * factor),
                 state=_find_progress(facts, step, next_step),
             )
@@ -767,11 +774,12 @@ async def ask_for_new_time(
 ) -> None:
     application = await _lock_own_application(session, candidate)
     facts = await _load_facts(session, application)
-    step = next((step for step in facts.steps if step.kind == StepKind.INTERVIEW), None)
+    step = _find_open_step(application, facts)
     if (
-        application.stage != Stage.INTERVIEW
+        step is None
+        or step.kind != StepKind.INTERVIEW
         or facts.window is None
-        or step is None
+        or facts.window.step_id not in (None, step.id)
         or _is_finished(facts, step)
         or _is_unfinished(facts, step)
     ):
@@ -826,8 +834,9 @@ def _check_reply(data: HelpReply, help_type: str) -> None:
 async def _leave_out_interview(
     session: AsyncSession, application: Application, user_id: str
 ) -> None:
+    """The person takes the place of the interview that is next, or open now."""
     steps = await campaign_service.list_job_steps(session, application.campaign_job_id)
-    step = next((step for step in steps if step.kind == StepKind.INTERVIEW), None)
+    step = choose_interview_step(steps, application.current_step_id)
     if step is None:
         return
     # The application is locked, so nobody adds the same row in between
@@ -1046,6 +1055,14 @@ async def complete_deletion(
         .join(Resume, Resume.file_id == FileAsset.id)
         .where(Resume.application_id == application_id)
     )
+    work_keys = list(
+        await session.scalars(
+            select(FileAsset.storage_key)
+            .join(WorkFile, WorkFile.file_id == FileAsset.id)
+            .join(Attempt, Attempt.id == WorkFile.attempt_id)
+            .where(Attempt.application_id == application_id)
+        )
+    )
     # Ends the transaction, so none is open while LiveKit and storage are called
     await session.commit()
     for room in open_rooms:
@@ -1054,6 +1071,8 @@ async def complete_deletion(
         except AppError as exc:
             # The agent leaves by itself, because the session is gone
             logger.warning("Room not closed: %s", type(exc).__name__)
+    for work_key in work_keys:
+        await work_task_service.remove_stored(work_key)
     return DeletionResult(
         id=request_id,
         application_id=application_id,
@@ -1174,6 +1193,70 @@ async def _remove_voice_interviews(
     )
 
 
+async def _remove_results(
+    session: AsyncSession, application_id: str, *, now: datetime, actor_id: str
+) -> None:
+    """Remove all code that was run, and all of work tasks."""
+    attempt_ids = select(Attempt.id).where(Attempt.application_id == application_id)
+    await _overwrite(
+        session,
+        FileAsset,
+        FileAsset.id.in_(
+            select(WorkFile.file_id).where(WorkFile.attempt_id.in_(attempt_ids))
+        ),
+        actor_id=actor_id,
+        filename=REMOVED,
+        deleted_at=now,
+        deleted_by=actor_id,
+    )
+    await _overwrite(
+        session,
+        WorkFile,
+        WorkFile.attempt_id.in_(attempt_ids),
+        actor_id=actor_id,
+        text_content="",
+        deleted_at=now,
+        deleted_by=actor_id,
+    )
+    await _overwrite(
+        session,
+        WorkSubmission,
+        WorkSubmission.attempt_id.in_(attempt_ids),
+        actor_id=actor_id,
+        body="",
+        link="",
+        code="",
+        project_files=None,
+        deleted_at=now,
+        deleted_by=actor_id,
+    )
+    await _overwrite(
+        session,
+        CodeRun,
+        CodeRun.attempt_id.in_(attempt_ids),
+        actor_id=actor_id,
+        code="",
+        custom_input=None,
+        results=None,
+        compile_error="",
+        note="",
+        deleted_at=now,
+        deleted_by=actor_id,
+    )
+    await _overwrite(
+        session,
+        ProjectRun,
+        ProjectRun.attempt_id.in_(attempt_ids),
+        actor_id=actor_id,
+        results=None,
+        output="",
+        url=None,
+        paths=None,
+        deleted_at=now,
+        deleted_by=actor_id,
+    )
+
+
 async def _remove_related_data(
     session: AsyncSession,
     application_id: str,
@@ -1254,6 +1337,7 @@ async def _remove_related_data(
         )
 
     await _remove_voice_interviews(session, application_id, now=now, actor_id=actor_id)
+    await _remove_results(session, application_id, now=now, actor_id=actor_id)
 
     await _overwrite(
         session,

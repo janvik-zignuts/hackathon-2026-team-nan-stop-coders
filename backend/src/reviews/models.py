@@ -107,6 +107,12 @@ class Decision(AuditedBase):
     )
     from_stage: Mapped[str] = mapped_column(String(20), comment="Stage before")
     to_stage: Mapped[str] = mapped_column(String(20), comment="Stage after")
+    step_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("campaign_step.id"),
+        index=True,
+        comment="move_forward: the round it opened",
+    )
     unchecked_warnings: Mapped[int] = mapped_column(
         Integer, server_default=text("0"), comment="Open warnings at that moment"
     )

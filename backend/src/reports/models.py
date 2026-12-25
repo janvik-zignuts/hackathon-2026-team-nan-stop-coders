@@ -53,7 +53,7 @@ class Recommendation(AuditedBase):
     reasons: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB,
         server_default=text("'[]'::jsonb"),
-        comment="[{text, attempt_id, question_id, turn_id}]: each about one answer",
+        comment="[{text, attempt_id, question_id, turn_id, criterion}], one answer each",
     )
     skill_ids_not_covered: Mapped[list[str]] = mapped_column(
         JSONB, server_default=text("'[]'::jsonb"), comment="Skills without any answer"

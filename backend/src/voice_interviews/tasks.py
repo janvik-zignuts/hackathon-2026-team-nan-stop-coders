@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_, case, exists, or_, select
+from sqlalchemy import and_, case, exists, func, or_, select
 
 from src.ai.config import ai_settings
 from src.ai.constants import AIErrorCode
@@ -386,7 +386,8 @@ async def mark_no_shows() -> None:
     ends_at = case(
         (
             InterviewInvitation.step_id.is_not(None),
-            InterviewWindow.ends_at,
+            # A later interview has its own time
+            func.coalesce(InterviewWindow.ends_at, InterviewInvitation.ends_at),
         ),
         else_=InterviewInvitation.ends_at,
     )
@@ -398,6 +399,10 @@ async def mark_no_shows() -> None:
                 InterviewWindow,
                 and_(
                     InterviewWindow.application_id == Application.id,
+                    or_(
+                        InterviewWindow.step_id == InterviewInvitation.step_id,
+                        InterviewWindow.step_id.is_(None),
+                    ),
                     InterviewWindow.deleted_at.is_(None),
                 ),
             )

@@ -23,9 +23,8 @@ DATA_NOTICE_VERSION = 2
 STEP_WORDS = {
     StepKind.TEST: "online test",
     StepKind.INTERVIEW: "AI interview",
-    StepKind.ROLEPLAY: "roleplay",
     StepKind.WORK_TASK: "work task",
-    StepKind.EXTERNAL: "round with the team",
+    StepKind.GROUP_DISCUSSION: "group discussion",
 }
 
 _BLOCKED_PATTERNS = {
@@ -218,7 +217,7 @@ def build_monitoring_notice(
             "This is checked on your own computer."
         )
         not_saved.insert(0, "The camera picture never leaves your computer.")
-    if kind in (StepKind.INTERVIEW, StepKind.ROLEPLAY):
+    if kind == StepKind.INTERVIEW:
         not_saved.append("Without a recording, only the text of what you say is saved.")
     return Notice(
         title=f"What is checked during your {step}",

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     AwareDatetime,
@@ -8,20 +8,29 @@ from pydantic import (
     Field,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 
 from src.background_jobs import schemas as job_schemas
 from src.background_jobs.constants import JobStatus
 from src.campaigns.constants import StepKind
 from src.campaigns.schemas import InterviewSetup, MissingItem, StepRead
+from src.projects.schemas import ProjectContent, SuggestedProject
 from src.questions.schemas import InterviewQuestionRead, TestQuestionRead
 from src.rounds.constants import (
+    DEFAULT_GROUP,
+    MAX_ATTACHMENTS,
     MAX_CRITERIA,
+    MAX_GROUP,
+    MIN_GROUP,
     REQUEST_MAX_LENGTH,
     FileType,
+    RoundMessage,
     SubmitAs,
 )
 from src.schemas import IdStr
+
+SET_BY_SERVER = "Set by the server. What you send is ignored"
 
 
 def _remove_null_characters(value: object) -> object:
@@ -57,6 +66,11 @@ class Criterion(BaseModel):
     skill_id: IdStr = Field(description="A skill of this job")
     text: ShortText = Field(description="What to look for")
     marks: Annotated[int, Field(ge=1, le=100)]
+    by_tests: bool = Field(
+        default=False,
+        description="Only for a project: the hidden tests give the mark of this line. "
+        "AI suggests the others",
+    )
 
 
 Criteria = Annotated[
@@ -68,27 +82,32 @@ Criteria = Annotated[
 ]
 
 
-class RoleplayContent(BaseModel):
-    kind: Literal[StepKind.ROLEPLAY]
-    situation: LongText = Field(description="Read by the candidate before it starts")
-    character_name: ShortText
-    character: LongText = Field(
-        description="Who the AI plays and how this person behaves. Never shown to the "
-        "candidate"
-    )
-    opening_line: ShortText = Field(description="The first thing the character says")
-    goal: ShortText = Field(description="What the candidate should reach")
-    criteria: Criteria
+class Attachment(BaseModel):
+    """A file that HR gives to the candidates."""
+
+    id: IdStr = Field(description="From `POST /files` with the kind `task_file`")
+    filename: str = Field(default="", description=SET_BY_SERVER)
+    mime_type: str = Field(default="", description=SET_BY_SERVER)
+    size: int = Field(default=0, description=f"In bytes. {SET_BY_SERVER}")
 
 
 class WorkTaskContent(BaseModel):
     kind: Literal[StepKind.WORK_TASK]
     brief: LongText = Field(description="Read by the candidate")
+    attachments: Annotated[list[Attachment], Field(max_length=MAX_ATTACHMENTS)] = Field(
+        default=[],
+        description="Files for the candidate, such as a logo or a list. New content by "
+        "AI keeps them",
+    )
     submit_as: list[SubmitAs] = Field(
         min_length=1, max_length=len(SubmitAs), description="Any one is enough"
     )
     file_types: list[FileType] = Field(
         default=[], max_length=len(FileType), description="Only with `file`"
+    )
+    project: ProjectContent | None = Field(
+        default=None,
+        description="Only with `project`. Choose from `GET /project-kits`",
     )
     criteria: Criteria
 
@@ -98,14 +117,32 @@ class WorkTaskContent(BaseModel):
         return list(dict.fromkeys(values))
 
 
-class ExternalContent(BaseModel):
-    kind: Literal[StepKind.EXTERNAL]
-    instructions: LongText = Field(description="How the team runs the round")
-    criteria: Criteria = Field(description="The scorecard the team fills in")
+class DiscussionContent(BaseModel):
+    """What a group of candidates discusses. The time limit is `minutes` of the round."""
+
+    kind: Literal[StepKind.GROUP_DISCUSSION]
+    topic: ShortText = Field(
+        description="The question to discuss. Own words, or from `GET /discussion-topics`"
+    )
+    background: LongText = Field(description="What everyone reads before it starts")
+    min_people: Annotated[int, Field(ge=MIN_GROUP, le=MAX_GROUP)] = Field(
+        default=DEFAULT_GROUP[0], description="Smallest group"
+    )
+    max_people: Annotated[int, Field(ge=MIN_GROUP, le=MAX_GROUP)] = Field(
+        default=DEFAULT_GROUP[1], description="Largest group"
+    )
+    criteria: Criteria = Field(description="Each person gets their own marks")
+
+    @model_validator(mode="after")
+    def _check_group(self) -> Self:
+        if self.max_people < self.min_people:
+            raise ValueError(RoundMessage.GROUP_ORDER)
+        return self
 
 
+# The content of every kind that has no questions
 RoundContent = Annotated[
-    RoleplayContent | WorkTaskContent | ExternalContent, Field(discriminator="kind")
+    WorkTaskContent | DiscussionContent, Field(discriminator="kind")
 ]
 
 
@@ -140,7 +177,7 @@ class RoundRequestCreate(BaseModel):
 
 class RoundRead(StepRead):
     content: RoundContent | None = Field(
-        description="Only for `roleplay`, `work_task` and `external`, once written"
+        description="Only for a round without questions, once written"
     )
     test_questions: list[TestQuestionRead] = Field(description="Only for `test`")
     interview_questions: list[InterviewQuestionRead] = Field(
@@ -161,6 +198,9 @@ class RoundRead(StepRead):
     )
     writing_job: job_schemas.JobRead | None = Field(
         description="The latest request to write the content, or null"
+    )
+    checking_job: job_schemas.JobRead | None = Field(
+        description="The latest check of the hidden tests of a project, or null"
     )
 
 
@@ -209,8 +249,9 @@ class RoundRequestRead(BaseModel):
     error_code: str
     request: str
     options: list[RoundOption] = Field(
-        description="Empty until `done`. The first fits best, and one is always "
-        "`external`. Add the chosen one with `PUT /campaigns/{campaign_id}/steps`"
+        description="Empty until `done`, then the kind of round that fits best. Its "
+        "`reason` says what it cannot cover. Add it with `PUT "
+        "/campaigns/{campaign_id}/steps`"
     )
 
 
@@ -236,26 +277,22 @@ class SuggestedCriterion(BaseModel):
     skill: str
     text: str
     marks: int
-
-
-class SuggestedRoleplay(BaseModel):
-    situation: str
-    character_name: str
-    character: str
-    opening_line: str
-    goal: str
-    criteria: list[SuggestedCriterion]
+    by_tests: bool
 
 
 class SuggestedWorkTask(BaseModel):
     brief: str
     submit_as: list[SubmitAs]
     file_types: list[FileType]
+    project: SuggestedProject | None
     criteria: list[SuggestedCriterion]
 
 
-class SuggestedExternal(BaseModel):
-    instructions: str
+class SuggestedDiscussion(BaseModel):
+    topic: str
+    background: str
+    min_people: int
+    max_people: int
     criteria: list[SuggestedCriterion]
 
 
