@@ -16,6 +16,7 @@ const badgeVariants = cva(
         success: "bg-success text-success-foreground",
         warning: "bg-warning text-warning-foreground",
         sun: "bg-sun-soft text-sun-foreground",
+        plain: "bg-background text-foreground",
         outline:
           "border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground",
         ghost:

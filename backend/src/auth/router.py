@@ -130,7 +130,8 @@ async def logout_all(
     summary="Change password",
     description=(
         "Requires login; no permission needed. Logs out every other device. Wrong current "
-        "passwords count towards the same lock as login."
+        "passwords count towards the same lock as login. The new password must differ "
+        "from the current one."
     ),
     responses=error_responses(
         {
@@ -138,7 +139,7 @@ async def logout_all(
             401: NOT_LOGGED_IN,
             403: "The account or organisation is not active; or the request did not come "
             "from the frontend",
-            422: "Validation failed",
+            422: "Validation failed, or the new password is the current one",
             423: "Locked after too many wrong passwords",
         }
     ),
@@ -191,13 +192,14 @@ async def forgot_password(
     description=(
         "Public: the token is the only credential, and goes in the body. Logs out every "
         "device and removes the lock after wrong passwords. Does not reactivate an "
-        "inactive account or organisation. Does not log in."
+        "inactive account or organisation. Does not log in. The new password must differ "
+        "from the current one; if it does not, the link keeps working."
     ),
     responses=error_responses(
         {
             400: "The link is not valid, was used or replaced, or has expired",
             403: WRONG_ORIGIN,
-            422: "Validation failed",
+            422: "Validation failed, or the new password is the current one",
         }
     ),
 )

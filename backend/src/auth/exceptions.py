@@ -58,6 +58,19 @@ class ResetNotValidError(AppError):
     message = AuthMessage.RESET_NOT_VALID
 
 
+class PasswordReusedError(AppError):
+    """The new password is the current one. Same shape as other validation errors."""
+
+    # Not 400: on a reset, the frontend takes that to mean the link no longer works
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    message = AuthMessage.PASSWORD_REUSED
+
+    def __init__(self) -> None:
+        super().__init__(
+            data={"errors": [{"field": "body.new_password", "error": self.message}]}
+        )
+
+
 class SessionEndedError(UnauthorizedError):
     """The refresh token no longer works, so the user has to log in again."""
 

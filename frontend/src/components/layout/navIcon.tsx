@@ -53,6 +53,38 @@ const SHAPES = {
       <path className="ni-draw ni-d4" pathLength={1} d="M18 17V9" />
     </>
   ),
+  layers: (
+    <>
+      <path
+        className="ni-hop"
+        d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"
+      />
+      <path
+        className="ni-draw ni-d1"
+        pathLength={1}
+        d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"
+      />
+      <path
+        className="ni-draw ni-d3"
+        pathLength={1}
+        d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"
+      />
+    </>
+  ),
+  message: (
+    <path
+      className="ni-settle"
+      d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"
+    />
+  ),
+  scale: (
+    <>
+      <path d="M12 3v18M7 21h10" />
+      <path d="M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1" />
+      <path className="ni-nod" d="m5 8 3 8a5 5 0 0 1-6 0zV7" />
+      <path className="ni-nod ni-d2" d="m19 8 3 8a5 5 0 0 1-6 0zV7" />
+    </>
+  ),
   userCog: (
     <>
       <g className="ni-nod">

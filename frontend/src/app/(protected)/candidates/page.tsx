@@ -1,16 +1,15 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
-import { EmptyState } from '@/components/emptyState';
-import { PageHeader } from '@/components/pageHeader';
+import { CandidateListSection } from '@/features/candidates/components/candidateListSection';
 
 export const metadata: Metadata = { title: 'Candidates' };
 
-// Placeholder: access rules work, the module itself is not built yet.
 export default function CandidatesPage() {
   return (
-    <>
-      <PageHeader title="Candidates" description="People being assessed for your jobs." />
-      <EmptyState title="Not built yet" description="Candidates will be listed here." />
-    </>
+    // The search and the status are read from the URL.
+    <Suspense fallback={<p role="status">Loading candidates…</p>}>
+      <CandidateListSection />
+    </Suspense>
   );
 }

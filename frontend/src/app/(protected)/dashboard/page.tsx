@@ -1,15 +1,9 @@
 import type { Metadata } from 'next';
 
-import { PageHeader } from '@/components/pageHeader';
-import { AccessSummary } from '@/features/auth/components/accessSummary';
+import { DashboardSection } from '@/features/dashboard/components/dashboardSection';
 
 export const metadata: Metadata = { title: 'Dashboard' };
 
 export default function DashboardPage() {
-  return (
-    <>
-      <PageHeader title="Dashboard" description="Your organisation at a glance." />
-      <AccessSummary />
-    </>
-  );
+  return <DashboardSection />;
 }

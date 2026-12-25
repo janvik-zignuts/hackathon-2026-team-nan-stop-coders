@@ -1,7 +1,5 @@
 import type { NavIconName } from '@/components/layout/navIcon';
-import type { getNavItems } from '@/lib/rbac/routes';
-
-type NavHref = ReturnType<typeof getNavItems>[number]['href'];
+import type { NavHref } from '@/lib/rbac/routes';
 
 /** The icon of each menu entry. A new entry in `lib/rbac/routes.ts` needs one here, or the type check fails. */
 export const NAV_ICONS: Record<NavHref, NavIconName> = {
@@ -9,9 +7,10 @@ export const NAV_ICONS: Record<NavHref, NavIconName> = {
   '/admin/organisations': 'building',
   '/admin/users': 'users',
   '/dashboard': 'house',
-  '/jobs': 'briefcase',
+  '/positions': 'briefcase',
   '/candidates': 'users',
-  '/reports': 'chart',
-  '/users': 'userCog',
-  '/settings': 'settings',
+  '/templates': 'layers',
+  '/discussions': 'message',
+  '/compare': 'scale',
+  '/organisation': 'building',
 };

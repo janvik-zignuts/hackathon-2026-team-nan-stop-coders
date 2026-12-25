@@ -29,6 +29,7 @@ from src.auth.exceptions import (
     NoOrganisationError,
     OrganisationLoginNeededError,
     OrganisationUnavailableError,
+    PasswordReusedError,
     ResetNotValidError,
     SessionEndedError,
     WrongCurrentPasswordError,
@@ -409,6 +410,8 @@ async def change_password(
 ) -> None:
     user = await _lock_own_account(session, context)
     await check_password(session, user, current_password, WrongCurrentPasswordError())
+    if new_password == current_password:
+        raise PasswordReusedError
 
     user.password_hash = await hash_password(new_password)
     user.mark_updated(user.id)
@@ -534,6 +537,9 @@ async def reset_password(session: AsyncSession, token: str, new_password: str) -
     )
     if row is None:
         raise ResetNotValidError
+    # Checked before the link is marked as used, so the person can try another password
+    if await verify_password(new_password, user.password_hash):
+        raise PasswordReusedError
 
     row.used_at = datetime.now(UTC)
     row.mark_updated(user.id)
