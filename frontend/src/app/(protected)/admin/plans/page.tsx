@@ -7,7 +7,7 @@ import { PlansSkeleton } from '@/features/plans/components/planCard';
 import { PlansHeader } from '@/features/plans/components/plansHeader';
 import { PlansSection } from '@/features/plans/components/plansSection';
 
-export const metadata: Metadata = { title: 'Plans' };
+export const metadata: Metadata = { title: 'Pricing and plans' };
 
 export default function AdminPlansPage() {
   return (

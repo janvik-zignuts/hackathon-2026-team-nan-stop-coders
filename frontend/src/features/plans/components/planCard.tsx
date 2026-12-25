@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { AdminPlan } from '@/lib/platform/plans';
 import { formatMoney } from '@/lib/platform/money';
 import { cn } from '@/lib/utils';
@@ -17,11 +18,12 @@ export type PlanTone = keyof typeof HEADER_TONES;
 // The card and its skeleton share these, so that nothing moves when the plans arrive.
 const CARD = 'flex w-full flex-col overflow-hidden rounded-xl border bg-card';
 const HEADER = 'flex flex-col gap-3 p-5';
+const TITLE_ROW = 'flex h-9 items-center justify-between gap-2';
+const PER_INTERVIEW = 'flex h-6 items-center justify-between gap-2';
 const BODY = 'flex flex-1 flex-col gap-4 p-5';
 const DESCRIPTION = 'line-clamp-2 h-12 wrap-anywhere text-muted-foreground';
 const FACTS = 'divide-y text-sm';
 const FACT = 'flex h-10 items-center justify-between gap-3';
-const FOOTER = 'mt-auto grid grid-cols-2 gap-2 border-t p-4';
 
 /** The grid of the cards. Put it inside a `@container`. */
 export const PLAN_GRID = 'grid gap-4 @xl:grid-cols-2 @3xl:grid-cols-3 @5xl:grid-cols-4';
@@ -32,6 +34,30 @@ function Fact({ label, value }: { label: string; value: ReactNode }) {
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
       <dd className="min-w-0 truncate font-bold tabular-nums">{value}</dd>
     </div>
+  );
+}
+
+type IconActionProps = { label: string; planName: string; icon: ReactNode; isDanger?: boolean; onClick: () => void };
+
+/** The icon alone does not say what it does, so its name shows on hover and keyboard focus. */
+function IconAction({ label, planName, icon, isDanger = false, onClick }: IconActionProps) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant={isDanger ? 'outline-destructive' : 'outline'}
+            size="icon-sm"
+            aria-label={`${label} ${planName}`}
+            onClick={onClick}
+          />
+        }
+      >
+        {icon}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -51,23 +77,37 @@ export function PlanCard({ plan, tone, onEdit, onToggleActive }: PlanCardProps) 
     <li className="flex min-w-0">
       <article className={CARD}>
         <div className={cn(HEADER, HEADER_TONES[tone])}>
-          <div className="flex h-7 items-center justify-between gap-2">
+          <div className={TITLE_ROW}>
             <h2 className="min-w-0 truncate text-xl md:text-xl" title={name}>
               {name}
             </h2>
-            {!plan.is_public && (
-              <Badge variant="plain" title="Only you can give it">
-                Private
-              </Badge>
-            )}
+            <div className="flex shrink-0 gap-1.5">
+              <IconAction label="Edit" planName={name} icon={<PencilIcon aria-hidden />} onClick={onEdit} />
+              {!isFree && (
+                <IconAction
+                  label={plan.is_active ? 'Retire' : 'Restore'}
+                  planName={name}
+                  icon={plan.is_active ? <ArchiveIcon aria-hidden /> : <ArchiveRestoreIcon aria-hidden />}
+                  isDanger={plan.is_active}
+                  onClick={onToggleActive}
+                />
+              )}
+            </div>
           </div>
           <div>
             <p className="truncate text-[2rem] leading-10 font-extrabold tabular-nums">
               {formatMoney(price_minor, currency)}
             </p>
-            <p className="truncate text-sm leading-5">
-              {formatMoney(Math.round(price_minor / included_credits), currency)} per interview
-            </p>
+            <div className={PER_INTERVIEW}>
+              <p className="min-w-0 truncate text-sm">
+                {formatMoney(Math.round(price_minor / included_credits), currency)} per interview
+              </p>
+              {!plan.is_public && (
+                <Badge variant="plain" title="Only you can give it">
+                  Private
+                </Badge>
+              )}
+            </div>
           </div>
         </div>
         <div className={BODY}>
@@ -84,19 +124,6 @@ export function PlanCard({ plan, tone, onEdit, onToggleActive }: PlanCardProps) 
             <Fact label="Code" value={<span title={code}>{code}</span>} />
           </dl>
         </div>
-        <div className={FOOTER}>
-          <Button type="button" variant="outline" className={cn(isFree && 'col-span-2')} onClick={onEdit}>
-            <PencilIcon aria-hidden />
-            Edit<span className="sr-only"> {name}</span>
-          </Button>
-          {!isFree && (
-            <Button type="button" variant={plan.is_active ? 'outline-destructive' : 'outline'} onClick={onToggleActive}>
-              {plan.is_active ? <ArchiveIcon aria-hidden /> : <ArchiveRestoreIcon aria-hidden />}
-              {plan.is_active ? 'Retire' : 'Restore'}
-              <span className="sr-only"> {name}</span>
-            </Button>
-          )}
-        </div>
       </article>
     </li>
   );
@@ -106,10 +133,16 @@ function PlanCardSkeleton() {
   return (
     <div className={CARD}>
       <div className={cn(HEADER, 'bg-muted/50')}>
-        <Skeleton className="h-7 w-28" />
+        <div className={TITLE_ROW}>
+          <Skeleton className="h-7 w-24" />
+          <div className="flex gap-1.5">
+            <Skeleton className="size-9 rounded-full" />
+            <Skeleton className="size-9 rounded-full" />
+          </div>
+        </div>
         <div>
           <Skeleton className="h-10 w-36" />
-          <div className="flex h-5 items-center">
+          <div className={PER_INTERVIEW}>
             <Skeleton className="h-3.5 w-32" />
           </div>
         </div>
@@ -127,10 +160,6 @@ function PlanCardSkeleton() {
             </div>
           ))}
         </div>
-      </div>
-      <div className={FOOTER}>
-        <Skeleton className="h-11 rounded-full" />
-        <Skeleton className="h-11 rounded-full" />
       </div>
     </div>
   );

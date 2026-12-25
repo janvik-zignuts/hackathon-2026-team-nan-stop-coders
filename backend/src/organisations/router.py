@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, status
 
-from src.auth.dependencies import DbSession, Owner, require_permission
+from src.auth.dependencies import DbSession, require_permission
 from src.auth.service import AuthContext
 from src.billing.constants import BillingMessage
 from src.billing.schemas import CheckoutRequest
@@ -34,7 +34,6 @@ from src.organisations.schemas import (
     RolePermissionsUpdate,
     RoleRead,
     RoleUpdate,
-    TransferOwnershipRequest,
 )
 from src.pagination import PaginatedData, PaginationParams, pagination_params
 from src.schemas import ApiResponse, EmptyData, IdStr, error_responses, success
@@ -496,7 +495,7 @@ async def cancel_invite(
     operation_id="list_roles",
     summary="List roles",
     description=(
-        "Requires the `team.read` permission. Starter roles first, then by name."
+        "Requires the `team.read` permission. Built-in roles first, then by name."
     ),
     responses=error_responses({401: NOT_LOGGED_IN, 403: NO_PERMISSION, 422: INVALID}),
 )
@@ -540,7 +539,7 @@ async def get_access_options(
     summary="Create a custom role",
     description=(
         "Requires the `team.manage_roles` permission. You can use only permissions that"
-        " you have."
+        " you have; the owner can use all."
     ),
     responses=error_responses(
         {
@@ -565,14 +564,14 @@ async def create_role(
 @team_router.patch(
     "/roles/{role_id}",
     operation_id="update_role",
-    summary="Rename or describe a custom role",
-    description="Requires the `team.manage_roles` permission.",
+    summary="Rename or describe a role",
+    description="Requires the `team.manage_roles` permission. Also for built-in roles.",
     responses=error_responses(
         {
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
             404: NOT_FOUND,
-            409: "A starter role, or the name is already in use",
+            409: "The name is already in use",
             422: INVALID,
         }
     ),
@@ -590,11 +589,12 @@ async def update_role(
 @team_router.put(
     "/roles/{role_id}/permissions",
     operation_id="set_role_permissions",
-    summary="Change what a custom role allows",
+    summary="Change what a role allows",
     description=(
         "Requires the `team.manage_roles` permission. Replaces the full list. You can "
-        "add only permissions that you have. Members with this role are affected on "
-        "their next request."
+        "add only permissions that you have; the owner can add all. Members with this "
+        "role are affected on their next request. Except for the owner, nobody can "
+        "change a role that they have, or one that allows more than they have."
     ),
     responses=error_responses(
         {
@@ -602,7 +602,6 @@ async def update_role(
             403: NO_PERMISSION,
             404: NOT_FOUND,
             400: "Unknown permission",
-            409: "A starter role",
             422: INVALID,
         }
     ),
@@ -625,14 +624,18 @@ async def set_role_permissions(
 @team_router.delete(
     "/roles/{role_id}",
     operation_id="delete_role",
-    summary="Delete a custom role",
-    description="Requires the `team.manage_roles` permission.",
+    summary="Delete a role",
+    description=(
+        "Requires the `team.manage_roles` permission. Also for built-in roles. The owner "
+        "does not count as someone who uses the role, because they have full access "
+        "anyway."
+    ),
     responses=error_responses(
         {
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
             404: NOT_FOUND,
-            409: "A starter role, or the role is used by a member or an open invite",
+            409: "The role is used by a member or an open invite",
             422: INVALID,
         }
     ),
@@ -679,41 +682,6 @@ async def update_my_organisation(
     try:
         organisation = await service.update_organisation(session, context, data)
         return success(OrganisationMessage.ORGANISATION_UPDATED, organisation)
-    except Exception as exc:
-        raise_api_error(exc)
-
-
-@organisation_router.post(
-    "/transfer-ownership",
-    operation_id="transfer_my_ownership",
-    summary="Transfer ownership",
-    description=(
-        "Owner only. The new owner must be an active member. They become an "
-        "organisation admin with every module. The old owner stays an organisation "
-        "admin."
-    ),
-    responses=error_responses(
-        {
-            401: NOT_LOGGED_IN,
-            403: "Not the owner, or wrong origin",
-            404: NOT_FOUND,
-            409: "The new owner is not another active member",
-            422: INVALID,
-        }
-    ),
-)
-async def transfer_my_ownership(
-    data: TransferOwnershipRequest, context: Owner, session: DbSession
-) -> ApiResponse[EmptyData]:
-    try:
-        await service.transfer_ownership(
-            session,
-            context.organisation_id,
-            data.member_id,
-            actor=context.user,
-            current_owner_id=context.membership_id,
-        )
-        return success(OrganisationMessage.OWNERSHIP_TRANSFERRED, EmptyData())
     except Exception as exc:
         raise_api_error(exc)
 

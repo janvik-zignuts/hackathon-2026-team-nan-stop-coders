@@ -13,6 +13,7 @@ class UserStatus(StrEnum):
 class AuditAction(StrEnum):
     USER_ACTIVATED = "user.activated"
     USER_DEACTIVATED = "user.deactivated"
+    USER_UPDATED = "user.updated"
     USER_RESET_SENT = "user.password_reset_sent"
 
 
@@ -22,6 +23,7 @@ class PlatformMessage:
     ORGANISATION_INVITED = "Invite sent by email. You can also copy the link now."
     ORGANISATION_INVITED_NO_EMAIL = "Organisation invited, but the email was not sent. Copy the link now or renew it."
     UPDATED = "Organisation updated successfully."
+    OWNER_UPDATED = "Owner updated successfully."
     REMOVED = "Organisation deleted. Everyone in it was logged out."
     ACTIVATED = "Organisation activated successfully."
     DEACTIVATED = "Organisation deactivated. Everyone in it was logged out."

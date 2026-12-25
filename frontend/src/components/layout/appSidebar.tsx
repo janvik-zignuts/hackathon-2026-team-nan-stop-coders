@@ -1,7 +1,8 @@
 'use client';
 
+import { ChevronDownIcon } from 'lucide-react';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 
 import { NavIcon, type NavIconName } from '@/components/layout/navIcon';
 import { Logo } from '@/components/logo';
@@ -17,8 +18,101 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 
-export type SidebarItem = { href: string; label: string; icon?: NavIconName };
+type SidebarGroup = { label: string; icon?: NavIconName };
+
+export type SidebarItem = {
+  href: string;
+  label: string;
+  icon?: NavIconName;
+  /** Neighbours with the same group label show together under it. */
+  group?: SidebarGroup;
+};
+
+type Entry = { group?: SidebarGroup; items: SidebarItem[] };
+
+/** One entry for each single item and for each group. */
+function toEntries(items: readonly SidebarItem[]): Entry[] {
+  const entries: Entry[] = [];
+  for (const item of items) {
+    const last = entries.at(-1);
+    if (item.group && last?.group?.label === item.group.label) last.items.push(item);
+    else entries.push({ group: item.group, items: [item] });
+  }
+  return entries;
+}
+
+const ENTRY =
+  'nav-link h-11 gap-3 rounded-full px-4 text-base font-bold group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0! hover:bg-muted data-active:bg-sun-soft data-active:font-bold data-active:text-sun-foreground data-active:hover:bg-sun-soft data-active:hover:text-sun-foreground [&_svg]:size-5';
+
+function NavEntry({ item, isCurrent, className }: { item: SidebarItem; isCurrent: boolean; className?: string }) {
+  const { setOpenMobile } = useSidebar();
+
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        render={<Link href={item.href} />}
+        isActive={isCurrent}
+        aria-current={isCurrent ? 'page' : undefined}
+        tooltip={item.label}
+        onClick={() => setOpenMobile(false)}
+        className={cn(ENTRY, className)}
+      >
+        {item.icon && <NavIcon name={item.icon} />}
+        <span className="group-data-[collapsible=icon]:sr-only">{item.label}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
+
+/** A named part of the menu that opens and closes. The collapsed menu always shows its items, as icons. */
+function NavGroup({
+  group,
+  items,
+  currentHref,
+}: {
+  group: SidebarGroup;
+  items: readonly SidebarItem[];
+  currentHref?: string;
+}) {
+  const [isOpen, setIsOpen] = useState(true);
+  const listId = useId();
+  const hasCurrent = items.some(({ href }) => href === currentHref);
+
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        type="button"
+        aria-expanded={isOpen}
+        aria-controls={listId}
+        // While it is closed, it marks the place of the current page inside it.
+        isActive={!isOpen && hasCurrent}
+        onClick={() => setIsOpen((open) => !open)}
+        className={cn(ENTRY, 'h-auto min-h-11 py-2 group-data-[collapsible=icon]:hidden')}
+      >
+        {group.icon && <NavIcon name={group.icon} />}
+        <span className="min-w-0 flex-1 leading-tight">{group.label}</span>
+        <ChevronDownIcon
+          aria-hidden
+          className={cn('transition-transform motion-reduce:transition-none', !isOpen && '-rotate-90')}
+        />
+      </SidebarMenuButton>
+      <SidebarMenu
+        id={listId}
+        aria-label={group.label}
+        className={cn(
+          'mt-1 ml-4 w-auto gap-1 border-l pl-1 group-data-[collapsible=icon]:mt-0 group-data-[collapsible=icon]:ml-0 group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:border-l-0 group-data-[collapsible=icon]:pl-0',
+          !isOpen && 'hidden',
+        )}
+      >
+        {items.map((item) => (
+          <NavEntry key={item.href} item={item} isCurrent={item.href === currentHref} className="gap-2 px-3" />
+        ))}
+      </SidebarMenu>
+    </SidebarMenuItem>
+  );
+}
 
 type AppSidebarProps = {
   items: readonly SidebarItem[];
@@ -29,7 +123,7 @@ type AppSidebarProps = {
 
 /** Floating main menu that collapses to icons, and opens as a drawer on phones. Use inside `SidebarProvider`. */
 export function AppSidebar({ items, currentHref, footer }: AppSidebarProps) {
-  const { state, isMobile, setOpenMobile } = useSidebar();
+  const { state, isMobile } = useSidebar();
   const isExpanded = isMobile || state === 'expanded';
   const toggleLabel = isExpanded ? 'Collapse menu' : 'Expand menu';
 
@@ -58,24 +152,13 @@ export function AppSidebar({ items, currentHref, footer }: AppSidebarProps) {
       <SidebarContent className="px-3 py-3">
         <nav aria-label="Main">
           <SidebarMenu className="gap-1 group-data-[collapsible=icon]:items-center">
-            {items.map(({ href, label, icon }) => {
-              const isCurrent = href === currentHref;
-              return (
-                <SidebarMenuItem key={href}>
-                  <SidebarMenuButton
-                    render={<Link href={href} />}
-                    isActive={isCurrent}
-                    aria-current={isCurrent ? 'page' : undefined}
-                    tooltip={label}
-                    onClick={() => setOpenMobile(false)}
-                    className="nav-link h-11 gap-3 rounded-full px-4 text-base font-bold group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0! hover:bg-muted data-active:bg-sun-soft data-active:font-bold data-active:text-sun-foreground data-active:hover:bg-sun-soft data-active:hover:text-sun-foreground [&_svg]:size-5"
-                  >
-                    {icon && <NavIcon name={icon} />}
-                    <span className="group-data-[collapsible=icon]:sr-only">{label}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              );
-            })}
+            {toEntries(items).map(({ group, items: entryItems }) =>
+              group ? (
+                <NavGroup key={group.label} group={group} items={entryItems} currentHref={currentHref} />
+              ) : (
+                entryItems.map((item) => <NavEntry key={item.href} item={item} isCurrent={item.href === currentHref} />)
+              ),
+            )}
           </SidebarMenu>
         </nav>
       </SidebarContent>

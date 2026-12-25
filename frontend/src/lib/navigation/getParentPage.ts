@@ -16,6 +16,7 @@ const PARENTS: readonly [pattern: RegExp, href: string, label: string][] = [
   [/^\/templates\/coding$/, '/templates', 'Back to the template'],
   [/^\/templates\/questions\/[^/]+$/, '/templates', 'Back to the template'],
   [/^\/templates\/coding\/(?:test|problems\/[^/]+)$/, '/templates/coding', 'Back to coding problems'],
+  [/^\/billing\/(?:buy|pay|paid)$/, '/billing', 'Back to payments'],
 ];
 
 /**

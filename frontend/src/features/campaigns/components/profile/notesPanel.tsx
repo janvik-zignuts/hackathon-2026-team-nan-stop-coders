@@ -16,6 +16,7 @@ import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/lib/auth/useAuth';
 import { formatRecent } from '@/lib/formatDate';
+import { useLocalPagination } from '@/lib/hooks/useLocalPagination';
 import { notify } from '@/lib/notify';
 
 import { useAddNote } from '../../api/hooks/useAddNote';
@@ -25,13 +26,11 @@ import { errorText } from '../../display';
 import { applyApiErrors } from '../../formErrors';
 import { noteSchema, type NoteInput } from '../../schema';
 
-const PAGE_SIZE = 10;
-
 export function NotesPanel({ applicationId }: { applicationId: string }) {
   const { session } = useAuth();
-  const [page, setPage] = useState(1);
+  const { page, pageSize, setPage, setPageSize } = useLocalPagination();
   const [removing, setRemoving] = useState<string | null>(null);
-  const notes = useNotes(applicationId, { page, page_size: PAGE_SIZE });
+  const notes = useNotes(applicationId, { page, page_size: pageSize });
   const remove = useDeleteNote();
 
   return (
@@ -75,7 +74,13 @@ export function NotesPanel({ applicationId }: { applicationId: string }) {
                 {page > 1 ? 'Nothing on this page.' : 'No notes yet. Only your team sees them.'}
               </p>
             )}
-            <PageControls page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
+            <PageControls
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
+            />
           </>
         )}
       </AsyncContent>

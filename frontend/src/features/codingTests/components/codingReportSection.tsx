@@ -1,6 +1,5 @@
 'use client';
 
-import { ScaleIcon } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 
@@ -138,10 +137,6 @@ function CodingReportView({ report }: { report: CodingReport }) {
             barLabel: `${result.name}, checks passed`,
           }))}
         />
-        <Button variant="outline" className="self-start" nativeButton={false} render={<Link href="/compare" />}>
-          <ScaleIcon aria-hidden />
-          Compare candidates
-        </Button>
       </section>
     </>
   );

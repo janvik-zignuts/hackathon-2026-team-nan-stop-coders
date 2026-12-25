@@ -1,8 +1,9 @@
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+from src.auth.schemas import EmailAddress, PersonName
 from src.billing.schemas import AdminOrder, PlanGrant, PlanRead
 from src.organisations.constants import JoinMethod, OrganisationStatus
 from src.organisations.schemas import (
@@ -10,6 +11,8 @@ from src.organisations.schemas import (
     MemberRead,
     ModuleCodes,
     OrganisationDetails,
+    RequiredPhone,
+    reject_null,
 )
 
 EnabledModules = Annotated[
@@ -26,6 +29,18 @@ class OwnerRead(BaseModel):
     name: str = Field(description="Full name of the owner")
     email: str = Field(description="Login email of the owner")
     phone: str | None = Field(description="Their contact number; null if not set")
+
+
+class OwnerUpdate(BaseModel):
+    name: PersonName | None = Field(default=None, description="Cannot be null")
+    email: EmailAddress | None = Field(
+        default=None,
+        description="New login email. A change logs the owner out everywhere. Cannot be "
+        "null",
+    )
+    phone: RequiredPhone | None = Field(default=None, description="Cannot be null")
+
+    _not_null = field_validator("name", "email", "phone", mode="before")(reject_null)
 
 
 class OrganisationListItem(BaseModel):

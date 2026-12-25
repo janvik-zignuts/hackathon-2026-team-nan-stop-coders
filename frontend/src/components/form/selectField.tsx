@@ -19,6 +19,8 @@ type SelectFieldProps<T extends FieldValues> = {
   /** Shows a star on the label. */
   required?: boolean;
   disabled?: boolean;
+  /** Other fields whose rules depend on this one. They are checked again when it changes. */
+  deps?: Path<T>[];
 };
 
 /** Use inside FormProvider. */
@@ -29,6 +31,7 @@ export function SelectField<T extends FieldValues>({
   labelAction,
   isOptional,
   required,
+  deps,
   ...selectProps
 }: SelectFieldProps<T>) {
   const id = useId();
@@ -38,6 +41,7 @@ export function SelectField<T extends FieldValues>({
     <Controller
       control={control}
       name={name}
+      rules={{ deps }}
       render={({ field, fieldState }) => (
         <Field data-invalid={fieldState.invalid}>
           <div className="flex flex-wrap items-center justify-between gap-x-3">

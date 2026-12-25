@@ -17,8 +17,6 @@ import type {
   PlanGrant,
 } from '../types';
 
-export type InviteOrganisationBody = Omit<InviteOrganisationInput, 'plan'> & { plan?: PlanGrant };
-
 export type TransactionParams = { page: number; page_size: number };
 
 export type OrganisationListParams = {
@@ -36,7 +34,8 @@ export const organisationsService = {
     if (status) params.set('status', status);
     return api.get<OrganisationPage>(`${urls.PLATFORM.ORGANISATIONS}?${params}`, options);
   },
-  invite: (body: InviteOrganisationBody) => api.post<OrganisationInvite>(urls.PLATFORM.INVITE_ORGANISATION, body),
+  /** Without a plan, so the organisation starts on Free when its owner joins. */
+  invite: (body: InviteOrganisationInput) => api.post<OrganisationInvite>(urls.PLATFORM.INVITE_ORGANISATION, body),
   /** For an invited organisation. The old link stops working. */
   renewInvite: (id: string) => api.post<OwnerInviteLink>(urls.PLATFORM.RENEW_OWNER_INVITE(id)),
   /** Deletes it in any status; for an invited one this cancels the invite and frees the email. */

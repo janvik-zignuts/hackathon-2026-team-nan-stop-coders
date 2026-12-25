@@ -276,7 +276,9 @@ class RoleRead(BaseModel):
     code: str | None = Field(description="Null for a custom role")
     name: str = Field(description="Role name, unique in the organisation")
     description: str | None = Field(description="What the role is for; null if not set")
-    is_system: bool = Field(description="A starter role, which cannot be changed")
+    is_system: bool = Field(
+        description="A built-in role: only a label, it can be changed and deleted"
+    )
     permissions: list[str] = Field(description="Allowed actions as `module.action`")
     member_count: int = Field(
         description="Members with this role, including inactive ones"
@@ -314,7 +316,8 @@ class PermissionOption(BaseModel):
         description="What the action allows; null if not described"
     )
     can_give: bool = Field(
-        description="False when the logged-in person does not have it"
+        description="False when the logged-in person does not have it. Always true for "
+        "the owner"
     )
 
 

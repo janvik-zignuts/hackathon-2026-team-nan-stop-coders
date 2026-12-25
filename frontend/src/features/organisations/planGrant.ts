@@ -1,10 +1,9 @@
 import * as z from 'zod';
 
 import { EMPTY_PAYMENT, paymentSchema, toPaymentBody } from '@/lib/forms/paymentFields';
+import { FREE_PLAN_CODE } from '@/lib/platform/publicPlans';
 
 import type { OrderTerms, PlanGrant } from './types';
-
-export const FREE_PLAN_CODE = 'free';
 
 export const TERMS: Record<OrderTerms, { label: string; hint: string }> = {
   customer_pays: { label: 'Customer pays', hint: 'Credits are added after the payment.' },

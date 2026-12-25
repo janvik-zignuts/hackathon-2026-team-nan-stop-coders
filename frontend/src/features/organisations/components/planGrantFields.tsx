@@ -10,9 +10,10 @@ import { Button } from '@/components/ui/button';
 import { FieldGroup, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatMoney } from '@/lib/platform/money';
+import { FREE_PLAN_CODE } from '@/lib/platform/publicPlans';
 
 import { usePlanOptions } from '../api/hooks/usePlanOptions';
-import { FREE_PLAN_CODE, TERMS, type PlanGrantValues } from '../planGrant';
+import { TERMS, type PlanGrantValues } from '../planGrant';
 
 type Values = { plan: PlanGrantValues };
 

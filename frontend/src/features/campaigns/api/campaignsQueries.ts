@@ -1,5 +1,7 @@
 import { keepPreviousData, queryOptions, skipToken } from '@tanstack/react-query';
 
+import type { AnalyticsFilters } from '@/lib/analyticsFilters';
+
 import {
   campaignsService,
   type ApplicationListParams,
@@ -69,6 +71,13 @@ export const campaignQueries = {
     queryOptions({
       queryKey: [...campaignQueries.all(), 'progress', id],
       queryFn: ({ signal }) => campaignsService.progress(id, { signal }),
+    }),
+
+  results: (id: string, filters: AnalyticsFilters) =>
+    queryOptions({
+      queryKey: [...campaignQueries.all(), 'results', id, filters],
+      queryFn: ({ signal }) => campaignsService.results(id, filters, { signal }),
+      placeholderData: keepPreviousData,
     }),
 
   applications: (id: string, params: ApplicationListParams) =>

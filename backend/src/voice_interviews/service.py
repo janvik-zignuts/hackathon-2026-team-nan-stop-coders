@@ -337,7 +337,7 @@ async def _choose_times(
 async def _check_questions(
     session: AsyncSession, application: Application, data: InvitationCreate
 ) -> None:
-    """Marks belong to a skill, so each question needs one that the job has."""
+    """A skill has to be one of the job. Without one, the general skill is used."""
     if application.campaign_job_id is not None:
         rows = await campaign_service.list_job_skills(
             session, application.campaign_job_id
@@ -352,7 +352,10 @@ async def _check_questions(
         names = {name.lower() for name in found}
     if not names:
         raise VoiceConflictError(VoiceMessage.NO_SKILLS, "no_skills")
-    if any(question.skill.lower() not in names for question in data.questions):
+    if any(
+        question.skill and question.skill.lower() not in names
+        for question in data.questions
+    ):
         raise VoiceConflictError(VoiceMessage.UNKNOWN_SKILL, "unknown_skill")
 
 
@@ -688,6 +691,8 @@ async def join(session: AsyncSession, candidate: VoiceCandidate) -> JoinDetails:
     """Create the session on the first join, and give back the same one after that."""
     if candidate.invitation.consent_version != CONSENT_VERSION:
         raise VoiceConflictError(VoiceMessage.CONSENT_NEEDED, "consent_needed")
+    # First, because the first join uses a credit
+    livekit_client.check_configured()
     voice, is_new = await _find_or_create(session, candidate)
     now = datetime.now(UTC)
     session_id, room = voice.id, voice.room

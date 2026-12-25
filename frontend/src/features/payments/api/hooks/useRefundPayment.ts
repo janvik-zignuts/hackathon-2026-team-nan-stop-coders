@@ -9,7 +9,7 @@ export function useRefundPayment() {
   const invalidate = useInvalidateBilling();
   return useMutation({
     mutationFn: (variables: Variables) => billingService.refund(...variables),
-    // Also after a failure: a 404 or 409 means the lists are out of date.
+    // Also after a failure: a 409 or a lost answer can mean that the money did go back.
     onSettled: invalidate,
   });
 }

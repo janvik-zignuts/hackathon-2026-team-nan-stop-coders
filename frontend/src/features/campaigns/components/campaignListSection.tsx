@@ -9,10 +9,8 @@ import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
 import { PageControls } from '@/components/pageControls';
 import { PageHeader } from '@/components/pageHeader';
-import { TextInput } from '@/components/textInput';
+import { SearchInput } from '@/components/searchInput';
 import { Button } from '@/components/ui/button';
-import { useAuth } from '@/lib/auth/useAuth';
-import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
 import { REVEAL_GROUP } from '@/lib/motion/useRevealOnScroll';
 import { Can } from '@/lib/rbac/can';
 
@@ -30,9 +28,8 @@ const FILTERS = [
 
 export function CampaignListSection() {
   const [{ status, q, page, page_size }, setParams] = useQueryStates(campaignListSearchParams);
-  const search = useDebouncedValue(q.trim());
+  const search = q.trim();
   const campaigns = useCampaigns({ search, status: status === 'all' ? undefined : status, page, page_size });
-  const { session } = useAuth();
   const isFiltered = status !== 'all' || !!search;
 
   return (
@@ -41,35 +38,19 @@ export function CampaignListSection() {
         title="Campaigns"
         description="Hire for one or more jobs with one link to apply."
         actions={
-          <>
-            <Can permissions={['candidates.read']}>
-              <Button variant="ghost" nativeButton={false} render={<Link href="/campaigns/messages" />}>
-                Messages
-              </Button>
-              {session?.is_owner && (
-                <Button variant="ghost" nativeButton={false} render={<Link href="/campaigns/deletion-requests" />}>
-                  Deletion requests
-                </Button>
-              )}
-              <Button variant="outline" nativeButton={false} render={<Link href="/campaigns/candidates" />}>
-                See all candidates
-              </Button>
-            </Can>
-            <Can permissions={['campaigns.create']}>
-              <Button nativeButton={false} render={<Link href="/campaigns/new" />}>
-                <PlusIcon aria-hidden />
-                Create a campaign
-              </Button>
-            </Can>
-          </>
+          <Can permissions={['campaigns.create']}>
+            <Button nativeButton={false} render={<Link href="/campaigns/new" />}>
+              <PlusIcon aria-hidden />
+              Create a campaign
+            </Button>
+          </Can>
         }
       />
-      <TextInput
-        type="search"
+      <CandidateTypes />
+      <SearchInput
         label="Search by name"
-        autoComplete="off"
+        placeholder="Search campaigns"
         value={q}
-        containerClassName="max-w-md"
         onValueChange={(next) => void setParams({ q: next, page: 1 }, { history: 'replace' })}
       />
       <FilterPills
@@ -125,7 +106,6 @@ export function CampaignListSection() {
           )
         }
       </AsyncContent>
-      <CandidateTypes />
     </>
   );
 }

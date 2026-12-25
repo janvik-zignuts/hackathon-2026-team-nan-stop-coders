@@ -1435,8 +1435,8 @@ async def read_notice(
 
 
 def _reviewer_memberships(organisation_id: str) -> Select[tuple[str]]:
-    """Memberships whose roles allow rating, unless the module is off for the person."""
-    return (
+    """The owner, and memberships whose roles allow rating while the module is on."""
+    by_role = (
         select(MembershipRole.membership_id)
         .join(OrganisationRole, OrganisationRole.id == MembershipRole.role_id)
         .join(RolePermission, RolePermission.role_id == OrganisationRole.id)
@@ -1459,6 +1459,10 @@ def _reviewer_memberships(organisation_id: str) -> Select[tuple[str]]:
             MembershipModule.is_enabled.is_not(False),
         )
     )
+    return select(Membership.id).where(
+        Membership.organisation_id == organisation_id,
+        or_(Membership.is_owner, Membership.id.in_(by_role)),
+    )
 
 
 async def list_reviewer_options(
@@ -1468,8 +1472,21 @@ async def list_reviewer_options(
     rows = await session.execute(
         select(AppUser.id, AppUser.name, OrganisationRole.name)
         .join(Membership, Membership.user_id == AppUser.id)
-        .join(MembershipRole, MembershipRole.membership_id == Membership.id)
-        .join(OrganisationRole, OrganisationRole.id == MembershipRole.role_id)
+        # The owner may have no role
+        .outerjoin(
+            MembershipRole,
+            and_(
+                MembershipRole.membership_id == Membership.id,
+                MembershipRole.deleted_at.is_(None),
+            ),
+        )
+        .outerjoin(
+            OrganisationRole,
+            and_(
+                OrganisationRole.id == MembershipRole.role_id,
+                OrganisationRole.deleted_at.is_(None),
+            ),
+        )
         .where(
             Membership.organisation_id == organisation_id,
             Membership.status == MembershipStatus.ACTIVE,
@@ -1477,8 +1494,6 @@ async def list_reviewer_options(
             Membership.id.in_(_reviewer_memberships(organisation_id)),
             AppUser.is_active.is_(True),
             AppUser.deleted_at.is_(None),
-            MembershipRole.deleted_at.is_(None),
-            OrganisationRole.deleted_at.is_(None),
         )
         .order_by(func.lower(AppUser.name), AppUser.id, OrganisationRole.name)
     )
@@ -1487,7 +1502,8 @@ async def list_reviewer_options(
         option = options.setdefault(
             user_id, ReviewerOption(id=user_id, name=name, roles=[])
         )
-        option.roles.append(role)
+        if role is not None:
+            option.roles.append(role)
     return list(options.values())
 
 

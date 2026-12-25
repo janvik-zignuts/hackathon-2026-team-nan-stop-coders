@@ -61,13 +61,21 @@ const COLUMNS: DataTableColumn<RecentInterview>[] = [
   },
 ];
 
-export const RecentInterviewsTable = ({ interviews }: { interviews: RecentInterview[] }) => (
+type RecentInterviewsTableProps = { interviews: RecentInterview[]; isFiltered: boolean };
+
+export const RecentInterviewsTable = ({ interviews, isFiltered }: RecentInterviewsTableProps) => (
   <DataTable
     caption="Recent interviews"
     columns={COLUMNS}
     data={interviews}
     // One person can have two interviews, after a second try.
     getRowId={({ application_id, started_at }) => `${application_id} ${started_at}`}
-    emptyState={<EmptyState title="No interviews yet" description="They show up here when a candidate starts one." />}
+    emptyState={
+      isFiltered ? (
+        <EmptyState title="No interviews match" description="Try another opening or other days." />
+      ) : (
+        <EmptyState title="No interviews yet" description="They show up here when a candidate starts one." />
+      )
+    }
   />
 );

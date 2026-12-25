@@ -461,6 +461,22 @@ async def send_reset_to(session: AsyncSession, email: str) -> bool:
     )
 
 
+async def close_reset_links(
+    session: AsyncSession, user_id: str, *, actor_id: str | None
+) -> None:
+    """Make password reset links that were already sent stop working. The caller commits."""
+    open_tokens = await session.scalars(
+        select(OneTimeToken).where(
+            OneTimeToken.user_id == user_id,
+            OneTimeToken.kind == OneTimeTokenKind.PASSWORD_RESET,
+            OneTimeToken.used_at.is_(None),
+            OneTimeToken.deleted_at.is_(None),
+        )
+    )
+    for token in open_tokens:
+        token.mark_deleted(actor_id)
+
+
 async def _create_reset_token(session: AsyncSession, email: str) -> str | None:
     # Locked, so requests at the same moment cannot send more than one email
     user = await session.scalar(
@@ -483,16 +499,7 @@ async def _create_reset_token(session: AsyncSession, email: str) -> str | None:
     if recent is not None:
         return None
 
-    open_tokens = await session.scalars(
-        select(OneTimeToken).where(
-            OneTimeToken.user_id == user.id,
-            OneTimeToken.kind == OneTimeTokenKind.PASSWORD_RESET,
-            OneTimeToken.used_at.is_(None),
-            OneTimeToken.deleted_at.is_(None),
-        )
-    )
-    for old in open_tokens:
-        old.mark_deleted(None)
+    await close_reset_links(session, user.id, actor_id=None)
     token = create_link_token()
     # No actor: anyone can ask for a reset, so it may not be the account's owner
     row = OneTimeToken(
@@ -630,14 +637,14 @@ async def _load_roles(
 async def _load_access(
     session: AsyncSession, membership: Membership
 ) -> tuple[list[AccessModule], list[str]]:
-    """What the roles allow, without modules that are off for the organisation or person."""
-    rows = await session.execute(
+    """What the person can do, without modules that are off for the organisation.
+
+    The owner can do everything, whatever their roles say. Others get what their roles
+    allow, without the modules that are off for them.
+    """
+    query = (
         select(AccessModule, Permission.code)
-        .select_from(MembershipRole)
-        .join(OrganisationRole, OrganisationRole.id == MembershipRole.role_id)
-        .join(RolePermission, RolePermission.role_id == OrganisationRole.id)
-        .join(Permission, Permission.id == RolePermission.permission_id)
-        .join(AccessModule, AccessModule.id == Permission.module_id)
+        .join(Permission, Permission.module_id == AccessModule.id)
         .outerjoin(
             OrganisationModule,
             and_(
@@ -646,36 +653,41 @@ async def _load_access(
                 OrganisationModule.deleted_at.is_(None),
             ),
         )
-        .outerjoin(
-            MembershipModule,
-            and_(
-                MembershipModule.module_id == AccessModule.id,
-                MembershipModule.membership_id == membership.id,
-                MembershipModule.deleted_at.is_(None),
-            ),
-        )
         .where(
-            MembershipRole.membership_id == membership.id,
-            OrganisationRole.organisation_id == membership.organisation_id,
-            MembershipRole.deleted_at.is_(None),
-            OrganisationRole.deleted_at.is_(None),
-            RolePermission.deleted_at.is_(None),
             Permission.deleted_at.is_(None),
             AccessModule.deleted_at.is_(None),
             # Core modules are always on for the organisation
             or_(AccessModule.is_core, OrganisationModule.is_enabled.is_(True)),
-            # No row means the person follows their role
-            MembershipModule.is_enabled.is_not(False),
         )
         .order_by(AccessModule.position, Permission.code)
     )
-    # Two roles can allow the same action. A dict removes repeats and keeps the order
+    if not membership.is_owner:
+        allowed = (
+            select(RolePermission.permission_id)
+            .join(OrganisationRole, OrganisationRole.id == RolePermission.role_id)
+            .join(MembershipRole, MembershipRole.role_id == OrganisationRole.id)
+            .where(
+                MembershipRole.membership_id == membership.id,
+                OrganisationRole.organisation_id == membership.organisation_id,
+                MembershipRole.deleted_at.is_(None),
+                OrganisationRole.deleted_at.is_(None),
+                RolePermission.deleted_at.is_(None),
+            )
+        )
+        switched_off = select(MembershipModule.module_id).where(
+            MembershipModule.membership_id == membership.id,
+            MembershipModule.is_enabled.is_(False),
+            MembershipModule.deleted_at.is_(None),
+        )
+        query = query.where(
+            Permission.id.in_(allowed), AccessModule.id.not_in(switched_off)
+        )
     modules: dict[str, AccessModule] = {}
-    permissions: dict[str, None] = {}
-    for module, permission in rows:
+    permissions: list[str] = []
+    for module, permission in await session.execute(query):
         modules[module.id] = module
-        permissions[permission] = None
-    return list(modules.values()), list(permissions)
+        permissions.append(permission)
+    return list(modules.values()), permissions
 
 
 # Accounts

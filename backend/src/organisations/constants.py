@@ -172,7 +172,7 @@ class OrganisationMessage:
     )
     NAME_REQUIRED = "Please enter your name."
     WRONG_PASSWORD = "This email already has an account. Enter its existing password."
-    OWNER_PROTECTED = "The owner's access cannot be changed. Transfer ownership first."
+    OWNER_PROTECTED = "Only Verviq can change the owner's access."
     MEMBER_HAS_MORE_ACCESS = "You cannot change a member who has more access than you."
     ACCESS_NOT_HELD = "You cannot give access that you do not have."
     UNKNOWN_MODULE = "One or more modules do not exist."
@@ -180,6 +180,8 @@ class OrganisationMessage:
     UNKNOWN_ROLE = "One or more roles do not exist."
     ROLE_NAME_IN_USE = "A role with this name already exists."
     ROLE_IN_USE = "This role is used by a member or an open invite."
-    STARTER_ROLE = "The starter roles cannot be changed or deleted."
+    OWN_ACCESS = "You cannot change your own access. Ask the owner or another admin."
+    OWN_ROLE = "You have this role, so you cannot change what it allows."
+    ROLE_HAS_MORE_ACCESS = "You cannot change a role that allows more than you have."
     STATUS_CHANGE_NOT_ALLOWED = "This is not possible in the organisation's status."
     NEW_OWNER_NOT_ALLOWED = "The new owner must be another active member."
