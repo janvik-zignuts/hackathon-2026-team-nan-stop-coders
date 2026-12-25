@@ -142,13 +142,18 @@ def _billing_link() -> str:
 
 
 async def send_candidate_message(
-    *, to: str, subject: str, body: str, link: str | None
+    *,
+    to: str,
+    subject: str,
+    body: str,
+    link: str | None,
+    button: str = "Open your page",
 ) -> bool:
     """Send a plain text message, with a button when there is a link."""
     # Escaped, because candidates and the team type parts of the text
     html = CANDIDATE_BODY.format(body=escape(body).replace("\n", "<br>\n"))
     if link is not None:
-        html += CANDIDATE_BUTTON.format(link=escape(link))
+        html += CANDIDATE_BUTTON.format(link=escape(link), button=escape(button))
     try:
         await client.send(to=to, subject=" ".join(subject.split()), html=html)
     except EmailNotSentError as exc:

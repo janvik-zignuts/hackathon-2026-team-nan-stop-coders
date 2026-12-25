@@ -34,6 +34,7 @@ from src.direct_candidates.constants import (
 )
 from src.schemas import IdStr
 from src.templates.constants import ReadyMadeCode
+from src.voice_interviews.schemas import InvitationCreated, InvitationDetails
 
 
 def _limited(*, min_length: int = 0, max_length: int) -> AfterValidator:
@@ -215,6 +216,16 @@ class CandidateFields(BaseModel):
 
 class CandidateCreate(CandidateFields):
     job_id: IdStr = Field(description="An active job, from `GET /jobs`")
+    send_email: bool = Field(
+        default=False,
+        description="Email the person now: that they were added or, with `interview`, "
+        "about the interview",
+    )
+    interview: InvitationDetails | None = Field(
+        default=None,
+        description="Schedule the interview in the same step. Then the person is only "
+        "added when the interview is possible. Also requires `candidates.update`",
+    )
 
 
 class BulkCreate(BaseModel):
@@ -342,6 +353,13 @@ class CandidateRead(CandidateListItem):
     added_by: PersonRef | None
     can_change_job: bool = Field(
         description="Only for `NORMAL`, before any test or interview"
+    )
+
+
+class CandidateAdded(CandidateRead):
+    email_queued: bool = Field(description="An email to the person is on its way")
+    invitation: InvitationCreated | None = Field(
+        description="Only when `interview` was sent"
     )
 
 

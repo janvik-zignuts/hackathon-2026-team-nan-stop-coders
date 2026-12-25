@@ -31,6 +31,10 @@ class InterviewInvitation(AuditedBase):
             "minutes BETWEEN 5 AND 90", name="ck_interview_invitation_minutes"
         ),
         CheckConstraint("ends_at > starts_at", name="ck_interview_invitation_order"),
+        CheckConstraint(
+            "place IN ('virtual', 'in_person')",
+            name="ck_interview_invitation_place_allowed",
+        ),
         # A code can be used again after its invitation was withdrawn
         Index(
             "uq_interview_invitation_code_hash",
@@ -68,6 +72,15 @@ class InterviewInvitation(AuditedBase):
         String(64), server_default=text("'Asia/Kolkata'"), comment="IANA timezone"
     )
     minutes: Mapped[int] = mapped_column(Integer, comment="Time limit, 5 to 90")
+    place: Mapped[str] = mapped_column(
+        String(20), server_default=text("'virtual'"), comment="virtual / in_person"
+    )
+    address: Mapped[str] = mapped_column(
+        String(500), server_default=text("''"), comment="Where to come, in person"
+    )
+    room_name: Mapped[str] = mapped_column(
+        String(100), server_default=text("''"), comment="Such as Room 2, in person"
+    )
     recording_mode: Mapped[str] = mapped_column(
         String(10), server_default=text("'audio'"), comment="off / audio / video"
     )
