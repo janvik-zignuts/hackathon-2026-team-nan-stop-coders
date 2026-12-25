@@ -1,25 +1,21 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { Suspense } from 'react';
 
-import { ComingSoon } from '@/components/comingSoon';
-import { Button } from '@/components/ui/button';
-import { Can } from '@/lib/rbac/can';
+import { CandidateProfileSection } from '@/features/candidates/components/candidateProfileSection';
 
 export const metadata: Metadata = { title: 'Candidate' };
 
-export default function CandidatePage() {
+type PageParams = Pick<PageProps<'/candidates/[candidateId]'>, 'params'>;
+
+export default function CandidatePage({ params }: PageParams) {
   return (
-    <ComingSoon
-      title="Candidate"
-      backLink={{ href: '/candidates', label: 'Back to candidates' }}
-      description="Profiles of people added without a campaign will open here. People in a campaign already have theirs."
-      actions={
-        <Can anyPermission={['campaigns.read', 'candidates.review']}>
-          <Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>
-            See campaigns
-          </Button>
-        </Can>
-      }
-    />
+    <Suspense fallback={<p role="status">Loading…</p>}>
+      <CandidateEntry params={params} />
+    </Suspense>
   );
+}
+
+async function CandidateEntry({ params }: PageParams) {
+  const { candidateId } = await params;
+  return <CandidateProfileSection candidateId={candidateId} />;
 }

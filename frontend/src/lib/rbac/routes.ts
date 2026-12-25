@@ -1,6 +1,7 @@
 import type { Session } from '@/lib/auth/types';
 
 import { canAccess, type AccessRule } from './access';
+import { isHiddenPage } from './hiddenPages';
 import type { AccountType } from './roles';
 
 export type RouteRule = AccessRule & {
@@ -32,13 +33,16 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/admin', accountType: 'super_admin' },
   { path: '/admin/organisations', accountType: 'super_admin' },
   { path: '/admin/users', accountType: 'super_admin' },
+  { path: '/admin/plans', accountType: 'super_admin' },
+  { path: '/admin/payments', accountType: 'super_admin' },
+  { path: '/admin/interviewers', accountType: 'super_admin' },
+  { path: '/admin/topics', accountType: 'super_admin' },
+  { path: '/admin/activity', accountType: 'super_admin' },
   // The account pages are reached from the name in the sidebar, so they are not in the menu.
   { path: '/admin/account', accountType: 'super_admin' },
 
   { path: '/account', accountType: 'organisation' },
   { path: '/dashboard', accountType: 'organisation', module: 'dashboard' },
-  { path: '/positions', accountType: 'organisation', module: 'campaigns' },
-  { path: '/positions/new', accountType: 'organisation', permissions: ['campaigns.create'] },
   // Interviewers have only `candidates.review`. The API shows them the campaigns they are assigned to.
   { path: '/campaigns', accountType: 'organisation', anyPermission: ['campaigns.read', 'candidates.review'] },
   { path: '/campaigns/new', accountType: 'organisation', permissions: ['campaigns.create'] },
@@ -51,6 +55,10 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/campaigns/messages', accountType: 'organisation', permissions: ['candidates.read'] },
   // The page itself shows it only to the owner, who is the only one the API answers.
   { path: '/campaigns/deletion-requests', accountType: 'organisation', permissions: ['candidates.read'] },
+  { path: '/openings', accountType: 'organisation', module: 'campaigns' },
+  // This same page creates an opening or edits one (?id=), so it needs module access only here: it
+  // adds campaigns.create or campaigns.update itself, depending on which one it is.
+  { path: '/openings/new', accountType: 'organisation', module: 'campaigns' },
   // Pages below a candidate have the ID in the middle, so the edit page adds its permission itself.
   { path: '/candidates', accountType: 'organisation', module: 'candidates', permissions: ['candidates.read'] },
   { path: '/candidates/new', accountType: 'organisation', permissions: ['candidates.create'] },
@@ -63,11 +71,16 @@ export const ROUTE_RULES: readonly RouteRule[] = [
 
 /** Shown in this order, after removing the ones the user cannot open. */
 const NAV_ITEMS = [
-  { href: '/admin', label: 'Overview' },
+  { href: '/admin', label: 'Dashboard' },
   { href: '/admin/organisations', label: 'Organisations' },
   { href: '/admin/users', label: 'Users' },
+  { href: '/admin/plans', label: 'Plans' },
+  { href: '/admin/payments', label: 'Payments' },
+  { href: '/admin/interviewers', label: 'Interviewers' },
+  { href: '/admin/topics', label: 'Topics' },
+  { href: '/admin/activity', label: 'Activity' },
   { href: '/dashboard', label: 'Dashboard' },
-  { href: '/positions', label: 'Positions' },
+  { href: '/openings', label: 'Openings' },
   { href: '/campaigns', label: 'Campaigns' },
   { href: '/candidates', label: 'Candidates', alsoCovers: ['/reports'] },
   { href: '/templates', label: 'Templates' },
@@ -100,7 +113,7 @@ export function canAccessPath(session: Session | null, pathname: string): boolea
 }
 
 export const getNavItems = (session: Session | null): (NavItem & { href: NavHref })[] =>
-  NAV_ITEMS.filter((item) => canAccessPath(session, item.href));
+  NAV_ITEMS.filter((item) => !isHiddenPage(item.href) && canAccessPath(session, item.href));
 
 /** The first page this user can open, or null when their role has no page at all. */
 export const getHomePath = (session: Session): string | null => getNavItems(session)[0]?.href ?? null;

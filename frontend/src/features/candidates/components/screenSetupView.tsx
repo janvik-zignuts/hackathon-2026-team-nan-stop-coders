@@ -12,12 +12,13 @@ import { SplitLayout } from '@/components/splitLayout';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import type { CandidateStatus } from '@/lib/candidateStatus';
 
 import { getFirstName } from '../display';
-import type { Candidate, ScreenSetup, Station } from '../types';
+import type { ScreenSetup, Station } from '../types';
 
 type ScreenSetupViewProps = {
-  candidate: Candidate;
+  candidate: { id: string; name: string; job: string; status: CandidateStatus };
   setup: ScreenSetup;
   /** What happened last, such as "Code copied." */
   copyMessage: string;

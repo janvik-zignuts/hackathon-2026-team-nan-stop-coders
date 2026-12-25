@@ -6,9 +6,9 @@ import { sessionQueries } from '@/lib/auth/sessionQueries';
 function makeQueryClient(): QueryClient {
   // A 401 from any request means the session ended. Clearing it makes RouteGuard send the user to login.
   // A 403 is left alone: the user stays signed in and the view shows the error.
-  // A candidate's 401 is marked `meta: { candidate: true }`: it says nothing about the team's session.
-  const onError = (error: unknown, meta?: Record<string, unknown>) => {
-    if (error instanceof ApiError && error.status === 401 && !meta?.candidate) {
+  // A candidate has a cookie of their own: when that one ends, a team member in the same browser stays signed in.
+  const onError = (error: unknown, meta: Record<string, unknown> | undefined) => {
+    if (error instanceof ApiError && error.status === 401 && !meta?.isCandidate) {
       client.setQueryData(sessionQueries.current().queryKey, null);
     }
   };
@@ -16,7 +16,7 @@ function makeQueryClient(): QueryClient {
   const client = new QueryClient({
     queryCache: new QueryCache({ onError: (error, query) => onError(error, query.meta) }),
     mutationCache: new MutationCache({
-      onError: (error, _variables, _context, mutation) => onError(error, mutation.meta),
+      onError: (error, _variables, _result, mutation) => onError(error, mutation.meta),
     }),
     defaultOptions: {
       queries: {

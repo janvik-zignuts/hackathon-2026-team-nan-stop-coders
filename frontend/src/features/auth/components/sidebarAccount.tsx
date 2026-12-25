@@ -4,33 +4,35 @@ import { ChevronRightIcon, LogOut } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-import { Initials } from '@/components/initials';
+import { getInitials, Initials } from '@/components/initials';
 import { useSidebar } from '@/components/ui/sidebar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { AccountType } from '@/lib/rbac/roles';
 import { ACCOUNT_PATHS } from '@/lib/rbac/routes';
-import { cn } from '@/lib/utils';
 
 import { LogoutButton } from './logoutButton';
 
 type SidebarAccountProps = {
   name: string;
+  email: string;
   /** Left out when the sidebar already shows it. */
   role?: string;
   accountType: AccountType;
 };
 
+/** Lines up with the card above; collapsed, it is an icon button. */
+const ACTION_CLASS =
+  'w-full justify-start gap-3 px-4 group-data-[collapsible=icon]:size-11 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0';
+
 /** The signed-in user at the bottom of the sidebar. */
-export function SidebarAccount({ name, role, accountType }: SidebarAccountProps) {
+export function SidebarAccount({ name, email, role, accountType }: SidebarAccountProps) {
   const { state, isMobile, setOpenMobile } = useSidebar();
   const accountPath = ACCOUNT_PATHS[accountType];
   const isCurrent = usePathname() === accountPath;
 
-  const isCollapsed = !isMobile && state === 'collapsed';
-
   return (
-    <div className="flex w-full flex-col gap-2 border-t pt-3 group-data-[collapsible=icon]:items-center">
-      {/* The whole row opens the account page, so the name itself is the way there. */}
+    <>
+      {/* The person is the way to their account page. Collapsed, only the initials are left. */}
       <Tooltip>
         <TooltipTrigger
           render={
@@ -38,54 +40,39 @@ export function SidebarAccount({ name, role, accountType }: SidebarAccountProps)
               href={accountPath}
               aria-current={isCurrent ? 'page' : undefined}
               onClick={() => setOpenMobile(false)}
-              className={cn(
-                'flex min-w-0 items-center gap-3 rounded-full p-1.5 pr-3 transition-colors outline-none group-data-[collapsible=icon]:p-0 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50',
-                isCurrent && 'bg-secondary hover:bg-secondary',
-              )}
+              className="group/account flex items-center gap-2 rounded-xl border bg-card p-2 transition-colors group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:p-0 hover:border-primary hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-[current=page]:border-primary aria-[current=page]:bg-muted"
             />
           }
         >
-          <Initials>{getInitials(name)}</Initials>
-          <span className="min-w-0 flex-1 group-data-[collapsible=icon]:sr-only">
-            <span className="block truncate font-bold">{name}</span>
-            {role && <span className="block truncate text-sm text-muted-foreground">{role}</span>}
-            <span className="sr-only">, my account</span>
+          <Initials className="size-10 text-sm">{getInitials(name)}</Initials>
+          <span className="min-w-0 flex-1 text-xs group-data-[collapsible=icon]:sr-only">
+            <span className="sr-only">My account: </span>
+            <span className="block truncate text-sm font-extrabold" title={name}>
+              {name}
+            </span>
+            <span className="block truncate text-muted-foreground" title={email}>
+              {email}
+            </span>
+            {role && <span className="block truncate text-muted-foreground">{role}</span>}
           </span>
           <ChevronRightIcon
-            aria-hidden
-            className="size-5 shrink-0 text-muted-foreground group-data-[collapsible=icon]:hidden"
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground transition-transform group-hover/account:translate-x-0.5 group-data-[collapsible=icon]:hidden motion-reduce:transition-none"
           />
         </TooltipTrigger>
-        <TooltipContent side="right" hidden={!isCollapsed}>
+        <TooltipContent side="right" hidden={isMobile || state !== 'collapsed'}>
           My account
         </TooltipContent>
       </Tooltip>
       <Tooltip>
-        <TooltipTrigger
-          render={
-            <LogoutButton
-              accountType={accountType}
-              variant="outline"
-              className="w-full group-data-[collapsible=icon]:size-11 group-data-[collapsible=icon]:p-0"
-            />
-          }
-        >
+        <TooltipTrigger render={<LogoutButton accountType={accountType} variant="ghost" className={ACTION_CLASS} />}>
           <LogOut aria-hidden="true" />
           <span className="group-data-[collapsible=icon]:sr-only">Log out</span>
         </TooltipTrigger>
-        <TooltipContent side="right" hidden={!isCollapsed}>
+        <TooltipContent side="right" hidden={isMobile || state !== 'collapsed'}>
           Log out
         </TooltipContent>
       </Tooltip>
-    </div>
+    </>
   );
 }
-
-/** "Jane Doe" gives "JD". */
-const getInitials = (name: string) =>
-  name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => word[0].toUpperCase())
-    .join('');

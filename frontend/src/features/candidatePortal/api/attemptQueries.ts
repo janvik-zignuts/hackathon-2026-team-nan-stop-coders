@@ -7,7 +7,7 @@ import { candidatePortalQueries } from './candidatePortalQueries';
 const CONTACT_MS = 10_000;
 
 // See `candidatePortalQueries.me`: a candidate's 401 is not the team's.
-const meta = { candidate: true };
+const meta = { isCandidate: true };
 
 export const attemptQueries = {
   all: () => [...candidatePortalQueries.all(), 'attempt'] as const,

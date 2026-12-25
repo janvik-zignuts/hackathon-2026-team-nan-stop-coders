@@ -2,166 +2,111 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import Link from 'next/link';
-import { useId, type ReactNode } from 'react';
-import { FormProvider, useForm, useFormContext, useFormState, useWatch } from 'react-hook-form';
+import { useId, useState } from 'react';
+import { FormProvider, useForm, useFormContext, useFormState, useWatch, type FieldErrors } from 'react-hook-form';
 
 import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
-import { SelectField } from '@/components/form/selectField';
 import { SubmitButton } from '@/components/form/submitButton';
-import { TextAreaField } from '@/components/form/textAreaField';
-import { TextField } from '@/components/form/textField';
 import { Panel } from '@/components/panel';
-import { toOptions } from '@/components/selectBox';
 import { SplitLayout } from '@/components/splitLayout';
 import { Steps } from '@/components/steps';
 import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field';
+import { ApiError } from '@/lib/api/errors';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
+import { notify } from '@/lib/notify';
 
+import { useJobSkills } from '../api/hooks/useJobSkills';
 import {
   candidateInputFields,
-  candidateSchema,
-  EXPERIENCE_LEVELS,
+  editCandidateSchema,
   hasResumeOrLink,
-  NOTICE_PERIODS,
-  SOURCES,
+  newCandidateSchema,
   type CandidateInput,
 } from '../schema';
-import type { OpenJob, ResumeResult } from '../types';
-import { FromResumeBadge } from './fromResumeBadge';
+import type { JobOption, Reading, ReadResumeInput } from '../types';
+import { CandidateDetailFields } from './candidateDetailFields';
+import { getInProgressId, InProgressLink } from './inProgressLink';
 import { MatchPreview } from './matchPreview';
 import { ResumeFields } from './resumeFields';
-import { SkillsField } from './skillsField';
 
 const STEPS = ['Upload the resume', 'Review the details', 'Save'];
-const pairClass = 'grid grid-cols-[repeat(auto-fit,minmax(min(15rem,100%),1fr))] gap-4';
 
 type CandidateFormProps = {
   defaultValues: CandidateInput;
-  jobs: OpenJob[];
-  isReading: boolean;
-  onReadResume: (file: File) => Promise<ResumeResult>;
-  onSubmit: (values: CandidateInput) => Promise<unknown>;
-  /** A new candidate also gets the steps and the consent. */
-  isNew: boolean;
+  jobs: JobOption[];
+  canChangeJob?: boolean;
+  /** Gets the values the form started with too, to find out what changed. */
+  onSubmit: (values: CandidateInput, initialValues: CandidateInput) => Promise<unknown>;
   cancelHref: string;
-};
+} & (
+  | {
+      /** A new candidate also gets the steps, the resume upload and the consent. */
+      isNew: true;
+      isReading: boolean;
+      onReadResume: (input: ReadResumeInput) => Promise<Reading>;
+    }
+  | { isNew: false; isReading?: undefined; onReadResume?: undefined }
+);
 
 export function CandidateForm({
   defaultValues,
   jobs,
-  isReading,
+  canChangeJob = true,
+  isReading = false,
   onReadResume,
   onSubmit,
   isNew,
   cancelHref,
 }: CandidateFormProps) {
-  const form = useForm<CandidateInput>({ resolver: zodResolver(candidateSchema), defaultValues });
+  // The candidate may be loaded again while the form is open. The form keeps what it started with.
+  const [initialValues] = useState(defaultValues);
+  const form = useForm<CandidateInput>({
+    resolver: zodResolver(isNew ? newCandidateSchema : editCandidateSchema(initialValues)),
+    defaultValues: initialValues,
+    mode: 'all',
+  });
+  const jobId = useWatch({ control: form.control, name: 'job_id' });
+  const jobSkills = useJobSkills(jobId);
+  const neededSkills = jobSkills.data?.skills ?? [];
+
+  const [inProgressId, setInProgressId] = useState('');
 
   const save = async (values: CandidateInput) => {
+    setInProgressId('');
     try {
-      await onSubmit(values);
+      await onSubmit(values, initialValues);
     } catch (error) {
+      // The position closed while the form was open, so another one has to be chosen.
+      if (error instanceof ApiError && error.fieldErrors.job_id) form.setValue('job_id', '');
+      setInProgressId(getInProgressId(error));
       applyServerErrors(error, candidateInputFields, form.setError);
     }
   };
 
   return (
     <FormProvider {...form}>
-      <form method="post" noValidate onSubmit={form.handleSubmit(save)}>
+      <form method="post" noValidate onSubmit={form.handleSubmit(save, warnMissingResume)}>
         <FormFields>
           <div className="flex flex-col gap-6 panel:gap-8">
             {isNew && <FormSteps isReading={isReading} />}
             <SplitLayout>
               <div className="flex min-w-0 flex-col gap-8">
                 <ResumeFields
-                  jobTitles={jobs.map(({ title }) => title)}
+                  jobs={jobs}
+                  canChangeJob={canChangeJob}
                   isReading={isReading}
                   onReadResume={onReadResume}
                 />
-                <FormSection title="Contact details">
-                  <TextField<CandidateInput>
-                    name="name"
-                    label="Full name"
-                    autoComplete="off"
-                    required
-                    labelAction={<FromResumeBadge name="name" />}
-                  />
-                  <div className={pairClass}>
-                    <TextField<CandidateInput>
-                      name="email"
-                      type="email"
-                      label="Email"
-                      autoComplete="off"
-                      placeholder="name@example.com"
-                      required
-                      labelAction={<FromResumeBadge name="email" />}
-                    />
-                    <TextField<CandidateInput>
-                      name="phone"
-                      type="tel"
-                      label="Phone (optional)"
-                      autoComplete="off"
-                      placeholder="+91"
-                      labelAction={<FromResumeBadge name="phone" />}
-                    />
-                  </div>
-                  <TextField<CandidateInput>
-                    name="city"
-                    label="City (optional)"
-                    autoComplete="off"
-                    labelAction={<FromResumeBadge name="city" />}
-                  />
-                </FormSection>
-                <SkillsField jobs={jobs} />
-                <FormSection title="Work details">
-                  <div className={pairClass}>
-                    <SelectField<CandidateInput>
-                      name="experience"
-                      label="Experience"
-                      options={toOptions(EXPERIENCE_LEVELS)}
-                      labelAction={<FromResumeBadge name="experience" />}
-                    />
-                    <SelectField<CandidateInput>
-                      name="notice"
-                      label="Can start in"
-                      isOptional
-                      options={toOptions(NOTICE_PERIODS)}
-                    />
-                  </div>
-                  <div className={pairClass}>
-                    <TextField<CandidateInput>
-                      name="role"
-                      label="Current role (optional)"
-                      autoComplete="off"
-                      labelAction={<FromResumeBadge name="role" />}
-                    />
-                    <TextField<CandidateInput>
-                      name="company"
-                      label="Current company (optional)"
-                      autoComplete="off"
-                      labelAction={<FromResumeBadge name="company" />}
-                    />
-                  </div>
-                  <SelectField<CandidateInput>
-                    name="source"
-                    label="How they found you"
-                    isOptional
-                    options={toOptions(SOURCES)}
-                  />
-                  <TextAreaField<CandidateInput>
-                    name="note"
-                    label="Note for your team"
-                    isOptional
-                    rows={3}
-                    description="The candidate and the AI interviewers do not see this."
-                  />
-                </FormSection>
+                {/* Locked while the AI reads, so that its answer does not change a field someone is typing in. */}
+                <fieldset disabled={isReading} aria-busy={isReading} className="flex min-w-0 flex-col gap-8">
+                  <CandidateDetailFields neededSkills={neededSkills} />
+                </fieldset>
               </div>
 
               <aside className="flex min-w-0 flex-col gap-4">
-                <MatchPreview jobs={jobs} />
+                <MatchPreview neededSkills={neededSkills} hasError={jobSkills.isError} />
                 <Panel aria-label="Save">
                   {isNew ? (
                     <ConsentField />
@@ -171,18 +116,19 @@ export function CandidateForm({
                       <p>Finished interviews and their scores stay the same.</p>
                     </>
                   )}
-                  <SubmitButton pendingLabel="Saving…" className="w-full">
+                  <SubmitButton pendingLabel="Saving…" disabled={isReading} className="w-full">
                     {isNew ? 'Save candidate' : 'Save changes'}
                   </SubmitButton>
                   <Button variant="outline" className="w-full" nativeButton={false} render={<Link href={cancelHref} />}>
                     Cancel
                   </Button>
                   <FormError />
+                  {inProgressId && <InProgressLink applicationId={inProgressId} />}
                   <ErrorCount />
                   <p className="text-sm text-muted-foreground">
                     {isNew
-                      ? 'Saving sends nothing. You invite the candidate from their profile.'
-                      : 'If you change the email, send the invite again from the profile.'}
+                      ? 'Saving is free. 1 credit is used only when the interview starts.'
+                      : 'Your team sees the new details as soon as you save.'}
                   </p>
                 </Panel>
               </aside>
@@ -194,52 +140,45 @@ export function CandidateForm({
   );
 }
 
-function FormSection({ title, children }: { title: string; children: ReactNode }) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id} className="flex flex-col gap-4">
-      <h2 id={id}>{title}</h2>
-      {children}
-    </section>
-  );
+/** The upload box has no error of its own. Its text already asks for a resume or a link. */
+function warnMissingResume(errors: FieldErrors<CandidateInput>) {
+  if (errors.resume) notify.warning('Upload the resume or add a profile link before you save.');
 }
 
 function FormSteps({ isReading }: { isReading: boolean }) {
-  const [resumeFile, linkedin, site] = useWatch<CandidateInput, ['resumeFile', 'linkedin', 'site']>({
-    name: ['resumeFile', 'linkedin', 'site'],
+  const [resume, linkedin_url, portfolio_url] = useWatch<CandidateInput, ['resume', 'linkedin_url', 'portfolio_url']>({
+    name: ['resume', 'linkedin_url', 'portfolio_url'],
   });
-  return <Steps steps={STEPS} current={!isReading && hasResumeOrLink({ resumeFile, linkedin, site }) ? 1 : 0} />;
+  return (
+    <Steps steps={STEPS} current={!isReading && hasResumeOrLink({ resume, linkedin_url, portfolio_url }) ? 1 : 0} />
+  );
 }
 
 function ConsentField() {
   const id = useId();
   const { register } = useFormContext<CandidateInput>();
-  const { errors } = useFormState<CandidateInput>({ name: 'hasAgreed' });
+  const { errors } = useFormState<CandidateInput>({ name: 'consent' });
   return (
     <div className="flex flex-col gap-1.5">
       <label className="flex items-start gap-3 font-bold">
         <input
           type="checkbox"
           className="size-6 shrink-0 accent-primary"
-          aria-invalid={!!errors.hasAgreed}
-          aria-describedby={errors.hasAgreed && id}
-          {...register('hasAgreed')}
+          aria-invalid={!!errors.consent}
+          aria-describedby={errors.consent && id}
+          {...register('consent')}
         />
         The candidate agreed to share these details with us
       </label>
-      <FieldError id={id} errors={[errors.hasAgreed]} />
+      <FieldError id={id} errors={[errors.consent]} />
     </div>
   );
 }
 
 function ErrorCount() {
   const { errors } = useFormState<CandidateInput>();
-  const [resumeFile, linkedin, site] = useWatch<CandidateInput, ['resumeFile', 'linkedin', 'site']>({
-    name: ['resumeFile', 'linkedin', 'site'],
-  });
-  const count = candidateInputFields.filter(
-    (name) => errors[name] && !(name === 'resumeFile' && hasResumeOrLink({ resumeFile, linkedin, site })),
-  ).length;
+  // Every counted error shows next to its field. A missing resume shows as a notification instead.
+  const count = candidateInputFields.filter((name) => name !== 'resume' && errors[name]).length;
   if (!count) return null;
   return (
     <p role="alert" className="text-destructive">

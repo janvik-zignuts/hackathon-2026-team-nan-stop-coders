@@ -13,7 +13,6 @@ import { useAuth } from '@/lib/auth/useAuth';
 import { formatDay } from '@/lib/formatDate';
 import { useClampPage } from '@/lib/hooks/useClampPage';
 import { notify } from '@/lib/notify';
-import { getPageCount } from '@/lib/pagination';
 
 import { useCompleteDeletion } from '../api/hooks/useCompleteDeletion';
 import { useDeletionRequests } from '../api/hooks/useDeletionRequests';
@@ -80,8 +79,10 @@ function Requests() {
               </ul>
               <PageControls
                 page={page}
-                pageCount={getPageCount(total, page_size)}
+                pageSize={page_size}
+                total={total}
                 onPageChange={(next) => void setParams((current) => ({ page: next(current.page) }))}
+                onPageSizeChange={(size) => void setParams({ page_size: size, page: 1 }, { history: 'replace' })}
               />
             </>
           ) : (

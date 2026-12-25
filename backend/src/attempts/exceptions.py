@@ -59,3 +59,10 @@ class InvalidFieldError(AppError):
 
     def __init__(self, field: str, error: str) -> None:
         super().__init__(error, data={"errors": [{"field": field, "error": error}]})
+
+
+class HeldByVoiceError(AppError):
+    """The AI interviewers hold this interview in a live call."""
+
+    status_code = status.HTTP_409_CONFLICT
+    message = AttemptMessage.HELD_BY_VOICE

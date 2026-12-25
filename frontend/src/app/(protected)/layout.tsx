@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 
+import { BrandLoader } from '@/components/brandLoader';
 import { AuthenticatedShell } from '@/features/auth/components/authenticatedShell';
 import { RouteGuard } from '@/lib/rbac/routeGuard';
 
@@ -7,13 +8,7 @@ import { RouteGuard } from '@/lib/rbac/routeGuard';
 export default function ProtectedLayout({ children }: { children: React.ReactNode }) {
   return (
     // The guard and the menu read the path, which is unknown at build time for pages such as /candidates/[candidateId].
-    <Suspense
-      fallback={
-        <p role="status" className="p-8 text-center text-muted-foreground">
-          Loading…
-        </p>
-      }
-    >
+    <Suspense fallback={<BrandLoader />}>
       <RouteGuard>
         <AuthenticatedShell>{children}</AuthenticatedShell>
       </RouteGuard>

@@ -8,27 +8,21 @@ import { Modal } from '@/components/modal';
 import { Button } from '@/components/ui/button';
 
 import { useReadImportFile } from '../api/hooks/useReadImportFile';
-import type { ImportFile } from '../types';
+import { downloadSampleFile } from '../downloadSampleFile';
+import type { ImportFile, JobOption } from '../types';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const FILE_TYPES = /\.(csv|xlsx)$/i;
-const SAMPLE_COLUMNS = [
-  'Name',
-  'Email',
-  'Position',
-  'Phone',
-  'City',
-  'Experience',
-  'Current role',
-  'Current company',
-  'Can start in',
-  'Skills',
-];
-const sampleHref = `data:text/csv;charset=utf-8,${encodeURIComponent(`${SAMPLE_COLUMNS.join(',')}\n`)}`;
 
-type ImportFileDialogProps = { open: boolean; onClose: () => void; onRead: (file: ImportFile) => void };
+type ImportFileDialogProps = {
+  open: boolean;
+  /** The open positions, for the sample file. `undefined` while loading. */
+  jobs: JobOption[] | undefined;
+  onClose: () => void;
+  onRead: (file: ImportFile) => void;
+};
 
-export function ImportFileDialog({ open, onClose, onRead }: ImportFileDialogProps) {
+export function ImportFileDialog({ open, jobs, onClose, onRead }: ImportFileDialogProps) {
   const readFile = useReadImportFile();
   const [typeError, setTypeError] = useState('');
   const error = typeError || readFile.error?.message;
@@ -60,7 +54,9 @@ export function ImportFileDialog({ open, onClose, onRead }: ImportFileDialogProp
       <div className="flex flex-col gap-4">
         <FileDrop
           title={readFile.isPending ? readFile.variables.name : 'Upload a CSV or Excel file'}
-          description={readFile.isPending ? 'Reading the file…' : 'CSV or XLSX, up to 10 MB.'}
+          description={
+            readFile.isPending ? 'Reading the file…' : 'CSV or XLSX, up to 10 MB. Only the first sheet is read.'
+          }
           accept=".csv,.xlsx"
           buttonLabel="Choose file"
           isBusy={readFile.isPending}
@@ -77,11 +73,17 @@ export function ImportFileDialog({ open, onClose, onRead }: ImportFileDialogProp
             <strong>Needed columns:</strong> name, email and position. <strong>Optional:</strong> phone, city,
             experience, current role, current company, can start in, skills.
           </p>
+          <p>
+            {jobs?.length === 0
+              ? 'No position is open yet, so the sample cannot be saved. Open a position first.'
+              : 'The sample has three made-up candidates for your open positions. You can import it as it is.'}
+          </p>
           <Button
+            type="button"
             variant="outline"
             className="self-start"
-            nativeButton={false}
-            render={<a href={sampleHref} download="candidates-sample.csv" />}
+            disabled={!jobs}
+            onClick={() => jobs && downloadSampleFile(jobs)}
           >
             <DownloadIcon aria-hidden />
             Download sample file

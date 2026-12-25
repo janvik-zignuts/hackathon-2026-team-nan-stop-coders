@@ -17,7 +17,6 @@ import { Button } from '@/components/ui/button';
 import { useAuth } from '@/lib/auth/useAuth';
 import { formatRecent } from '@/lib/formatDate';
 import { notify } from '@/lib/notify';
-import { getPageCount } from '@/lib/pagination';
 
 import { useAddNote } from '../../api/hooks/useAddNote';
 import { useDeleteNote } from '../../api/hooks/useDeleteNote';
@@ -76,11 +75,7 @@ export function NotesPanel({ applicationId }: { applicationId: string }) {
                 {page > 1 ? 'Nothing on this page.' : 'No notes yet. Only your team sees them.'}
               </p>
             )}
-            <PageControls
-              page={page}
-              pageCount={Math.max(page, getPageCount(total, PAGE_SIZE))}
-              onPageChange={setPage}
-            />
+            <PageControls page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
           </>
         )}
       </AsyncContent>

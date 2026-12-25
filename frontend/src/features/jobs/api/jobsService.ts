@@ -1,34 +1,25 @@
 import { api } from '@/lib/api/client';
-import { notConnected } from '@/lib/api/notConnected';
-import { toQuery } from '@/lib/api/toQuery';
 import { urls } from '@/lib/api/urls';
-import type { Paged } from '@/lib/pagination';
+import { DEFAULT_PAGE_SIZE } from '@/lib/pagination';
 
-import type { JobInput } from '../schema';
-import type { DescriptionFile, Job, JobField, JobListItem, JobStatus } from '../types';
+import type { Job, JobCreateInput, JobList, JobListQuery, JobUpdatePatch } from '../types';
 
 type RequestOptions = { signal?: AbortSignal };
 
-export type JobListParams = { status?: JobStatus; page: number; page_size: number };
-export type SaveJobVariables = { input: JobInput; status: JobStatus; /** Set when finishing a draft. */ id?: string };
+function toQueryString({ search, status, page, page_size }: JobListQuery): string {
+  const params = new URLSearchParams();
+  if (search) params.set('search', search);
+  if (status) params.set('status', status);
+  params.set('page', String(page ?? 1));
+  params.set('page_size', String(page_size ?? DEFAULT_PAGE_SIZE));
+  return params.toString();
+}
 
-type JobFormService = {
-  detail: (id: string, options?: RequestOptions) => Promise<Job>;
-  fields: (options?: RequestOptions) => Promise<JobField[]>;
-  readDescription: (file: File) => Promise<DescriptionFile>;
-  save: (variables: SaveJobVariables) => Promise<Job>;
-};
-
-// The form for a new position is not connected yet. Jobs are made in a campaign until then.
-const jobFormService: JobFormService = {
-  detail: notConnected,
-  fields: notConnected,
-  readDescription: notConnected,
-  save: notConnected,
-};
-
+// One function for each endpoint.
 export const jobsService = {
-  list: (params: JobListParams, options?: RequestOptions) =>
-    api.get<Paged<JobListItem>>(`${urls.JOBS.LIST}${toQuery(params)}`, options),
-  ...jobFormService,
+  list: (query: JobListQuery, options?: RequestOptions) =>
+    api.get<JobList>(`${urls.JOBS.LIST}?${toQueryString(query)}`, options),
+  detail: (id: string, options?: RequestOptions) => api.get<Job>(urls.JOBS.DETAIL(id), options),
+  create: (input: JobCreateInput) => api.post<Job>(urls.JOBS.CREATE, input),
+  update: (id: string, patch: JobUpdatePatch) => api.patch<Job>(urls.JOBS.UPDATE(id), patch),
 };

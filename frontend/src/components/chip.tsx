@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 
 const TONES = {
   default: 'bg-muted',
+  success: 'bg-success text-success-foreground',
   sun: 'bg-sun-soft text-sun-foreground',
   warning: 'bg-warning text-warning-foreground',
 } as const;
@@ -22,7 +23,7 @@ export function Chip({ tone = 'default', note, onRemove, removeLabel, className,
     <span
       className={cn(
         'inline-flex max-w-full items-center gap-1.5 rounded-sm font-bold',
-        onRemove ? 'pl-3' : 'px-2.5 py-1',
+        onRemove ? 'min-h-9 py-1 pr-1 pl-3' : 'px-2.5 py-1',
         TONES[tone],
         className,
       )}
@@ -31,8 +32,15 @@ export function Chip({ tone = 'default', note, onRemove, removeLabel, className,
       {children}
       {note && <span className="text-sm font-normal">{note}</span>}
       {onRemove && (
-        <Button type="button" variant="ghost" size="icon" aria-label={removeLabel} onClick={onRemove}>
-          <XIcon aria-hidden className="size-4" />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={removeLabel}
+          onClick={onRemove}
+          className="text-current hover:bg-background hover:text-current"
+        >
+          <XIcon aria-hidden />
         </Button>
       )}
     </span>

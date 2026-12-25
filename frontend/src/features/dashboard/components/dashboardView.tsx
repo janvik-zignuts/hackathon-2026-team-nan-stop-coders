@@ -103,7 +103,7 @@ export function DashboardView({ summary }: { summary: DashboardSummary }) {
             <StatPanel
               tone="mint"
               icon={<BriefcaseIcon />}
-              title="Open jobs"
+              title="Active openings"
               value={open_jobs}
               description={[
                 `In ${plural(open_campaigns, 'open campaign')}.`,

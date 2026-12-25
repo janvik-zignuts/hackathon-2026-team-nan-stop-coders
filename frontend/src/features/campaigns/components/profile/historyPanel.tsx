@@ -7,7 +7,6 @@ import { PageControls } from '@/components/pageControls';
 import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/formatDate';
-import { getPageCount } from '@/lib/pagination';
 
 import { useHistory } from '../../api/hooks/useHistory';
 
@@ -54,7 +53,7 @@ function History({ applicationId }: { applicationId: string }) {
                 </li>
               ))}
             </ul>
-            <PageControls page={page} pageCount={getPageCount(total, PAGE_SIZE)} onPageChange={setPage} />
+            <PageControls page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
           </>
         ) : (
           <p className="text-muted-foreground">Nothing yet.</p>

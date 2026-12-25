@@ -12,7 +12,6 @@ import { TextInput } from '@/components/textInput';
 import { Button } from '@/components/ui/button';
 import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
 import { notify } from '@/lib/notify';
-import { getPageCount } from '@/lib/pagination';
 import { plural } from '@/lib/plural';
 
 import { useAddFromSaved } from '../../api/hooks/useAddFromSaved';
@@ -139,7 +138,7 @@ function Chooser({ campaignId, jobId, skills, onClose }: ChooserProps) {
                   : 'No saved questions yet. Press "Save for later" on a question.'}
               </p>
             )}
-            <PageControls page={page} pageCount={getPageCount(total, PAGE_SIZE)} onPageChange={setPage} />
+            <PageControls page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
           </>
         )}
       </AsyncContent>

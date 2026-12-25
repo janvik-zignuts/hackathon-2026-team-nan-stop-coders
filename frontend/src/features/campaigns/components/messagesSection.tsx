@@ -9,7 +9,6 @@ import { PageControls } from '@/components/pageControls';
 import { PageHeader } from '@/components/pageHeader';
 import { SelectField } from '@/components/selectField';
 import { useClampPage } from '@/lib/hooks/useClampPage';
-import { getPageCount } from '@/lib/pagination';
 
 import { useCampaigns } from '../api/hooks/useCampaigns';
 import { useMessages } from '../api/hooks/useMessages';
@@ -78,8 +77,10 @@ export function MessagesSection() {
               </div>
               <PageControls
                 page={page}
-                pageCount={getPageCount(total, page_size)}
+                pageSize={page_size}
+                total={total}
                 onPageChange={(next) => void setParams((current) => ({ page: next(current.page) }))}
+                onPageSizeChange={(size) => void setParams({ page_size: size, page: 1 }, { history: 'replace' })}
               />
             </>
           ) : (

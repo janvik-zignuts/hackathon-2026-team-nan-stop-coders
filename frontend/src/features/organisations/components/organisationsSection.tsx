@@ -1,45 +1,40 @@
 'use client';
 
-import { format } from 'date-fns';
 import { MailIcon } from 'lucide-react';
 import { useQueryStates } from 'nuqs';
 import { useState } from 'react';
 
+import { AsyncContent } from '@/components/asyncContent';
 import { ConfirmDialog } from '@/components/confirmDialog';
-import { InviteLinkView } from '@/components/inviteLinkView';
 import { Modal } from '@/components/modal';
 import { PageControls } from '@/components/pageControls';
+import { FormSkeleton } from '@/components/skeletons';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api/errors';
-import { copyLink } from '@/lib/copyLink';
 import { useClampPage } from '@/lib/hooks/useClampPage';
 import { usePagination } from '@/lib/hooks/usePagination';
 import { notify } from '@/lib/notify';
-import { getPageCount } from '@/lib/pagination';
+import { DEFAULT_ROWS } from '@/lib/pagination';
 
+import { useOrganisation } from '../api/hooks/useOrganisation';
 import { useOrganisations } from '../api/hooks/useOrganisations';
 import { useRemoveOrganisation } from '../api/hooks/useRemoveOrganisation';
 import { useRenewOrganisationInvite } from '../api/hooks/useRenewOrganisationInvite';
 import { organisationSearchParams } from '../searchParams';
-import type { Organisation, OrganisationInvite, OwnerInviteLink } from '../types';
+import type { Organisation } from '../types';
+import { EditOrganisationForm } from './editOrganisationForm';
+import { OrganisationActionDialogs, type OrganisationAction } from './organisationActionDialogs';
 import { InviteOrganisationForm } from './inviteOrganisationForm';
+import { InviteResultModal, type InviteResult } from './inviteResultModal';
 import { OrganisationFilters } from './organisationFilters';
 import { OrganisationsHeader } from './organisationsHeader';
 import { OrganisationsTableView } from './organisationsTableView';
 
 type InviteAction = { action: 'resend' | 'cancel'; organisation: Organisation };
 
-/** What to do with a link that was just made. */
-const describeLink = ({ email_sent, expires_at }: OwnerInviteLink) =>
-  `${
-    email_sent
-      ? 'The invite was emailed to the admin.'
-      : 'The email could not be sent. Copy this link and send it to the admin.'
-  } The link is shown only once and expires on ${format(new Date(expires_at), 'd MMM yyyy')}.`;
-
 // The only file here that knows about both the data and the view.
 export function OrganisationsSection() {
-  const { page, pageSize, setPage, resetPage } = usePagination();
+  const { page, pageSize, setPage, setPageSize, resetPage } = usePagination(DEFAULT_ROWS);
   const [{ search, status }, setFilters] = useQueryStates(organisationSearchParams);
   const { data, error, isPending, isPlaceholderData, refetch } = useOrganisations({
     page,
@@ -47,20 +42,20 @@ export function OrganisationsSection() {
     search: search.trim().slice(0, 200),
     status,
   });
-  useClampPage(isPlaceholderData ? undefined : data?.total);
+  useClampPage(isPlaceholderData ? undefined : data?.total, DEFAULT_ROWS);
 
   const [isInviting, setIsInviting] = useState(false);
-  const [invite, setInvite] = useState<OrganisationInvite | null>(null);
-
-  const closeInvite = () => {
-    setIsInviting(false);
-    setInvite(null);
-  };
+  const [result, setResult] = useState<InviteResult | null>(null);
 
   const renewInvite = useRenewOrganisationInvite();
   const removeOrganisation = useRemoveOrganisation();
   const [inviteAction, setInviteAction] = useState<InviteAction | null>(null);
-  const [renewed, setRenewed] = useState<OwnerInviteLink | null>(null);
+
+  // The organisation stays set while its pop-up closes, so the text in it does not change.
+  const [picked, setPicked] = useState<{ action: OrganisationAction | null; organisation: Organisation } | null>(null);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = useOrganisation(editingId);
 
   // 404 and 409: it changed elsewhere, so asking again cannot work. Other failures can be retried.
   const failInviteAction = (failure: Error) => {
@@ -68,11 +63,11 @@ export function OrganisationsSection() {
     if (failure instanceof ApiError && (failure.status === 404 || failure.status === 409)) setInviteAction(null);
   };
 
-  const resendInvite = (id: string) =>
+  const resendInvite = ({ id, name }: Organisation) =>
     renewInvite.mutate(id, {
       onSuccess: (link) => {
         setInviteAction(null);
-        setRenewed(link);
+        setResult({ invite: link, recipient: `the admin of ${name}` });
       },
       onError: failInviteAction,
     });
@@ -122,34 +117,38 @@ export function OrganisationsSection() {
 
         <OrganisationsTableView
           organisations={data?.items}
-          isPending={isPending}
-          isRefreshing={isPlaceholderData}
+          isPending={isPending || isPlaceholderData}
           isFiltered={!!search || !!status}
           error={error}
           onRetry={() => void refetch()}
+          onEdit={(organisation) => setEditingId(organisation.id)}
+          onAction={(action, organisation) => setPicked({ action, organisation })}
           onResendInvite={(organisation) => setInviteAction({ action: 'resend', organisation })}
           onCancelInvite={(organisation) => setInviteAction({ action: 'cancel', organisation })}
         />
 
-        <PageControls page={page} pageCount={data ? getPageCount(data.total, pageSize) : 1} onPageChange={setPage} />
+        <PageControls
+          page={page}
+          pageSize={pageSize}
+          total={data?.total}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
       </div>
 
       <Modal
         open={isInviting}
-        onOpenChange={(open) => !open && closeInvite()}
-        title={invite ? 'Invite created' : 'Invite an organisation'}
-        description={invite ? describeLink(invite) : 'The admin sets a password from the link in the email.'}
-        size={invite ? 'md' : 'lg'}
+        onOpenChange={setIsInviting}
+        title="Invite an organisation"
+        description="The admin sets a password from the link in the email."
+        size="lg"
       >
-        {invite ? (
-          <InviteLinkView
-            link={invite.invite_link}
-            onCopy={() => void copyLink(invite.invite_link)}
-            onDone={closeInvite}
-          />
-        ) : (
-          <InviteOrganisationForm onInvited={setInvite} />
-        )}
+        <InviteOrganisationForm
+          onInvited={(invite, email) => {
+            setIsInviting(false);
+            setResult({ invite, recipient: email });
+          }}
+        />
       </Modal>
 
       <ConfirmDialog
@@ -164,7 +163,7 @@ export function OrganisationsSection() {
         confirmLabel="Resend invite"
         confirmVariant="default"
         isConfirming={renewInvite.isPending}
-        onConfirm={() => inviteAction && resendInvite(inviteAction.organisation.id)}
+        onConfirm={() => inviteAction && resendInvite(inviteAction.organisation)}
       />
 
       <ConfirmDialog
@@ -182,19 +181,31 @@ export function OrganisationsSection() {
         onConfirm={() => inviteAction && cancelInvite(inviteAction.organisation.id)}
       />
 
-      <Modal
-        open={!!renewed}
-        onOpenChange={(open) => !open && setRenewed(null)}
-        title="New invite link"
-        description={renewed ? describeLink(renewed) : undefined}
-      >
-        {renewed && (
-          <InviteLinkView
-            link={renewed.invite_link}
-            onCopy={() => void copyLink(renewed.invite_link)}
-            onDone={() => setRenewed(null)}
-          />
-        )}
+      <InviteResultModal result={result} onClose={() => setResult(null)} />
+
+      <OrganisationActionDialogs
+        action={picked?.action ?? null}
+        organisation={picked?.organisation ?? null}
+        onClose={() => setPicked((current) => current && { ...current, action: null })}
+      />
+
+      <Modal open={!!editingId} onOpenChange={(open) => !open && setEditingId(null)} title="Edit organisation">
+        <AsyncContent
+          data={editing.data}
+          error={editing.error}
+          onRetry={() => void editing.refetch()}
+          skeleton={<FormSkeleton fields={5} />}
+        >
+          {(organisation) => (
+            <EditOrganisationForm
+              organisation={organisation}
+              onUpdated={() => {
+                notify.success('Organisation updated.');
+                setEditingId(null);
+              }}
+            />
+          )}
+        </AsyncContent>
       </Modal>
     </>
   );

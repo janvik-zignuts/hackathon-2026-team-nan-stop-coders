@@ -28,6 +28,15 @@ class InterviewTurn(AuditedBase):
             "kind IN ('question', 'follow_up', 'own_answer')",
             name="ck_interview_turn_kind_allowed",
         ),
+        CheckConstraint(
+            "origin IN ('predefined', 'dynamic', 'follow_up', 'clarification', "
+            "'verification')",
+            name="ck_interview_turn_origin_allowed",
+        ),
+        CheckConstraint(
+            "status IN ('asked', 'answered', 'unanswered')",
+            name="ck_interview_turn_status_allowed",
+        ),
         Index(
             "uq_interview_turn_attempt_id_position",
             "attempt_id",
@@ -42,7 +51,7 @@ class InterviewTurn(AuditedBase):
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
-        {"comment": "Questions and answers of an interview. No recording is kept"},
+        {"comment": "Questions and answers of an interview, written or by voice"},
     )
 
     attempt_id: Mapped[str] = mapped_column(
@@ -71,8 +80,35 @@ class InterviewTurn(AuditedBase):
         index=True,
         comment="follow_up: the question it belongs to",
     )
+    # Typed as always set, like `attempt.step_id`: only empty without a campaign
     skill_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), ForeignKey("campaign_skill.id"), index=True, comment="Skill"
+        String(ID_LENGTH),
+        ForeignKey("campaign_skill.id"),
+        nullable=True,
+        index=True,
+        comment="Skill. Empty for an interview without a campaign",
+    )
+    skill_name: Mapped[str] = mapped_column(
+        String(200),
+        server_default=text("''"),
+        comment="Skill as the voice interview used it",
+    )
+    origin: Mapped[str] = mapped_column(
+        String(20),
+        server_default=text("'predefined'"),
+        comment="predefined / dynamic / follow_up / clarification / verification",
+    )
+    agent_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH), comment="Interviewer in the plan of the voice interview"
+    )
+    context_ref: Mapped[str] = mapped_column(
+        String(200),
+        server_default=text("''"),
+        comment="What the question is based on",
+    )
+    status: Mapped[str | None] = mapped_column(
+        String(20),
+        comment="asked / answered / unanswered. Empty for a written interview",
     )
     body: Mapped[str] = mapped_column(Text, comment="The question as asked")
     answer: Mapped[str] = mapped_column(

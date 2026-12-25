@@ -1,55 +1,85 @@
 import Link from 'next/link';
 
-import { Illustration, type IllustrationName } from '@/components/illustration';
 import { Panel, type PanelTone } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { employmentLabels } from '@/lib/employmentType';
-import { plural } from '@/lib/plural';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Can } from '@/lib/rbac/can';
 
-import { experienceText, jobStatusLabels } from '../display';
+import { describeExperience, employmentTypeLabel, JOB_STATUS_LABELS } from '../display';
 import type { JobListItem, JobStatus } from '../types';
 
-const looks: Record<JobStatus, { tone: PanelTone; illustration: IllustrationName }> = {
-  active: { tone: 'mint', illustration: 'field-it' },
-  draft: { tone: 'coral', illustration: 'field-commerce' },
-  closed: { tone: 'muted', illustration: 'field-marketing' },
+const STATUS_TONE: Record<JobStatus, PanelTone> = { draft: 'sun', active: 'mint', closed: 'muted' };
+const STATUS_BADGE: Record<JobStatus, 'secondary' | 'success' | 'plain'> = {
+  draft: 'secondary',
+  active: 'success',
+  closed: 'plain',
 };
 
 export function JobCard({ job }: { job: JobListItem }) {
-  const { tone, illustration } = looks[job.status];
-  const title = job.title || 'Untitled position';
-  const details = [
-    job.employment_type && employmentLabels[job.employment_type],
-    experienceText(job.experience_min, job.experience_max),
-    plural(job.openings, 'opening'),
-  ];
+  const details = [employmentTypeLabel(job.employment_type), describeExperience(job.experience_min, job.experience_max)]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
-    <Panel as="article" tone={tone} className="h-full">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-2">
-          <p className="flex flex-wrap items-center gap-2">
-            {job.department}
-            <Badge variant="plain">{jobStatusLabels[job.status]}</Badge>
-          </p>
-          <h2 className="wrap-break-word">{title}</h2>
-          <p>{details.filter(Boolean).join(', ')}</p>
-        </div>
-        <Illustration name={illustration} className="max-sm:w-20" />
+    <Panel as="article" tone={STATUS_TONE[job.status]} className="h-full">
+      <div className="flex min-w-0 flex-col gap-2">
+        <p className="flex flex-wrap items-center gap-2">
+          {job.department || 'No department set'}
+          <Badge variant={STATUS_BADGE[job.status]}>{JOB_STATUS_LABELS[job.status]}</Badge>
+        </p>
+        <h2 className="break-words">{job.title}</h2>
+        <p>{details || 'No employment type or experience set'}</p>
+        <p>
+          {job.openings} {job.openings === 1 ? 'opening' : 'openings'}
+        </p>
       </div>
       <div className="mt-auto flex flex-wrap items-center justify-between gap-3">
-        <strong className="tabular-nums">{plural(job.active_applications, 'candidate')} in progress</strong>
-        <Can permissions={['candidates.read']}>
+        <strong className="tabular-nums">
+          {job.skill_count} {job.skill_count === 1 ? 'skill' : 'skills'} assessed · {job.active_applications} active{' '}
+          {job.active_applications === 1 ? 'application' : 'applications'}
+        </strong>
+        <div className="flex flex-wrap gap-2">
+          <Can permissions={['campaigns.update']}>
+            <Button
+              variant="outline"
+              nativeButton={false}
+              render={<Link href={`/openings/new?${new URLSearchParams({ id: job.id })}`} />}
+            >
+              Edit opening<span className="sr-only"> {job.title}</span>
+            </Button>
+          </Can>
           <Button
-            variant="outline"
             nativeButton={false}
-            render={<Link href={`/candidates?${new URLSearchParams({ job: job.id })}`} />}
+            render={<Link href={`/candidates?${new URLSearchParams({ job_id: job.id })}`} />}
           >
-            View candidates
-            <span className="sr-only"> for {title}</span>
+            View candidates<span className="sr-only"> for {job.title}</span>
           </Button>
-        </Can>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+/** The loading placeholder, shaped like a real card so nothing jumps when the data arrives. */
+export function JobCardSkeleton() {
+  return (
+    <Panel as="div" className="h-full">
+      <div className="flex min-w-0 flex-col gap-2">
+        <p className="flex flex-wrap items-center gap-2">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-6 w-16 rounded-full" />
+        </p>
+        <Skeleton className="h-6 w-3/4" />
+        <Skeleton className="h-4 w-44" />
+        <Skeleton className="h-4 w-20" />
+      </div>
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-3">
+        <Skeleton className="h-4 w-56" />
+        <div className="flex flex-wrap gap-2">
+          <Skeleton className="h-9 w-24 rounded-full" />
+          <Skeleton className="h-9 w-36 rounded-full" />
+        </div>
       </div>
     </Panel>
   );

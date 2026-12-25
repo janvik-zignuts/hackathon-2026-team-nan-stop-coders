@@ -1,15 +1,30 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
-import { ComingSoon } from '@/components/comingSoon';
+import { PageHeader } from '@/components/pageHeader';
+import { InterviewComingSoon } from '@/features/candidates/components/interviewComingSoon';
 
 export const metadata: Metadata = { title: 'Set up three computers' };
 
-export default function ComputersPage() {
+type PageParams = Pick<PageProps<'/candidates/[candidateId]/computers'>, 'params'>;
+
+export default function ComputersPage({ params }: PageParams) {
   return (
-    <ComingSoon
-      title="Set up three computers"
-      backLink={{ href: '/candidates', label: 'Back to candidates' }}
-      description="You will connect three computers for one interview here."
-    />
+    <Suspense fallback={<p role="status">Loading…</p>}>
+      <ComputersEntry params={params} />
+    </Suspense>
+  );
+}
+
+async function ComputersEntry({ params }: PageParams) {
+  const { candidateId } = await params;
+  return (
+    <>
+      <PageHeader
+        backLink={{ href: `/candidates/${candidateId}`, label: 'Back to the profile' }}
+        title="Set up three computers"
+      />
+      <InterviewComingSoon />
+    </>
   );
 }

@@ -1,47 +1,30 @@
 'use client';
 
+import { MailOpenIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import { TextLink } from '@/components/textLink';
-import { Button } from '@/components/ui/button';
 import { LOGIN_PATHS } from '@/lib/rbac/routes';
 
-import type { OrganisationRegistered } from '../types';
 import { AuthHeader } from './authHeader';
+import { AuthStatus } from './authStatus';
 import { RegisterForm } from './registerForm';
 
-/**
- * The link opens on this site, whatever address the API was configured with. The token stays after the `#`.
- */
-const toLocalPath = (link: string) => {
-  const { pathname, hash } = new URL(link, window.location.origin);
-  return pathname + hash;
-};
-
-/** The registration form. Once it is accepted, the person goes straight on to set a password. */
+/** The registration form. Once it is accepted, the person sets a password from the link in their email. */
 export function RegisterSection() {
-  const [passwordPath, setPasswordPath] = useState<string | null>(null);
+  const [sentTo, setSentTo] = useState<string | null>(null);
 
-  const openPasswordPage = ({ set_password_link }: OrganisationRegistered) => {
-    const path = toLocalPath(set_password_link);
-    setPasswordPath(path);
-    // A full navigation: the join page reads its token from the address when it loads.
-    window.location.assign(path);
-  };
-
-  if (passwordPath) {
+  if (sentTo) {
     return (
-      <>
-        <AuthHeader
-          hasFocus
-          title="Your organisation is registered"
-          description="Opening the page where you set your password…"
-        />
-        {/* A plain link, in case the page does not open by itself. */}
-        <Button nativeButton={false} render={<a href={passwordPath} />}>
-          Set your password
-        </Button>
-      </>
+      <AuthStatus
+        icon={<MailOpenIcon />}
+        title="Check your email"
+        description={`Your organisation is registered. We sent an invite link to ${sentTo}. Open it to set your password.`}
+      >
+        <p className="text-sm text-muted-foreground">
+          Can&apos;t find it? Check your spam folder. The link works once and for 7 days.
+        </p>
+      </AuthStatus>
     );
   }
 
@@ -49,9 +32,9 @@ export function RegisterSection() {
     <>
       <AuthHeader
         title="Register your organisation"
-        description="Tell us about your company and its admin. You set your password in the next step."
+        description="Tell us about your company and its admin. We then email you a link to set your password."
       />
-      <RegisterForm onSuccess={openPasswordPage} />
+      <RegisterForm onInviteSent={setSentTo} />
       <p className="text-muted-foreground">
         Already have an account? <TextLink href={LOGIN_PATHS.organisation}>Log in</TextLink>
       </p>

@@ -18,7 +18,6 @@ import { downloadCsv } from '@/lib/downloadText';
 import { useClampPage } from '@/lib/hooks/useClampPage';
 import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
 import { notify } from '@/lib/notify';
-import { getPageCount } from '@/lib/pagination';
 import { Can } from '@/lib/rbac/can';
 import { usePermissions } from '@/lib/rbac/usePermissions';
 
@@ -268,8 +267,10 @@ export function CampaignCandidatesSection({ campaign }: { campaign: Campaign }) 
                   </div>
                   <PageControls
                     page={page}
-                    pageCount={getPageCount(total, page_size)}
+                    pageSize={page_size}
+                    total={total}
                     onPageChange={(next) => void setParams((current) => ({ page: next(current.page) }))}
+                    onPageSizeChange={(size) => void setParams({ page_size: size, page: 1 }, { history: 'replace' })}
                   />
                 </>
               ) : (

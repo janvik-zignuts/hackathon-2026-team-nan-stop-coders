@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 
+import type { JobListQuery } from '../../types';
 import { jobQueries } from '../jobsQueries';
-import type { JobListParams } from '../jobsService';
 
-export const useJobs = (params: JobListParams) => useQuery(jobQueries.list(params));
+export const useJobs = (filters: JobListQuery) => useQuery(jobQueries.list(filters));

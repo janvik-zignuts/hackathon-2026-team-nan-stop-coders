@@ -8,6 +8,6 @@ export function useCandidateAction<V, R>(action: (variables: V) => Promise<R>) {
   return useMutation({
     mutationFn: action,
     onSettled: () => queryClient.invalidateQueries({ queryKey: candidatePortalQueries.me().queryKey }),
-    meta: { candidate: true },
+    meta: { isCandidate: true },
   });
 }

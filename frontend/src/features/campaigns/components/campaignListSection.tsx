@@ -14,7 +14,6 @@ import { Button } from '@/components/ui/button';
 import { useAuth } from '@/lib/auth/useAuth';
 import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
 import { REVEAL_GROUP } from '@/lib/motion/useRevealOnScroll';
-import { getPageCount } from '@/lib/pagination';
 import { Can } from '@/lib/rbac/can';
 
 import { useCampaigns } from '../api/hooks/useCampaigns';
@@ -101,8 +100,10 @@ export function CampaignListSection() {
               </ul>
               <PageControls
                 page={page}
-                pageCount={getPageCount(total, page_size)}
+                pageSize={page_size}
+                total={total}
                 onPageChange={(next) => void setParams((current) => ({ page: next(current.page) }))}
+                onPageSizeChange={(size) => void setParams({ page_size: size, page: 1 }, { history: 'replace' })}
               />
             </>
           ) : (

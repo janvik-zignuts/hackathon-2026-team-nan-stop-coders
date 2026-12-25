@@ -7,6 +7,7 @@ export function useImportCandidates() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: candidatesService.importRows,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: candidateQueries.lists() }),
+    // A large file is saved in parts, so some rows may be added before an error.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: candidateQueries.lists() }),
   });
 }

@@ -8,6 +8,6 @@ export function useSignOut() {
   return useMutation({
     mutationFn: candidatePortalService.signOut,
     onSuccess: () => queryClient.removeQueries({ queryKey: candidatePortalQueries.all() }),
-    meta: { candidate: true },
+    meta: { isCandidate: true },
   });
 }

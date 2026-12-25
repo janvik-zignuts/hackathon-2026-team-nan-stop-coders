@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query';
 
-import { candidatesService } from '../candidatesService';
+import { readImportFile } from '../../importFile';
 
-export const useReadImportFile = () => useMutation({ mutationFn: candidatesService.readImportFile });
+export const useReadImportFile = () => useMutation({ mutationFn: readImportFile });

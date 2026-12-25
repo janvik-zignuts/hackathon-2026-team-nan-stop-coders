@@ -6,7 +6,8 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-import { Illustration } from './illustration';
+import { FileDropArt } from './fileDropArt';
+import { LookingFor, type LookingForLabels } from './lookingFor';
 
 type FileDropProps = {
   title: string;
@@ -15,14 +16,19 @@ type FileDropProps = {
   /** Same format as the native attribute, such as ".pdf,.docx". A dropped file is not filtered by it. */
   accept: string;
   buttonLabel: string;
-  /** With `isMultiple`, called once for each file. */
-  onFile: (file: File) => void;
-  isMultiple?: boolean;
   isBusy?: boolean;
+  /** Highlights the area and animates the picture while a file is being read. */
+  isReading?: boolean;
+  /** Four short labels of what the reading looks for. They light up in turn while `isReading`. */
+  lookingFor?: LookingForLabels;
   /** More buttons, such as "Remove file". */
   actions?: ReactNode;
   className?: string;
-};
+} & (
+  | { onFile: (file: File) => void; onFiles?: undefined }
+  /** Lets people pick or drop several files at once. */
+  | { onFiles: (files: File[]) => void; onFile?: undefined }
+);
 
 /** Pick a file with the button or drop it on the area. The caller checks type and size. */
 export function FileDrop({
@@ -31,18 +37,27 @@ export function FileDrop({
   accept,
   buttonLabel,
   onFile,
-  isMultiple = false,
+  onFiles,
   isBusy = false,
+  isReading = false,
+  lookingFor,
   actions,
   className,
 }: FileDropProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isOver, setIsOver] = useState(false);
 
+  const take = (files: File[]) => {
+    if (!files.length) return;
+    if (onFiles) onFiles(files);
+    else onFile(files[0]);
+  };
+
   return (
     <div
       className={cn(
         'flex flex-wrap items-center gap-5 rounded-xl border-2 border-dashed border-input px-6 py-5 transition-colors',
+        isReading && 'border-solid border-primary bg-secondary',
         isOver && 'bg-muted',
         className,
       )}
@@ -54,28 +69,29 @@ export function FileDrop({
       onDrop={(event) => {
         event.preventDefault();
         setIsOver(false);
-        const files = [...event.dataTransfer.files].slice(0, isMultiple ? undefined : 1);
-        if (!isBusy) files.forEach((file) => onFile(file));
+        if (!isBusy) take([...event.dataTransfer.files]);
       }}
     >
-      <Illustration name="file-drop" size={116} />
+      <FileDropArt isReading={isReading} />
       <div className="flex min-w-0 flex-[1_1_13.75rem] flex-col gap-2">
         <strong className="break-words">{title}</strong>
         <p role="status">{description}</p>
+        {isReading && lookingFor && <LookingFor labels={lookingFor} />}
         <div className="flex flex-wrap gap-3">
           <input
             ref={inputRef}
             type="file"
             accept={accept}
-            multiple={isMultiple}
+            multiple={!!onFiles}
             className="hidden"
             tabIndex={-1}
             aria-hidden
             onChange={(event) => {
+              // Copied, because clearing the input empties its own list.
               const files = [...(event.target.files ?? [])];
               // Cleared so that choosing the same file again still counts as a change.
               event.target.value = '';
-              files.forEach((file) => onFile(file));
+              take(files);
             }}
           />
           <Button type="button" variant="outline" disabled={isBusy} onClick={() => inputRef.current?.click()}>

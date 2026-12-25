@@ -1,25 +1,26 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
-import { ComingSoon } from '@/components/comingSoon';
+import { PageHeader } from '@/components/pageHeader';
 import { Button } from '@/components/ui/button';
-import { Can } from '@/lib/rbac/can';
+import { NewCandidateSection } from '@/features/candidates/components/newCandidateSection';
 
 export const metadata: Metadata = { title: 'Add a candidate' };
 
 export default function NewCandidatePage() {
   return (
-    <ComingSoon
-      title="Add a candidate"
-      backLink={{ href: '/candidates', label: 'Back to candidates' }}
-      description="You will add people to a job without a campaign here. Until then, add them in a campaign."
-      actions={
-        <Can anyPermission={['campaigns.read', 'candidates.review']}>
-          <Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>
-            See campaigns
+    <>
+      <PageHeader
+        backLink={{ href: '/candidates', label: 'Back to candidates' }}
+        title="Add a candidate"
+        description="Upload the resume and AI fills in the details. You review them, then save."
+        actions={
+          <Button variant="outline" nativeButton={false} render={<Link href="/candidates/new/resumes" />}>
+            Add several resumes
           </Button>
-        </Can>
-      }
-    />
+        }
+      />
+      <NewCandidateSection />
+    </>
   );
 }

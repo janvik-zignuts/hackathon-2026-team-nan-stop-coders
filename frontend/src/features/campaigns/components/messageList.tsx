@@ -10,7 +10,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/formatDate';
 import { notify } from '@/lib/notify';
-import { getPageCount } from '@/lib/pagination';
 import { Can } from '@/lib/rbac/can';
 
 import { useMessages } from '../api/hooks/useMessages';
@@ -35,7 +34,7 @@ export function MessageList({ applicationId }: { applicationId: string }) {
         items.length ? (
           <>
             <MessageItems items={items} />
-            <PageControls page={page} pageCount={getPageCount(total, PAGE_SIZE)} onPageChange={setPage} />
+            <PageControls page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
           </>
         ) : (
           <p className="text-muted-foreground">No emails yet.</p>

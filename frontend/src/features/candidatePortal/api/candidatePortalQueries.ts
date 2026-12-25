@@ -16,6 +16,6 @@ export const candidatePortalQueries = {
       queryKey: [...candidatePortalQueries.all(), 'me'],
       queryFn: ({ signal }) => candidatePortalService.me({ signal }),
       // A 401 here says nothing about the team's login (see `queryClient.ts`).
-      meta: { candidate: true },
+      meta: { isCandidate: true },
     }),
 };

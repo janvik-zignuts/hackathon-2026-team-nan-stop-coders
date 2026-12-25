@@ -56,15 +56,15 @@ Files and folders are camelCase. shadcn files, Next.js files and URL folders kee
 
 ## Access control
 
-The API returns the user's modules, roles and permissions in the session. The frontend checks permissions such as `campaigns.create`, not role names, so a role can change without a frontend release. An organisation can also create its own roles. Names are the backend's: positions are the module `campaigns` (and `features/jobs` in the code), and users are `team`.
+The API returns the user's modules, roles and permissions in the session. The frontend checks permissions such as `campaigns.create`, not role names, so a role can change without a frontend release. An organisation can also create its own roles. Names are the backend's: openings are the module `campaigns` (and `features/jobs` in the code), and users are `team`.
 
 The super admin has no modules, roles or permissions. Pages under `/admin` check only the account type.
 
-| Level  | Where                                 | Example                                                    |
-| ------ | ------------------------------------- | ---------------------------------------------------------- |
-| Module | `lib/rbac/permissions.ts`             | `canAccessModule('campaigns')`                             |
-| Role   | the role's permissions, from the API  | `hasRole('organisation_admin')`                            |
-| Route  | `ROUTE_RULES` in `lib/rbac/routes.ts` | `{ path: '/positions/new', permissions: ['campaigns.create'] }` |
+| Level  | Where                                 | Example                                                         |
+| ------ | ------------------------------------- | --------------------------------------------------------------- |
+| Module | `lib/rbac/permissions.ts`             | `canAccessModule('campaigns')`                                  |
+| Role   | the role's permissions, from the API  | `hasRole('organisation_admin')`                                 |
+| Route  | `ROUTE_RULES` in `lib/rbac/routes.ts` | `{ path: '/campaigns/new', permissions: ['campaigns.create'] }` |
 
 | Need                                 | Use                                                                  |
 | ------------------------------------ | -------------------------------------------------------------------- |

@@ -9,6 +9,6 @@ export function useSignIn() {
     mutationFn: candidatePortalService.signIn,
     // Another person may have used this device before.
     onSuccess: () => queryClient.removeQueries({ queryKey: candidatePortalQueries.all() }),
-    meta: { candidate: true },
+    meta: { isCandidate: true },
   });
 }

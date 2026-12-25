@@ -39,7 +39,9 @@ export function ResumesUpload({ campaignId }: { campaignId: string }) {
   const [results, setResults] = useState<FileResult[]>([]);
   const [isSending, setIsSending] = useState(false);
 
-  const addFile = (file: File) => setFiles((current) => [...current.filter((item) => item.name !== file.name), file]);
+  /** A file with the same name replaces the older one. */
+  const addFiles = (added: File[]) =>
+    setFiles((current) => [...new Map([...current, ...added].map((file) => [file.name, file])).values()]);
 
   const send = async () => {
     setIsSending(true);
@@ -83,9 +85,8 @@ export function ResumesUpload({ campaignId }: { campaignId: string }) {
         description="PDF or DOCX, up to 5 MB each."
         accept=".pdf,.docx"
         buttonLabel={files.length ? 'Add more files' : 'Choose files'}
-        isMultiple
         isBusy={isSending}
-        onFile={addFile}
+        onFiles={addFiles}
         actions={
           files.length > 0 && (
             <>

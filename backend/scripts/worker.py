@@ -36,11 +36,16 @@ from src.direct_candidates.constants import READ_RESUME_JOB
 from src.email import client as email_client
 from src.exceptions import ExternalServiceError
 from src.interviews import models as interview_models  # noqa: F401
+from src.livekit import client as livekit_client
 from src.messages import tasks as message_tasks
 from src.models import generate_id
 from src.organisations import models as organisations_models  # noqa: F401
 from src.questions import models as question_models  # noqa: F401
+from src.recordings import constants as recording_constants
+from src.recordings import tasks as recording_tasks
 from src.reviews import models as review_models  # noqa: F401
+from src.voice_interviews import tasks as voice_tasks
+from src.voice_interviews.constants import EVALUATE_JOB
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +62,10 @@ HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {
     "mark_attempt": attempt_tasks.mark_attempt,
     "send_message": message_tasks.send_message,
     READ_RESUME_JOB: direct_candidate_tasks.read_resume,
+    EVALUATE_JOB: voice_tasks.evaluate_interview,
+    recording_constants.STOP_JOB: recording_tasks.stop_recording,
+    recording_constants.PROCESS_JOB: recording_tasks.process_recording,
+    recording_constants.ANALYSE_JOB: recording_tasks.analyse_speakers,
 }
 
 
@@ -112,11 +121,16 @@ async def work(worker: str, stop: asyncio.Event) -> None:
 
 
 # Run every minute, one after the other: end tests whose time is up and notice lost
-# interviews, record expired credits, and warn owners whose credits run low
+# interviews, record expired credits, warn owners whose credits run low, take care of
+# voice interviews that lost their agent or their candidate, and look after recordings
 REGULAR_WORK: tuple[Callable[[], Awaitable[None]], ...] = (
     attempt_tasks.close_expired,
     billing_tasks.close_expired_packs,
     billing_tasks.warn_owners,
+    voice_tasks.recover_stale_sessions,
+    voice_tasks.mark_no_shows,
+    recording_tasks.check_open_recordings,
+    recording_tasks.delete_expired_recordings,
 )
 
 
@@ -154,6 +168,7 @@ async def main() -> None:
     finally:
         await ai_client.close()
         await email_client.close()
+        await livekit_client.close()
         await engine.dispose()
         logger.info("Worker stopped")
 

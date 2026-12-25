@@ -1,0 +1,244 @@
+{
+  "contract_version": 3,
+  "interview_id": "0adbb077-1d0f-5c5a-a04c-08b3a48bee78",
+  "mode": "hiring",
+  "language": "en",
+  "candidate": {
+    "first_name": "Rahul"
+  },
+  "company_blurb": "Brightcart builds online shopping tools for small retailers in India. The product team is about forty people, works in two-week cycles, and is hybrid from Ahmedabad. This role joins the storefront team.",
+  "settings": {
+    "total_duration_s": 1800,
+    "answer_time_limit_s": 150,
+    "closing_s": 180
+  },
+  "agents": [
+    {
+      "agent_id": "7564cba4-318c-5d64-97fb-87d3c3c8a3ed",
+      "role_type": "hr",
+      "display_name": "Anaya",
+      "voice": "flux-priya-en",
+      "tone": "friendly",
+      "strictness": "low",
+      "focus_skills": [
+        "communication",
+        "motivation"
+      ],
+      "instructions": "Help the candidate settle in. Keep the opening light and warm."
+    },
+    {
+      "agent_id": "9398df94-c08d-5543-a606-dfe943d85804",
+      "role_type": "technical",
+      "display_name": "Kabir",
+      "voice": "flux-rohan-en",
+      "tone": "neutral",
+      "strictness": "medium",
+      "focus_skills": [
+        "react",
+        "state management",
+        "performance",
+        "testing"
+      ],
+      "instructions": "Ask for concrete examples from the candidate's own projects."
+    },
+    {
+      "agent_id": "24fcff8e-b23a-5006-bf02-4e82233ae2b0",
+      "role_type": "manager",
+      "display_name": "Ritu",
+      "voice": "flux-florence-en",
+      "tone": "formal",
+      "strictness": "medium",
+      "focus_skills": [
+        "ownership",
+        "collaboration"
+      ],
+      "instructions": "Focus on how the candidate plans work and deals with other people."
+    }
+  ],
+  "rounds": [
+    {
+      "round_id": "ad56f118-e91d-57f5-a363-b74f4a3d9f20",
+      "ord": 0,
+      "name": "Panel interview",
+      "type": "conversation",
+      "lead_agent_id": "7564cba4-318c-5d64-97fb-87d3c3c8a3ed",
+      "panel_agent_ids": [
+        "9398df94-c08d-5543-a606-dfe943d85804",
+        "24fcff8e-b23a-5006-bf02-4e82233ae2b0"
+      ],
+      "duration_s": 1620,
+      "target_questions": 9,
+      "max_followups": 2,
+      "items": [
+        {
+          "plan_item_id": "9442df12-8e2c-5721-a685-67adab591326",
+          "ord": 0,
+          "source": "bank",
+          "text": "Please introduce yourself and tell me about your work with React so far.",
+          "skill": "communication",
+          "difficulty": "easy",
+          "is_mandatory": true,
+          "time_limit_s": 120,
+          "agent_id": "7564cba4-318c-5d64-97fb-87d3c3c8a3ed",
+          "kind": "spoken",
+          "follow_up": ""
+        },
+        {
+          "plan_item_id": "c19054a3-0e9a-57d2-86de-7cd0f1b341d8",
+          "ord": 1,
+          "source": "jd",
+          "text": "This role works closely with small retailers. What interests you about building for them?",
+          "skill": "motivation",
+          "difficulty": "easy",
+          "is_mandatory": false,
+          "time_limit_s": null,
+          "agent_id": "7564cba4-318c-5d64-97fb-87d3c3c8a3ed",
+          "kind": "spoken",
+          "follow_up": ""
+        },
+        {
+          "plan_item_id": "edbadf27-e10f-53c2-b06e-446ade05a04c",
+          "ord": 2,
+          "source": "resume",
+          "text": "You built an analytics dashboard with Redux at Finlytics. Why did you choose Redux over Context there?",
+          "skill": "state management",
+          "difficulty": "medium",
+          "is_mandatory": true,
+          "time_limit_s": 180,
+          "agent_id": "9398df94-c08d-5543-a606-dfe943d85804",
+          "kind": "spoken",
+          "follow_up": ""
+        },
+        {
+          "plan_item_id": "be4b0dab-7308-5629-830b-0cface141cd3",
+          "ord": 3,
+          "source": "bank",
+          "text": "How do you find out why a React component is rendering more often than it should?",
+          "skill": "performance",
+          "difficulty": "medium",
+          "is_mandatory": true,
+          "time_limit_s": 180,
+          "agent_id": "9398df94-c08d-5543-a606-dfe943d85804",
+          "kind": "spoken",
+          "follow_up": "Which tool did you use for that, and what did it show you?"
+        },
+        {
+          "plan_item_id": "cc5c0fc6-9ed1-5edc-8038-aa40b6db25f2",
+          "ord": 4,
+          "source": "jd",
+          "text": "Our storefront has to load quickly on slow mobile networks. How would you approach that in a React app?",
+          "skill": "performance",
+          "difficulty": "hard",
+          "is_mandatory": false,
+          "time_limit_s": 180,
+          "agent_id": "9398df94-c08d-5543-a606-dfe943d85804",
+          "kind": "spoken",
+          "follow_up": ""
+        },
+        {
+          "plan_item_id": "e0ce2d13-7b3e-5598-a15a-1bd36ca7473b",
+          "ord": 5,
+          "source": "bank",
+          "text": "When would you write a custom hook, and when would you avoid one?",
+          "skill": "react",
+          "difficulty": "easy",
+          "is_mandatory": false,
+          "time_limit_s": null,
+          "agent_id": "9398df94-c08d-5543-a606-dfe943d85804",
+          "kind": "spoken",
+          "follow_up": ""
+        },
+        {
+          "plan_item_id": "2d05fad8-7b01-57a7-ac68-84583ce3908e",
+          "ord": 6,
+          "source": "resume",
+          "text": "Your resume says you worked with two backend developers on the dashboard. How did you agree on the API with them?",
+          "skill": "collaboration",
+          "difficulty": "medium",
+          "is_mandatory": true,
+          "time_limit_s": null,
+          "agent_id": "24fcff8e-b23a-5006-bf02-4e82233ae2b0",
+          "kind": "spoken",
+          "follow_up": ""
+        },
+        {
+          "plan_item_id": "d61d8a5b-cc80-5d05-865a-90a79fde7c4e",
+          "ord": 7,
+          "source": "bank",
+          "text": "Tell me about a time a feature was going to be late. What did you do?",
+          "skill": "ownership",
+          "difficulty": "medium",
+          "is_mandatory": true,
+          "time_limit_s": null,
+          "agent_id": "24fcff8e-b23a-5006-bf02-4e82233ae2b0",
+          "kind": "spoken",
+          "follow_up": ""
+        },
+        {
+          "plan_item_id": "2810c91d-d98e-52e0-8054-a437d72f05e5",
+          "ord": 8,
+          "source": "jd",
+          "text": "We release every two weeks. How do you decide what to leave out when time is short?",
+          "skill": "ownership",
+          "difficulty": "medium",
+          "is_mandatory": false,
+          "time_limit_s": null,
+          "agent_id": "24fcff8e-b23a-5006-bf02-4e82233ae2b0",
+          "kind": "spoken",
+          "follow_up": ""
+        },
+        {
+          "plan_item_id": "f33122a9-a1dd-5391-862c-249ead091f5d",
+          "ord": 9,
+          "source": "jd",
+          "text": "The role is hybrid, with three days a week in the Ahmedabad office. How does that work for you?",
+          "skill": "motivation",
+          "difficulty": "easy",
+          "is_mandatory": true,
+          "time_limit_s": null,
+          "agent_id": "7564cba4-318c-5d64-97fb-87d3c3c8a3ed",
+          "kind": "spoken",
+          "follow_up": ""
+        }
+      ],
+      "probe_topics": [
+        "react",
+        "state management",
+        "performance",
+        "testing"
+      ]
+    }
+  ],
+  "job": {
+    "title": "Frontend Developer",
+    "responsibilities": "Build and improve the storefront of small online shops with React, together with two backend developers and a designer.",
+    "skills": [
+      {
+        "name": "react",
+        "need": "required",
+        "is_claimed": true,
+        "resume_quote": "Three years of React at Finlytics"
+      },
+      {
+        "name": "state management",
+        "need": "required",
+        "is_claimed": true,
+        "resume_quote": "Built an analytics dashboard with Redux"
+      },
+      {
+        "name": "performance",
+        "need": "required",
+        "is_claimed": true,
+        "resume_quote": "Made page load 40% faster"
+      },
+      {
+        "name": "testing",
+        "need": "preferred",
+        "is_claimed": false,
+        "resume_quote": ""
+      }
+    ]
+  },
+  "next_steps": "The hiring team reads the answers and then contacts the candidate by email.",
+  "recording": "off"
+}
