@@ -19,8 +19,9 @@ To use a real backend, set `API_ORIGIN` in `.env.local`, remove `NEXT_PUBLIC_API
 .claude/                          frontend-architecture skill for Claude Code
 src/
 ├── app/                          routes only
-│   ├── (auth)/login/             organisation login, and login/admin for the super admin
-│   ├── (protected)/              every page behind a login
+│   ├── (auth)/login/             organisation login
+│   ├── (auth)/admin/login/       super admin login
+│   ├── (protected)/              every page behind a login; the super admin's are in admin/
 │   ├── invite/[token]/page.tsx   public entry for candidates
 │   ├── not-authorized/page.tsx
 │   ├── layout.tsx
@@ -74,7 +75,7 @@ These checks decide what the interface shows. They are not security: the API mus
 
 ### Add a protected page
 
-1. Create it in `app/(protected)/`.
+1. Create it in `app/(protected)/`, or in `app/(protected)/admin/` for the super admin, so its address starts with `/admin`.
 2. Add its rule to `ROUTE_RULES`. Without a rule, access is refused.
 3. Add it to `NAV_ITEMS` in the same file if it belongs in the menu. The menu hides pages the user cannot open.
 
@@ -86,7 +87,7 @@ The shared password is `MOCK_PASSWORD` in `src/mocks/data/accounts.ts`. The logi
 
 | Login          | Email                    | Role                                       |
 | -------------- | ------------------------ | ------------------------------------------ |
-| `/login/admin` | `superadmin@verviq.test` | Super admin (the only one)                 |
+| `/admin/login` | `superadmin@verviq.test` | Super admin (the only one)                 |
 | `/login`       | `admin@acme.test`        | Organisation admin                         |
 | `/login`       | `recruiter@acme.test`    | Recruiter                                  |
 | `/login`       | `reviewer@acme.test`     | Reviewer                                   |
