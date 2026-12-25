@@ -23,21 +23,19 @@ export type SidebarItem = { href: string; label: string; icon?: NavIconName };
 type AppSidebarProps = {
   items: readonly SidebarItem[];
   currentHref?: string;
-  /** Shown under the product name. */
-  subtitle?: ReactNode;
   /** Bottom of the panel. Style the collapsed state with `group-data-[collapsible=icon]:`. */
   footer?: ReactNode;
 };
 
 /** Floating main menu that collapses to icons, and opens as a drawer on phones. Use inside `SidebarProvider`. */
-export function AppSidebar({ items, currentHref, subtitle, footer }: AppSidebarProps) {
+export function AppSidebar({ items, currentHref, footer }: AppSidebarProps) {
   const { state, isMobile, setOpenMobile } = useSidebar();
   const isExpanded = isMobile || state === 'expanded';
   const toggleLabel = isExpanded ? 'Collapse menu' : 'Expand menu';
 
   return (
     <Sidebar variant="floating" collapsible="icon">
-      <SidebarHeader className="gap-1 px-3 pt-4 group-data-[collapsible=icon]:items-center">
+      <SidebarHeader className="px-3 pt-4 group-data-[collapsible=icon]:items-center">
         <div className="flex items-center justify-between gap-2 group-data-[collapsible=icon]:flex-col">
           <Logo isIdle className="px-1" wordmarkClassName="group-data-[collapsible=icon]:sr-only" />
           {/* The icon alone does not say what it does, so its name also shows on hover and keyboard focus. */}
@@ -56,11 +54,6 @@ export function AppSidebar({ items, currentHref, subtitle, footer }: AppSidebarP
             </Tooltip>
           )}
         </div>
-        {subtitle && (
-          <p className="px-1 text-sm wrap-break-word text-muted-foreground group-data-[collapsible=icon]:sr-only">
-            {subtitle}
-          </p>
-        )}
       </SidebarHeader>
       <SidebarContent className="px-3 py-3">
         <nav aria-label="Main">

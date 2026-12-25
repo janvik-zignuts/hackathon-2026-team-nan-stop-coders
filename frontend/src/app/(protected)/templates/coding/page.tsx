@@ -15,7 +15,6 @@ export default function CodingProblemsPage() {
   return (
     <RouteGuard rule={{ permissions: ['templates.update'] }}>
       <PageHeader
-        backLink={{ href: '/templates', label: 'Back to the template' }}
         title="Coding problems"
         description="Tick the problems you want. They go into one timed test."
         actions={

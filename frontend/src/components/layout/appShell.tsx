@@ -2,19 +2,24 @@
 
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
+import { AppHeader } from '@/components/layout/appHeader';
 import { AppSidebar, type SidebarItem } from '@/components/layout/appSidebar';
+import { BackButton } from '@/components/layout/backButton';
 import { Logo } from '@/components/logo';
 import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { useRevealOnScroll } from '@/lib/motion/useRevealOnScroll';
+import type { ParentPage } from '@/lib/navigation/getParentPage';
 
 type AppShellProps = {
-  /** Shown under the product name, such as the organisation. */
-  context: string;
   navItems: readonly SidebarItem[];
   currentHref?: string;
-  /** Bottom of the sidebar: the user and account actions. */
+  /** The page above this one, on nested pages. */
+  parentPage?: ParentPage;
+  /** Bottom of the sidebar. */
+  sidebarFooter?: ReactNode;
+  /** Right end of the header, such as the profile menu. */
   account: ReactNode;
-  /** Beside the menu button on phones, such as the credits left. */
+  /** In the header on phones, such as the credits left. */
   topStatus?: ReactNode;
   /** Off where blocks must not move, such as data screens that load behind a skeleton. */
   hasEntrances?: boolean;
@@ -27,11 +32,12 @@ const SIZES = { '--sidebar-width': '18rem', '--sidebar-width-icon': '4.5rem' } a
 // access check, so reading it here cannot cause a hydration mismatch.
 const wasCollapsed = () => typeof document !== 'undefined' && /(^|; )sidebar_state=false(;|$)/.test(document.cookie);
 
-/** Sidebar and main area for signed-in pages. */
+/** Sidebar, header and main area for signed-in pages. */
 export function AppShell({
-  context,
   navItems,
   currentHref,
+  parentPage,
+  sidebarFooter,
   account,
   topStatus,
   hasEntrances = true,
@@ -49,15 +55,25 @@ export function AppShell({
       >
         Skip to content
       </a>
-      <AppSidebar items={navItems} currentHref={currentHref} subtitle={context} footer={account} />
+      <AppSidebar items={navItems} currentHref={currentHref} footer={sidebarFooter} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between gap-3 border-b bg-card px-4 py-2 md:hidden print:hidden">
-          <Logo />
-          <div className="flex items-center gap-3">
-            {topStatus}
-            <SidebarTrigger aria-label="Open menu" />
-          </div>
-        </header>
+        <AppHeader
+          // On phones the back button takes the logo's place.
+          start={
+            parentPage ? (
+              <BackButton {...parentPage} />
+            ) : (
+              <Logo className="md:hidden" wordmarkClassName="max-[27rem]:sr-only" />
+            )
+          }
+          end={
+            <>
+              {topStatus && <div className="md:hidden">{topStatus}</div>}
+              <SidebarTrigger aria-label="Open menu" className="md:hidden" />
+              {account}
+            </>
+          }
+        />
         <main
           ref={mainRef}
           id="main-content"
