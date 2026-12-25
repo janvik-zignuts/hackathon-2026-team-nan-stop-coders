@@ -1,8 +1,7 @@
 'use client';
 
 import { useLenis } from 'lenis/react';
-import { ArrowUpIcon } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -10,15 +9,21 @@ import { cn } from '@/lib/utils';
 /** How far down, in pixels, before the button appears. */
 const SHOW_AFTER = 400;
 
-/** A floating button back to the top, with a ring that shows how much of the page has been read. */
+/** A solid arrow in a 24x24 box. Its tip is at y=3 and its base at y=21. */
+const ARROW = 'M12 3l8 8.5h-4.5V21h-7v-9.5H4z';
+const ARROW_BASE = 21;
+const ARROW_HEIGHT = 18;
+
+/** A floating button back to the top, whose arrow fills as the page is read. */
 export function BackToTop() {
   const [isShown, setIsShown] = useState(false);
-  const ring = useRef<SVGCircleElement>(null);
+  const level = useRef<SVGRectElement>(null);
+  const clipId = useId();
 
   useLenis((lenis) => {
     setIsShown(lenis.scroll > SHOW_AFTER);
     // Set directly: a render on every scroll frame is not needed.
-    ring.current?.setAttribute('stroke-dashoffset', String(100 - lenis.progress * 100));
+    level.current?.setAttribute('y', String(ARROW_BASE - lenis.progress * ARROW_HEIGHT));
   });
 
   return (
@@ -36,26 +41,17 @@ export function BackToTop() {
           />
         }
       >
-        <svg aria-hidden viewBox="0 0 56 56" className="absolute inset-0 size-full -rotate-90">
-          <circle cx={28} cy={28} r={26} fill="none" strokeWidth={3} className="stroke-border" />
-          <circle
-            ref={ring}
-            cx={28}
-            cy={28}
-            r={26}
-            fill="none"
-            strokeWidth={3}
-            strokeLinecap="round"
-            pathLength={100}
-            strokeDasharray={100}
-            strokeDashoffset={100}
-            className="stroke-logo-accent"
-          />
-        </svg>
-        <ArrowUpIcon
+        <svg
           aria-hidden
-          className="relative size-6 transition-transform group-hover/top:-translate-y-0.5 motion-reduce:transition-none"
-        />
+          viewBox="0 0 24 24"
+          className="size-7 transition-transform group-hover/top:-translate-y-0.5 motion-reduce:transition-none"
+        >
+          <clipPath id={clipId}>
+            <rect ref={level} x={0} y={ARROW_BASE} width={24} height={ARROW_HEIGHT} />
+          </clipPath>
+          <path d={ARROW} clipPath={`url(#${clipId})`} className="fill-logo-accent" />
+          <path d={ARROW} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinejoin="round" />
+        </svg>
       </TooltipTrigger>
       <TooltipContent>Back to top</TooltipContent>
     </Tooltip>

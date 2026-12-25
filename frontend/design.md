@@ -118,7 +118,7 @@ Never put white text on sun, coral, mint or a status background. `border` (1.34 
 - Landing rounds: a wheel of the score weights and three round cards light up in turn, 2 seconds each.
 - Landing report: on teal. A light runs along the score blocks, the key words of the quote are marked again and again, and the three decisions pulse in turn.
 - Landing candidates: six white cards on sun, icons float. Plans: the fitting plan is filled teal and stays in place; every plan has a register button. Questions: each is its own card, the open one has a teal edge; a floating picture sits under the title.
-- Landing end: the closing call is a teal card on white with the interviewers, and the footer is light, so they read as two blocks. A floating back-to-top button appears after 400px, with a ring for how far the page is read and a "Back to top" tooltip.
+- Landing end: the closing call is a teal card on white with the interviewers, and the footer is light, so they read as two blocks. A floating back-to-top button appears after 400px, whose solid arrow fills with the accent colour from the bottom up as the page is read and a "Back to top" tooltip.
 - Landing hero: the speech bubble moves between the three interviewers every 3 seconds, and the one who has it talks. The auth illustration's voice bars pulse for under 3 seconds.
 - Test forced colors: controls keep a visible border.
 
