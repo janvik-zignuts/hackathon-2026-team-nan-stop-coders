@@ -2,12 +2,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Select, and_, case, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from src.audit import service as audit_service
 from src.audit.models import AuditEvent
 from src.auth import service as auth_service
+from src.auth.exceptions import EmailInUseError
 from src.auth.models import AppUser, UserSession
 from src.billing import service as billing_service
 from src.billing.constants import (
@@ -66,6 +68,7 @@ from src.platform_admin.schemas import (
     OrganisationListItem,
     OrganisationModuleRead,
     OwnerRead,
+    OwnerUpdate,
     PaymentRecorded,
     PlanGiven,
     PlatformOverview,
@@ -318,6 +321,64 @@ async def update_organisation(
             organisation_id=organisation.id,
             action=AuditAction.ORGANISATION_UPDATED,
             entity=organisation,
+            before=before,
+            after=changes,
+        )
+        await session.commit()
+    return await get_organisation(session, organisation_id)
+
+
+async def update_owner(
+    session: AsyncSession, actor: AppUser, organisation_id: str, data: OwnerUpdate
+) -> OrganisationDetail:
+    """Change the account of the owner, who must have joined already."""
+    await _lock_organisation(
+        session,
+        organisation_id,
+        OrganisationStatus.ACTIVE,
+        OrganisationStatus.INACTIVE,
+    )
+    owner = await session.scalar(
+        select(AppUser)
+        .join(Membership, Membership.user_id == AppUser.id)
+        .where(
+            Membership.organisation_id == organisation_id,
+            Membership.is_owner,
+            Membership.deleted_at.is_(None),
+            AppUser.deleted_at.is_(None),
+        )
+        .with_for_update(of=AppUser)
+    )
+    if owner is None:
+        raise NotFoundError
+    changes = {
+        name: value
+        for name, value in data.model_dump(exclude_unset=True).items()
+        if getattr(owner, name) != value
+    }
+    if changes:
+        before = {name: getattr(owner, name) for name in changes}
+        for name, value in changes.items():
+            setattr(owner, name, value)
+        owner.mark_updated(actor.id)
+        try:
+            await session.flush()
+        except IntegrityError as exc:
+            await session.rollback()
+            raise EmailInUseError from exc
+        if "email" in changes:
+            # Whoever reads the old mailbox must not get in any more
+            owner.email_verified_at = None
+            await auth_service.close_reset_links(session, owner.id, actor_id=actor.id)
+            await auth_service.revoke_sessions(session, owner.id, actor_id=actor.id)
+        audit_service.record_event(
+            session,
+            action=UserAction.USER_UPDATED,
+            entity_type=AppUser.__tablename__,
+            entity_id=owner.id,
+            organisation_id=organisation_id,
+            actor_id=actor.id,
+            actor_label=actor.name,
             before=before,
             after=changes,
         )
