@@ -27,11 +27,7 @@ export function UploadSection({ campaignId }: { campaignId: string }) {
 function Uploads({ campaign }: { campaign: Campaign }) {
   return (
     <>
-      <PageHeader
-        title="Add many people"
-        description={campaign.name}
-        backLink={{ href: `/campaigns/${campaign.id}`, label: 'Back to the campaign' }}
-      />
+      <PageHeader title="Add many people" description={campaign.name} />
       {campaign.status === 'published' ? (
         <PeopleUpload campaign={campaign} />
       ) : (

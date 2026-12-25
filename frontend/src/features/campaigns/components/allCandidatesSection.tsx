@@ -22,11 +22,7 @@ export function AllCandidatesSection() {
 
   return (
     <>
-      <PageHeader
-        title="All candidates"
-        description="Choose a campaign to see who applied."
-        backLink={{ href: '/campaigns', label: 'Back to campaigns' }}
-      />
+      <PageHeader title="All candidates" description="Choose a campaign to see who applied." />
       <AsyncContent
         data={campaigns.data}
         error={campaigns.error}

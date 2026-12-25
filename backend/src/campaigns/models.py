@@ -39,7 +39,7 @@ class Campaign(AuditedBase):
             "first_step_access IN ('open', 'approval')",
             name="ck_campaign_first_step_access_allowed",
         ),
-        CheckConstraint("setup_step BETWEEN 0 AND 3", name="ck_campaign_setup_step"),
+        CheckConstraint("setup_step BETWEEN 0 AND 4", name="ck_campaign_setup_step"),
         UniqueConstraint(
             "id", "organisation_id", name="uq_campaign_id_organisation_id"
         ),
@@ -84,7 +84,7 @@ class Campaign(AuditedBase):
         comment="draft / published / paused / closed",
     )
     setup_step: Mapped[int] = mapped_column(
-        Integer, server_default=text("0"), comment="Setup screen to reopen, 0 to 3"
+        Integer, server_default=text("0"), comment="Setup screen to reopen, 0 to 4"
     )
     first_step_access: Mapped[str] = mapped_column(
         String(20),
@@ -93,6 +93,11 @@ class Campaign(AuditedBase):
     )
     public_slug: Mapped[str | None] = mapped_column(
         String(64), unique=True, comment="Random address, created on publish"
+    )
+    is_direct: Mapped[bool] = mapped_column(
+        server_default=text("false"),
+        comment="True: only holds the interview of people added without a campaign. "
+        "Not shown in lists",
     )
     copied_from_id: Mapped[str | None] = mapped_column(
         String(ID_LENGTH),
@@ -169,11 +174,27 @@ class CampaignJob(AuditedBase):
     )
     scoring_locked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
-        comment="First candidate started: skills, steps and questions are read only",
+        comment="First application or invite: the setup is read only from then on",
     )
     suggestions_simulated: Mapped[bool] = mapped_column(
         server_default=text("false"),
         comment="True when the last suggestions came from a prepared template",
+    )
+    finalised_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        comment="A person confirmed the whole setup. Empty while it can change",
+    )
+    finalised_by: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH), ForeignKey("app_user.id"), index=True, comment="Who did it"
+    )
+    source_template_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("job_template.id"),
+        index=True,
+        comment="Saved template it was made from. The job has its own copy",
+    )
+    source_template_code: Mapped[str | None] = mapped_column(
+        String(20), comment="Ready-made template it was made from"
     )
 
 
@@ -195,6 +216,10 @@ class CampaignSkill(AuditedBase):
             "need IN ('required', 'preferred')", name="ck_campaign_skill_need_allowed"
         ),
         CheckConstraint("weight BETWEEN 0 AND 100", name="ck_campaign_skill_weight"),
+        CheckConstraint(
+            "proof IN ('know', 'explain', 'handle_person', 'make', 'do_physically')",
+            name="ck_campaign_skill_proof_allowed",
+        ),
         link_to_campaign_job("campaign_skill"),
         Index(
             "uq_campaign_skill_campaign_job_id_name",
@@ -219,6 +244,14 @@ class CampaignSkill(AuditedBase):
     )
     reason: Mapped[str] = mapped_column(
         Text, server_default=text("''"), comment="Why AI suggested it"
+    )
+    topics: Mapped[list[str]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb"), comment="What the skill covers"
+    )
+    proof: Mapped[str | None] = mapped_column(
+        String(20),
+        comment="How to prove it: know / explain / handle_person / make / "
+        "do_physically. Empty when nobody chose",
     )
     score_guide: Mapped[Any] = mapped_column(
         JSONB,
@@ -264,14 +297,18 @@ class CampaignRule(AuditedBase):
 
 
 class CampaignStep(AuditedBase):
-    """One hiring step: an online test or an AI interview."""
+    """One round of a job. Several rounds can have the same kind."""
 
     __tablename__ = "campaign_step"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('test', 'interview')", name="ck_campaign_step_kind_allowed"
+            "kind IN ('test', 'interview', 'roleplay', 'work_task', 'external')",
+            name="ck_campaign_step_kind_allowed",
         ),
-        CheckConstraint("minutes BETWEEN 5 AND 90", name="ck_campaign_step_minutes"),
+        CheckConstraint(
+            "minutes BETWEEN 5 AND 90 OR (kind = 'external' AND minutes BETWEEN 5 AND 480)",
+            name="ck_campaign_step_minutes",
+        ),
         CheckConstraint("weight BETWEEN 0 AND 100", name="ck_campaign_step_weight"),
         CheckConstraint(
             "pass_mark BETWEEN 0 AND 100", name="ck_campaign_step_pass_mark"
@@ -282,13 +319,9 @@ class CampaignStep(AuditedBase):
         ),
         link_to_campaign_job("campaign_step"),
         Index(
-            "uq_campaign_step_campaign_job_id_kind",
-            "campaign_job_id",
-            "kind",
-            unique=True,
-            postgresql_where=text("deleted_at IS NULL"),
+            "ix_campaign_step_campaign_job_id_position", "campaign_job_id", "position"
         ),
-        {"comment": "Hiring steps of each job of a campaign"},
+        {"comment": "Rounds of each job of a campaign"},
     )
 
     campaign_id: Mapped[str] = mapped_column(
@@ -297,9 +330,53 @@ class CampaignStep(AuditedBase):
     campaign_job_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), comment="Job of the campaign"
     )
-    kind: Mapped[str] = mapped_column(String(20), comment="test / interview")
-    position: Mapped[int] = mapped_column(Integer, comment="0 for the first step")
-    minutes: Mapped[int] = mapped_column(Integer, comment="Time limit, 5 to 90")
+    kind: Mapped[str] = mapped_column(
+        String(20), comment="test / interview / roleplay / work_task / external"
+    )
+    name: Mapped[str] = mapped_column(
+        String(120), server_default=text("''"), comment="Name shown on screen"
+    )
+    reason: Mapped[str] = mapped_column(
+        Text, server_default=text("''"), comment="Why AI suggested it"
+    )
+    skill_ids: Mapped[list[str]] = mapped_column(
+        JSONB,
+        server_default=text("'[]'::jsonb"),
+        comment="Skills of the same job that this round checks",
+    )
+    topics: Mapped[list[str]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb"), comment="What the round is about"
+    )
+    content: Mapped[Any] = mapped_column(
+        JSONB,
+        server_default=text("'{}'::jsonb"),
+        comment="roleplay, work_task, external: the scenario, brief or instructions, "
+        "with the scoring guide. A test and an interview have questions instead",
+    )
+    interview_setup: Mapped[Any] = mapped_column(
+        JSONB,
+        server_default=text("'{}'::jsonb"),
+        comment="interview: who asks, which part each one leads, and the share of "
+        "questions about the resume. Empty: the three standard interviewers",
+    )
+    edited_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        comment="A person last changed the round in the plan. Empty: all from AI",
+    )
+    content_edited_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        comment="A person last changed its content. Empty: all from AI",
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="When a person approved the content"
+    )
+    approved_by: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH), ForeignKey("app_user.id"), index=True, comment="Who approved"
+    )
+    position: Mapped[int] = mapped_column(Integer, comment="0 for the first round")
+    minutes: Mapped[int] = mapped_column(
+        Integer, comment="Time limit, 5 to 90. An external round can take longer"
+    )
     weight: Mapped[int] = mapped_column(
         Integer, comment="Share of the overall score; all steps together make 100"
     )

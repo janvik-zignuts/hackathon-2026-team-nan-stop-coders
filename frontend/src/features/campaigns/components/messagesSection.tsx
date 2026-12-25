@@ -40,7 +40,6 @@ export function MessagesSection() {
       <PageHeader
         title="Messages"
         description="Every email to a candidate. When email is off, you can read here what would have been sent."
-        backLink={{ href: '/campaigns', label: 'Back to campaigns' }}
       />
       <SelectField
         label="Campaign"

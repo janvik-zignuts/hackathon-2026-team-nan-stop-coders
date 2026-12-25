@@ -21,6 +21,7 @@ export default function JoinPage() {
       headline="Welcome. Your first interview is close"
       text="Add a position, upload a resume and send a link. The interviewers do the rest."
     >
+      {/* The cookie is known only at request time. */}
       <Suspense fallback={<JoinStatusView status="checking" />}>
         <JoinEntry />
       </Suspense>
@@ -28,7 +29,6 @@ export default function JoinPage() {
   );
 }
 
-// Reads the cookie below Suspense, so the rest of the page can still be built ahead of time.
 async function JoinEntry() {
   const hasSessionCookie = (await cookies()).has(SESSION_COOKIE);
   return <JoinSection hasSessionCookie={hasSessionCookie} />;

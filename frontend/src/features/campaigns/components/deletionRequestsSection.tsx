@@ -30,11 +30,7 @@ export function DeletionRequestsSection() {
   const { session } = useAuth();
   return (
     <>
-      <PageHeader
-        title="Deletion requests"
-        description="People who asked you to delete their data."
-        backLink={{ href: '/campaigns', label: 'Back to campaigns' }}
-      />
+      <PageHeader title="Deletion requests" description="People who asked you to delete their data." />
       {session?.is_owner ? (
         <Requests />
       ) : (

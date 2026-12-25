@@ -23,7 +23,6 @@ export function NewCampaignSection() {
       <PageHeader
         title="Create a campaign"
         description="Start from a template. You can change everything before you publish."
-        backLink={{ href: '/campaigns', label: 'Back to campaigns' }}
       />
       <AsyncContent
         data={templates.data}

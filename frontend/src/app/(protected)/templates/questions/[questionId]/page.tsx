@@ -8,11 +8,7 @@ export const metadata: Metadata = { title: 'Edit a question' };
 export default function EditQuestionPage() {
   return (
     <RouteGuard rule={{ permissions: ['templates.update'] }}>
-      <ComingSoon
-        title="Edit a question"
-        backLink={{ href: '/templates', label: 'Back to templates' }}
-        description="You will change the questions of a template here."
-      />
+      <ComingSoon title="Edit a question" description="You will change the questions of a template here." />
     </RouteGuard>
   );
 }

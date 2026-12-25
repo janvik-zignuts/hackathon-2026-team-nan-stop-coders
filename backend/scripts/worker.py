@@ -35,7 +35,8 @@ from src.direct_candidates import tasks as direct_candidate_tasks
 from src.direct_candidates.constants import READ_RESUME_JOB
 from src.email import client as email_client
 from src.exceptions import ExternalServiceError
-from src.interviews import models as interview_models  # noqa: F401
+from src.interviews import tasks as interview_tasks
+from src.interviews.constants import PREPARE_QUESTIONS_JOB
 from src.livekit import client as livekit_client
 from src.messages import tasks as message_tasks
 from src.models import generate_id
@@ -43,7 +44,17 @@ from src.organisations import models as organisations_models  # noqa: F401
 from src.questions import models as question_models  # noqa: F401
 from src.recordings import constants as recording_constants
 from src.recordings import tasks as recording_tasks
+from src.reports import tasks as report_tasks
+from src.reports.constants import RECOMMEND_JOB
 from src.reviews import models as review_models  # noqa: F401
+from src.rounds import tasks as round_tasks
+from src.rounds.constants import (
+    MATCH_ROUND_JOB,
+    REWRITE_QUESTION_JOB,
+    SUGGEST_ROUNDS_JOB,
+    WRITE_ROUND_JOB,
+)
+from src.templates import models as template_models  # noqa: F401
 from src.voice_interviews import tasks as voice_tasks
 from src.voice_interviews.constants import EVALUATE_JOB
 
@@ -58,8 +69,14 @@ CLOSE_EXPIRED_SECONDS = 60
 # See docs/backend/files-jobs-ai.md
 HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {
     SUGGEST_SETUP_JOB: campaign_tasks.suggest_setup,
+    SUGGEST_ROUNDS_JOB: round_tasks.suggest_rounds,
+    WRITE_ROUND_JOB: round_tasks.write_round,
+    REWRITE_QUESTION_JOB: round_tasks.rewrite_question,
+    MATCH_ROUND_JOB: round_tasks.match_round_request,
     "match_resume": candidate_tasks.match_resume,
     "mark_attempt": attempt_tasks.mark_attempt,
+    PREPARE_QUESTIONS_JOB: interview_tasks.prepare_resume_questions,
+    RECOMMEND_JOB: report_tasks.recommend,
     "send_message": message_tasks.send_message,
     READ_RESUME_JOB: direct_candidate_tasks.read_resume,
     EVALUATE_JOB: voice_tasks.evaluate_interview,

@@ -70,6 +70,7 @@ def _visible_campaigns(context: AuthContext) -> list[ColumnElement[bool]]:
     conditions: list[ColumnElement[bool]] = [
         Campaign.organisation_id == context.organisation_id,
         Campaign.deleted_at.is_(None),
+        Campaign.is_direct.is_(False),
     ]
     if "campaigns.read" not in context.permissions:
         conditions.append(_is_assigned(context))

@@ -16,7 +16,7 @@ from src.exceptions import NotFoundError
 from src.interview_agent.constants import AgentMessage, RefusedReason
 from src.interview_agent.exceptions import ClaimRefusedError
 from src.interviews.constants import TurnKind
-from src.interviews.models import InterviewTurn
+from src.interviews.models import CandidateQuestion, InterviewTurn
 from src.models import AuditedBase
 from src.questions.constants import InterviewerRole
 from src.questions.models import InterviewQuestion, TestQuestion
@@ -40,8 +40,8 @@ logger = logging.getLogger(__name__)
 
 _ROLES = {
     live_contract.RoleType.HR: InterviewerRole.HR,
-    live_contract.RoleType.CULTURE: InterviewerRole.HR,
-    live_contract.RoleType.TECHNICAL: InterviewerRole.DOMAIN,
+    live_contract.RoleType.CULTURE: InterviewerRole.CULTURE,
+    live_contract.RoleType.TECHNICAL: InterviewerRole.TECHNICAL,
     live_contract.RoleType.DOMAIN_EXPERT: InterviewerRole.DOMAIN,
     live_contract.RoleType.MANAGER: InterviewerRole.MANAGER,
 }
@@ -321,7 +321,7 @@ async def _save_question(
         if parent.parent_id is not None:
             root = await session.get(InterviewTurn, parent.parent_id) or parent
 
-    question_id = test_question_id = skill_id = None
+    question_id = test_question_id = candidate_question_id = skill_id = None
     if record.plan_item_id is not None and root is None:
         # A planned question keeps its ID from the bank, when it came from there
         for model in (InterviewQuestion, TestQuestion):
@@ -340,10 +340,21 @@ async def _save_question(
             else:
                 test_question_id = found.id
             break
+        else:
+            about_resume = await session.scalar(
+                select(CandidateQuestion).where(
+                    CandidateQuestion.id == record.plan_item_id,
+                    CandidateQuestion.application_id == application.id,
+                )
+            )
+            if about_resume is not None:
+                skill_id = about_resume.skill_id
+                candidate_question_id = about_resume.id
     kind = TurnKind.QUESTION
     if root is not None:
         kind = TurnKind.FOLLOW_UP
         question_id, test_question_id = root.question_id, root.test_question_id
+        candidate_question_id = root.candidate_question_id
     elif test_question_id is not None:
         kind = TurnKind.OWN_ANSWER
 
@@ -359,6 +370,7 @@ async def _save_question(
         position=0 if last is None else max(last + 1, record.position),
         question_id=question_id,
         test_question_id=test_question_id,
+        candidate_question_id=candidate_question_id,
         asked_by=_ROLES[live_contract.RoleType(agent["role_type"])],
         kind=kind,
         parent_id=root.id if root else None,

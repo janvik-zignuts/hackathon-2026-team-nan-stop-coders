@@ -20,15 +20,14 @@ export default function ResetPasswordPage() {
       headline="Back to your candidates in a minute"
       text="We send a link to your work email. Nobody at Verviq AI can see your password."
     >
-      {/* Empty while it loads, the same as the section before it has read the link. */}
-      <Suspense fallback={null}>
+      {/* The cookie is known only at request time. */}
+      <Suspense>
         <ResetPasswordEntry />
       </Suspense>
     </AuthLayout>
   );
 }
 
-// Reads the cookie below Suspense, so the rest of the page can still be built ahead of time.
 async function ResetPasswordEntry() {
   const hasSessionCookie = (await cookies()).has(SESSION_COOKIE);
   return <ResetPasswordSection hasSessionCookie={hasSessionCookie} />;

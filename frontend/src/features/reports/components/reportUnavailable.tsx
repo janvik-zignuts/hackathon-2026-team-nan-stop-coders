@@ -14,7 +14,7 @@ export function ReportUnavailable({ status, candidateId }: ReportUnavailableProp
   const isWaiting = status === 409;
   return (
     <>
-      <PageHeader title="Report" backLink={{ href: '/candidates', label: 'Back to candidates' }} />
+      <PageHeader title="Report" />
       <EmptyState
         title={isWaiting ? 'The report is not ready yet' : 'We could not find this report'}
         description={

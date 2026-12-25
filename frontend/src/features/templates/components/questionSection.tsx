@@ -17,11 +17,7 @@ export function QuestionSection({ questionId }: { questionId: string }) {
 
   return (
     <>
-      <PageHeader
-        backLink={{ href: '/templates', label: 'Back to the template' }}
-        title="Edit a question"
-        description={template && `${template.jobTitle} template, interview round.`}
-      />
+      <PageHeader title="Edit a question" description={template && `${template.jobTitle} template, interview round.`} />
       <AsyncContent data={data} error={error} onRetry={() => void refetch()} loadingLabel="Loading the question…">
         {({ text, interviewer, skill, minutes, goodAnswer, hint }) => (
           <QuestionForm

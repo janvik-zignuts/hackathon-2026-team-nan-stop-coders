@@ -104,11 +104,6 @@ function SetupScreens({ campaign, setup }: { campaign: Campaign; setup: Setup })
       <PageHeader
         title={campaign.name || 'New campaign'}
         description={campaign.status === 'draft' ? 'Set up the campaign, then publish it.' : 'Edit the campaign.'}
-        backLink={
-          campaign.status === 'draft'
-            ? { href: '/campaigns', label: 'Back to campaigns' }
-            : { href: `/campaigns/${campaign.id}`, label: 'Back to the campaign' }
-        }
       />
       <FilterPills label="Setup steps" options={STEP_OPTIONS} value={step} onValueChange={(next) => go(next)} />
       {isClosed ? (

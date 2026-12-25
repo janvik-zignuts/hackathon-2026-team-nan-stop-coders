@@ -1,4 +1,4 @@
-import { Interviewer } from './interviewer';
+import { Interviewer } from '@/components/interviewer';
 
 const SEATS = [
   { id: 'anaya', center: 70, circle: 'fill-coral-soft', turnDelay: -3 },

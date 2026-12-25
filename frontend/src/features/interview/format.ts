@@ -1,9 +1,22 @@
+import type { InterviewerId } from '@/components/interviewer';
+
 import type { InterviewerRole } from './types';
 
 export const ROLE_LABELS: Record<InterviewerRole, string> = {
   hr: 'HR interviewer',
   domain: 'Field expert',
   manager: 'Management',
+  technical: 'Technical interviewer',
+  culture: 'Culture interviewer',
+};
+
+/** The drawing of each interviewer. There are three, so two roles share one. */
+export const FACES: Record<InterviewerRole, InterviewerId> = {
+  hr: 'anaya',
+  domain: 'kabir',
+  manager: 'ritu',
+  technical: 'kabir',
+  culture: 'anaya',
 };
 
 /** 65 seconds is "1:05"; more than an hour is "1:02:05". */

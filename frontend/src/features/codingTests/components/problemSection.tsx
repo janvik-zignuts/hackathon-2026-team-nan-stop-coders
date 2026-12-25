@@ -21,11 +21,7 @@ export function ProblemSection({ problemId }: { problemId: string }) {
 
   return (
     <>
-      <PageHeader
-        backLink={{ href: '/templates/coding', label: 'Back to coding problems' }}
-        title="Edit a problem"
-        description={data && getDescription(data)}
-      />
+      <PageHeader title="Edit a problem" description={data && getDescription(data)} />
       <AsyncContent data={data} error={error} onRetry={() => void refetch()} loadingLabel="Loading the problem…">
         {({ name, statement, level, topic, minutes, modelAnswer, checks, inputName, inputHint }) => (
           <ProblemForm

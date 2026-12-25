@@ -132,7 +132,7 @@ async def approve_test_questions(
     operation_id="order_test_questions",
     summary="Change the order of the test questions",
     description=(
-        "Requires `campaigns.update`. Send every test question ID once, drafts too. If "
+        "Requires `campaigns.update`. Send every question ID of one test once, drafts too. If "
         "the list no longer matches, nothing changes: load the questions again."
     ),
     responses=error_responses(
@@ -253,7 +253,7 @@ async def remove_test_question(
     description=(
         "Requires `campaigns.update`. It is added to the job that `skill_id` belongs to. "
         "Interview questions have no approval of their "
-        "own: publishing the campaign approves them."
+        "own: approving the round approves them."
     ),
     responses=error_responses(ADD_ERRORS),
 )

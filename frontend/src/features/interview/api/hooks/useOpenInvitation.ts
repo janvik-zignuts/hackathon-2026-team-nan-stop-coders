@@ -9,6 +9,9 @@ export function useOpenInvitation() {
   return useMutation({
     meta: CANDIDATE,
     mutationFn: (code: string) => interviewService.open({ code }),
-    onSuccess: () => queryClient.resetQueries({ queryKey: interviewQueries.info().queryKey }),
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: interviewQueries.session().queryKey });
+      return queryClient.resetQueries({ queryKey: interviewQueries.info().queryKey });
+    },
   });
 }

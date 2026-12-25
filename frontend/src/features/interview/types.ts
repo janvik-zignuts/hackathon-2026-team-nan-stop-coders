@@ -1,6 +1,8 @@
+import type { LocalAudioTrack, LocalVideoTrack } from 'livekit-client';
+
 // Answers of the candidate's interview endpoints (backend/src/voice_interviews/schemas.py).
 
-export type InterviewerRole = 'hr' | 'domain' | 'manager';
+export type InterviewerRole = 'hr' | 'domain' | 'manager' | 'technical' | 'culture';
 export type RecordingMode = 'off' | 'audio' | 'video';
 
 export type Notice = {
@@ -21,6 +23,7 @@ export type InterviewInfo = {
   time_zone: string;
   server_now: string;
   recording_mode: RecordingMode;
+  /** One to five. Each role is there once at most, and the hiring team can choose the names. */
   interviewers: { name: string; role: InterviewerRole }[];
   consent: {
     is_needed: boolean;
@@ -65,7 +68,9 @@ export type BrowserEventKind =
   | 'connection_back'
   | 'microphone_blocked'
   | 'camera_blocked'
-  | 'device_removed';
+  | 'device_removed'
+  | 'screen_share_started'
+  | 'screen_share_stopped';
 
 export type BrowserEvent = {
   id: string;
@@ -75,9 +80,7 @@ export type BrowserEvent = {
   is_sharing: boolean;
 };
 
-export type Devices = { microphoneId?: string; cameraId?: string };
-
-export type ChatMessage = Omit<SavedChatMessage, 'question_id'> & { status: 'sent' | 'sending' | 'failed' };
+export type ChatMessage = SavedChatMessage & { status: 'sent' | 'sending' | 'failed' };
 
 export type RoomTime = {
   leftS: number;
@@ -85,4 +88,126 @@ export type RoomTime = {
   pauseLeftS: number;
   /** Clock of this page. */
   syncedAt: number;
+};
+
+// The candidate's own microphone and camera. One store owns the tracks from the test until the end of the
+// interview, so the browser asks for permission once. `livekit-client` is imported here for its types only.
+
+export type MediaIssueCode =
+  'blocked' | 'blocked_by_system' | 'not_found' | 'in_use' | 'timed_out' | 'unsupported' | 'unknown';
+
+export type MediaIssue = {
+  code: MediaIssueCode;
+  title: string;
+  text: string;
+  /** What to do, for this browser and this system. */
+  steps: string[];
+};
+
+export type MediaDevice<T> = {
+  status: 'off' | 'asking' | 'on' | 'problem';
+  track: T | null;
+  issue: MediaIssue | null;
+  /** Of the device in use, when the browser tells it. */
+  deviceId: string | null;
+};
+
+export type MediaState = {
+  microphone: MediaDevice<LocalAudioTrack>;
+  camera: MediaDevice<LocalVideoTrack>;
+};
+
+export type MediaKind = keyof MediaState;
+
+export type MediaStore = {
+  subscribe: (onChange: () => void) => () => void;
+  getState: () => MediaState;
+  /** Asks for what is not on yet. Call it from a click. Never rejects: a problem is in the state. */
+  open: (wants: { camera: boolean }) => Promise<void>;
+  /** Uses another device. The track stays the same object where the browser allows it. */
+  choose: (kind: MediaKind, deviceId: string) => Promise<void>;
+  /** Tries one device again, after a problem or when it went silent. Call it from a click. */
+  retry: (kind: MediaKind) => Promise<void>;
+  /** Volume of the microphone now, from 0 to 1. Cheap: read it on every animation frame. */
+  readLevel: () => number;
+  /** Three short notes, through the same audio context. Resolves when they were played. */
+  playTestSound: () => Promise<void>;
+  /** Stops every track and the audio context. The store can be opened again. */
+  close: () => void;
+};
+
+// The room on screen. `RoomSection` knows the call, `RoomView` only draws these props.
+
+export type RoomPhase =
+  /** Connecting for the first time. */
+  | 'connecting'
+  /** In the room, and no interviewer is there yet. */
+  | 'waiting'
+  | 'live'
+  /** The candidate lost the connection. LiveKit tries again. */
+  | 'reconnecting'
+  /** An interviewer was there and is gone. The server sends another within about a minute. */
+  | 'interviewer_lost'
+  | 'paused'
+  /** The interviewers say goodbye and the last answer is saved. */
+  | 'ending';
+
+export type RoomActivity = 'speaking' | 'listening' | 'thinking' | 'idle';
+
+export type RoomNotice = {
+  id: string;
+  tone: 'warning' | 'danger';
+  text: string;
+  /** What to do, one by one. */
+  steps?: string[];
+  action?: { label: string; onClick: () => void; isBusy?: boolean };
+};
+
+export type RoomToggle = { isOn: boolean; isBusy?: boolean; onToggle: () => void };
+
+export type Caption = { id: string; isMine: boolean; name: string; text: string };
+
+export type RoomChat = {
+  messages: ChatMessage[];
+  /** Kept outside, so closing the chat or joining again does not lose it. */
+  draft: string;
+  onDraft: (text: string) => void;
+  canSend: boolean;
+  /** False when the message is too long. */
+  onSend: (text: string, isCode: boolean) => boolean;
+  onRetry: (id: string) => void;
+  onTyping: (isTyping: boolean) => void;
+};
+
+export type RoomViewProps = {
+  info: InterviewInfo;
+  phase: RoomPhase;
+  /** Who leads now. Null until an interviewer is in the room. */
+  leadName: string | null;
+  activity: RoomActivity;
+  /** Volume of the interviewer now, from 0 to 1. Read it on every animation frame, never through state. */
+  readVoiceLevel: () => number;
+  time: RoomTime | null;
+  isRecording: boolean;
+  question: { number: number; text: string; is_practical: boolean } | null;
+  /** Problems that stay until they are solved, the most urgent first. */
+  notices: RoomNotice[];
+  microphone: RoomToggle;
+  /** Left out when the camera is not part of the recording. The track is null while it is off. */
+  camera?: RoomToggle & { track: LocalVideoTrack | null };
+  /** Left out when the browser cannot share a screen, such as on a phone. */
+  sharing?: RoomToggle & { track: LocalVideoTrack | null };
+  /** Collected since the page joined, the newest last. */
+  captions: Caption[];
+  chat: RoomChat;
+  pause: {
+    reason: 'asked' | 'left_page' | null;
+    /** False when all pause time is used. */
+    canPause: boolean;
+    isBusy: boolean;
+    onPause: () => void;
+    onResume: () => void;
+  };
+  /** Ends the interview for good. The view asks for confirmation first. */
+  onLeave: () => void;
 };

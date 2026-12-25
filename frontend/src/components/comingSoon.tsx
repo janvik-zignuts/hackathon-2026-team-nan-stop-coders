@@ -4,7 +4,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { EmptyState } from './emptyState';
 import { PageHeader } from './pageHeader';
 
-type ComingSoonProps = Pick<ComponentProps<typeof PageHeader>, 'title' | 'backLink'> & {
+type ComingSoonProps = Pick<ComponentProps<typeof PageHeader>, 'title'> & {
   /** What the page will do, and where to do it until then. */
   description: ReactNode;
   /** The way to a page that works today. */
@@ -12,9 +12,9 @@ type ComingSoonProps = Pick<ComponentProps<typeof PageHeader>, 'title' | 'backLi
 };
 
 /** The whole page of a feature that has no API yet. */
-export const ComingSoon = ({ title, backLink, description, actions }: ComingSoonProps) => (
+export const ComingSoon = ({ title, description, actions }: ComingSoonProps) => (
   <>
-    <PageHeader title={title} backLink={backLink} />
+    <PageHeader title={title} />
     <EmptyState icon={<ClockIcon />} title="Coming soon" description={description} actions={actions} />
   </>
 );

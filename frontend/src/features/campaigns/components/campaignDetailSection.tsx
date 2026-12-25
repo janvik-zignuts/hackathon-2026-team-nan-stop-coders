@@ -80,7 +80,6 @@ function CampaignDetail({ campaign }: { campaign: Campaign }) {
       <PageHeader
         title={campaign.name || 'Untitled campaign'}
         description={`${plural(campaign.jobs.length, 'job')}, ${plural(campaign.openings, 'opening')}. ${datesText(campaign)}.`}
-        backLink={{ href: '/campaigns', label: 'Back to campaigns' }}
         actions={
           <>
             <Badge variant={variant}>{label}</Badge>

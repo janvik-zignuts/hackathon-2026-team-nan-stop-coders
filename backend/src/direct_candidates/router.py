@@ -22,6 +22,7 @@ from src.direct_candidates.schemas import (
     ImportCheck,
     ImportRequest,
     ImportResult,
+    InterviewFromTemplate,
     ReadingList,
     ReadingPreview,
     ReadingQueued,
@@ -367,5 +368,42 @@ async def update_direct_candidate(
             session, context, application_id, data
         )
         return success(DirectMessage.UPDATED, candidate)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/candidates/{application_id}/interview",
+    operation_id="prepare_direct_interview",
+    summary="Give a direct candidate an AI interview",
+    description=(
+        "Requires `candidates.update`. For someone added without a campaign. Copies the "
+        "AI interview of a template with its questions and skills, and approves it in "
+        "your name, so show the questions first (`GET /templates/{template_id}`). People "
+        "of the same job and template get the same questions. Nothing is sent yet: next, "
+        "offer a time with `POST /applications/{application_id}/decisions` and "
+        "`move_forward`. It cannot be changed afterwards."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: "The candidate or the template was not found in your organisation",
+            409: "Came through a campaign, is already decided, or already has one",
+            422: "The template has no AI interview with questions",
+        }
+    ),
+)
+async def prepare_direct_interview(
+    application_id: IdStr,
+    data: InterviewFromTemplate,
+    context: CanUpdate,
+    session: DbSession,
+) -> ApiResponse[CandidateRead]:
+    try:
+        candidate = await service.prepare_interview(
+            session, context, application_id, data.template_id
+        )
+        return success(DirectMessage.INTERVIEW_PREPARED, candidate)
     except Exception as exc:
         raise_api_error(exc)

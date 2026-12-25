@@ -8,3 +8,6 @@ export const getForgotPasswordPath = (portal: LoginPortal) =>
 
 export const getLoginPath = (portal: string | null) =>
   portal === 'platform' ? LOGIN_PATHS.super_admin : LOGIN_PATHS.organisation;
+
+/** The back button of the pages that are reached from the landing page. */
+export const BACK_TO_HOME = { href: '/', label: 'Back to home' };

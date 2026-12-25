@@ -78,7 +78,6 @@ function Profile({ application }: { application: ApplicationDetail }) {
       <PageHeader
         title={application.name}
         description={`${application.job.title}. Applied on ${formatDay(application.applied_at)} through ${application.campaign_name}.`}
-        backLink={{ href: `/campaigns/${campaignId}`, label: `Back to ${application.campaign_name}` }}
         actions={
           <>
             <Badge variant={isCampaign ? 'sun' : 'secondary'}>{isCampaign ? 'Campaign' : 'Normal'}</Badge>
