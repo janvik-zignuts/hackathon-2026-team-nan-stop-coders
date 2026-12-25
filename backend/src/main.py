@@ -19,6 +19,8 @@ from src.exceptions import (
     unhandled_exception_handler,
     validation_exception_handler,
 )
+from src.organisations.router import router as organisations_router
+from src.platform_admin.router import router as platform_admin_router
 from src.schemas import ApiResponse
 
 logging.basicConfig(level=logging.INFO)
@@ -68,4 +70,6 @@ async def health_check(response: Response) -> ApiResponse[dict]:
 # Every domain router is included here, so all of them get the prefix and the origin check
 api_v1 = APIRouter(prefix=settings.API_V1_PREFIX, dependencies=[Depends(verify_origin)])
 api_v1.include_router(auth_router)
+api_v1.include_router(organisations_router)
+api_v1.include_router(platform_admin_router)
 app.include_router(api_v1)

@@ -1,0 +1,1521 @@
+import secrets
+from collections import defaultdict
+from collections.abc import Collection, Iterable
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import Select, and_, exists, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.audit import service as audit_service
+from src.auth import service as auth_service
+from src.auth.exceptions import (
+    AccountInactiveError,
+    EmailInUseError,
+    OrganisationUnavailableError,
+)
+from src.auth.models import AppUser
+from src.auth.schemas import RoleSummary
+from src.auth.service import AuthContext
+from src.auth.utils import hash_token
+from src.exceptions import NotFoundError, PermissionDeniedError
+from src.models import AuditedBase, generate_id
+from src.organisations.constants import (
+    INVITE_LIFETIME,
+    RECRUITER_PERMISSIONS,
+    AuditAction,
+    InviteStatus,
+    JoinMethod,
+    MembershipStatus,
+    OrganisationStatus,
+    RoleCode,
+)
+from src.organisations.exceptions import (
+    AccessNotHeldError,
+    AlreadyInOrganisationError,
+    AlreadyInvitedError,
+    ConflictError,
+    InviteExpiredError,
+    InviteNotPendingError,
+    InviteNotValidError,
+    NameRequiredError,
+    NewOwnerError,
+    NotSetUpError,
+    OwnerProtectedError,
+    RoleInUseError,
+    RoleNameInUseError,
+    StarterRoleError,
+    UnknownModuleError,
+    UnknownPermissionError,
+    UnknownRoleError,
+    WrongPasswordError,
+)
+from src.organisations.models import (
+    AccessModule,
+    Membership,
+    MembershipModule,
+    MembershipRole,
+    Organisation,
+    OrganisationModule,
+    OrganisationRole,
+    OrganisationSettings,
+    OrganisationStatusEvent,
+    Permission,
+    RolePermission,
+    TeamInvite,
+)
+from src.organisations.schemas import (
+    AccessOptions,
+    InviteAcceptRequest,
+    InviteCreate,
+    InviteLink,
+    InvitePreview,
+    InviteRead,
+    MemberRead,
+    ModuleOption,
+    OrganisationRead,
+    OrganisationUpdate,
+    PermissionOption,
+    RegisterRequest,
+    RoleCreate,
+    RoleRead,
+    RoleUpdate,
+)
+from src.organisations.utils import build_invite_link, slugify
+from src.pagination import PaginationParams
+
+# Shared helpers
+
+
+def record_change(
+    session: AsyncSession,
+    *,
+    actor: AppUser,
+    organisation_id: str,
+    action: AuditAction,
+    entity: AuditedBase,
+    before: dict[str, Any] | None = None,
+    after: dict[str, Any] | None = None,
+) -> None:
+    audit_service.record_event(
+        session,
+        action=action,
+        entity_type=entity.__tablename__,
+        entity_id=entity.id,
+        organisation_id=organisation_id,
+        actor_id=actor.id,
+        actor_label=actor.name,
+        before=before,
+        after=after,
+    )
+
+
+async def fetch_page(
+    session: AsyncSession, query: Select[Any], page: PaginationParams
+) -> tuple[list[Any], int]:
+    """Return one page of rows, and the number of rows on all pages."""
+    total = await session.scalar(
+        select(func.count()).select_from(query.order_by(None).subquery())
+    )
+    rows = await session.execute(
+        query.limit(page.page_size).offset((page.page - 1) * page.page_size)
+    )
+    return list(rows), total or 0
+
+
+async def list_modules(
+    session: AsyncSession, organisation_id: str
+) -> list[tuple[AccessModule, bool]]:
+    """Every module in menu order, and whether it is on for the organisation."""
+    rows = await session.execute(
+        select(
+            AccessModule,
+            or_(
+                AccessModule.is_core,
+                func.coalesce(OrganisationModule.is_enabled, False),
+            ),
+        )
+        .outerjoin(
+            OrganisationModule,
+            and_(
+                OrganisationModule.module_id == AccessModule.id,
+                OrganisationModule.organisation_id == organisation_id,
+                OrganisationModule.deleted_at.is_(None),
+            ),
+        )
+        .where(AccessModule.deleted_at.is_(None))
+        .order_by(AccessModule.position)
+    )
+    return [(module, enabled) for module, enabled in rows]
+
+
+async def _find_modules(
+    session: AsyncSession, codes: Collection[str]
+) -> list[AccessModule]:
+    modules = await session.scalars(
+        select(AccessModule).where(
+            AccessModule.code.in_(set(codes)), AccessModule.deleted_at.is_(None)
+        )
+    )
+    found = list(modules)
+    if len(found) != len(set(codes)):
+        raise UnknownModuleError
+    return found
+
+
+async def _role_access(
+    session: AsyncSession, role_ids: Collection[str]
+) -> list[tuple[str, str, str]]:
+    """Role ID, module ID and permission code for everything these roles allow."""
+    rows = await session.execute(
+        select(RolePermission.role_id, Permission.module_id, Permission.code)
+        .join(Permission, Permission.id == RolePermission.permission_id)
+        .where(
+            RolePermission.role_id.in_(role_ids),
+            RolePermission.deleted_at.is_(None),
+            Permission.deleted_at.is_(None),
+        )
+        .order_by(Permission.code)
+    )
+    return [(role_id, module_id, code) for role_id, module_id, code in rows]
+
+
+async def _disabled_modules(
+    session: AsyncSession, membership_ids: Collection[str]
+) -> dict[str, dict[str, str]]:
+    """Modules switched off for each person: {membership ID: {module ID: code}}."""
+    rows = await session.execute(
+        select(MembershipModule.membership_id, AccessModule.id, AccessModule.code)
+        .join(AccessModule, AccessModule.id == MembershipModule.module_id)
+        .where(
+            MembershipModule.membership_id.in_(membership_ids),
+            MembershipModule.is_enabled.is_(False),
+            MembershipModule.deleted_at.is_(None),
+        )
+        .order_by(AccessModule.position)
+    )
+    disabled: dict[str, dict[str, str]] = defaultdict(dict)
+    for membership_id, module_id, code in rows:
+        disabled[membership_id][module_id] = code
+    return disabled
+
+
+async def _check_can_give(
+    session: AsyncSession,
+    context: AuthContext,
+    role_ids: Collection[str],
+    disabled_module_ids: Collection[str],
+) -> None:
+    """Nobody can give access they do not have.
+
+    Modules that are off for the organisation count too. Otherwise a role could give
+    more than the giver has as soon as such a module is switched on.
+    """
+    own_disabled = await _disabled_modules(session, [context.membership_id])
+    own_roles = await _role_access(session, [role.id for role in context.roles])
+    held = {
+        code
+        for _, module_id, code in own_roles
+        if module_id not in own_disabled.get(context.membership_id, {})
+    }
+    given = {
+        code
+        for _, module_id, code in await _role_access(session, role_ids)
+        if module_id not in disabled_module_ids
+    }
+    if not given <= held:
+        raise AccessNotHeldError
+
+
+async def _find_roles(
+    session: AsyncSession, organisation_id: str, role_ids: Collection[str]
+) -> list[OrganisationRole]:
+    # Locked for reading, so a role cannot be deleted while it is being given
+    roles = await session.scalars(
+        select(OrganisationRole)
+        .where(
+            OrganisationRole.id.in_(set(role_ids)),
+            OrganisationRole.organisation_id == organisation_id,
+            OrganisationRole.deleted_at.is_(None),
+        )
+        .order_by(OrganisationRole.id)
+        .with_for_update(read=True)
+    )
+    found = list(roles)
+    if len(found) != len(set(role_ids)):
+        raise UnknownRoleError
+    return found
+
+
+async def _admin_role(session: AsyncSession, organisation_id: str) -> OrganisationRole:
+    role = await session.scalar(
+        select(OrganisationRole).where(
+            OrganisationRole.organisation_id == organisation_id,
+            OrganisationRole.code == RoleCode.ORGANISATION_ADMIN,
+            OrganisationRole.deleted_at.is_(None),
+        )
+    )
+    if role is None:
+        raise NotFoundError
+    return role
+
+
+# Creating an organisation. Also used by platform_admin
+
+
+async def create_organisation(
+    session: AsyncSession,
+    *,
+    name: str,
+    industry: str,
+    status: OrganisationStatus,
+    join_method: JoinMethod,
+    module_codes: Collection[str],
+    actor_id: str,
+) -> tuple[Organisation, OrganisationRole]:
+    """Add an organisation with its settings, starter roles and modules.
+
+    Returns it with its organisation admin role. The caller commits.
+    """
+    permissions = list(
+        await session.scalars(select(Permission).where(Permission.deleted_at.is_(None)))
+    )
+    if not permissions:
+        raise NotSetUpError
+
+    slug = slugify(name)
+    slug_taken = await session.scalar(
+        select(Organisation.id).where(
+            func.lower(Organisation.slug) == slug, Organisation.deleted_at.is_(None)
+        )
+    )
+    if slug_taken:
+        slug = f"{slug[:190]}-{secrets.token_hex(3)}"
+
+    organisation = Organisation(
+        id=generate_id(),
+        name=name,
+        slug=slug,
+        industry=industry,
+        status=status,
+        join_method=join_method,
+    )
+    organisation.mark_created(actor_id)
+    session.add(organisation)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        # Another organisation took the same slug a moment ago
+        await session.rollback()
+        raise ConflictError from exc
+
+    settings = OrganisationSettings(organisation_id=organisation.id)
+    settings.mark_created(actor_id)
+    admin_role = OrganisationRole(
+        id=generate_id(),
+        organisation_id=organisation.id,
+        code=RoleCode.ORGANISATION_ADMIN,
+        name="Organisation admin",
+        description="Manages the team, roles and settings",
+        is_system=True,
+    )
+    recruiter_role = OrganisationRole(
+        id=generate_id(),
+        organisation_id=organisation.id,
+        code=RoleCode.RECRUITER,
+        name="Recruiter",
+        description="Runs hiring, without access to the team and settings",
+        is_system=True,
+    )
+    admin_role.mark_created(actor_id)
+    recruiter_role.mark_created(actor_id)
+    session.add_all([settings, admin_role, recruiter_role])
+    # Roles must exist in the database before their permissions
+    await session.flush()
+
+    recruiter_permissions = [p for p in permissions if p.code in RECRUITER_PERMISSIONS]
+    for role, granted in (
+        (admin_role, permissions),
+        (recruiter_role, recruiter_permissions),
+    ):
+        _add_role_permissions(session, role, granted, actor_id=actor_id)
+    await set_modules(session, organisation.id, module_codes, actor_id=actor_id)
+    return organisation, admin_role
+
+
+def _add_role_permissions(
+    session: AsyncSession,
+    role: OrganisationRole,
+    permissions: Iterable[Permission],
+    *,
+    actor_id: str,
+    membership_id: str | None = None,
+) -> None:
+    for permission in permissions:
+        row = RolePermission(
+            organisation_id=role.organisation_id,
+            role_id=role.id,
+            permission_id=permission.id,
+            granted_by_membership_id=membership_id,
+        )
+        row.mark_created(actor_id)
+        session.add(row)
+
+
+async def set_modules(
+    session: AsyncSession,
+    organisation_id: str,
+    codes: Collection[str],
+    *,
+    actor_id: str,
+) -> None:
+    """Switch on exactly these modules. Core modules are always on. The caller commits."""
+    await _find_modules(session, codes)
+    modules = await session.scalars(
+        select(AccessModule).where(AccessModule.deleted_at.is_(None))
+    )
+    rows = await session.scalars(
+        select(OrganisationModule).where(
+            OrganisationModule.organisation_id == organisation_id,
+            OrganisationModule.deleted_at.is_(None),
+        )
+    )
+    current = {row.module_id: row for row in rows}
+    for module in modules:
+        enabled = module.is_core or module.code in codes
+        row = current.get(module.id)
+        if row is None:
+            row = OrganisationModule(
+                organisation_id=organisation_id,
+                module_id=module.id,
+                is_enabled=enabled,
+            )
+            row.mark_created(actor_id)
+            session.add(row)
+        elif row.is_enabled != enabled:
+            row.is_enabled = enabled
+            row.mark_updated(actor_id)
+
+
+def record_status(
+    session: AsyncSession,
+    organisation: Organisation,
+    *,
+    from_status: str | None,
+    actor_id: str | None,
+    reason: str = "",
+) -> None:
+    event = OrganisationStatusEvent(
+        organisation_id=organisation.id,
+        from_status=from_status,
+        to_status=organisation.status,
+        reason=reason,
+        actor_id=actor_id,
+    )
+    event.mark_created(actor_id)
+    session.add(event)
+
+
+def change_status(
+    session: AsyncSession,
+    organisation: Organisation,
+    status: OrganisationStatus,
+    *,
+    actor: AppUser,
+    reason: str = "",
+) -> None:
+    """Change the status with its history. The caller checks that it is allowed."""
+    before = organisation.status
+    organisation.status = status
+    organisation.mark_updated(actor.id)
+    record_status(
+        session, organisation, from_status=before, actor_id=actor.id, reason=reason
+    )
+    record_change(
+        session,
+        actor=actor,
+        organisation_id=organisation.id,
+        action=AuditAction.ORGANISATION_STATUS_CHANGED,
+        entity=organisation,
+        before={"status": before},
+        after={"status": status, "reason": reason},
+    )
+
+
+async def _add_member(
+    session: AsyncSession,
+    *,
+    organisation_id: str,
+    user_id: str,
+    role_id: str,
+    is_owner: bool,
+    disabled_module_ids: Iterable[str] = (),
+) -> Membership:
+    membership = Membership(
+        id=generate_id(),
+        organisation_id=organisation_id,
+        user_id=user_id,
+        is_owner=is_owner,
+    )
+    membership.mark_created(user_id)
+    session.add(membership)
+    # The membership must exist in the database before its role and modules
+    await session.flush()
+
+    role = MembershipRole(
+        organisation_id=organisation_id, membership_id=membership.id, role_id=role_id
+    )
+    role.mark_created(user_id)
+    session.add(role)
+    for module_id in disabled_module_ids:
+        _disable_module(session, membership, module_id, actor_id=user_id)
+    return membership
+
+
+def _disable_module(
+    session: AsyncSession, membership: Membership, module_id: str, *, actor_id: str
+) -> None:
+    row = MembershipModule(
+        organisation_id=membership.organisation_id,
+        membership_id=membership.id,
+        module_id=module_id,
+        is_enabled=False,
+    )
+    row.mark_created(actor_id)
+    session.add(row)
+
+
+async def register(session: AsyncSession, data: RegisterRequest) -> None:
+    """A company asks to join. Everything is saved together, or nothing is."""
+    user = await auth_service.add_user(
+        session,
+        name=data.name,
+        email=data.email,
+        password=data.password.get_secret_value(),
+    )
+    # The platform admin picks the modules when approving
+    organisation, admin_role = await create_organisation(
+        session,
+        name=data.organisation_name,
+        industry=data.industry,
+        status=OrganisationStatus.PENDING,
+        join_method=JoinMethod.REQUEST,
+        module_codes=[],
+        actor_id=user.id,
+    )
+    await _add_member(
+        session,
+        organisation_id=organisation.id,
+        user_id=user.id,
+        role_id=admin_role.id,
+        is_owner=True,
+    )
+    record_status(session, organisation, from_status=None, actor_id=None)
+    record_change(
+        session,
+        actor=user,
+        organisation_id=organisation.id,
+        action=AuditAction.ORGANISATION_REGISTERED,
+        entity=organisation,
+        after={"name": organisation.name, "status": organisation.status},
+    )
+    await session.commit()
+
+
+# Invites. Creating and renewing are also used by platform_admin
+
+
+async def _belongs_to_organisation(session: AsyncSession, user_id: str) -> bool:
+    # A deactivated member still belongs to the organisation
+    query = (
+        select(Membership.id)
+        .join(Organisation, Organisation.id == Membership.organisation_id)
+        .where(
+            Membership.user_id == user_id,
+            Membership.deleted_at.is_(None),
+            Organisation.deleted_at.is_(None),
+        )
+        .limit(1)
+    )
+    return await session.scalar(query) is not None
+
+
+def _renew_token(invite: TeamInvite) -> InviteLink:
+    token = secrets.token_urlsafe(32)
+    invite.token_hash = hash_token(token)
+    invite.expires_at = datetime.now(UTC) + INVITE_LIFETIME
+    return InviteLink(
+        invite_id=invite.id,
+        invite_link=build_invite_link(token),
+        expires_at=invite.expires_at,
+    )
+
+
+async def add_invite(
+    session: AsyncSession,
+    *,
+    actor: AppUser,
+    organisation_id: str,
+    email: str,
+    role: OrganisationRole,
+    disabled_module_ids: Collection[str] = (),
+) -> InviteLink:
+    """Add an invite to the caller's transaction. The caller commits."""
+    user = await session.scalar(
+        select(AppUser).where(
+            func.lower(AppUser.email) == email, AppUser.deleted_at.is_(None)
+        )
+    )
+    if user is not None and (
+        user.is_platform_admin or await _belongs_to_organisation(session, user.id)
+    ):
+        raise AlreadyInOrganisationError
+
+    invite = TeamInvite(
+        id=generate_id(),
+        organisation_id=organisation_id,
+        email=email,
+        role_id=role.id,
+        disabled_modules=sorted(disabled_module_ids),
+        status=InviteStatus.PENDING,
+        invited_by=actor.id,
+    )
+    link = _renew_token(invite)
+    invite.mark_created(actor.id)
+    session.add(invite)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise AlreadyInvitedError from exc
+    record_change(
+        session,
+        actor=actor,
+        organisation_id=organisation_id,
+        action=AuditAction.INVITE_CREATED,
+        entity=invite,
+        after={"email": email, "role": role.name},
+    )
+    return link
+
+
+def renew(session: AsyncSession, invite: TeamInvite, *, actor: AppUser) -> InviteLink:
+    """Replace the link of a pending invite. The caller locks it and commits."""
+    link = _renew_token(invite)
+    invite.mark_updated(actor.id)
+    record_change(
+        session,
+        actor=actor,
+        organisation_id=invite.organisation_id,
+        action=AuditAction.INVITE_RENEWED,
+        entity=invite,
+        after={"email": invite.email},
+    )
+    return link
+
+
+async def create_invite(
+    session: AsyncSession, context: AuthContext, data: InviteCreate
+) -> InviteLink:
+    [role] = await _find_roles(session, context.organisation_id, [data.role_id])
+    disabled = {m.id for m in await _find_modules(session, data.disabled_modules)}
+    await _check_can_give(session, context, [role.id], disabled)
+    link = await add_invite(
+        session,
+        actor=context.user,
+        organisation_id=context.organisation_id,
+        email=data.email,
+        role=role,
+        disabled_module_ids=disabled,
+    )
+    await session.commit()
+    return link
+
+
+async def _get_pending_invite(
+    session: AsyncSession, context: AuthContext, invite_id: str
+) -> TeamInvite:
+    invite = await session.scalar(
+        select(TeamInvite)
+        .where(
+            TeamInvite.id == invite_id,
+            TeamInvite.organisation_id == context.organisation_id,
+            TeamInvite.deleted_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if invite is None:
+        raise NotFoundError
+    if invite.status != InviteStatus.PENDING:
+        raise InviteNotPendingError
+    return invite
+
+
+async def renew_invite(
+    session: AsyncSession, context: AuthContext, invite_id: str
+) -> InviteLink:
+    invite = await _get_pending_invite(session, context, invite_id)
+    await _check_can_give(session, context, [invite.role_id], invite.disabled_modules)
+    link = renew(session, invite, actor=context.user)
+    await session.commit()
+    return link
+
+
+async def cancel_invite(
+    session: AsyncSession, context: AuthContext, invite_id: str
+) -> None:
+    invite = await _get_pending_invite(session, context, invite_id)
+    invite.status = InviteStatus.CANCELLED
+    invite.mark_updated(context.user.id)
+    record_change(
+        session,
+        actor=context.user,
+        organisation_id=context.organisation_id,
+        action=AuditAction.INVITE_CANCELLED,
+        entity=invite,
+        after={"email": invite.email},
+    )
+    await session.commit()
+
+
+async def list_invites(
+    session: AsyncSession,
+    context: AuthContext,
+    *,
+    status: InviteStatus | None,
+    page: PaginationParams,
+) -> tuple[list[InviteRead], int]:
+    now = datetime.now(UTC)
+    query = (
+        select(TeamInvite, OrganisationRole, AppUser.name)
+        .join(OrganisationRole, OrganisationRole.id == TeamInvite.role_id)
+        .outerjoin(AppUser, AppUser.id == TeamInvite.invited_by)
+        .where(
+            TeamInvite.organisation_id == context.organisation_id,
+            TeamInvite.deleted_at.is_(None),
+        )
+        .order_by(TeamInvite.created_at.desc(), TeamInvite.id)
+    )
+    if status == InviteStatus.EXPIRED:
+        query = query.where(
+            TeamInvite.status == InviteStatus.PENDING, TeamInvite.expires_at <= now
+        )
+    elif status == InviteStatus.PENDING:
+        query = query.where(
+            TeamInvite.status == InviteStatus.PENDING, TeamInvite.expires_at > now
+        )
+    elif status is not None:
+        query = query.where(TeamInvite.status == status)
+
+    rows, total = await fetch_page(session, query, page)
+    modules = await session.execute(select(AccessModule.id, AccessModule.code))
+    codes = {module_id: code for module_id, code in modules}
+    items = [
+        InviteRead(
+            id=invite.id,
+            email=invite.email,
+            role=RoleSummary.model_validate(role),
+            disabled_modules=[codes[i] for i in invite.disabled_modules if i in codes],
+            status=(
+                InviteStatus.EXPIRED
+                if invite.status == InviteStatus.PENDING and invite.expires_at <= now
+                else InviteStatus(invite.status)
+            ),
+            invited_by_name=invited_by_name,
+            expires_at=invite.expires_at,
+            created_at=invite.created_at,
+        )
+        for invite, role, invited_by_name in rows
+    ]
+    return items, total
+
+
+async def _open_invite(
+    session: AsyncSession, token: str
+) -> tuple[TeamInvite, Organisation, OrganisationRole]:
+    """Find a usable invite and lock it, so one link cannot be used twice."""
+    row = (
+        await session.execute(
+            select(TeamInvite, Organisation, OrganisationRole)
+            .join(Organisation, Organisation.id == TeamInvite.organisation_id)
+            .join(OrganisationRole, OrganisationRole.id == TeamInvite.role_id)
+            .where(
+                TeamInvite.token_hash == hash_token(token),
+                TeamInvite.status == InviteStatus.PENDING,
+                TeamInvite.deleted_at.is_(None),
+                Organisation.deleted_at.is_(None),
+                OrganisationRole.deleted_at.is_(None),
+            )
+            .with_for_update(of=[TeamInvite.id, Organisation.id])
+        )
+    ).first()
+    if row is None:
+        raise InviteNotValidError
+    invite, organisation, role = row
+    if invite.expires_at <= datetime.now(UTC):
+        raise InviteExpiredError
+    # An invited organisation is still waiting for its owner, who uses this invite
+    if organisation.status not in (
+        OrganisationStatus.ACTIVE,
+        OrganisationStatus.INVITED,
+    ):
+        raise OrganisationUnavailableError
+    return invite, organisation, role
+
+
+async def _find_account(session: AsyncSession, email: str) -> AppUser | None:
+    # Locked, so two invites cannot put one person in two organisations
+    return await session.scalar(
+        select(AppUser)
+        .where(func.lower(AppUser.email) == email, AppUser.deleted_at.is_(None))
+        .with_for_update()
+    )
+
+
+async def preview_invite(session: AsyncSession, token: str) -> InvitePreview:
+    invite, organisation, role = await _open_invite(session, token)
+    account = await _find_account(session, invite.email)
+    return InvitePreview(
+        organisation_name=organisation.name,
+        email=invite.email,
+        role_name=role.name,
+        is_owner=organisation.status == OrganisationStatus.INVITED,
+        has_account=account is not None,
+        expires_at=invite.expires_at,
+    )
+
+
+async def accept_invite(session: AsyncSession, data: InviteAcceptRequest) -> None:
+    invite, organisation, role = await _open_invite(
+        session, data.token.get_secret_value()
+    )
+    password = data.password.get_secret_value()
+    user = await _find_account(session, invite.email)
+    if user is None:
+        if data.name is None:
+            raise NameRequiredError
+        try:
+            user = await auth_service.add_user(
+                session, name=data.name, email=invite.email, password=password
+            )
+        except EmailInUseError as exc:
+            # The same email registered a moment ago
+            raise AlreadyInOrganisationError from exc
+    else:
+        if user.is_platform_admin or await _belongs_to_organisation(session, user.id):
+            raise AlreadyInOrganisationError
+        if not user.is_active:
+            raise AccountInactiveError
+        # Wrong passwords count towards the same lock as login
+        await auth_service.check_password(session, user, password, WrongPasswordError())
+
+    is_owner = organisation.status == OrganisationStatus.INVITED
+    membership = await _add_member(
+        session,
+        organisation_id=organisation.id,
+        user_id=user.id,
+        role_id=role.id,
+        is_owner=is_owner,
+        disabled_module_ids=invite.disabled_modules,
+    )
+    invite.status = InviteStatus.ACCEPTED
+    invite.accepted_at = datetime.now(UTC)
+    invite.accepted_user_id = user.id
+    invite.mark_updated(user.id)
+    if is_owner:
+        change_status(session, organisation, OrganisationStatus.ACTIVE, actor=user)
+    record_change(
+        session,
+        actor=user,
+        organisation_id=organisation.id,
+        action=AuditAction.INVITE_ACCEPTED,
+        entity=membership,
+        after={"email": invite.email, "role": role.name, "is_owner": is_owner},
+    )
+    await session.commit()
+
+
+# Members
+
+
+async def list_members(
+    session: AsyncSession,
+    organisation_id: str,
+    *,
+    page: PaginationParams,
+    search: str | None = None,
+    status: MembershipStatus | None = None,
+    membership_id: str | None = None,
+) -> tuple[list[MemberRead], int]:
+    query = (
+        select(Membership, AppUser)
+        .join(AppUser, AppUser.id == Membership.user_id)
+        .where(
+            Membership.organisation_id == organisation_id,
+            Membership.deleted_at.is_(None),
+            AppUser.deleted_at.is_(None),
+        )
+        .order_by(func.lower(AppUser.name), Membership.id)
+    )
+    if search:
+        query = query.where(
+            or_(
+                AppUser.name.icontains(search, autoescape=True),
+                AppUser.email.icontains(search, autoescape=True),
+            )
+        )
+    if status is not None:
+        query = query.where(Membership.status == status)
+    if membership_id is not None:
+        query = query.where(Membership.id == membership_id)
+
+    rows, total = await fetch_page(session, query, page)
+    ids = [membership.id for membership, _ in rows]
+    roles: dict[str, list[RoleSummary]] = defaultdict(list)
+    for role_membership_id, role in await session.execute(
+        select(MembershipRole.membership_id, OrganisationRole)
+        .join(OrganisationRole, OrganisationRole.id == MembershipRole.role_id)
+        .where(
+            MembershipRole.membership_id.in_(ids),
+            MembershipRole.deleted_at.is_(None),
+            OrganisationRole.deleted_at.is_(None),
+        )
+        .order_by(OrganisationRole.name)
+    ):
+        roles[role_membership_id].append(RoleSummary.model_validate(role))
+    disabled = await _disabled_modules(session, ids)
+    items = [
+        MemberRead(
+            id=membership.id,
+            user_id=user.id,
+            name=user.name,
+            email=user.email,
+            status=membership.status,
+            is_owner=membership.is_owner,
+            roles=roles.get(membership.id, []),
+            disabled_modules=list(disabled.get(membership.id, {}).values()),
+            joined_at=membership.created_at,
+        )
+        for membership, user in rows
+    ]
+    return items, total
+
+
+async def _read_member(
+    session: AsyncSession, organisation_id: str, membership_id: str
+) -> MemberRead:
+    items, _ = await list_members(
+        session,
+        organisation_id,
+        page=PaginationParams(),
+        membership_id=membership_id,
+    )
+    if not items:
+        raise NotFoundError
+    return items[0]
+
+
+async def _get_member(
+    session: AsyncSession, context: AuthContext, membership_id: str
+) -> Membership:
+    """Find a member to change, and lock the row. The owner is refused."""
+    # populate_existing: the person may be changing themselves, already read before the lock
+    membership = await session.scalar(
+        select(Membership)
+        .where(
+            Membership.id == membership_id,
+            Membership.organisation_id == context.organisation_id,
+            Membership.deleted_at.is_(None),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if membership is None:
+        raise NotFoundError
+    if membership.is_owner:
+        raise OwnerProtectedError
+    return membership
+
+
+async def _member_roles(
+    session: AsyncSession, membership_id: str
+) -> dict[str, MembershipRole]:
+    rows = await session.scalars(
+        select(MembershipRole).where(
+            MembershipRole.membership_id == membership_id,
+            MembershipRole.deleted_at.is_(None),
+        )
+    )
+    return {row.role_id: row for row in rows}
+
+
+async def _member_modules(
+    session: AsyncSession, membership_id: str
+) -> dict[str, MembershipModule]:
+    rows = await session.scalars(
+        select(MembershipModule).where(
+            MembershipModule.membership_id == membership_id,
+            MembershipModule.deleted_at.is_(None),
+        )
+    )
+    return {row.module_id: row for row in rows}
+
+
+async def update_member_status(
+    session: AsyncSession,
+    context: AuthContext,
+    membership_id: str,
+    status: MembershipStatus,
+) -> MemberRead:
+    membership = await _get_member(session, context, membership_id)
+    before = membership.status
+    if before != status:
+        if status == MembershipStatus.ACTIVE:
+            # Reactivating gives the person their access back
+            await _check_can_give(
+                session,
+                context,
+                list(await _member_roles(session, membership.id)),
+                list(await _member_modules(session, membership.id)),
+            )
+        else:
+            await auth_service.revoke_sessions(
+                session, membership.user_id, actor_id=context.user.id
+            )
+        membership.status = status
+        membership.mark_updated(context.user.id)
+        record_change(
+            session,
+            actor=context.user,
+            organisation_id=context.organisation_id,
+            action=AuditAction.MEMBER_STATUS_CHANGED,
+            entity=membership,
+            before={"status": before},
+            after={"status": status},
+        )
+        await session.commit()
+    return await _read_member(session, context.organisation_id, membership_id)
+
+
+async def remove_member(
+    session: AsyncSession, context: AuthContext, membership_id: str
+) -> None:
+    membership = await _get_member(session, context, membership_id)
+    actor_id = context.user.id
+    for role in (await _member_roles(session, membership.id)).values():
+        role.mark_deleted(actor_id)
+    for module in (await _member_modules(session, membership.id)).values():
+        module.mark_deleted(actor_id)
+    membership.mark_deleted(actor_id)
+    await auth_service.revoke_sessions(session, membership.user_id, actor_id=actor_id)
+    record_change(
+        session,
+        actor=context.user,
+        organisation_id=context.organisation_id,
+        action=AuditAction.MEMBER_REMOVED,
+        entity=membership,
+        before={"user_id": membership.user_id},
+    )
+    await session.commit()
+
+
+async def set_member_modules(
+    session: AsyncSession,
+    context: AuthContext,
+    membership_id: str,
+    disabled_codes: Collection[str],
+) -> MemberRead:
+    membership = await _get_member(session, context, membership_id)
+    wanted = {m.id: m.code for m in await _find_modules(session, disabled_codes)}
+    current = await _member_modules(session, membership.id)
+    before = (await _disabled_modules(session, [membership.id])).get(membership.id, {})
+
+    switched_on = set(current) - set(wanted)
+    if switched_on:
+        # Everything except the modules being switched on now is left out of the check
+        role_ids = list(await _member_roles(session, membership.id))
+        access = await _role_access(session, role_ids)
+        unaffected = {module_id for _, module_id, _ in access} - switched_on
+        await _check_can_give(session, context, role_ids, unaffected)
+    for module_id in switched_on:
+        current[module_id].mark_deleted(context.user.id)
+    for module_id in set(wanted) - set(current):
+        _disable_module(session, membership, module_id, actor_id=context.user.id)
+    record_change(
+        session,
+        actor=context.user,
+        organisation_id=context.organisation_id,
+        action=AuditAction.MEMBER_MODULES_CHANGED,
+        entity=membership,
+        before={"disabled_modules": sorted(before.values())},
+        after={"disabled_modules": sorted(wanted.values())},
+    )
+    await session.commit()
+    return await _read_member(session, context.organisation_id, membership_id)
+
+
+async def set_member_roles(
+    session: AsyncSession,
+    context: AuthContext,
+    membership_id: str,
+    role_ids: Collection[str],
+) -> MemberRead:
+    membership = await _get_member(session, context, membership_id)
+    roles = await _find_roles(session, context.organisation_id, role_ids)
+    wanted = {role.id for role in roles}
+    current = await _member_roles(session, membership.id)
+    added = wanted - set(current)
+    if added:
+        disabled = await _member_modules(session, membership.id)
+        await _check_can_give(session, context, added, list(disabled))
+    for role_id in set(current) - wanted:
+        current[role_id].mark_deleted(context.user.id)
+    for role_id in added:
+        row = MembershipRole(
+            organisation_id=context.organisation_id,
+            membership_id=membership.id,
+            role_id=role_id,
+            assigned_by_membership_id=context.membership_id,
+        )
+        row.mark_created(context.user.id)
+        session.add(row)
+    record_change(
+        session,
+        actor=context.user,
+        organisation_id=context.organisation_id,
+        action=AuditAction.MEMBER_ROLES_CHANGED,
+        entity=membership,
+        before={"role_ids": sorted(current)},
+        after={"role_ids": sorted(wanted)},
+    )
+    await session.commit()
+    return await _read_member(session, context.organisation_id, membership_id)
+
+
+# Roles
+
+
+async def list_roles(
+    session: AsyncSession,
+    context: AuthContext,
+    *,
+    page: PaginationParams,
+    role_id: str | None = None,
+) -> tuple[list[RoleRead], int]:
+    query = (
+        select(OrganisationRole)
+        .where(
+            OrganisationRole.organisation_id == context.organisation_id,
+            OrganisationRole.deleted_at.is_(None),
+        )
+        .order_by(OrganisationRole.is_system.desc(), func.lower(OrganisationRole.name))
+    )
+    if role_id is not None:
+        query = query.where(OrganisationRole.id == role_id)
+    rows, total = await fetch_page(session, query, page)
+    ids = [role.id for (role,) in rows]
+    permissions: dict[str, list[str]] = defaultdict(list)
+    for permission_role_id, _, code in await _role_access(session, ids):
+        permissions[permission_role_id].append(code)
+    counts = await session.execute(
+        select(MembershipRole.role_id, func.count())
+        .where(MembershipRole.role_id.in_(ids), MembershipRole.deleted_at.is_(None))
+        .group_by(MembershipRole.role_id)
+    )
+    member_counts = {counted_role_id: count for counted_role_id, count in counts}
+    items = [
+        RoleRead(
+            id=role.id,
+            code=role.code,
+            name=role.name,
+            description=role.description,
+            is_system=role.is_system,
+            permissions=permissions.get(role.id, []),
+            member_count=member_counts.get(role.id, 0),
+        )
+        for (role,) in rows
+    ]
+    return items, total
+
+
+async def _read_role(
+    session: AsyncSession, context: AuthContext, role_id: str
+) -> RoleRead:
+    items, _ = await list_roles(
+        session, context, page=PaginationParams(), role_id=role_id
+    )
+    if not items:
+        raise NotFoundError
+    return items[0]
+
+
+async def get_access_options(
+    session: AsyncSession, context: AuthContext
+) -> AccessOptions:
+    modules = [
+        module
+        for module, enabled in await list_modules(session, context.organisation_id)
+        if enabled
+    ]
+    permissions = await session.scalars(
+        select(Permission)
+        .where(
+            Permission.module_id.in_([module.id for module in modules]),
+            Permission.deleted_at.is_(None),
+        )
+        .order_by(Permission.code)
+    )
+    options: dict[str, list[PermissionOption]] = defaultdict(list)
+    for permission in permissions:
+        options[permission.module_id].append(
+            PermissionOption(
+                code=permission.code,
+                description=permission.description,
+                can_give=permission.code in context.permissions,
+            )
+        )
+    return AccessOptions(
+        modules=[
+            ModuleOption(
+                code=module.code,
+                name=module.name,
+                permissions=options.get(module.id, []),
+            )
+            for module in modules
+        ]
+    )
+
+
+async def _find_permissions(
+    session: AsyncSession, codes: Collection[str]
+) -> dict[str, Permission]:
+    permissions = await session.scalars(
+        select(Permission).where(
+            Permission.code.in_(set(codes)), Permission.deleted_at.is_(None)
+        )
+    )
+    found = {permission.code: permission for permission in permissions}
+    if len(found) != len(set(codes)):
+        raise UnknownPermissionError
+    return found
+
+
+async def create_role(
+    session: AsyncSession, context: AuthContext, data: RoleCreate
+) -> RoleRead:
+    permissions = await _find_permissions(session, data.permissions)
+    if not set(permissions) <= set(context.permissions):
+        raise AccessNotHeldError
+    role = OrganisationRole(
+        id=generate_id(),
+        organisation_id=context.organisation_id,
+        name=data.name,
+        description=data.description,
+    )
+    role.mark_created(context.user.id)
+    session.add(role)
+    await _flush_role(session)
+    _add_role_permissions(
+        session,
+        role,
+        permissions.values(),
+        actor_id=context.user.id,
+        membership_id=context.membership_id,
+    )
+    record_change(
+        session,
+        actor=context.user,
+        organisation_id=context.organisation_id,
+        action=AuditAction.ROLE_CREATED,
+        entity=role,
+        after={"name": data.name, "permissions": sorted(permissions)},
+    )
+    await session.commit()
+    return await _read_role(session, context, role.id)
+
+
+async def _flush_role(session: AsyncSession) -> None:
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise RoleNameInUseError from exc
+
+
+async def _get_custom_role(
+    session: AsyncSession, context: AuthContext, role_id: str
+) -> OrganisationRole:
+    # populate_existing: the person may have this role, already read before the lock
+    role = await session.scalar(
+        select(OrganisationRole)
+        .where(
+            OrganisationRole.id == role_id,
+            OrganisationRole.organisation_id == context.organisation_id,
+            OrganisationRole.deleted_at.is_(None),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if role is None:
+        raise NotFoundError
+    if role.is_system:
+        raise StarterRoleError
+    return role
+
+
+async def update_role(
+    session: AsyncSession, context: AuthContext, role_id: str, data: RoleUpdate
+) -> RoleRead:
+    role = await _get_custom_role(session, context, role_id)
+    changes = data.model_dump(exclude_unset=True)
+    if changes:
+        before = {name: getattr(role, name) for name in changes}
+        for name, value in changes.items():
+            setattr(role, name, value)
+        role.mark_updated(context.user.id)
+        await _flush_role(session)
+        record_change(
+            session,
+            actor=context.user,
+            organisation_id=context.organisation_id,
+            action=AuditAction.ROLE_UPDATED,
+            entity=role,
+            before=before,
+            after=changes,
+        )
+        await session.commit()
+    return await _read_role(session, context, role_id)
+
+
+async def _role_permission_rows(
+    session: AsyncSession, role_id: str
+) -> dict[str, RolePermission]:
+    rows = await session.execute(
+        select(Permission.code, RolePermission)
+        .join(Permission, Permission.id == RolePermission.permission_id)
+        .where(RolePermission.role_id == role_id, RolePermission.deleted_at.is_(None))
+    )
+    return {code: row for code, row in rows}
+
+
+async def set_role_permissions(
+    session: AsyncSession, context: AuthContext, role_id: str, codes: Collection[str]
+) -> RoleRead:
+    role = await _get_custom_role(session, context, role_id)
+    wanted = await _find_permissions(session, codes)
+    current = await _role_permission_rows(session, role.id)
+    added = set(wanted) - set(current)
+    # Permissions the role already has may stay, even if this person lacks them
+    if not added <= set(context.permissions):
+        raise AccessNotHeldError
+    for code in set(current) - set(wanted):
+        current[code].mark_deleted(context.user.id)
+    _add_role_permissions(
+        session,
+        role,
+        [wanted[code] for code in added],
+        actor_id=context.user.id,
+        membership_id=context.membership_id,
+    )
+    record_change(
+        session,
+        actor=context.user,
+        organisation_id=context.organisation_id,
+        action=AuditAction.ROLE_PERMISSIONS_CHANGED,
+        entity=role,
+        before={"permissions": sorted(current)},
+        after={"permissions": sorted(wanted)},
+    )
+    await session.commit()
+    return await _read_role(session, context, role_id)
+
+
+async def delete_role(
+    session: AsyncSession, context: AuthContext, role_id: str
+) -> None:
+    role = await _get_custom_role(session, context, role_id)
+    in_use = await session.scalar(
+        select(
+            or_(
+                exists().where(
+                    MembershipRole.role_id == role.id,
+                    MembershipRole.deleted_at.is_(None),
+                ),
+                # An expired invite counts too, because it can be renewed
+                exists().where(
+                    TeamInvite.role_id == role.id,
+                    TeamInvite.status == InviteStatus.PENDING,
+                    TeamInvite.deleted_at.is_(None),
+                ),
+            )
+        )
+    )
+    if in_use:
+        raise RoleInUseError
+    for row in (await _role_permission_rows(session, role.id)).values():
+        row.mark_deleted(context.user.id)
+    role.mark_deleted(context.user.id)
+    record_change(
+        session,
+        actor=context.user,
+        organisation_id=context.organisation_id,
+        action=AuditAction.ROLE_DELETED,
+        entity=role,
+        before={"name": role.name},
+    )
+    await session.commit()
+
+
+# Organisation
+
+
+async def get_organisation(
+    session: AsyncSession, context: AuthContext
+) -> OrganisationRead:
+    organisation, settings = await _load_organisation(session, context, lock=False)
+    return _organisation_read(organisation, settings)
+
+
+def _organisation_read(
+    organisation: Organisation, settings: OrganisationSettings
+) -> OrganisationRead:
+    return OrganisationRead(
+        id=organisation.id,
+        name=organisation.name,
+        slug=organisation.slug,
+        industry=organisation.industry,
+        brand_colour=organisation.brand_colour,
+        timezone=settings.timezone,
+        locale=settings.locale,
+    )
+
+
+async def _load_organisation(
+    session: AsyncSession, context: AuthContext, *, lock: bool
+) -> tuple[Organisation, OrganisationSettings]:
+    query = (
+        select(Organisation, OrganisationSettings)
+        .join(
+            OrganisationSettings,
+            OrganisationSettings.organisation_id == Organisation.id,
+        )
+        .where(
+            Organisation.id == context.organisation_id,
+            Organisation.deleted_at.is_(None),
+            OrganisationSettings.deleted_at.is_(None),
+        )
+    )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    row = (await session.execute(query)).first()
+    if row is None:
+        raise NotFoundError
+    organisation, settings = row
+    return organisation, settings
+
+
+async def update_organisation(
+    session: AsyncSession, context: AuthContext, data: OrganisationUpdate
+) -> OrganisationRead:
+    organisation, settings = await _load_organisation(session, context, lock=True)
+    changes = data.model_dump(exclude_unset=True)
+    if changes:
+        before = _organisation_read(organisation, settings).model_dump(
+            include=set(changes)
+        )
+        for name, value in changes.items():
+            if name in ("timezone", "locale"):
+                setattr(settings, name, value)
+                settings.updated_by_membership_id = context.membership_id
+                settings.mark_updated(context.user.id)
+            else:
+                setattr(organisation, name, value)
+                organisation.mark_updated(context.user.id)
+        record_change(
+            session,
+            actor=context.user,
+            organisation_id=context.organisation_id,
+            action=AuditAction.ORGANISATION_UPDATED,
+            entity=organisation,
+            before=before,
+            after=changes,
+        )
+        await session.commit()
+    return _organisation_read(organisation, settings)
+
+
+async def transfer_ownership(
+    session: AsyncSession,
+    organisation_id: str,
+    new_owner_id: str,
+    *,
+    actor: AppUser,
+    current_owner_id: str | None = None,
+) -> None:
+    """Make another active member the owner. The old owner stays an organisation admin.
+
+    `current_owner_id` is the membership of an owner who transfers their own ownership.
+    A platform admin leaves it out.
+    """
+    rows = await session.scalars(
+        select(Membership)
+        .where(
+            Membership.organisation_id == organisation_id,
+            Membership.deleted_at.is_(None),
+            or_(Membership.is_owner, Membership.id == new_owner_id),
+        )
+        .order_by(Membership.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    members = {member.id: member for member in rows}
+    new_owner = members.get(new_owner_id)
+    old_owner = next((m for m in members.values() if m.is_owner), None)
+    if current_owner_id is not None and (
+        old_owner is None or old_owner.id != current_owner_id
+    ):
+        # Ownership moved while this request was waiting
+        raise PermissionDeniedError
+    if new_owner is None:
+        raise NotFoundError
+    new_user = await session.get(AppUser, new_owner.user_id)
+    if (
+        new_owner.is_owner
+        or new_owner.status != MembershipStatus.ACTIVE
+        or new_user is None
+        or not new_user.is_active
+    ):
+        raise NewOwnerError
+
+    if old_owner is not None:
+        old_owner.is_owner = False
+        old_owner.mark_updated(actor.id)
+        # Saved first, because the database allows only one owner at any moment
+        await session.flush()
+    new_owner.is_owner = True
+    new_owner.mark_updated(actor.id)
+
+    # The owner is always an organisation admin with every module
+    admin_role = await _admin_role(session, organisation_id)
+    if admin_role.id not in await _member_roles(session, new_owner.id):
+        role = MembershipRole(
+            organisation_id=organisation_id,
+            membership_id=new_owner.id,
+            role_id=admin_role.id,
+            assigned_by_membership_id=current_owner_id,
+        )
+        role.mark_created(actor.id)
+        session.add(role)
+    for module in (await _member_modules(session, new_owner.id)).values():
+        module.mark_deleted(actor.id)
+    record_change(
+        session,
+        actor=actor,
+        organisation_id=organisation_id,
+        action=AuditAction.OWNERSHIP_TRANSFERRED,
+        entity=new_owner,
+        before={"owner_membership_id": old_owner.id if old_owner else None},
+        after={"owner_membership_id": new_owner.id},
+    )
+    await session.commit()

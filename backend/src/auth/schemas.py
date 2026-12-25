@@ -1,6 +1,7 @@
 from typing import Annotated
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -22,9 +23,27 @@ EmailAddress = Annotated[
 PersonName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
 ]
+
+
+def _check_new_password(value: SecretStr) -> SecretStr:
+    # Pydantic's own message for a secret speaks of "items", which users would not understand
+    length = len(value.get_secret_value())
+    if not PASSWORD_MIN_LENGTH <= length <= PASSWORD_MAX_LENGTH:
+        raise ValueError(
+            f"Must have {PASSWORD_MIN_LENGTH} to {PASSWORD_MAX_LENGTH} characters."
+        )
+    return value
+
+
 NewPassword = Annotated[
     SecretStr,
-    Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH),
+    AfterValidator(_check_new_password),
+    Field(
+        json_schema_extra={
+            "minLength": PASSWORD_MIN_LENGTH,
+            "maxLength": PASSWORD_MAX_LENGTH,
+        }
+    ),
 ]
 ExistingPassword = Annotated[
     SecretStr, Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)

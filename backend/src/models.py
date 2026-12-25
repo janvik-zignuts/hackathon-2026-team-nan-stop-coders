@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import Boolean, Computed, DateTime, MetaData, String, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -65,3 +65,7 @@ class AuditedBase(Base):
 
     def mark_updated(self, actor_id: str | None) -> None:
         self.updated_by = actor_id
+
+    def mark_deleted(self, actor_id: str | None) -> None:
+        self.deleted_at = datetime.now(UTC)
+        self.deleted_by = self.updated_by = actor_id

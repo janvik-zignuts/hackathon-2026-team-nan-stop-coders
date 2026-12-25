@@ -38,7 +38,7 @@ from src.auth.utils import (
     verify_password,
 )
 from src.config import settings
-from src.exceptions import AppError, UnauthorizedError
+from src.exceptions import AppError, PermissionDeniedError, UnauthorizedError
 from src.models import generate_id
 from src.organisations.constants import MembershipStatus, OrganisationStatus
 from src.organisations.models import (
@@ -84,6 +84,19 @@ class AuthContext:
     def is_owner(self) -> bool:
         return self.membership is not None and self.membership.is_owner
 
+    # A platform admin has no organisation, so organisation APIs refuse them here
+    @property
+    def organisation_id(self) -> str:
+        if self.organisation is None:
+            raise PermissionDeniedError
+        return self.organisation.id
+
+    @property
+    def membership_id(self) -> str:
+        if self.membership is None:
+            raise PermissionDeniedError
+        return self.membership.id
+
 
 # Logging in
 
@@ -101,7 +114,7 @@ async def login(
         # Takes as long as a real check, so timing does not reveal which emails exist
         await hash_password(password)
         raise InvalidCredentialsError
-    await _check_password(session, user, password, InvalidCredentialsError())
+    await check_password(session, user, password, InvalidCredentialsError())
     # Saved first: the reset count must stay even if access is refused below
     await session.commit()
 
@@ -120,7 +133,7 @@ async def login(
     return context, tokens
 
 
-async def _check_password(
+async def check_password(
     session: AsyncSession, user: AppUser, password: str, wrong_password: AppError
 ) -> None:
     """Check a password and count wrong ones. The caller must hold a lock on the user."""
@@ -281,6 +294,26 @@ async def revoke_sessions(
     )
 
 
+async def revoke_organisation_sessions(
+    session: AsyncSession, organisation_id: str, *, actor_id: str
+) -> None:
+    """Log out everyone in an organisation. The caller commits."""
+    now = datetime.now(UTC)
+    members = select(Membership.user_id).where(
+        Membership.organisation_id == organisation_id, Membership.deleted_at.is_(None)
+    )
+    await session.execute(
+        update(UserSession)
+        .where(
+            UserSession.user_id.in_(members),
+            UserSession.revoked_at.is_(None),
+            UserSession.deleted_at.is_(None),
+        )
+        .values(revoked_at=now, updated_at=now, updated_by=actor_id)
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def logout(session: AsyncSession, current: CurrentSession) -> None:
     await revoke_sessions(
         session,
@@ -313,7 +346,7 @@ async def change_password(
     )
     if user is None:
         raise UnauthorizedError
-    await _check_password(session, user, current_password, WrongCurrentPasswordError())
+    await check_password(session, user, current_password, WrongCurrentPasswordError())
 
     user.password_hash = await hash_password(new_password)
     user.mark_updated(user.id)
@@ -445,27 +478,47 @@ async def _load_access(
     return list(modules.values()), list(permissions)
 
 
-# Platform admins
+# Accounts
 
 
-async def create_platform_admin(
-    session: AsyncSession, data: PlatformAdminCreate
+async def add_user(
+    session: AsyncSession,
+    *,
+    name: str,
+    email: str,
+    password: str,
+    is_platform_admin: bool = False,
 ) -> AppUser:
-    """Called only by scripts/create_platform_admin.py. No API may set this flag."""
+    """Add an account to the caller's transaction. An email in use is refused."""
     user = AppUser(
         id=generate_id(),
-        name=data.name,
-        email=data.email,
-        password_hash=await hash_password(data.password.get_secret_value()),
-        is_platform_admin=True,
+        name=name,
+        email=email,
+        password_hash=await hash_password(password),
+        is_platform_admin=is_platform_admin,
     )
-    user.mark_created(None)
+    # People create their own account; a platform admin is created by a command
+    user.mark_created(None if is_platform_admin else user.id)
     session.add(user)
     try:
         await session.flush()
     except IntegrityError as exc:
         await session.rollback()
         raise EmailInUseError from exc
+    return user
+
+
+async def create_platform_admin(
+    session: AsyncSession, data: PlatformAdminCreate
+) -> AppUser:
+    """Called only by scripts/create_platform_admin.py. No API may set this flag."""
+    user = await add_user(
+        session,
+        name=data.name,
+        email=data.email,
+        password=data.password.get_secret_value(),
+        is_platform_admin=True,
+    )
     audit_service.record_event(
         session,
         action=AuditAction.PLATFORM_ADMIN_CREATED,

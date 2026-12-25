@@ -67,6 +67,15 @@ def require_permission(permission: str) -> Callable[..., Awaitable[AuthContext]]
     return check
 
 
+async def require_owner(context: ActiveUser) -> AuthContext:
+    if not context.is_owner:
+        raise PermissionDeniedError
+    return context
+
+
+Owner = Annotated[AuthContext, Depends(require_owner)]
+
+
 async def require_platform_admin(context: ActiveUser) -> AuthContext:
     if not context.user.is_platform_admin:
         raise PermissionDeniedError
