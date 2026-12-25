@@ -14,6 +14,12 @@ from pydantic import (
 )
 
 from src.campaigns.schemas import Notice
+from src.group_discussions.schemas import (
+    Brief,
+    DiscussionIntro,
+    DiscussionSetup,
+    TopicTitle,
+)
 from src.questions.constants import InterviewerRole
 from src.schemas import IdStr
 from src.voice_interviews.constants import (
@@ -23,12 +29,14 @@ from src.voice_interviews.constants import (
     MAX_OWN_QUESTIONS,
     MIN_MINUTES,
     BrowserEvent,
+    DiscussionChoice,
     EvaluationStatus,
     InvitationState,
     RecordingMode,
     ReviewResult,
     SessionStatus,
 )
+from voice_agent.contract import TranscriptPhase
 
 ShortText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
@@ -51,6 +59,33 @@ class InvitationQuestion(BaseModel):
     )
 
 
+class InvitationDiscussion(BaseModel):
+    """The group discussion of one candidate."""
+
+    choice: DiscussionChoice = Field(
+        default=DiscussionChoice.USE_ROUND,
+        description="`use_round`: as the interview round says; without a campaign that "
+        "is none. `off`: none. `custom`: `setup`",
+    )
+    setup: DiscussionSetup | None = Field(default=None, description="Only for `custom`")
+    topic_id: IdStr | None = Field(
+        default=None,
+        description="A topic of the bank for this person. It wins over the setup",
+    )
+    topic: TopicTitle = Field(
+        default="", description="Or an own topic for this person, without `topic_id`"
+    )
+    brief: Brief = Field(default="", description="Background, only with `topic`")
+
+    @model_validator(mode="after")
+    def _belongs_together(self) -> Self:
+        if (self.choice is DiscussionChoice.CUSTOM) != (self.setup is not None):
+            raise ValueError("Send `setup` for a custom discussion, and only then.")
+        if self.topic_id is not None and self.topic:
+            raise ValueError("Send either topic_id or topic.")
+        return self
+
+
 class InvitationCreate(BaseModel):
     starts_at: AwareDatetime | None = Field(
         default=None,
@@ -69,6 +104,10 @@ class InvitationCreate(BaseModel):
         default_factory=list,
         max_length=MAX_OWN_QUESTIONS,
         description="Extra questions for this person. They are always asked",
+    )
+    group_discussion: InvitationDiscussion = Field(
+        default_factory=InvitationDiscussion,
+        description="Held first in the same call, inside its minutes",
     )
 
     @field_validator("time_zone")
@@ -96,6 +135,9 @@ class InvitationRead(BaseModel):
     minutes: int
     recording_mode: RecordingMode
     questions: list[InvitationQuestion]
+    group_discussion: DiscussionSetup | None = Field(
+        description="As it was when the invitation was made. Null: none"
+    )
     consented_at: datetime | None
     is_no_show: bool = Field(description="The time passed and nobody joined")
 
@@ -152,6 +194,9 @@ class InterviewInfo(BaseModel):
     server_now: datetime
     recording_mode: RecordingMode = Field(description="What will really be recorded")
     interviewers: list[InterviewerIntro]
+    discussion: DiscussionIntro | None = Field(
+        description="The group discussion that comes first, inside `minutes`. Null: none"
+    )
     consent: ConsentRead
     next_steps: str
 
@@ -246,14 +291,73 @@ class QuestionRead(BaseModel):
     answered_at: datetime | None
 
 
+class RecordedMoment(BaseModel):
+    recording_id: str = Field(description="Ask for a playback link of this part")
+    offset_ms: int = Field(description="Where to start in this part")
+
+
 class TranscriptLineRead(BaseModel):
     id: str
     speaker: Literal["candidate", "agent"]
     name: str
+    part: Literal["discussion", "interview"]
+    speaker_id: str | None = Field(description="Null for the candidate")
     text: str
     was_interrupted: bool
+    interrupted_by: str | None = Field(
+        description="Name of who cut in. Empty for the candidate, null when unknown"
+    )
     started_at: datetime
     ended_at: datetime
+    round_id: str | None = Field(description="Null in older interviews")
+    phase: TranscriptPhase | None = Field(description="Null in older interviews")
+    is_fixed_line: bool = Field(
+        description="A set phrase of a group discussion, such as a time warning"
+    )
+    moment: RecordedMoment | None = Field(
+        description="Where to hear it. Null when there is nothing to play"
+    )
+
+
+class DiscussionSpeaker(BaseModel):
+    speaker_id: str = Field(description="`candidate`, or an AI participant")
+    name: str
+    is_moderator: bool
+    speaking_s: float
+    share: float = Field(description="Percent of all speaking time")
+    turns: int
+    interruptions_made: int
+    interruptions_received: int
+
+
+class DiscussionPoint(BaseModel):
+    label: str
+    speaker_id: str
+    side: Literal["for", "against", "neutral"]
+    rebutted_by: list[str]
+
+
+class DiscussionResult(BaseModel):
+    """Facts of the group discussion for a person to read. AI collected them."""
+
+    is_scored: bool = Field(
+        description="True: `GET /voice-interviews/{id}/discussion-evaluation` has the "
+        "score, or will have it soon"
+    )
+    topic: str
+    duration_s: int
+    has_finished: bool = Field(description="False when the call ended early")
+    speakers: list[DiscussionSpeaker]
+    invites: int = Field(description="How often someone asked the candidate to speak")
+    unanswered_invites: int = Field(
+        description="Being muted is counted apart and never here"
+    )
+    muted_reminders: int
+    candidate_points: list[DiscussionPoint]
+    responded_to: list[DiscussionPoint] = Field(
+        description="Points of others that the candidate answered"
+    )
+    candidate_summarised: bool | None = Field(description="Null: nobody asked for it")
 
 
 class TranscriptRead(BaseModel):
@@ -261,6 +365,40 @@ class TranscriptRead(BaseModel):
     questions: list[QuestionRead]
     lines: list[TranscriptLineRead]
     chat: list[ChatRead]
+    discussion: DiscussionResult | None = Field(
+        description="Null when there was no group discussion"
+    )
+
+
+class ExportedEntry(BaseModel):
+    """A line, a typed message or an event, in the order in which it happened."""
+
+    type: Literal["line", "message", "event"]
+    at: datetime
+    clock: str = Field(description="From the start of the recording or interview")
+    phase: TranscriptPhase | None = None
+    role: Literal["candidate", "interviewer", "moderator", "participant"] | None = None
+    name: str = ""
+    text: str
+    was_interrupted: bool = False
+    interrupted_by: str | None = None
+    recording_id: str | None = None
+    offset_ms: int | None = None
+
+
+class ExportedTranscript(BaseModel):
+    version: int = 1
+    session_id: str
+    started_at: datetime | None
+    ended_at: datetime | None
+    discussion_topic: str | None
+    entries: list[ExportedEntry]
+
+
+class TranscriptExport(BaseModel):
+    filename: str
+    mime_type: str
+    content: str = Field(description="Save it as a file with the given name")
 
 
 class EventRead(BaseModel):

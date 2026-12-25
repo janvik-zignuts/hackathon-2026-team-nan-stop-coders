@@ -6,10 +6,10 @@ export function AskSection() {
     <LandingSection id="ask" labelledBy="ask-title" className="bg-secondary">
       <div className="flex flex-col gap-6">
         <div className="flex max-w-180 flex-col gap-2">
-          <SectionTitle id="ask-title">Pick a field and see what they ask</SectionTitle>
+          <SectionTitle id="ask-title">Meet the interviewers: pick a field and listen in</SectionTitle>
           <Lead>
-            Every candidate for a job is scored on the same points. Three interviewers ask and follow up, and you decide
-            who to hire.
+            Every candidate is met by an HR interviewer, a field expert and a manager. These are examples: the real
+            questions come from your job description, and you can edit them.
           </Lead>
         </div>
         <AskPanel />

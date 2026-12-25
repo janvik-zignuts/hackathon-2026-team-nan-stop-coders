@@ -193,11 +193,18 @@ async def _save(
                 seq=record.seq,
                 speaker=record.speaker,
                 agent_name=_name(voice, record.agent_id),
+                speaker_id=record.agent_id,
                 turn_id=await _known_turn(session, voice, record.question_id),
                 body=record.text,
                 was_interrupted=record.interrupted,
+                interrupted_by=record.interrupted_by,
                 started_at=record.started_at,
                 ended_at=record.ended_at,
+                round_id=record.round_id,
+                phase=record.phase,
+                is_fixed_line=record.is_fixed_line,
+                longest_pause_ms=record.longest_pause_ms,
+                long_pauses=record.long_pauses,
             )
         case live_contract.ChatRecord():
             await _insert(
@@ -255,6 +262,16 @@ async def _save(
                 voice.checkpoint_sequence = record.sequence
                 voice.checkpoint_at = record.at
                 voice.mark_updated(None)
+        case live_contract.DiscussionSummaryRecord():
+            voice.discussion_summary = record.model_dump(
+                mode="json", exclude={"kind", "record_id", "at", "round_id"}
+            )
+            voice.mark_updated(None)
+        case live_contract.DiscussionLedgerRecord():
+            voice.discussion_ledger = record.model_dump(
+                mode="json", exclude={"kind", "record_id", "at", "round_id"}
+            )
+            voice.mark_updated(None)
         case live_contract.CompleteRecord():
             return await _complete(session, voice, epoch, record)
     return SAVED
@@ -273,7 +290,7 @@ def _name(voice: VoiceSession, agent_id: str | None) -> str:
     for agent in voice.plan["agents"]:
         if agent["agent_id"] == agent_id:
             return agent["display_name"]
-    return ""
+    return live_contract.names_in_discussion(voice.plan).get(agent_id or "", "")
 
 
 async def _known_turn(

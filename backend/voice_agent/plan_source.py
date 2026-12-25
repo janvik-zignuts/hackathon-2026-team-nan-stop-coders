@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 # The interview_id in the sample plan. Messages to the page accept only a UUID
 FIXTURE_ID = "0adbb077-1d0f-5c5a-a04c-08b3a48bee78"
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "sample_live_plan.json"
+GD_FIXTURE_ID = "1d2e2e2f-7a2a-5343-b0e3-91d54a9a64e6"
+GD_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "sample_gd_plan.json"
+FIXTURE_IDS = frozenset({FIXTURE_ID, GD_FIXTURE_ID})
 REQUEST_TIMEOUT_S = 5.0
 # Together longer than a short restart of the backend
 RETRY_DELAYS_S = (0.5, 1.0, 2.0, 4.0)
@@ -53,11 +56,14 @@ class PlanSource(Protocol):
 class FixturePlanSource:
     """The sample interview. It exists only here, so nothing is claimed or recorded."""
 
+    def __init__(self, path: Path = FIXTURE_PATH) -> None:
+        self._path = path
+
     async def claim(self, interview_id: str, worker_id: str) -> ClaimResult:
         return ClaimResult(
             epoch=1,
             lease_s=30,
-            plan=parse_plan(FIXTURE_PATH.read_text(encoding="utf-8")),
+            plan=parse_plan(self._path.read_text(encoding="utf-8")),
             checkpoint=None,
             recording="off",
         )
@@ -170,6 +176,8 @@ def create_http_client(settings: AgentSettings) -> httpx.AsyncClient:
 def create_plan_source(
     settings: AgentSettings, interview_id: str, client: httpx.AsyncClient
 ) -> PlanSource:
+    if interview_id == GD_FIXTURE_ID:
+        return FixturePlanSource(GD_FIXTURE_PATH)
     if interview_id == FIXTURE_ID or settings.PLAN_SOURCE is PlanSourceKind.FIXTURE:
         return FixturePlanSource()
     return HttpPlanSource(client)

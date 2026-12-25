@@ -23,6 +23,11 @@ class Level(StrEnum):
     HARD = "hard"
 
 
+class TopicOwner(StrEnum):
+    VERVIQ = "verviq"
+    OWN = "own"
+
+
 class AuditAction(StrEnum):
     CREATED = "discussion_topic.created"
     UPDATED = "discussion_topic.updated"

@@ -75,6 +75,10 @@ class InterviewInvitation(AuditedBase):
         server_default=text("'[]'::jsonb"),
         comment="Questions the team added: [{text, skill, asked_by, is_practical}]",
     )
+    group_discussion: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        comment="Setup of the group discussion with its topic, copied when it was sent",
+    )
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), comment="Withdrawn or replaced"
     )
@@ -180,6 +184,14 @@ class VoiceSession(AuditedBase):
     latency: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True), comment="Reply times, for technical people"
     )
+    discussion_summary: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        comment="Facts of the group discussion: speaking time, points. Never a mark",
+    )
+    discussion_ledger: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        comment="Every point of the group discussion, who made it and who answered it",
+    )
     evaluation_status: Mapped[str] = mapped_column(
         String(20),
         server_default=text("'none'"),
@@ -220,10 +232,34 @@ class TranscriptLine(AuditedBase):
     agent_name: Mapped[str] = mapped_column(
         String(120), server_default=text("''"), comment="Which interviewer spoke"
     )
+    speaker_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH), comment="Person of the plan who spoke. Empty: candidate"
+    )
     turn_id: Mapped[str | None] = _turn_id("Question that was open")
     body: Mapped[str] = mapped_column(Text, comment="The words")
     was_interrupted: Mapped[bool] = mapped_column(
         server_default=text("false"), comment="Someone spoke over it"
+    )
+    interrupted_by: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        comment="candidate, or the person of the plan who cut in",
+    )
+    round_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        comment="Round of the plan. Empty: saved before rounds were noted",
+    )
+    phase: Mapped[str | None] = mapped_column(
+        String(20), comment="gd_opening / gd_discussion / gd_conclusion / interview"
+    )
+    is_fixed_line: Mapped[bool] = mapped_column(
+        server_default=text("false"),
+        comment="A set phrase, such as a time warning. Not an argument",
+    )
+    longest_pause_ms: Mapped[int | None] = mapped_column(
+        Integer, comment="Longest pause between two words. Empty: not measured"
+    )
+    long_pauses: Mapped[int | None] = mapped_column(
+        Integer, comment="Pauses of 2 seconds or more. Empty: not measured"
     )
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), comment="When it began"
@@ -249,7 +285,8 @@ class InterviewEvent(AuditedBase):
     session_id: Mapped[str] = _session_id()
     type: Mapped[str] = mapped_column(
         String(20),
-        comment="guardrail / system / control / integrity / language / hint / evidence",
+        comment="guardrail / system / control / integrity / language / hint / evidence / "
+        "discussion",
     )
     category: Mapped[str] = mapped_column(String(60), comment="What happened")
     detail: Mapped[str] = mapped_column(

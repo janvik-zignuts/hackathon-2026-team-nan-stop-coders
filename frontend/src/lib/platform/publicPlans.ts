@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 
 import { api } from '@/lib/api/client';
 import { urls } from '@/lib/api/urls';
@@ -29,3 +29,10 @@ export const publicPlanQueries = {
       queryFn: ({ signal }) => api.get<{ items: PublicPlan[] }>(urls.BILLING.PLANS, { signal }),
     }),
 };
+
+/** For the landing page. The plans rarely change, so coming back to the page does not load them again. */
+export const usePublicPlans = () => useQuery({ ...publicPlanQueries.list(), staleTime: 5 * 60_000 });
+
+/** "90 days", or "No end date". */
+export const formatValidity = (days: number | null) =>
+  days === null ? 'No end date' : `${days} ${days === 1 ? 'day' : 'days'}`;

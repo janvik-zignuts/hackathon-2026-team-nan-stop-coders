@@ -21,6 +21,8 @@ A voice interview is a way to do an attempt (`attempt.mode = voice`), next to th
 4. **Call.** The agent claims the session and saves everything as [records](../../verviq-live-interview-contract.md).
 5. **End.** The answers are handed in and a job writes the assessment. A person decides.
 
+A call can begin with a [group discussion with AI participants](group-discussions.md), which has [its own score](group-discussion-scores.md). The interview after it does not change.
+
 ## Who decides what
 
 Python runs the interview; the language model reads a reply and proposes. The orchestrator checks each proposal:
@@ -67,6 +69,7 @@ Without a campaign there are no sections: one panel of three interviewers asks a
 | Nobody joins | Marked as a no-show when the time is over |
 | Candidate's data is deleted during the call | The call and its recording stop, and the file is deleted |
 | Recording fails | The interview goes on; the recording shows as failed |
+| No recording was made | The interview goes on; the reason is saved and shown |
 
 ## Jobs and regular work
 
@@ -75,6 +78,7 @@ The existing worker (`python -m scripts.worker`) runs all of it. No Redis is use
 | Job | Work |
 |---|---|
 | `evaluate_interview` | Assessment with evidence, missing points and limits |
+| `evaluate_discussion` | [Score of the group discussion](group-discussion-scores.md) |
 | `stop_recording` | Ends the recording at the provider |
 | `process_recording` | FFmpeg, private upload, deletes the original. The last try keeps the original, so it can always be played |
 | `analyse_speakers` | Optional second-voice note |

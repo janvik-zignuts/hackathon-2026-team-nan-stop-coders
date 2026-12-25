@@ -254,6 +254,11 @@ def choose_expert(roles: Sequence[InterviewerRole]) -> InterviewerRole:
     return roles[0]
 
 
+def count_discussion_minutes(setup: InterviewSetup) -> int:
+    """What the group discussion takes from the time of the round."""
+    return setup.group_discussion.minutes if setup.group_discussion else 0
+
+
 def count_resume_questions(setup: InterviewSetup, must_ask: int) -> int:
     """How many questions about the resume make the chosen mix."""
     if not setup.resume_percent or not must_ask:
@@ -264,6 +269,7 @@ def count_resume_questions(setup: InterviewSetup, must_ask: int) -> int:
 
 def count_must_ask(setup: InterviewSetup, minutes: int, skills: int) -> int:
     """How many must-ask questions AI should write, so that the mix fits the time."""
+    minutes -= count_discussion_minutes(setup)
     total = max(1, minutes // MINUTES_PER_QUESTION)
     wanted = round(total * (100 - setup.resume_percent) / 100)
     lowest = min(max(skills, len(setup.interviewers)), MAX_MUST_ASK)
@@ -301,13 +307,19 @@ def find_interview_warnings(step: CampaignStep, asked_by: Sequence[str]) -> list
     setup = read_interview_setup(step)
     warnings: list[str] = []
     needed = len(asked_by) * MINUTES_PER_QUESTION
+    minutes = step.minutes - count_discussion_minutes(setup)
+    if minutes < step.minutes:
+        warnings.append(
+            f"The group discussion takes {step.minutes - minutes} of the "
+            f"{step.minutes} minutes, so {minutes} are left for the interview"
+        )
     resume = count_resume_questions(setup, len(asked_by))
-    if needed > step.minutes:
+    if needed > minutes:
         warnings.append(
             f"{len(asked_by)} must-ask questions need about {needed} minutes, and this "
-            f"interview has {step.minutes}. Add time or remove some questions"
+            f"interview has {minutes}. Add time or remove some questions"
         )
-    elif needed + resume * MINUTES_PER_QUESTION > step.minutes:
+    elif needed + resume * MINUTES_PER_QUESTION > minutes:
         warnings.append(
             "Some resume questions may be left out, because the time may not be enough"
         )
@@ -317,9 +329,9 @@ def find_interview_warnings(step: CampaignStep, asked_by: Sequence[str]) -> list
         if asked_by and lead.role not in asked_by
     ]
     chosen = sum(lead.minutes or 0 for lead in setup.interviewers)
-    if chosen > step.minutes:
+    if chosen > minutes:
         warnings.append(
-            f"The sections take {chosen} minutes, and this interview has {step.minutes}. "
+            f"The sections take {chosen} minutes, and this interview has {minutes}. "
             "Every section will be a little shorter"
         )
     for lead in setup.interviewers:

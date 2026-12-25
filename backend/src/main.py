@@ -35,6 +35,8 @@ from src.exceptions import (
     validation_exception_handler,
 )
 from src.files.router import router as files_router
+from src.gd_evaluations.router import router as gd_evaluations_router
+from src.group_discussions.router import router as group_discussions_router
 from src.interview_agent.router import router as interview_agent_router
 from src.interviews.router import router as interviews_router
 from src.jobs.router import router as jobs_router
@@ -128,6 +130,8 @@ api_v1.include_router(platform_billing_router)
 api_v1.include_router(ai_interviewers_router)
 api_v1.include_router(discussion_topics_router)
 api_v1.include_router(team_topics_router)
+api_v1.include_router(group_discussions_router)
+api_v1.include_router(gd_evaluations_router)
 api_v1.include_router(analytics_router)
 api_v1.include_router(files_router)
 api_v1.include_router(work_tasks_router)

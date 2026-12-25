@@ -23,8 +23,10 @@ from src.campaigns.exceptions import (
 )
 from src.campaigns.models import Campaign, CampaignJob, CampaignStep
 from src.campaigns.schemas import InterviewSetup, StepRead
+from src.discussion_topics import service as topic_service
 from src.exceptions import NotFoundError
 from src.files import service as file_service
+from src.group_discussions.constants import MIN_INTERVIEW_MINUTES, TopicSource
 from src.jobs import service as campaign_job_service
 from src.jobs.service import LinkedJob
 from src.projects.exceptions import ProjectsNotAvailableError
@@ -467,6 +469,27 @@ async def save_content(
     return await _read_job_rounds(session, campaign, linked)
 
 
+async def _check_discussion(
+    session: AsyncSession, context: AuthContext, setup: InterviewSetup, minutes: int
+) -> None:
+    """The topic must exist, and the interview needs time after the discussion."""
+    discussion = setup.group_discussion
+    if discussion is None:
+        return
+    if minutes - discussion.minutes < MIN_INTERVIEW_MINUTES:
+        raise InvalidFieldError(
+            "body.group_discussion.minutes", RoundMessage.DISCUSSION_TOO_LONG
+        )
+    if discussion.topic_source is TopicSource.BANK:
+        topic = await topic_service.find_topic(
+            session, context.organisation_id, discussion.topic_id or ""
+        )
+        if topic is None:
+            raise InvalidFieldError(
+                "body.group_discussion.topic_id", RoundMessage.TOPIC_NOT_FOUND
+            )
+
+
 async def save_interview_setup(
     session: AsyncSession,
     context: AuthContext,
@@ -483,8 +506,15 @@ async def save_interview_setup(
     skills = await campaign_service.list_job_skills(session, linked.link.id)
     if problem := utils.find_section_problem(setup, skills):
         raise InvalidFieldError("body.interviewers", problem)
-    values = setup.model_dump(mode="json", include=set(InterviewSetup.model_fields))
-    if values != step.interview_setup:
+    current = utils.read_interview_setup(step)
+    if "group_discussion" not in setup.model_fields_set:
+        # A page that does not know the discussion must not remove it
+        setup = setup.model_copy(update={"group_discussion": current.group_discussion})
+    await _check_discussion(session, context, setup, step.minutes)
+    fields = set(InterviewSetup.model_fields)
+    values = setup.model_dump(mode="json", include=fields)
+    # Read again, because older rows do not have every field
+    if not step.interview_setup or values != current.model_dump(mode="json"):
         step.interview_setup = values
         is_live = await campaign_service.must_stay_complete(
             session, campaign, linked.link
@@ -512,6 +542,7 @@ async def save_interview_setup(
                 "step_id": step.id,
                 "roles": [lead.role for lead in setup.interviewers],
                 "resume_percent": setup.resume_percent,
+                "has_group_discussion": setup.group_discussion is not None,
             },
         )
     await session.commit()

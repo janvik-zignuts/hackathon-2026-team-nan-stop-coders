@@ -76,7 +76,7 @@ def load_cases() -> list[Case]:
 
 
 def make_input(plan: LivePlan, reply: str) -> TurnInput:
-    round_ = plan.rounds[1]
+    round_ = plan.interview_rounds[1]
     item, following = round_.items[:2]
     agent = next(a for a in plan.agents if a.agent_id == round_.lead_agent_id)
     return TurnInput(
