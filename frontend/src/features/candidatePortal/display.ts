@@ -8,6 +8,7 @@ export const languageNames: Record<CodeLanguage, string> = {
   python: 'Python',
   javascript: 'JavaScript',
   java: 'Java',
+  cpp: 'C++',
 };
 
 export const helpLabels: Record<HelpType, string> = {

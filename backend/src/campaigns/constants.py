@@ -32,10 +32,8 @@ class StepKind(StrEnum):
 
     TEST = "test"
     INTERVIEW = "interview"
-    ROLEPLAY = "roleplay"
     WORK_TASK = "work_task"
-    # Happens outside Verviq. The team enters the scores
-    EXTERNAL = "external"
+    GROUP_DISCUSSION = "group_discussion"
 
 
 class Proof(StrEnum):
@@ -43,9 +41,7 @@ class Proof(StrEnum):
 
     KNOW = "know"
     EXPLAIN = "explain"
-    HANDLE_PERSON = "handle_person"
     MAKE = "make"
-    DO_PHYSICALLY = "do_physically"
 
 
 class Monitoring(StrEnum):
@@ -103,11 +99,10 @@ NAME_MAX_LENGTH = 120
 DESCRIPTION_MAX_LENGTH = 20_000
 MAX_SKILLS = 20
 MAX_TOPICS = 10
-MAX_ROUNDS = 4
+MAX_ROUNDS = 10
 MIN_MINUTES = 5
 MAX_MINUTES = 90
 # A round outside Verviq can take a whole working day
-MAX_EXTERNAL_MINUTES = 480
 LAST_SETUP_STEP = 4
 FULL_SHARE = 100
 MAX_INTERVIEWERS = 5

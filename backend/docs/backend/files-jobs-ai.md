@@ -33,6 +33,7 @@ Rules for the function:
 - Filter by `job.organisation_id`.
 - It can run twice, so replace an earlier result instead of adding a second one.
 - For a problem that a retry cannot fix, raise `JobFailedError("file_has_no_text")`. The code is shown to the frontend.
+- When a candidate waits for the result, add the kind and its number of places to `LIVE_PLACES` in `scripts/worker.py`. These places are kept free, so the job never queues behind marking.
 - It has 5 minutes. A failure that may pass is tried 3 times in total, after 30 and then 60 seconds.
 
 ## Ask the AI

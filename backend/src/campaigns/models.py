@@ -217,7 +217,7 @@ class CampaignSkill(AuditedBase):
         ),
         CheckConstraint("weight BETWEEN 0 AND 100", name="ck_campaign_skill_weight"),
         CheckConstraint(
-            "proof IN ('know', 'explain', 'handle_person', 'make', 'do_physically')",
+            "proof IN ('know', 'explain', 'make')",
             name="ck_campaign_skill_proof_allowed",
         ),
         link_to_campaign_job("campaign_skill"),
@@ -250,8 +250,7 @@ class CampaignSkill(AuditedBase):
     )
     proof: Mapped[str | None] = mapped_column(
         String(20),
-        comment="How to prove it: know / explain / handle_person / make / "
-        "do_physically. Empty when nobody chose",
+        comment="How to prove it: know / explain / make. Empty when nobody chose",
     )
     score_guide: Mapped[Any] = mapped_column(
         JSONB,
@@ -302,11 +301,13 @@ class CampaignStep(AuditedBase):
     __tablename__ = "campaign_step"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('test', 'interview', 'roleplay', 'work_task', 'external')",
+            # Older kinds stay readable in rounds that were removed
+            "kind IN ('test', 'interview', 'work_task', 'group_discussion') "
+            "OR deleted_at IS NOT NULL",
             name="ck_campaign_step_kind_allowed",
         ),
         CheckConstraint(
-            "minutes BETWEEN 5 AND 90 OR (kind = 'external' AND minutes BETWEEN 5 AND 480)",
+            "minutes BETWEEN 5 AND 90 OR deleted_at IS NOT NULL",
             name="ck_campaign_step_minutes",
         ),
         CheckConstraint("weight BETWEEN 0 AND 100", name="ck_campaign_step_weight"),
@@ -331,7 +332,7 @@ class CampaignStep(AuditedBase):
         String(ID_LENGTH), comment="Job of the campaign"
     )
     kind: Mapped[str] = mapped_column(
-        String(20), comment="test / interview / roleplay / work_task / external"
+        String(20), comment="test / interview / work_task / group_discussion"
     )
     name: Mapped[str] = mapped_column(
         String(120), server_default=text("''"), comment="Name shown on screen"
@@ -350,8 +351,8 @@ class CampaignStep(AuditedBase):
     content: Mapped[Any] = mapped_column(
         JSONB,
         server_default=text("'{}'::jsonb"),
-        comment="roleplay, work_task, external: the scenario, brief or instructions, "
-        "with the scoring guide. A test and an interview have questions instead",
+        comment="work_task, group_discussion: the brief or topic, with the scoring "
+        "guide. A test and an interview have questions instead",
     )
     interview_setup: Mapped[Any] = mapped_column(
         JSONB,
@@ -374,9 +375,7 @@ class CampaignStep(AuditedBase):
         String(ID_LENGTH), ForeignKey("app_user.id"), index=True, comment="Who approved"
     )
     position: Mapped[int] = mapped_column(Integer, comment="0 for the first round")
-    minutes: Mapped[int] = mapped_column(
-        Integer, comment="Time limit, 5 to 90. An external round can take longer"
-    )
+    minutes: Mapped[int] = mapped_column(Integer, comment="Time limit, 5 to 90")
     weight: Mapped[int] = mapped_column(
         Integer, comment="Share of the overall score; all steps together make 100"
     )

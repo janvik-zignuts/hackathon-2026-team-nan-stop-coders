@@ -235,16 +235,16 @@ async def _reopen_round_of(
 async def _next_position(
     session: AsyncSession,
     model: type[TestQuestion] | type[InterviewQuestion],
-    campaign_job_id: str,
+    step: CampaignStep,
     *,
     adding: int,
     limit: int,
 ) -> int:
-    """Position for the next question. Refuses when the job would have too many."""
+    """Position for the next question. Refuses when the round would have too many."""
     count, last = (
         await session.execute(
             select(func.count(), func.max(model.position)).where(
-                model.campaign_job_id == campaign_job_id, model.deleted_at.is_(None)
+                model.step_id == step.id, model.deleted_at.is_(None)
             )
         )
     ).one()
@@ -352,7 +352,7 @@ async def add_test_question(
         skill_id=data.skill_id,
         source=QuestionSource.PERSON,
         position=await _next_position(
-            session, TestQuestion, linked.link.id, adding=1, limit=MAX_TEST_QUESTIONS
+            session, TestQuestion, step, adding=1, limit=MAX_TEST_QUESTIONS
         ),
         **content_values(data),
     )
@@ -542,7 +542,7 @@ async def add_interview_question(
         position=await _next_position(
             session,
             InterviewQuestion,
-            linked.link.id,
+            step,
             adding=1,
             limit=MAX_INTERVIEW_QUESTIONS,
         ),
@@ -770,7 +770,7 @@ async def add_from_saved(
     position = await _next_position(
         session,
         TestQuestion,
-        linked.link.id,
+        step,
         adding=len(ids),
         limit=MAX_TEST_QUESTIONS,
     )

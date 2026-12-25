@@ -6,32 +6,39 @@ from src.campaigns.constants import Proof, StepKind
 SUGGEST_ROUNDS_JOB = "suggest_rounds"
 WRITE_ROUND_JOB = "write_round"
 REWRITE_QUESTION_JOB = "rewrite_question"
+CHECK_PROJECT_JOB = "check_project"
 MATCH_ROUND_JOB = "match_round_request"
 
-# Each way to prove a skill has exactly one kind of round
+# Each way to prove a skill has one kind of round. A group discussion has no own proof: it
+# can also check skills with `explain`
 KIND_OF_PROOF: dict[Proof, StepKind] = {
     Proof.KNOW: StepKind.TEST,
     Proof.EXPLAIN: StepKind.INTERVIEW,
-    Proof.HANDLE_PERSON: StepKind.ROLEPLAY,
     Proof.MAKE: StepKind.WORK_TASK,
-    Proof.DO_PHYSICALLY: StepKind.EXTERNAL,
 }
 KIND_NAMES: dict[StepKind, str] = {
     StepKind.TEST: "Online test",
     StepKind.INTERVIEW: "AI interview",
-    StepKind.ROLEPLAY: "Roleplay",
     StepKind.WORK_TASK: "Work task",
-    StepKind.EXTERNAL: "External round",
+    StepKind.GROUP_DISCUSSION: "Group discussion",
 }
 # What candidates can take today. Add a kind here once its candidate or scoring side is
-# built, and publishing opens for it
-RUNNABLE_KINDS = (StepKind.TEST, StepKind.INTERVIEW)
+# built: publishing opens for it, and AI starts to suggest it
+RUNNABLE_KINDS = frozenset(StepKind) - {StepKind.GROUP_DISCUSSION}
 QUESTION_KINDS = frozenset({StepKind.TEST, StepKind.INTERVIEW})
 
 MIN_SUGGESTED_ROUNDS = 2
+# A person can add more, up to MAX_ROUNDS
+MAX_SUGGESTED_ROUNDS = 4
 DEFAULT_PASS_MARK = 50
 MAX_CRITERIA = 10
+# Files that HR gives to the candidates of a work task
+MAX_ATTACHMENTS = 5
 REQUEST_MAX_LENGTH = 300
+# People in one group of a group discussion
+MIN_GROUP = 3
+MAX_GROUP = 12
+DEFAULT_GROUP = (4, 8)
 # One interview question with its answer and a follow-up
 MINUTES_PER_QUESTION = 2
 MAX_RESUME_QUESTIONS = 10
@@ -46,6 +53,8 @@ class SubmitAs(StrEnum):
     FILE = "file"
     LINK = "link"
     CODE = "code"
+    # Several files, with tests and a live preview
+    PROJECT = "project"
 
 
 class FileType(StrEnum):
@@ -78,6 +87,7 @@ class RoundMessage:
     FETCHED = "Rounds fetched successfully."
     PLAN_STARTED = "AI is preparing the rounds."
     CONTENT_STARTED = "AI is preparing the content."
+    CHECK_STARTED = "The hidden tests are being checked."
     QUESTION_STARTED = "AI is writing a new question."
     MATCH_STARTED = "AI is looking for a round that fits."
     MATCH_FETCHED = "Request fetched successfully."
@@ -93,6 +103,10 @@ class RoundMessage:
     SKILLS_FIRST = "Approve the skills first."
     PLAN_FIRST = "Approve the rounds first."
     HAS_QUESTIONS = "This round has questions. Change those instead."
+    GROUP_ORDER = "The largest group cannot be smaller than the smallest group."
+    NOT_A_PROJECT = "Only a project has hidden tests to check."
+    CHECK_NEEDS = "Add and save the hidden tests and a solution first."
+    FILE_UNKNOWN = "This file was not found. Please upload it again."
     WRONG_KIND = "This content does not fit this kind of round."
     SKILL_UNKNOWN = "This skill does not belong to this job."
     NOT_READY = "This round is not complete yet."

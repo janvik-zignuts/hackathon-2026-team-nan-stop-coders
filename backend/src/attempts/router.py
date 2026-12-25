@@ -16,8 +16,6 @@ from src.attempts.schemas import (
     NoticeAccept,
     OwnWarning,
     OwnWarnings,
-    RunRead,
-    RunRequest,
     StepNotice,
     SubmitRead,
     WarningsCreate,
@@ -93,8 +91,8 @@ async def accept_step_notice(
         "Requires the candidate session. Returns 201 for a new attempt and 200 for the "
         "one that is already running, also after a refresh. If the time of a running "
         "test is over, it is submitted and returned with the state `submitted`. Load "
-        "the questions next, with `GET /candidate/attempts/{attempt_id}` for a test and "
-        "`GET /candidate/attempts/{attempt_id}/interview` for an interview."
+        "the content next: `GET /candidate/attempts/{attempt_id}` for a test, and the "
+        "same with `/interview` or `/work-task` for the other kinds."
     ),
     responses={
         200: {
@@ -127,7 +125,7 @@ async def start_attempt(
             session, candidate, step_id, body.mode
         )
         if is_new and step.kind == StepKind.INTERVIEW:
-            await interview_service.start_interview(session, candidate, attempt)
+            await interview_service.start_interview(session, candidate, attempt, step)
         # One commit, so an interview never exists without its first question
         await session.commit()
         status_code = status.HTTP_201_CREATED if is_new else status.HTTP_200_OK
@@ -198,35 +196,6 @@ async def save_answer(
             AttemptMessage.ANSWER_SAVED,
             AnswerSaved(question_id=question_id, saved_at=saved_at),
         )
-    except Exception as exc:
-        raise_api_error(exc)
-
-
-@router.post(
-    "/attempts/{attempt_id}/run",
-    operation_id="run_code",
-    summary="Ask to run the sample tests",
-    description=(
-        "Requires the candidate session. There is no safe place to run code yet, so "
-        "`available` is always false and nothing is run or saved. Show the message, and "
-        "save the code with the answer API."
-    ),
-    responses=error_responses(
-        {
-            401: NO_SESSION,
-            403: WRONG_ORIGIN,
-            404: NOT_FOUND,
-            409: NOT_RUNNING,
-            422: "Validation failed, or not a code question",
-        }
-    ),
-)
-async def run_code(
-    attempt_id: IdStr, body: RunRequest, candidate: CurrentCandidate, session: DbSession
-) -> ApiResponse[RunRead]:
-    try:
-        result = await service.run_code(session, candidate, attempt_id, body)
-        return success(AttemptMessage.RUN_CHECKED, result)
     except Exception as exc:
         raise_api_error(exc)
 
@@ -361,7 +330,7 @@ async def change_attempt_mode(
     operation_id="submit_attempt",
     summary="Finish a step",
     description=(
-        "Requires the candidate session. For a test and to end an interview. Submitting "
+        "Requires the candidate session. For every kind, and to end an interview. Submitting "
         "again returns the same result. Save the last answer and send waiting warnings "
         "first."
     ),

@@ -3,7 +3,7 @@ from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +20,7 @@ from src.attempts.constants import (
     SAME_WARNING_WITHIN,
     STEP_STARTED_ACTION,
     STEP_SUBMITTED_ACTION,
+    VOICE_KINDS,
     AttemptMessage,
     AttemptMode,
     AttemptState,
@@ -54,14 +55,13 @@ from src.attempts.schemas import (
     ChoiceAnswer,
     CodeAnswer,
     ExplanationCreate,
-    RunRead,
-    RunRequest,
     SavedAnswer,
     StepNotice,
     SubmitRead,
     TextAnswer,
     WarningCreate,
 )
+from src.attempts.utils import shuffle_ids, shuffle_options
 from src.audit.service import SYSTEM_ACTOR, record_event
 from src.background_jobs.service import add_job
 from src.billing import service as billing_service
@@ -80,7 +80,9 @@ from src.questions import service as question_service
 from src.questions.constants import QuestionType
 from src.questions.models import TestQuestion
 from src.reviews.models import StepLeftOut
+from src.rounds.constants import RUNNABLE_KINDS
 from src.voice_interviews.models import VoiceSession
+from src.work_tasks.models import WorkFile, WorkSubmission
 
 ANSWER_TYPES = {
     QuestionType.CHOICE: ChoiceAnswer,
@@ -239,8 +241,12 @@ async def finish_attempt(
 
     if step.kind == StepKind.TEST:
         marks = await _build_test_marks(session, attempt, step)
-    else:
+    elif step.kind == StepKind.INTERVIEW:
         marks = await _build_interview_marks(session, attempt)
+    else:
+        marks = _build_criteria_marks(
+            attempt, step, is_empty=not await _has_result(session, attempt, step)
+        )
     for mark in marks:
         mark.mark_created(None)
     session.add_all(marks)
@@ -274,7 +280,7 @@ async def _build_test_marks(
     session: AsyncSession, attempt: Attempt, step: CampaignStep
 ) -> list[Mark]:
     questions = await question_service.list_test_questions(
-        session, step.campaign_job_id, approved_only=True
+        session, step.campaign_job_id, step_id=step.id, approved_only=True
     )
     answers = {
         answer.question_id: answer.value
@@ -326,6 +332,45 @@ async def _build_interview_marks(session: AsyncSession, attempt: Attempt) -> lis
         )
         for turn_id in turn_ids
     ]
+
+
+def _build_criteria_marks(
+    attempt: Attempt, step: CampaignStep, *, is_empty: bool
+) -> list[Mark]:
+    """One for each line of the scoring guide. Nothing handed in needs no judgement."""
+    return [
+        Mark(
+            attempt_id=attempt.id,
+            criterion=number,
+            score=0 if is_empty else None,
+            marked_by=MarkedBy.KEY if is_empty else MarkedBy.PERSON,
+        )
+        for number, _ in enumerate(step.content.get("criteria", []))
+    ]
+
+
+async def _has_result(
+    session: AsyncSession, attempt: Attempt, step: CampaignStep
+) -> bool:
+    """Whether the candidate did anything in a round with a scoring guide."""
+    found = {
+        StepKind.WORK_TASK: or_(
+            exists().where(
+                WorkSubmission.attempt_id == attempt.id,
+                WorkSubmission.deleted_at.is_(None),
+                or_(
+                    func.btrim(WorkSubmission.body) != "",
+                    WorkSubmission.link != "",
+                    func.btrim(WorkSubmission.code) != "",
+                    WorkSubmission.project_files.is_not(None),
+                ),
+            ),
+            exists().where(
+                WorkFile.attempt_id == attempt.id, WorkFile.deleted_at.is_(None)
+            ),
+        ),
+    }.get(StepKind(step.kind))
+    return found is None or bool(await session.scalar(select(found)))
 
 
 async def _list_answers(session: AsyncSession, attempt: Attempt) -> list[TestAnswer]:
@@ -481,7 +526,7 @@ async def start_attempt(
     if application.extra_time:
         # Rounded up, the same as in the invitation
         minutes = math.ceil(minutes * EXTRA_TIME_FACTOR)
-    is_text = application.text_only or step.kind == StepKind.TEST
+    is_text = application.text_only or step.kind not in VOICE_KINDS
     attempt = Attempt(
         id=generate_id(),
         application_id=application.id,
@@ -492,6 +537,7 @@ async def start_attempt(
         started_at=now,
         deadline_at=now + timedelta(minutes=minutes),
         last_seen_at=now,
+        is_shuffled=step.kind == StepKind.TEST,
         warnings_explained=False,
     )
     attempt.mark_created(None)
@@ -607,9 +653,8 @@ async def _find_start_problem(
 ) -> StartProblem | None:
     if campaign.status != CampaignStatus.PUBLISHED:
         return StartProblem.CAMPAIGN_NOT_ACTIVE
-    # The stages `test` and `interview` have the same names as the kinds of step
     if application.stage in FINAL_STAGES or (
-        application.stage != step.kind and not has_second_try
+        application.current_step_id != step.id and not has_second_try
     ):
         return StartProblem.STEP_NOT_AVAILABLE
     left_out = await session.scalar(
@@ -621,6 +666,8 @@ async def _find_start_problem(
     )
     if left_out is not None:
         return StartProblem.STEP_NOT_AVAILABLE
+    if step.kind not in RUNNABLE_KINDS:
+        return StartProblem.STEP_NOT_AVAILABLE
     if has_finished and not has_second_try:
         return StartProblem.ALREADY_FINISHED
     if application.data_notice_accepted_at is None:
@@ -631,6 +678,11 @@ async def _find_start_problem(
         open_window = await session.scalar(
             select(InterviewWindow.id).where(
                 InterviewWindow.application_id == application.id,
+                # Not the time of an earlier interview
+                or_(
+                    InterviewWindow.step_id == step.id,
+                    InterviewWindow.step_id.is_(None),
+                ),
                 InterviewWindow.starts_at <= now,
                 InterviewWindow.ends_at > now,
                 InterviewWindow.deleted_at.is_(None),
@@ -652,9 +704,9 @@ async def _find_start_problem(
 async def _finish_if_time_up(
     session: AsyncSession, attempt: Attempt, step: CampaignStep, now: datetime
 ) -> None:
-    """End a test at its deadline. An interview may finish its current question."""
+    """End a step at its deadline. An interview may finish its current question."""
     if (
-        step.kind == StepKind.TEST
+        step.kind != StepKind.INTERVIEW
         and attempt.state != AttemptState.SUBMITTED
         and is_time_up(attempt, now)
     ):
@@ -683,11 +735,15 @@ def build_summary(
 async def read_attempt(
     session: AsyncSession, candidate: CandidateContext, attempt_id: str
 ) -> AttemptRead:
-    """The attempt with its questions and saved answers. Ends a test that is over."""
+    """The attempt with its questions and saved answers. Ends one that is over."""
     attempt, step = await get_own_attempt(session, candidate, attempt_id)
     is_test = step.kind == StepKind.TEST
     now = datetime.now(UTC)
-    if is_test and attempt.state != AttemptState.SUBMITTED and is_time_up(attempt, now):
+    if (
+        step.kind != StepKind.INTERVIEW
+        and attempt.state != AttemptState.SUBMITTED
+        and is_time_up(attempt, now)
+    ):
         attempt, step = await get_own_attempt(
             session, candidate, attempt_id, for_update=True
         )
@@ -698,25 +754,57 @@ async def read_attempt(
     answers: list[TestAnswer] = []
     # A finished test does not show its questions again
     if is_test and attempt.state != AttemptState.SUBMITTED:
-        questions = await question_service.list_test_questions(
-            session, step.campaign_job_id, approved_only=True
+        questions = arrange_questions(
+            attempt,
+            await question_service.list_test_questions(
+                session, step.campaign_job_id, step_id=step.id, approved_only=True
+            ),
         )
         answers = await _list_answers(session, attempt)
+    by_id = {question.id: question for question in questions}
     return AttemptRead(
         **build_summary(candidate, attempt, step).model_dump(),
-        questions=[_hide_keys(question) for question in questions],
+        questions=[_hide_keys(attempt, question) for question in questions],
         answers=[
             SavedAnswer(
                 question_id=answer.question_id,
-                value=answer.value,
+                value=_show_answer(attempt, by_id[answer.question_id], answer.value),
                 saved_at=answer.saved_at,
             )
             for answer in answers
+            if answer.question_id in by_id
         ],
     )
 
 
-def _hide_keys(question: TestQuestion) -> CandidateQuestion:
+def arrange_questions(
+    attempt: Attempt, questions: list[TestQuestion]
+) -> list[TestQuestion]:
+    """The questions in the order this candidate sees them."""
+    if not attempt.is_shuffled:
+        return questions
+    by_id = {question.id: question for question in questions}
+    return [by_id[item] for item in shuffle_ids(attempt.id, list(by_id))]
+
+
+def _list_option_order(attempt: Attempt, question: TestQuestion) -> list[int]:
+    """The original index of each option, as shown. Answers are saved with the original."""
+    if not attempt.is_shuffled:
+        return list(range(len(question.options)))
+    return shuffle_options(attempt.id, question.id, question.options)
+
+
+def _show_answer(
+    attempt: Attempt, question: TestQuestion, value: dict[str, Any]
+) -> dict[str, Any]:
+    option = value.get("option")
+    order = _list_option_order(attempt, question)
+    if question.type != QuestionType.CHOICE or option not in order:
+        return value
+    return {"option": order.index(option)}
+
+
+def _hide_keys(attempt: Attempt, question: TestQuestion) -> CandidateQuestion:
     """Copy only what a candidate may see, field by field."""
     is_code = question.type == QuestionType.CODE
     code = question.code or {}
@@ -725,7 +813,11 @@ def _hide_keys(question: TestQuestion) -> CandidateQuestion:
         type=QuestionType(question.type),
         body=question.body,
         marks=question.marks,
-        options=question.options if question.type == QuestionType.CHOICE else [],
+        options=(
+            [question.options[i] for i in _list_option_order(attempt, question)]
+            if question.type == QuestionType.CHOICE
+            else []
+        ),
         starter=(code.get("starter") or {}) if is_code else {},
         sample_tests=(code.get("sample_tests") or []) if is_code else [],
     )
@@ -741,6 +833,7 @@ async def _get_question(
         select(TestQuestion).where(
             TestQuestion.id == question_id,
             TestQuestion.campaign_job_id == step.campaign_job_id,
+            TestQuestion.step_id == step.id,
             TestQuestion.approved_at.is_not(None),
             TestQuestion.deleted_at.is_(None),
         )
@@ -782,6 +875,8 @@ async def save_answer(
         raise InvalidFieldError("body.option", AttemptMessage.OPTION_UNKNOWN)
 
     value = answer.model_dump(mode="json")
+    if isinstance(answer, ChoiceAnswer) and answer.option is not None:
+        value["option"] = _list_option_order(attempt, question)[answer.option]
     await session.execute(
         insert(TestAnswer)
         .values(
@@ -801,21 +896,21 @@ async def save_answer(
     return now
 
 
-async def run_code(
+async def lock_code_question(
     session: AsyncSession,
     candidate: CandidateContext,
     attempt_id: str,
-    data: RunRequest,
-) -> RunRead:
-    """Say honestly that nothing was run. Candidate code never runs on this server."""
-    attempt, step = await get_own_attempt(session, candidate, attempt_id)
+    question_id: str,
+) -> tuple[Attempt, TestQuestion]:
+    """A code question of a test that is still running, with the attempt locked."""
+    attempt, step = await get_own_attempt(
+        session, candidate, attempt_id, for_update=True
+    )
     _check_test_running(attempt, step, datetime.now(UTC))
-    question = await _get_question(session, step, data.question_id)
+    question = await _get_question(session, step, question_id)
     if question.type != QuestionType.CODE:
         raise InvalidFieldError("body.question_id", AttemptMessage.NOT_A_CODE_QUESTION)
-    return RunRead(
-        available=False, message=AttemptMessage.RUN_NOT_AVAILABLE, results=[]
-    )
+    return attempt, question
 
 
 # Warnings
@@ -854,7 +949,7 @@ async def add_warnings(
                 )
 
     latest = datetime.now(UTC)
-    if step.kind == StepKind.TEST:
+    if step.kind != StepKind.INTERVIEW:
         latest = min(latest, attempt.deadline_at)
     saved = await _list_warnings(session, attempt.id)
     client_ids = {warning.client_id for warning in saved}
@@ -959,7 +1054,7 @@ async def save_contact(
             await check_not_by_voice(session, attempt)
         note_contact(attempt, now)
     elif attempt.state != AttemptState.SUBMITTED:
-        # The clock of a test never pauses
+        # Only the clock of an interview can pause
         attempt.last_seen_at = now
         attempt.mark_updated(None)
         await _finish_if_time_up(session, attempt, step, now)
@@ -981,7 +1076,7 @@ async def change_mode(
         raise AttemptFinishedError
     await check_not_by_voice(session, attempt)
     if mode == AttemptMode.VOICE and (
-        candidate.application.text_only or step.kind == StepKind.TEST
+        candidate.application.text_only or step.kind not in VOICE_KINDS
     ):
         raise ModeNotAvailableError
     if attempt.mode != mode:
@@ -1001,7 +1096,7 @@ async def submit_attempt(
     now = datetime.now(UTC)
     if attempt.state != AttemptState.SUBMITTED:
         await check_not_by_voice(session, attempt)
-        is_late = step.kind == StepKind.TEST and is_time_up(attempt, now)
+        is_late = step.kind != StepKind.INTERVIEW and is_time_up(attempt, now)
         if step.kind == StepKind.INTERVIEW:
             note_contact(attempt, now)
         if attempt.state == AttemptState.NEEDS_TEAM:

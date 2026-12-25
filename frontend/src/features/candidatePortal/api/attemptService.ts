@@ -36,6 +36,8 @@ export const attemptService = {
     api.put<{ saved_at: string }>(CANDIDATE.ANSWER(id, questionId), value),
   run: (id: string, input: { question_id: string; language: string; code: string }) =>
     api.post<RunResult>(CANDIDATE.ATTEMPT_PART(id, 'run'), input),
+  runResult: (id: string, runId: string) =>
+    api.get<RunResult>(CANDIDATE.ATTEMPT_PART(id, `runs/${encodeURIComponent(runId)}`)),
   submit: (id: string) => api.post<SubmitResult>(CANDIDATE.ATTEMPT_PART(id, 'submit')),
 
   sendWarnings: (id: string, items: WarningInput[]) =>

@@ -1,6 +1,9 @@
 from datetime import timedelta
 from enum import StrEnum
 
+from src.campaigns.constants import StepKind
+from src.messages.constants import MessageTemplate
+
 REASON_MIN_LENGTH = 5
 REASON_MAX_LENGTH = 2000
 NOTE_MAX_LENGTH = 5000
@@ -24,6 +27,15 @@ class BulkAction(StrEnum):
     MOVE_FORWARD = "move_forward"
     HOLD = "hold"
     REJECT = "reject"
+
+
+# The email that tells the candidate about the round that opened
+OPEN_TEMPLATES = {
+    StepKind.TEST: MessageTemplate.TEST_OPEN,
+    StepKind.INTERVIEW: MessageTemplate.INTERVIEW_INVITE,
+    StepKind.WORK_TASK: MessageTemplate.WORK_TASK_OPEN,
+    StepKind.GROUP_DISCUSSION: MessageTemplate.DISCUSSION_NEXT,
+}
 
 
 class AuditAction(StrEnum):

@@ -138,6 +138,10 @@ class Attempt(AuditedBase):
     submitted_by: Mapped[str | None] = mapped_column(
         String(20), comment="candidate / time / team"
     )
+    is_shuffled: Mapped[bool] = mapped_column(
+        server_default=text("false"),
+        comment="test: this person has the questions and options in their own order",
+    )
     warnings_explained: Mapped[bool] = mapped_column(
         server_default=text("false"),
         comment="The candidate finished or skipped the explanations",
@@ -189,7 +193,16 @@ class Mark(AuditedBase):
             name="ck_mark_marked_by_allowed",
         ),
         CheckConstraint(
-            "num_nonnulls(question_id, turn_id) = 1", name="ck_mark_one_answer"
+            "num_nonnulls(question_id, turn_id, criterion) = 1",
+            name="ck_mark_one_answer",
+        ),
+        CheckConstraint("criterion >= 0", name="ck_mark_criterion"),
+        Index(
+            "uq_mark_attempt_id_criterion",
+            "attempt_id",
+            "criterion",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL AND criterion IS NOT NULL"),
         ),
         Index(
             "uq_mark_attempt_id_question_id",
@@ -222,6 +235,10 @@ class Mark(AuditedBase):
         ForeignKey("interview_turn.id"),
         index=True,
         comment="Interview question, or empty",
+    )
+    # The scoring guide cannot change after the first application, so its order is safe
+    criterion: Mapped[int | None] = mapped_column(
+        Integer, comment="Line of the round's scoring guide, from 0, or empty"
     )
     score: Mapped[int | None] = mapped_column(
         Integer, comment="0 to 100; empty when a person must mark it"

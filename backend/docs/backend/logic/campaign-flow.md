@@ -3,6 +3,7 @@
 ## Who decides
 
 - AI drafts and marks. It never moves, rejects or selects anyone.
+- AI marks are suggestions. A person can change each one.
 - A stage changes only through a decision in `src/reviews`. The one exception is a new application, which starts in the first step when `first_step_access` is `open`.
 - Eligibility rules only flag people. "Accept anyway" saves a reason and keeps the rule result.
 - A warning never changes a mark. The resume match is not part of a score.
@@ -37,9 +38,42 @@
 
 ## Scores
 
-- Calculated when read, never stored. A left-out step gives its share to the other step.
+- Calculated when read, never stored. A left-out step gives its share to the other steps.
 - The latest finished try counts. Earlier tries stay visible.
 - A mark changed by a person keeps its first value in `first_score`, and marking jobs never overwrite it.
+
+## Marks
+
+| Round | One mark for | First marked by |
+|---|---|---|
+| Test: choice | Each question | The correct option |
+| Test: written, case | Each question | AI |
+| Test: code | Each question | The hidden tests, in a sandbox at E2B. The mark is the share that passed |
+| Interview | Each main question | AI |
+| Work task | Each line of the scoring guide (`mark.criterion`) | AI, in one request for all lines. In a project, the hidden tests mark the lines with `by_tests` |
+
+- AI reads text, PDF, Word, CSV and Excel files (cells with their formulas), and looks at pictures. Pictures are made smaller and lose hidden data, such as the place of a photo, before they are sent. AI cannot open links or read scanned PDFs, so a person marks the lines that need them.
+- A mark that comes from a picture has a reason like `Picture 1: …` in place of a quote. When the chosen model refuses pictures, AI marks the rest and a person looks at them.
+- HR can give up to 5 files with a work task (`content.attachments`). AI gets their text too, but not their pictures, to understand the task. A round in which nothing was handed in gets 0.
+- Test questions and options are mixed for each attempt. The order comes from a hash of the attempt ID, so it is not stored, and answers keep the original option index. `attempt.is_shuffled` is false for tests from before this.
+
+## Running code
+
+- Code of candidates runs only at E2B (`src/e2b/client.py`): a new sandbox for each run, without internet, removed afterwards. It never runs on our server.
+- `src/code_runs` is the judge. It starts the program once for each test, with one input at a time and a time limit, and compares the output itself. The right outputs never go to the sandbox. Spaces at the end of a line do not count.
+- After 3 tests that are too slow, the rest count as too slow.
+- Without `E2B_API_KEY`, or when E2B does not work after 3 tries, a person marks the code. Java and C++ also need the kits.
+- AI adds a note about the quality of the code (`code_run.note`). It never changes the mark.
+
+## Projects
+
+- A work task with `submit_as` `project` has several files, a kit, visible tests, hidden tests and a live preview. `src/projects` runs them.
+- A kit is a computer at E2B with everything installed. The files are in `scripts/kits`, and `python -m scripts.build_code_kits [name]` builds them. Set `E2B_KITS_READY=true` afterwards. To add a package, change the kit and build it again. No candidate has internet in the sandbox.
+- After submitting, own test files are left out, the hidden tests are added, and everything runs in a new sandbox. The share that passed is the mark of every line with `by_tests`. AI suggests the other lines from the files that the candidate changed.
+- When AI writes a project, it also writes a solution. The hidden tests must pass with it, and not all pass with the starter files. `test_count` saves how many there are. Without that number the team sees a warning, and `check_problems` says what the check found.
+- After a person changes the files, the earlier check no longer counts. `POST /rounds/{step_id}/project/check` checks the saved files again. It never changes the approval.
+- The tests run in the same computer as the code, so a dishonest project could fake a result. The team sees the files and every test, and can change the mark.
+- A preview has a public address that is hard to guess, holds only the candidate's own files, and closes after 10 minutes. `E2B_MAX_PREVIEWS` limits how many are open.
 
 ## AI recommendation
 
@@ -49,7 +83,7 @@
 
 ## Time
 
-- The server owns the clock. The worker submits tests that ran out of time.
+- The server owns the clock. The worker submits rounds that ran out of time. Only an interview can pause.
 - A candidate speaks the interview with AI interviewers, or types it: see [voice-interviews.md](voice-interviews.md).
 - An interview pauses after 20 seconds without contact. After 10 minutes the state is `needs_team`, and a person chooses: continue (24 hours to come back), end, or a second try.
 - An interview needs 1 credit of the organisation, see [billing](billing.md). Without one, the candidate gets `interview_limit_reached` when starting. Another try of the same candidate is free.
@@ -72,10 +106,13 @@
 | `suggest_rounds` | Drafts the rounds of one job, without their content |
 | `write_round` | Writes the content of one round |
 | `rewrite_question` | Replaces one question |
+| `check_project` | Runs the hidden tests of a project with its solution |
 | `match_round_request` | Finds the closest round for HR's own words |
 | `match_resume` | Reads a resume without personal details and compares it with the skills |
 | `prepare_resume_questions` | Writes the interview questions about one candidate's resume |
-| `mark_attempt` | Marks written, case and interview answers |
+| `mark_attempt` | Runs the hidden tests of code, and marks written, case and interview answers and rounds with a scoring guide |
+| `run_code` | Runs the examples of a code question while the candidate waits |
+| `run_project` | Tests or opens a project while someone waits |
 | `recommend_application` | Sums up the marked answers as a recommendation |
 | `send_message` | Creates the personal link and sends one email |
 

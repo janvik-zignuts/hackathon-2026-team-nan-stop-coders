@@ -12,7 +12,7 @@ import logging
 import signal
 import socket
 import traceback
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -30,6 +30,8 @@ from src.campaigns import tasks as campaign_tasks
 from src.campaigns.constants import SUGGEST_SETUP_JOB
 from src.candidate_portal import models as candidate_portal_models  # noqa: F401
 from src.candidates import tasks as candidate_tasks
+from src.code_runs import tasks as code_run_tasks
+from src.code_runs.constants import RUN_CODE_JOB
 from src.database import async_session_factory, engine
 from src.direct_candidates import tasks as direct_candidate_tasks
 from src.direct_candidates.constants import READ_RESUME_JOB
@@ -41,6 +43,8 @@ from src.livekit import client as livekit_client
 from src.messages import tasks as message_tasks
 from src.models import generate_id
 from src.organisations import models as organisations_models  # noqa: F401
+from src.projects import tasks as project_tasks
+from src.projects.constants import RUN_PROJECT_JOB
 from src.questions import models as question_models  # noqa: F401
 from src.recordings import constants as recording_constants
 from src.recordings import tasks as recording_tasks
@@ -49,6 +53,7 @@ from src.reports.constants import RECOMMEND_JOB
 from src.reviews import models as review_models  # noqa: F401
 from src.rounds import tasks as round_tasks
 from src.rounds.constants import (
+    CHECK_PROJECT_JOB,
     MATCH_ROUND_JOB,
     REWRITE_QUESTION_JOB,
     SUGGEST_ROUNDS_JOB,
@@ -62,6 +67,12 @@ logger = logging.getLogger(__name__)
 
 JOBS_AT_ONCE = 3
 IDLE_SECONDS = 3
+# A candidate waits for these, so they have their own places and never queue behind marks.
+# JOBS_AT_ONCE, the 4 places for runs and E2B_MAX_PREVIEWS make 10: the sandboxes at
+# once of the free plan of E2B
+LIVE_PLACES = {(RUN_CODE_JOB, RUN_PROJECT_JOB): 4}
+LIVE_KINDS = {kind for kinds in LIVE_PLACES for kind in kinds}
+LIVE_IDLE_SECONDS = 1
 DATABASE_RETRY_SECONDS = 10
 CLOSE_EXPIRED_SECONDS = 60
 
@@ -71,10 +82,13 @@ HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {
     SUGGEST_SETUP_JOB: campaign_tasks.suggest_setup,
     SUGGEST_ROUNDS_JOB: round_tasks.suggest_rounds,
     WRITE_ROUND_JOB: round_tasks.write_round,
+    CHECK_PROJECT_JOB: round_tasks.check_project,
     REWRITE_QUESTION_JOB: round_tasks.rewrite_question,
     MATCH_ROUND_JOB: round_tasks.match_round_request,
     "match_resume": candidate_tasks.match_resume,
     "mark_attempt": attempt_tasks.mark_attempt,
+    RUN_CODE_JOB: code_run_tasks.run_code,
+    RUN_PROJECT_JOB: project_tasks.run_project,
     PREPARE_QUESTIONS_JOB: interview_tasks.prepare_resume_questions,
     RECOMMEND_JOB: report_tasks.recommend,
     "send_message": message_tasks.send_message,
@@ -122,13 +136,18 @@ async def wait(stop: asyncio.Event, seconds: float) -> None:
         await asyncio.wait_for(stop.wait(), seconds)
 
 
-async def work(worker: str, stop: asyncio.Event) -> None:
+async def work(
+    worker: str,
+    stop: asyncio.Event,
+    kinds: Collection[str] = tuple(HANDLERS.keys() - LIVE_KINDS),
+    idle_seconds: float = IDLE_SECONDS,
+) -> None:
     while not stop.is_set():
         try:
             async with async_session_factory() as session:
-                job = await service.claim_job(session, kinds=HANDLERS, worker=worker)
+                job = await service.claim_job(session, kinds=kinds, worker=worker)
             if job is None:
-                await wait(stop, IDLE_SECONDS)
+                await wait(stop, idle_seconds)
             else:
                 await run_job(job)
         except (SQLAlchemyError, OSError) as exc:
@@ -181,6 +200,13 @@ async def main() -> None:
         async with asyncio.TaskGroup() as group:
             for slot in range(JOBS_AT_ONCE):
                 group.create_task(work(f"{worker}:{slot}", stop))
+            for kinds, places in LIVE_PLACES.items():
+                for slot in range(places):
+                    group.create_task(
+                        work(
+                            f"{worker}:{kinds[0]}{slot}", stop, kinds, LIVE_IDLE_SECONDS
+                        )
+                    )
             group.create_task(do_regular_work(stop))
     finally:
         await ai_client.close()
