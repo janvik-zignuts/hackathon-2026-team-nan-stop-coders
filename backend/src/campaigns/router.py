@@ -1,0 +1,731 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, status
+
+from src.auth.dependencies import (
+    DbSession,
+    require_any_permission,
+    require_permission,
+)
+from src.auth.service import AuthContext
+from src.background_jobs import schemas as job_schemas
+from src.background_jobs.constants import JobStatus
+from src.campaigns import service
+from src.campaigns.constants import (
+    CAMPAIGN_TEMPLATES,
+    ApprovalPart,
+    CampaignMessage,
+    CampaignSort,
+    CampaignStatus,
+)
+from src.campaigns.schemas import (
+    ApprovalCreate,
+    CampaignCreate,
+    CampaignListItem,
+    CampaignNotice,
+    CampaignProgress,
+    CampaignRead,
+    CampaignUpdate,
+    MissingItems,
+    MonitoringUpdate,
+    QrCode,
+    ReviewerOptions,
+    ReviewersUpdate,
+    RulesUpdate,
+    SkillsUpdate,
+    StatusUpdate,
+    StepsUpdate,
+    TemplateList,
+    TemplateRead,
+)
+from src.exceptions import raise_api_error
+from src.pagination import PaginatedData, PaginationParams, pagination_params
+from src.schemas import ApiResponse, IdStr, error_responses, success
+
+router = APIRouter(prefix="/campaigns", tags=["campaigns"])
+
+CanSee = Annotated[
+    AuthContext,
+    Depends(require_any_permission("campaigns.read", "candidates.review")),
+]
+CanCreate = Annotated[AuthContext, Depends(require_permission("campaigns.create"))]
+CanUpdate = Annotated[AuthContext, Depends(require_permission("campaigns.update"))]
+Page = Annotated[PaginationParams, Depends(pagination_params)]
+
+NOT_LOGGED_IN = "Not logged in, or the session has ended"
+NO_PERMISSION = "No permission for this action"
+NOT_FOUND = "Not found in your organisation, or not assigned to you"
+INVALID = "Validation failed. `data.errors` lists each `field` and `error`"
+CHANGED_OR_LOCKED = (
+    "Someone else saved first, the campaign is closed, or it is locked because someone "
+    "has started. After publishing also when the setup would become incomplete: "
+    "`data.missing` then lists `{step, text}`"
+)
+
+
+@router.get(
+    "",
+    operation_id="list_campaigns",
+    summary="List campaigns",
+    description=(
+        "Requires `campaigns.read`. People with only `candidates.review` get the campaigns "
+        "they are assigned to."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            422: INVALID,
+        }
+    ),
+)
+async def list_campaigns(
+    context: CanSee,
+    session: DbSession,
+    page: Page,
+    search: Annotated[
+        str | None, Query(max_length=200, description="Part of the name")
+    ] = None,
+    status: Annotated[
+        CampaignStatus | None, Query(description="Only this status")
+    ] = None,
+    sort: Annotated[
+        CampaignSort,
+        Query(description="`end_date`: the campaign that closes first comes first"),
+    ] = CampaignSort.NEWEST,
+) -> ApiResponse[PaginatedData[CampaignListItem]]:
+    try:
+        items, total = await service.list_campaigns(
+            session, context, page=page, search=search, status=status, sort=sort
+        )
+        return success(
+            CampaignMessage.LISTED,
+            PaginatedData(
+                items=items, total=total, page=page.page, page_size=page.page_size
+            ),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.get(
+    "/templates",
+    operation_id="list_campaign_templates",
+    summary="List campaign templates",
+    description=(
+        "Requires `campaigns.create`. The choices for a new campaign, with the steps each "
+        "one starts with."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+        }
+    ),
+)
+async def list_campaign_templates(_: CanCreate) -> ApiResponse[TemplateList]:
+    try:
+        items = [TemplateRead.model_validate(row) for row in CAMPAIGN_TEMPLATES]
+        return success(CampaignMessage.TEMPLATES_LISTED, TemplateList(items=items))
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    operation_id="create_campaign",
+    summary="Create a draft campaign",
+    description=(
+        "Requires `campaigns.create`. The draft opens today and closes in 30 days, in the "
+        "organisation's timezone, with the steps of the template."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            422: INVALID,
+        }
+    ),
+)
+async def create_campaign(
+    data: CampaignCreate, context: CanCreate, session: DbSession
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.create_campaign(session, context, data.template)
+        return success(
+            CampaignMessage.CREATED,
+            await service.read_campaign(session, context, campaign),
+            status.HTTP_201_CREATED,
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.get(
+    "/{campaign_id}",
+    operation_id="get_campaign",
+    summary="Get a campaign",
+    description=(
+        "Requires `campaigns.read`, or `candidates.review` for an assigned campaign. "
+        "`setup` holds everything for the setup and settings screens. It is null for people "
+        "without `campaigns.update`."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            422: INVALID,
+        }
+    ),
+)
+async def get_campaign(
+    campaign_id: IdStr, context: CanSee, session: DbSession
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.get_campaign(session, context, campaign_id)
+        return success(
+            CampaignMessage.FETCHED,
+            await service.read_campaign(session, context, campaign),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.patch(
+    "/{campaign_id}",
+    operation_id="update_campaign",
+    summary="Save the job details",
+    description=(
+        "Requires `campaigns.update`. Made for saving while typing: a draft accepts "
+        "incomplete values, and publishing checks them. After publishing, the values must be "
+        "complete, dates and openings can change until the campaign closes, and the name and "
+        "job description until the first application. `setup_step` can always be saved."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: "Someone else saved first, the campaign is closed, or someone has already "
+            "applied",
+            422: INVALID,
+        }
+    ),
+)
+async def update_campaign(
+    campaign_id: IdStr, data: CampaignUpdate, context: CanUpdate, session: DbSession
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.update_campaign(session, context, campaign_id, data)
+        return success(
+            CampaignMessage.SAVED,
+            await service.read_campaign(session, context, campaign),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/{campaign_id}/suggestions",
+    status_code=status.HTTP_202_ACCEPTED,
+    operation_id="suggest_campaign_setup",
+    summary="Get suggestions from AI",
+    description=(
+        "Requires `campaigns.update`. Only for a draft with a job description of 40 "
+        "characters or more. Starts a background job that replaces the skills, rules, steps "
+        "and questions, so ask first when there are any. Follow the job with "
+        "`GET /background-jobs/{job_id}`, then load the campaign again. A second request "
+        "while the job is unfinished returns the same job."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: "The campaign is not a draft",
+            422: "The job description is too short",
+        }
+    ),
+)
+async def suggest_campaign_setup(
+    campaign_id: IdStr, context: CanUpdate, session: DbSession
+) -> ApiResponse[job_schemas.JobQueued]:
+    try:
+        job = await service.request_suggestions(session, context, campaign_id)
+        return success(
+            CampaignMessage.SUGGESTIONS_STARTED,
+            job_schemas.JobQueued(job_id=job.id, status=JobStatus(job.status)),
+            status.HTTP_202_ACCEPTED,
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.put(
+    "/{campaign_id}/skills",
+    operation_id="save_campaign_skills",
+    summary="Save all skills",
+    description=(
+        "Requires `campaigns.update`. Send the full list. Skills keep their IDs. A removed "
+        "skill also removes its questions. The shares may differ from 100 while a draft. A "
+        "change removes the approval of `skills`."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: CHANGED_OR_LOCKED,
+            422: INVALID,
+        }
+    ),
+)
+async def save_campaign_skills(
+    campaign_id: IdStr, data: SkillsUpdate, context: CanUpdate, session: DbSession
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.save_skills(session, context, campaign_id, data)
+        return success(
+            CampaignMessage.SAVED,
+            await service.read_campaign(session, context, campaign),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.put(
+    "/{campaign_id}/rules",
+    operation_id="save_campaign_rules",
+    summary="Save who can apply",
+    description=(
+        "Requires `campaigns.update`. Still possible after someone has started. A change "
+        "removes the approval of `rules`, and after publishing checks all applications "
+        "again. Rules only flag people. They never remove anyone."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: "Someone else saved first, or the campaign is closed",
+            422: INVALID,
+        }
+    ),
+)
+async def save_campaign_rules(
+    campaign_id: IdStr, data: RulesUpdate, context: CanUpdate, session: DbSession
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.save_rules(session, context, campaign_id, data)
+        return success(
+            CampaignMessage.SAVED,
+            await service.read_campaign(session, context, campaign),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.put(
+    "/{campaign_id}/steps",
+    operation_id="save_campaign_steps",
+    summary="Save the hiring steps",
+    description=(
+        "Requires `campaigns.update`. Send one or two steps. One step always counts for "
+        "100%. A change removes the approval of `steps`. Questions of a removed step are "
+        "kept, in case it is added again."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: CHANGED_OR_LOCKED,
+            422: INVALID,
+        }
+    ),
+)
+async def save_campaign_steps(
+    campaign_id: IdStr, data: StepsUpdate, context: CanUpdate, session: DbSession
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.save_steps(session, context, campaign_id, data)
+        return success(
+            CampaignMessage.SAVED,
+            await service.read_campaign(session, context, campaign),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/{campaign_id}/approvals/{part}",
+    operation_id="approve_campaign_part",
+    summary="Approve a part of the setup",
+    description=(
+        "Requires `campaigns.update`. Skills and steps need shares that total 100. The body "
+        "is optional. Approving twice keeps the first approval."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: CHANGED_OR_LOCKED,
+            422: "Nothing to approve, or the shares do not total 100",
+        }
+    ),
+)
+async def approve_campaign_part(
+    campaign_id: IdStr,
+    part: ApprovalPart,
+    context: CanUpdate,
+    session: DbSession,
+    data: ApprovalCreate | None = None,
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.approve_part(
+            session,
+            context,
+            campaign_id,
+            part,
+            updated_at=data.updated_at if data else None,
+        )
+        return success(
+            CampaignMessage.PART_APPROVED,
+            await service.read_campaign(session, context, campaign),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.delete(
+    "/{campaign_id}/approvals/{part}",
+    operation_id="reopen_campaign_part",
+    summary="Open a part of the setup again",
+    description=(
+        "Requires `campaigns.update`. Removes the approval, so that the part can be changed "
+        "and approved again."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: CHANGED_OR_LOCKED,
+            422: INVALID,
+        }
+    ),
+)
+async def reopen_campaign_part(
+    campaign_id: IdStr, part: ApprovalPart, context: CanUpdate, session: DbSession
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.reopen_part(session, context, campaign_id, part)
+        return success(
+            CampaignMessage.APPROVAL_REMOVED,
+            await service.read_campaign(session, context, campaign),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.put(
+    "/{campaign_id}/monitoring",
+    operation_id="set_campaign_monitoring",
+    summary="Choose how to check for cheating",
+    description=(
+        "Requires `campaigns.update`. Sets the choice for every step, until the campaign "
+        "closes. A change raises `notice_version`, so people who have not started must accept "
+        "the new notice."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: "The campaign is closed, or it has no step",
+            422: INVALID,
+        }
+    ),
+)
+async def set_campaign_monitoring(
+    campaign_id: IdStr, data: MonitoringUpdate, context: CanUpdate, session: DbSession
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.set_monitoring(
+            session, context, campaign_id, data.monitoring
+        )
+        return success(
+            CampaignMessage.SAVED,
+            await service.read_campaign(session, context, campaign),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.get(
+    "/{campaign_id}/notice",
+    operation_id="get_campaign_notice",
+    summary="Read what candidates will read",
+    description=(
+        "Requires `campaigns.update`. The exact data notice, and the monitoring notice of "
+        "each step."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            422: INVALID,
+        }
+    ),
+)
+async def get_campaign_notice(
+    campaign_id: IdStr, context: CanUpdate, session: DbSession
+) -> ApiResponse[CampaignNotice]:
+    try:
+        notice = await service.read_notice(session, context, campaign_id)
+        return success(CampaignMessage.NOTICE_FETCHED, notice)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.get(
+    "/{campaign_id}/reviewer-options",
+    operation_id="list_campaign_reviewer_options",
+    summary="List teammates who can rate",
+    description=(
+        "Requires `campaigns.update`. Active teammates whose role lets them read or review "
+        "candidates. Viewers are not listed."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            422: INVALID,
+        }
+    ),
+)
+async def list_campaign_reviewer_options(
+    campaign_id: IdStr, context: CanUpdate, session: DbSession
+) -> ApiResponse[ReviewerOptions]:
+    try:
+        items = await service.read_reviewer_options(session, context, campaign_id)
+        return success(
+            CampaignMessage.REVIEWER_OPTIONS_LISTED, ReviewerOptions(items=items)
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.put(
+    "/{campaign_id}/reviewers",
+    operation_id="set_campaign_reviewers",
+    summary="Choose who can rate candidates",
+    description=(
+        "Requires `campaigns.update`. Replaces the full list, in every status. Ratings that "
+        "were already given are kept."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            422: "Someone in the list cannot rate candidates",
+        }
+    ),
+)
+async def set_campaign_reviewers(
+    campaign_id: IdStr, data: ReviewersUpdate, context: CanUpdate, session: DbSession
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.set_reviewers(
+            session, context, campaign_id, data.user_ids
+        )
+        return success(
+            CampaignMessage.SAVED,
+            await service.read_campaign(session, context, campaign),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.get(
+    "/{campaign_id}/missing",
+    operation_id="get_campaign_missing",
+    summary="See what blocks publishing",
+    description=(
+        "Requires `campaigns.update`. Each item names the setup screen that fixes it."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            422: INVALID,
+        }
+    ),
+)
+async def get_campaign_missing(
+    campaign_id: IdStr, context: CanUpdate, session: DbSession
+) -> ApiResponse[MissingItems]:
+    try:
+        missing = await service.read_missing(session, context, campaign_id)
+        return success(CampaignMessage.MISSING_LISTED, MissingItems(missing=missing))
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/{campaign_id}/publish",
+    operation_id="publish_campaign",
+    summary="Publish a campaign",
+    description=(
+        "Requires `campaigns.update`. Creates the public link and approves the interview "
+        "questions. When something is missing, the answer is 409 and `data.missing` lists "
+        "`{step, text}`."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: "Something is missing, or the campaign is not a draft",
+            422: INVALID,
+        }
+    ),
+)
+async def publish_campaign(
+    campaign_id: IdStr, context: CanUpdate, session: DbSession
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.publish_campaign(session, context, campaign_id)
+        return success(
+            CampaignMessage.PUBLISHED,
+            await service.read_campaign(session, context, campaign),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/{campaign_id}/status",
+    operation_id="change_campaign_status",
+    summary="Pause, resume or close a campaign",
+    description=(
+        "Requires `campaigns.update`. Resuming sends a message to people with an open step. "
+        "A closed campaign cannot open again: copy it."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: "Not possible in the current status",
+            422: INVALID,
+        }
+    ),
+)
+async def change_campaign_status(
+    campaign_id: IdStr, data: StatusUpdate, context: CanUpdate, session: DbSession
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.change_status(
+            session, context, campaign_id, data.status
+        )
+        return success(
+            CampaignMessage.STATUS_CHANGED,
+            await service.read_campaign(session, context, campaign),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/{campaign_id}/copy",
+    status_code=status.HTTP_201_CREATED,
+    operation_id="copy_campaign",
+    summary="Copy a campaign",
+    description=(
+        "Requires `campaigns.create`. Makes a draft with the same job, skills, rules, steps, "
+        "questions and reviewers, and new dates. Candidates and approvals of the setup are "
+        "not copied. Approved test questions stay approved."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            422: INVALID,
+        }
+    ),
+)
+async def copy_campaign(
+    campaign_id: IdStr, context: CanCreate, session: DbSession
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.copy_campaign(session, context, campaign_id)
+        return success(
+            CampaignMessage.COPIED,
+            await service.read_campaign(session, context, campaign),
+            status.HTTP_201_CREATED,
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.get(
+    "/{campaign_id}/qr",
+    operation_id="get_campaign_qr",
+    summary="Get the QR code",
+    description=(
+        "Requires `campaigns.update`. The QR code of the public link, as SVG text."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: "The campaign was never published",
+            422: INVALID,
+        }
+    ),
+)
+async def get_campaign_qr(
+    campaign_id: IdStr, context: CanUpdate, session: DbSession
+) -> ApiResponse[QrCode]:
+    try:
+        svg = await service.read_qr(session, context, campaign_id)
+        return success(CampaignMessage.QR_FETCHED, QrCode(svg=svg))
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.get(
+    "/{campaign_id}/progress",
+    operation_id="get_campaign_progress",
+    summary="Get the progress counts",
+    description=(
+        "Requires `campaigns.read`, or `candidates.review` for an assigned campaign. Only "
+        "counts, never names."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            422: INVALID,
+        }
+    ),
+)
+async def get_campaign_progress(
+    campaign_id: IdStr, context: CanSee, session: DbSession
+) -> ApiResponse[CampaignProgress]:
+    try:
+        progress = await service.read_progress(session, context, campaign_id)
+        return success(CampaignMessage.PROGRESS_FETCHED, progress)
+    except Exception as exc:
+        raise_api_error(exc)

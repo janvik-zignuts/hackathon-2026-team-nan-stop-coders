@@ -17,6 +17,7 @@ from collections.abc import Awaitable, Callable
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.ai import client as ai_client
+from src.attempts import tasks as attempt_tasks
 
 # Every domain that other tables link to is imported, so SQLAlchemy can resolve them
 from src.auth import models as auth_models  # noqa: F401
@@ -24,20 +25,35 @@ from src.background_jobs import service
 from src.background_jobs.constants import JOB_TIMEOUT, JobErrorCode
 from src.background_jobs.exceptions import JobFailedError
 from src.background_jobs.models import BackgroundJob
+from src.campaigns import tasks as campaign_tasks
+from src.campaigns.constants import SUGGEST_SETUP_JOB
+from src.candidate_portal import models as candidate_portal_models  # noqa: F401
+from src.candidates import tasks as candidate_tasks
 from src.database import async_session_factory, engine
+from src.email import client as email_client
 from src.exceptions import ExternalServiceError
+from src.interviews import models as interview_models  # noqa: F401
+from src.messages import tasks as message_tasks
 from src.models import generate_id
 from src.organisations import models as organisations_models  # noqa: F401
+from src.questions import models as question_models  # noqa: F401
+from src.reviews import models as review_models  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
 JOBS_AT_ONCE = 3
 IDLE_SECONDS = 3
 DATABASE_RETRY_SECONDS = 10
+CLOSE_EXPIRED_SECONDS = 60
 
 # One line per kind of job. Each module adds its own function from its tasks.py.
 # See docs/backend/files-jobs-ai.md
-HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {}
+HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {
+    SUGGEST_SETUP_JOB: campaign_tasks.suggest_setup,
+    "match_resume": candidate_tasks.match_resume,
+    "mark_attempt": attempt_tasks.mark_attempt,
+    "send_message": message_tasks.send_message,
+}
 
 
 async def run_job(job: BackgroundJob) -> None:
@@ -91,6 +107,22 @@ async def work(worker: str, stop: asyncio.Event) -> None:
             await wait(stop, DATABASE_RETRY_SECONDS)
 
 
+async def close_expired(stop: asyncio.Event) -> None:
+    """Every minute, end tests whose time is up and notice lost interviews."""
+    while not stop.is_set():
+        try:
+            async with asyncio.timeout(JOB_TIMEOUT.total_seconds()):
+                await attempt_tasks.close_expired()
+        except Exception as exc:
+            # Tried again in a minute. The message can hold candidate data
+            logger.error(
+                "Closing expired attempts failed: %s\n%s",
+                type(exc).__name__,
+                "".join(traceback.format_tb(exc.__traceback__)),
+            )
+        await wait(stop, CLOSE_EXPIRED_SECONDS)
+
+
 async def main() -> None:
     stop = asyncio.Event()
     for name in (signal.SIGINT, signal.SIGTERM):
@@ -98,16 +130,16 @@ async def main() -> None:
         with contextlib.suppress(NotImplementedError):
             asyncio.get_running_loop().add_signal_handler(name, stop.set)
 
-    if not HANDLERS:
-        logger.warning("No kinds of job are registered yet, so nothing will run")
     worker = f"{socket.gethostname()[:60]}:{generate_id()[:8]}"
     logger.info("Worker %s started", worker)
     try:
         async with asyncio.TaskGroup() as group:
             for slot in range(JOBS_AT_ONCE):
                 group.create_task(work(f"{worker}:{slot}", stop))
+            group.create_task(close_expired(stop))
     finally:
         await ai_client.close()
+        await email_client.close()
         await engine.dispose()
         logger.info("Worker stopped")
 

@@ -25,7 +25,7 @@ from src.models import AuditedBase, generate_id
 from src.organisations.constants import (
     INVITE_LIFETIME,
     INVITE_LINK_PATH,
-    RECRUITER_PERMISSIONS,
+    STARTER_ROLES,
     AuditAction,
     InviteStatus,
     JoinMethod,
@@ -335,26 +335,25 @@ async def create_organisation(
         description="Manages the team, roles and settings",
         is_system=True,
     )
-    recruiter_role = OrganisationRole(
-        id=generate_id(),
-        organisation_id=organisation.id,
-        code=RoleCode.RECRUITER,
-        name="Recruiter",
-        description="Runs hiring and can view settings, without access to the team",
-        is_system=True,
-    )
-    admin_role.mark_created(actor_id)
-    recruiter_role.mark_created(actor_id)
-    session.add_all([settings, admin_role, recruiter_role])
+    granted = [(admin_role, permissions)]
+    for code, name, description, codes in STARTER_ROLES:
+        role = OrganisationRole(
+            id=generate_id(),
+            organisation_id=organisation.id,
+            code=code,
+            name=name,
+            description=description,
+            is_system=True,
+        )
+        granted.append((role, [p for p in permissions if p.code in codes]))
+    for role, _ in granted:
+        role.mark_created(actor_id)
+    session.add_all([settings, *(role for role, _ in granted)])
     # Roles must exist in the database before their permissions
     await session.flush()
 
-    recruiter_permissions = [p for p in permissions if p.code in RECRUITER_PERMISSIONS]
-    for role, granted in (
-        (admin_role, permissions),
-        (recruiter_role, recruiter_permissions),
-    ):
-        _add_role_permissions(session, role, granted, actor_id=actor_id)
+    for role, role_permissions in granted:
+        _add_role_permissions(session, role, role_permissions, actor_id=actor_id)
     await set_modules(session, organisation.id, module_codes, actor_id=actor_id)
     return organisation, admin_role
 

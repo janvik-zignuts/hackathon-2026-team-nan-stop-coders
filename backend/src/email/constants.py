@@ -12,3 +12,7 @@ EMAIL_BODY = """\
 <p>If the link does not open, copy this address into your browser:<br>{link}</p>
 <p>{note}</p>
 """
+
+# For messages to candidates, which are plain text
+CANDIDATE_BODY = "<p>{body}</p>\n"
+CANDIDATE_BUTTON = '<p><a href="{link}">Open your page</a></p>\n'
