@@ -50,10 +50,21 @@ class Recommendation(AuditedBase):
     summary: Mapped[str] = mapped_column(
         Text, server_default=text("''"), comment="One or two sentences"
     )
+    headline: Mapped[str] = mapped_column(
+        Text,
+        server_default=text("''"),
+        comment="Title of the report, about the skills. Can be empty",
+    )
+    next_questions: Mapped[list[str]] = mapped_column(
+        JSONB,
+        server_default=text("'[]'::jsonb"),
+        comment="What a person could ask next",
+    )
     reasons: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB,
         server_default=text("'[]'::jsonb"),
-        comment="[{text, attempt_id, question_id, turn_id, criterion}], one answer each",
+        comment="[{kind, text, attempt_id, question_id, turn_id, criterion}], "
+        "one answer each",
     )
     skill_ids_not_covered: Mapped[list[str]] = mapped_column(
         JSONB, server_default=text("'[]'::jsonb"), comment="Skills without any answer"

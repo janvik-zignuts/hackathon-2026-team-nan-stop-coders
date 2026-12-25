@@ -1,11 +1,12 @@
 import csv
 import io
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from src.attempts.constants import AttemptState
+from src.background_jobs.constants import JobStatus
 from src.campaigns.constants import StepKind
 from src.campaigns.models import CampaignSkill, CampaignStep
 from src.candidates.constants import FINAL_STAGES, ROUND_STAGES, Stage
@@ -14,10 +15,13 @@ from src.reports.constants import (
     STEP_NAMES,
     ActionCode,
     ActionOwner,
+    ReportState,
     ScoreStatus,
 )
 from src.reports.schemas import (
+    ApplicationDetail,
     NextAction,
+    ReportText,
     ScoreParts,
     ScoreSummary,
     SkillScore,
@@ -26,6 +30,7 @@ from src.reports.schemas import (
 from src.rounds.utils import read_interview_setup
 
 RUNNING_STATES = frozenset({AttemptState.OPEN, AttemptState.DROPPED})
+WORKING = frozenset({JobStatus.QUEUED, JobStatus.RUNNING})
 FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -279,6 +284,93 @@ def tally_criteria(
             tally.weight += share
             tally.plain_sum += score
     return list(tallies.values())
+
+
+# The report
+
+
+def find_report_state(
+    detail: ApplicationDetail,
+    *,
+    has_text: bool,
+    is_scoring: bool,
+    marking: Collection[str],
+    writing: str | None,
+) -> ReportState:
+    """The first line that is true decides.
+
+    `is_scoring`: a group discussion gets its score. `marking`: status of the marking job
+    of each counted try. `writing`: status of the job that writes the report.
+    """
+    if detail.withdrawn_at is not None:
+        return ReportState.REMOVED
+    if has_text:
+        return ReportState.READY
+    active = {step.step_id: step for step in detail.steps if not step.left_out}
+    attempts = [row for row in detail.attempts if row.step_id in active]
+    if not attempts:
+        return ReportState.NOT_STARTED
+    is_finished = all(step.finished for step in active.values())
+    is_marking = is_scoring or not WORKING.isdisjoint(marking)
+    if writing in WORKING or (is_finished and is_marking):
+        return ReportState.PREPARING
+    if any(row.state == AttemptState.NEEDS_TEAM for row in attempts):
+        return ReportState.NEEDS_TEAM
+    if not is_finished:
+        return ReportState.IN_PROGRESS
+    if writing == JobStatus.DONE and JobStatus.FAILED not in marking:
+        # The job saves nothing when there is no answer to write about
+        return ReportState.NO_ANSWERS
+    # Also rounds that ended before reports were made by themselves
+    return ReportState.FAILED
+
+
+def list_shares(weights: Sequence[int]) -> list[float]:
+    """Percent of each round that counts. Equal parts when every weight is 0."""
+    total = sum(weights)
+    if total == 0:
+        return [round(100 / len(weights), 1) for _ in weights]
+    return [round(100 * weight / total, 1) for weight in weights]
+
+
+def list_next_steps(
+    detail: ApplicationDetail,
+    text: ReportText,
+    *,
+    checks_to_review: int,
+    is_scoring: bool,
+) -> list[str]:
+    """What to do before deciding. From the data, not from AI."""
+    active = [step for step in detail.steps if not step.left_out]
+    steps = []
+    if text.is_outdated:
+        steps.append("Make the report again, because something changed since.")
+    if checks_to_review:
+        steps.append(
+            f"Look at {_count(checks_to_review, 'moment')} noted during the rounds."
+        )
+    if to_mark := sum(step.answers_to_mark for step in active):
+        steps.append(f"Mark {_count(to_mark, 'answer')}.")
+    if not is_scoring and any(
+        step.parts is not None and step.parts.discussion is None for step in active
+    ):
+        steps.append(
+            "Score the group discussion again, or leave it out of the round's score."
+        )
+    if text.skills_not_covered:
+        names = ", ".join(skill.name for skill in text.skills_not_covered)
+        steps.append(f"Talk about what was not tested: {names}.")
+    steps.append("Read the answers behind any score you are unsure about.")
+    if detail.allowed.can_decide:
+        steps.append("Then record your decision.")
+    return steps
+
+
+def has_answer(value: Mapping[str, object]) -> bool:
+    """Whether a saved test answer is more than an empty field."""
+    return value.get("option") is not None or any(
+        str(value.get(name) or "").strip() for name in ("text", "code")
+    )
 
 
 # Next action

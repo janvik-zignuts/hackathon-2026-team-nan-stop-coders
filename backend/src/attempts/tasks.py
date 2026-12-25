@@ -48,7 +48,6 @@ from src.attempts.schemas import (
     SuggestedResult,
 )
 from src.attempts.utils import is_quote_in, mentions_honesty
-from src.background_jobs import service as job_service
 from src.background_jobs.constants import JobStatus
 from src.background_jobs.models import BackgroundJob
 from src.campaigns.constants import StepKind
@@ -76,7 +75,7 @@ from src.projects.constants import ProjectKit, ProjectMessage, RunKind
 from src.projects.models import ProjectRun
 from src.questions.constants import QuestionType
 from src.questions.models import InterviewQuestion, TestQuestion
-from src.reports.constants import RECOMMEND_JOB
+from src.reports import service as report_service
 from src.storage import client as storage_client
 from src.storage.exceptions import StorageError
 from src.voice_interviews.constants import RUNNING_STATUSES
@@ -140,6 +139,8 @@ async def mark_attempt(job: BackgroundJob) -> None:
     ):
         if code_error is not None:
             raise code_error
+        # People mark the rest. Until then the report shows what is there
+        await queue_recommendation(job.subject_id, job.organisation_id)
         return
     result = await _load_result(job)
     if result is not None:
@@ -176,24 +177,20 @@ async def queue_recommendation(attempt_id: str, organisation_id: str | None) -> 
     done last starts it, so that it knows the whole score.
     """
     async with async_session_factory() as session:
-        row = (
-            await session.execute(
-                select(Attempt.application_id, CampaignStep)
-                .join(CampaignStep, CampaignStep.id == Attempt.step_id)
-                .join(Application, Application.id == Attempt.application_id)
-                .where(
-                    Attempt.id == attempt_id,
-                    Attempt.state == AttemptState.SUBMITTED,
-                    Attempt.deleted_at.is_(None),
-                    Application.organisation_id == organisation_id,
-                    Application.deleted_at.is_(None),
-                    Application.withdrawn_at.is_(None),
-                )
+        application = await session.scalar(
+            select(Application)
+            .join(Attempt, Attempt.application_id == Application.id)
+            .where(
+                Attempt.id == attempt_id,
+                Attempt.state == AttemptState.SUBMITTED,
+                Attempt.deleted_at.is_(None),
+                Application.organisation_id == organisation_id,
+                Application.deleted_at.is_(None),
+                Application.withdrawn_at.is_(None),
             )
-        ).one_or_none()
-        if row is None or organisation_id is None:
+        )
+        if application is None:
             return
-        application_id, step = row
         is_waiting = await session.scalar(
             select(
                 or_(
@@ -217,25 +214,10 @@ async def queue_recommendation(attempt_id: str, organisation_id: str | None) -> 
         )
         if is_waiting:
             return
-        later = await session.scalar(
-            select(
-                exists().where(
-                    CampaignStep.campaign_job_id == step.campaign_job_id,
-                    CampaignStep.position > step.position,
-                    CampaignStep.deleted_at.is_(None),
-                )
-            )
+        await report_service.queue_report_when_finished(
+            session, application, actor_id=None
         )
-        if not later:
-            await job_service.add_job(
-                session,
-                kind=RECOMMEND_JOB,
-                subject_type=Application.__tablename__,
-                subject_id=application_id,
-                organisation_id=organisation_id,
-                actor_id=None,
-            )
-            await session.commit()
+        await session.commit()
 
 
 async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:

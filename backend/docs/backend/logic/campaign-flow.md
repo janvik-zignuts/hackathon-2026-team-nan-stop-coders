@@ -77,9 +77,18 @@
 
 ## AI recommendation
 
-- After the last round is marked, `recommend_application` saves one row in `recommendation`: label, confidence, summary, and reasons that each point to one answer. It never sees the name, the resume or the warnings, and never changes a stage.
+- After every round that counts is finished and marked, `recommend_application` saves one row in `recommendation`: label, confidence, headline, summary, questions to ask next, and reasons that each point to one answer. Leaving out the last open round, or putting one back, also starts it (`reports.service.queue_report_when_finished`). It never sees the name, the resume or the warnings, and never changes a stage.
 - The server lowers the confidence: `low` with fewer than 3 marked answers, at most `medium` when a mark or a must-have skill is missing.
 - A mark that changes later makes it outdated. A person can ask again. The decision of the recruiter is saved separately in `decision`.
+
+## Report
+
+Flow, states and database: [candidate-report.md](candidate-report.md).
+
+- `GET /applications/{id}/report` puts saved results together when it is read. Only the AI text is stored.
+- Its scores come only from the marks. The assessment of a voice interview adds only its limits and the number of hints, so an answer never has two scores.
+- It has no recommendation label. Checks are listed apart from the scores and change none of them.
+- An interviewer sees no text, scores or skills before rating. The candidate never sees the report.
 
 ## Time
 
@@ -113,10 +122,10 @@
 | `mark_attempt` | Runs the hidden tests of code, and marks written, case and interview answers and rounds with a scoring guide |
 | `run_code` | Runs the examples of a code question while the candidate waits |
 | `run_project` | Tests or opens a project while someone waits |
-| `recommend_application` | Sums up the marked answers as a recommendation |
+| `recommend_application` | Sums up the marked answers as a recommendation and writes the text of the report |
 | `send_message` | Creates the personal link and sends one email |
 
-The worker also checks expired attempts every minute. With `AI_PROVIDER=demo`, suggestions are prepared examples, the match uses words, and people mark written answers. The recommendation is then made from the scores, only when someone asks for it.
+The worker also checks expired attempts every minute. With `AI_PROVIDER=demo`, suggestions are prepared examples, the match uses words, and people mark written answers. The recommendation is then made from the scores after the last round, also while marks are missing. Someone can ask for it again.
 
 ## Known limits
 

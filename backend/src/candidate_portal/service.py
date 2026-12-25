@@ -1401,8 +1401,10 @@ async def _remove_related_data(
         Recommendation,
         Recommendation.application_id == application_id,
         actor_id=actor_id,
+        headline="",
         summary="",
         reasons=[],
+        next_questions=[],
         deleted_at=now,
         deleted_by=actor_id,
     )
