@@ -21,6 +21,15 @@ VOICE_IDLE_LIMIT_S = 45
 
 
 @dataclass(frozen=True)
+class Pauses:
+    """Between the words of one turn. Only shown to people, never scored."""
+
+    longest_ms: int
+    # Of 2 seconds or more
+    long: int
+
+
+@dataclass(frozen=True)
 class CandidateTurn:
     text: str
     started_at: float
@@ -28,6 +37,9 @@ class CandidateTurn:
     channel: Channel = Channel.VOICE
     # The question a typed message was written for
     question_id: str | None = None
+    # ID of a typed message, which has its own record
+    record_id: str | None = None
+    pauses: Pauses | None = None
 
 
 class FluxTTS(deepgram.TTSv2):

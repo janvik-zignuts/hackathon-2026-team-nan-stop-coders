@@ -9,7 +9,13 @@ from pydantic import (
     field_validator,
 )
 
-from src.discussion_topics.constants import DEFAULT_MINUTES, Level, WorkField
+from src.discussion_topics.constants import (
+    DEFAULT_MINUTES,
+    Level,
+    TopicOwner,
+    WorkField,
+)
+from voice_agent.contract import TopicCategory
 
 Title = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=5, max_length=200)
@@ -24,6 +30,7 @@ class TopicCreate(BaseModel):
     field: WorkField | None = Field(
         default=None, description="Null: fits every field of work"
     )
+    category: TopicCategory | None = None
     level: Level = Level.MEDIUM
     minutes: Minutes = DEFAULT_MINUTES
 
@@ -36,6 +43,7 @@ class TopicUpdate(BaseModel):
     field: WorkField | None = Field(
         default=None, description="Null: fits every field of work"
     )
+    category: TopicCategory | None = None
     level: Level | None = None
     minutes: Minutes | None = None
 
@@ -54,6 +62,13 @@ class TopicRead(BaseModel):
     title: str
     description: str
     field: WorkField | None = Field(description="Null: fits every field of work")
+    category: TopicCategory | None
     level: Level
     minutes: int
     created_at: datetime
+
+
+class AvailableTopic(TopicRead):
+    """A topic that one organisation can use."""
+
+    owner: TopicOwner = Field(description="Only `own` topics can be changed")

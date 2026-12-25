@@ -1,4 +1,6 @@
 import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, func, or_, select
@@ -12,8 +14,10 @@ from src.candidates import service as candidate_service
 from src.exceptions import AppError, NotFoundError
 from src.livekit import client as livekit_client
 from src.livekit.constants import EgressState
+from src.livekit.exceptions import LiveKitLimitError
 from src.livekit.schemas import EgressReport, S3Target
 from src.models import generate_id
+from src.organisations.models import OrganisationSettings
 from src.recordings.config import recording_settings
 from src.recordings.constants import (
     AUDIO_FORMAT,
@@ -27,15 +31,21 @@ from src.recordings.constants import (
     ProcessingStatus,
     RecordingErrorCode,
     RecordingStatus,
+    SkipReason,
 )
 from src.recordings.exceptions import RecordingNotReadyError
 from src.recordings.models import InterviewRecording
-from src.recordings.schemas import PlaybackLink, RecordingList, RecordingRead
+from src.recordings.schemas import (
+    PlaybackLink,
+    RecordingList,
+    RecordingRead,
+    SkippedRecording,
+)
 from src.storage import client as storage_client
 from src.storage.config import storage_settings
 from src.storage.constants import LINK_LIFETIME
 from src.voice_interviews.constants import RecordingMode, SessionStatus
-from src.voice_interviews.models import VoiceSession
+from src.voice_interviews.models import InterviewInvitation, VoiceSession
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +55,7 @@ _ORDER = {
     RecordingStatus.ENDING: 2,
     RecordingStatus.COMPLETE: 3,
     RecordingStatus.FAILED: 3,
+    RecordingStatus.SKIPPED: 3,
 }
 # After this many parts, recording stays off for the rest of the interview
 MAX_PARTS = 3
@@ -60,6 +71,7 @@ async def read_state(session: AsyncSession, session_id: str) -> str:
         select(InterviewRecording.status)
         .where(
             InterviewRecording.session_id == session_id,
+            InterviewRecording.status != RecordingStatus.SKIPPED,
             InterviewRecording.deleted_at.is_(None),
         )
         .order_by(InterviewRecording.part.desc())
@@ -76,16 +88,18 @@ async def start(session: AsyncSession, voice: VoiceSession) -> str:
     """
     # Copied first, because the commit below ends the transaction
     session_id, room, mode = voice.id, voice.room, voice.recording_mode
-    if (
-        mode == RecordingMode.OFF
-        or voice.status != SessionStatus.LIVE
-        or not is_available()
-    ):
+    if voice.status != SessionStatus.LIVE:
+        return "off"
+    if mode == RecordingMode.OFF or not is_available():
+        await _note_skipped(session, voice)
         return "off"
     parts = await session.scalar(
         select(func.count())
         .select_from(InterviewRecording)
-        .where(InterviewRecording.session_id == session_id)
+        .where(
+            InterviewRecording.session_id == session_id,
+            InterviewRecording.status != RecordingStatus.SKIPPED,
+        )
     )
     if (parts or 0) >= MAX_PARTS:
         return await read_state(session, session_id)
@@ -131,11 +145,25 @@ async def start(session: AsyncSession, voice: VoiceSession) -> str:
                 secret=storage_settings.B2_APPLICATION_KEY.get_secret_value(),
             ),
         )
+    except LiveKitLimitError:
+        logger.warning("Recording skipped: too many at the same time")
+        saved = await _lock(session, InterviewRecording.id == recording_id)
+        if saved is not None and saved.provider_id is None:
+            saved.status = RecordingStatus.SKIPPED
+            saved.processing_status = ProcessingStatus.SKIPPED
+            saved.error_code = SkipReason.TOO_MANY
+            saved.mark_updated(None)
+        await session.commit()
+        return "off"
     except AppError as exc:
         logger.error("Recording not started: %s", type(exc).__name__)
         saved = await _lock(session, InterviewRecording.id == recording_id)
         if saved is not None and saved.provider_id is None:
-            fail_recording(saved, RecordingErrorCode.START_FAILED)
+            fail_recording(
+                saved,
+                RecordingErrorCode.START_FAILED,
+                await find_retention_days(session, session_id),
+            )
         await session.commit()
         return RecordingStatus.FAILED
     saved = await _lock(session, InterviewRecording.id == recording_id)
@@ -150,6 +178,44 @@ async def start(session: AsyncSession, voice: VoiceSession) -> str:
     return status
 
 
+async def _note_skipped(session: AsyncSession, voice: VoiceSession) -> None:
+    """Tell the hiring team once why there is nothing to play. Commits."""
+    known = await session.scalar(
+        select(InterviewRecording.id)
+        .where(InterviewRecording.session_id == voice.id)
+        .limit(1)
+    )
+    if known is not None:
+        return
+    wanted = await session.scalar(
+        select(InterviewInvitation.recording_mode).where(
+            InterviewInvitation.id == voice.invitation_id
+        )
+    )
+    if wanted == RecordingMode.OFF:
+        reason = SkipReason.TURNED_OFF
+    elif not is_available():
+        reason = SkipReason.DISABLED
+    else:
+        reason = SkipReason.NO_CONSENT
+    recording_id = generate_id()
+    note = InterviewRecording(
+        id=recording_id,
+        session_id=voice.id,
+        part=1,
+        mode=RecordingMode.OFF,
+        status=RecordingStatus.SKIPPED,
+        processing_status=ProcessingStatus.SKIPPED,
+        # There is no file. The column is unique and never empty
+        original_key=f"skipped/{recording_id}",
+        file_format="",
+        error_code=reason,
+    )
+    note.mark_created(None)
+    session.add(note)
+    await session.commit()
+
+
 async def _lock(session: AsyncSession, where) -> InterviewRecording | None:
     return await session.scalar(
         select(InterviewRecording)
@@ -159,19 +225,30 @@ async def _lock(session: AsyncSession, where) -> InterviewRecording | None:
     )
 
 
-def fail_recording(recording: InterviewRecording, code: str) -> None:
+def fail_recording(recording: InterviewRecording, code: str, days: int) -> None:
     recording.status = RecordingStatus.FAILED
     recording.processing_status = ProcessingStatus.FAILED
     recording.error_code = code
     # A part of the file can exist, so the worker has to delete it one day
-    recording.expires_at = recording.expires_at or _retention_end()
+    recording.expires_at = recording.expires_at or _retention_end(days)
     recording.mark_updated(None)
 
 
-def _retention_end() -> datetime:
-    return datetime.now(UTC) + timedelta(
-        days=recording_settings.RECORDING_RETENTION_DAYS
+async def find_retention_days(session: AsyncSession, session_id: str) -> int:
+    """What the organisation chose, or the standard of this server."""
+    chosen = await session.scalar(
+        select(OrganisationSettings.recording_retention_days)
+        .join(
+            VoiceSession,
+            VoiceSession.organisation_id == OrganisationSettings.organisation_id,
+        )
+        .where(VoiceSession.id == session_id, OrganisationSettings.deleted_at.is_(None))
     )
+    return chosen or recording_settings.RECORDING_RETENTION_DAYS
+
+
+def _retention_end(days: int) -> datetime:
+    return datetime.now(UTC) + timedelta(days=days)
 
 
 async def apply_report(session: AsyncSession, report: EgressReport) -> None:
@@ -241,6 +318,7 @@ async def _apply(
             RecordingErrorCode.NO_FILE
             if is_empty
             else RecordingErrorCode.PROVIDER_FAILED,
+            await find_retention_days(session, recording.session_id),
         )
         return
     recording.status = status
@@ -260,7 +338,9 @@ async def _apply(
         # The candidate's data was deleted during the call, so the file goes too
         recording.expires_at = datetime.now(UTC)
         return
-    recording.expires_at = _retention_end()
+    recording.expires_at = _retention_end(
+        await find_retention_days(session, recording.session_id)
+    )
     await _add_job(session, PROCESS_JOB, recording)
 
 
@@ -323,7 +403,51 @@ async def list_recordings(
         )
         .order_by(InterviewRecording.created_at)
     )
-    return RecordingList(items=[RecordingRead.model_validate(row) for row in rows])
+    return _read_list(rows.all())
+
+
+def _read_list(rows: Sequence[InterviewRecording]) -> RecordingList:
+    return RecordingList(
+        items=[
+            RecordingRead.model_validate(row)
+            for row in rows
+            if row.status != RecordingStatus.SKIPPED
+        ],
+        skipped=[
+            SkippedRecording(
+                session_id=row.session_id,
+                reason=SkipReason(row.error_code or ""),
+                at=row.created_at,
+            )
+            for row in rows
+            if row.status == RecordingStatus.SKIPPED
+        ],
+    )
+
+
+@dataclass(frozen=True)
+class SessionRecordings:
+    listed: RecordingList
+    # In which a moment of the interview can be found
+    playable: list[InterviewRecording]
+
+
+async def list_parts(session: AsyncSession, session_id: str) -> SessionRecordings:
+    """Of one interview. The caller has checked who may see it."""
+    rows = (
+        await session.scalars(
+            select(InterviewRecording)
+            .where(
+                InterviewRecording.session_id == session_id,
+                InterviewRecording.deleted_at.is_(None),
+            )
+            .order_by(InterviewRecording.part)
+        )
+    ).all()
+    return SessionRecordings(
+        listed=_read_list(rows),
+        playable=[row for row in rows if row.storage_key is not None],
+    )
 
 
 async def create_playback_link(

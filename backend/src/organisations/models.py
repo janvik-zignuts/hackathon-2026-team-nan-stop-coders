@@ -117,7 +117,13 @@ class Membership(AuditedBase):
 
 class OrganisationSettings(AuditedBase):
     __tablename__ = "organisation_settings"
-    __table_args__ = ({"comment": "Settings for one organisation"},)
+    __table_args__ = (
+        CheckConstraint(
+            "recording_retention_days BETWEEN 1 AND 365",
+            name="ck_organisation_settings_recording_retention_days",
+        ),
+        {"comment": "Settings for one organisation"},
+    )
 
     organisation_id: Mapped[str] = mapped_column(
         String(ID_LENGTH),
@@ -133,6 +139,9 @@ class OrganisationSettings(AuditedBase):
     )
     retention_days: Mapped[int | None] = mapped_column(
         Integer, comment="Retention policy after approval"
+    )
+    recording_retention_days: Mapped[int | None] = mapped_column(
+        Integer, comment="Days until a recording is deleted. Empty: the standard"
     )
     monitoring_defaults: Mapped[Any] = mapped_column(
         JSONB,

@@ -43,6 +43,7 @@ from src.campaigns.constants import (
     Tone,
 )
 from src.candidates.constants import CandidateSource
+from src.group_discussions.schemas import DiscussionSetup
 from src.jobs.constants import MAX_CAMPAIGN_JOBS
 from src.jobs.schemas import CampaignJobInput, CampaignJobRead, JobBrief, JobCount
 from src.questions.constants import InterviewerRole
@@ -224,6 +225,11 @@ class InterviewSetup(BaseModel):
     resume_percent: Annotated[int, Field(ge=0, le=MAX_RESUME_PERCENT)] = Field(
         description="Share of questions about the candidate's own resume. The rest are "
         "the must-ask questions, the same for everyone"
+    )
+    group_discussion: DiscussionSetup | None = Field(
+        default=None,
+        description="A group discussion with AI participants, held first in the same "
+        "call. Null: none",
     )
 
     @field_validator("interviewers")

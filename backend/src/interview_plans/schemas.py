@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 
+from src.group_discussions.schemas import DiscussionSetup
+
 
 @dataclass(frozen=True)
 class OwnQuestion:
@@ -17,3 +19,7 @@ class PlanRequest:
     minutes: int
     recording: str
     questions: list[OwnQuestion] = field(default_factory=list)
+    # Held first in the same call, and part of the minutes. Its topic is chosen already
+    discussion: DiscussionSetup | None = None
+    # The same one gives the same people, before the call and in it
+    discussion_seed: str = ""

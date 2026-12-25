@@ -74,7 +74,9 @@ def build_turns(events: Sequence[Event]) -> list[TurnRow]:
     return [
         _build_turn(number, events, start, end)
         for number, (start, end) in enumerate(
-            zip(positions, [*positions[1:], len(events)], strict=True), 1
+            # Not strict: without any turn there is still the end
+            zip(positions, [*positions[1:], len(events)], strict=False),
+            1,
         )
     ]
 
@@ -132,9 +134,167 @@ def _build_turn(number: int, events: Sequence[Event], start: int, end: int) -> T
 
 
 def render(events: Sequence[Event]) -> str:
+    discussion, interview = _split(events)
+    sections = [("Settings", _settings(events))]
+    if discussion:
+        sections += _discussion_sections(discussion)
+    if interview:
+        sections += _interview_sections(interview)
+    return "\n\n".join(f"== {title}\n{body}" for title, body in sections)
+
+
+def _split(events: Sequence[Event]) -> tuple[Sequence[Event], Sequence[Event]]:
+    """The group discussion and the interview after it. Each has its own targets."""
+    if not any(event["name"].startswith("gd_") for event in events):
+        return [], events
+    position = next(
+        (n for n, event in enumerate(events) if event["name"] == "hand_over"),
+        len(events),
+    )
+    settings = [event for event in events[:position] if event["name"] == "settings"]
+    interview = events[position:]
+    return events[:position], [*settings, *interview] if interview else []
+
+
+def _discussion_sections(events: Sequence[Event]) -> list[tuple[str, str]]:
+    return [
+        ("Group discussion: targets", _gd_targets(events)),
+        ("Group discussion: who spoke", _gd_speakers(events)),
+        ("Group discussion: the candidate", _gd_candidate(events)),
+        ("Group discussion: prepared turns", _gd_prepared(events)),
+        ("Group discussion: usage", _gd_usage(events)),
+    ]
+
+
+def _gd_targets(events: Sequence[Event]) -> str:
+    gaps = [event["gap_ms"] for event in events if event["name"] == "gd_gap"]
+    _, _, gap_median, gap_p95, _ = _summary(gaps)
+    replies = [turn.reply for turn in build_turns(events) if turn.reply is not None]
+    _, _, reply_median, _, _ = _summary(replies)
+    stops = _gd_stops(events)
+    _, _, stop_median, _, stop_max = _summary(stops)
+    used, _, spoken = _gd_hits(events)
+    checks: list[tuple[str, int, Cell, float]] = [
+        ("silence between AI turns, median ms", len(gaps), gap_median, 500),
+        ("silence between AI turns, p95 ms", len(gaps), gap_p95, 900),
+        ("candidate's end -> AI audio, median ms", len(replies), reply_median, 1000),
+        ("candidate's sound -> AI silent, median ms", len(stops), stop_median, 300),
+        ("candidate's sound -> AI silent, longest ms", len(stops), stop_max, 300),
+    ]
+    rows: list[list[Cell]] = [
+        [name, count, value, f"<= {limit:.0f}", _passes(value, limit)]
+        for name, count, value, limit in checks
+    ]
+    share = round(100 * used / spoken) if spoken else None
+    result = "no data" if share is None else "pass" if share >= 50 else "FAIL"
+    rows.append(["turns that were prepared, %", spoken, share, ">= 50", result])
+    return _table(["target", "n", "measured", "limit", "result"], rows)
+
+
+def _gd_stops(events: Sequence[Event]) -> list[int]:
+    """How long an AI still spoke, each time the candidate came in."""
+    stops: list[int] = []
+    for position, event in enumerate(events):
+        if event["name"] != "gd_stopped" or event["by"] != "candidate":
+            continue
+        speaking = _last(events[:position], "agent_state", state="speaking")
+        sound = _last(events[:position], "candidate_state", state="speaking")
+        if speaking is None:
+            continue
+        # A sound from before the AI began is not what stopped it
+        began = event["at"]
+        if sound is not None and sound["at"] > speaking["at"]:
+            began = sound["at"]
+        silent = next(
+            (
+                other
+                for other in events
+                if other["name"] == "agent_state"
+                and other["state"] != "speaking"
+                and other["at"] >= began
+            ),
+            None,
+        )
+        if silent is not None:
+            stops.append(_ms(began, silent["at"]))
+    return stops
+
+
+def _gd_hits(events: Sequence[Event]) -> tuple[int, int, int]:
+    """Turns that were prepared, those of them with sound, and all written turns."""
+    used = [event for event in events if event["name"] == "gd_prepared_used"]
+    missed = sum(event["name"] == "gd_not_prepared" for event in events)
+    return len(used), sum(e["is_ready"] for e in used), len(used) + missed
+
+
+def _gd_speakers(events: Sequence[Event]) -> str:
+    ended = _first(events, "gd_ended")
+    if ended is None:
+        return "The discussion did not come to its end"
+    seconds: dict[str, float] = ended["speaking_s"]
+    total = sum(seconds.values())
+    rows: list[list[Cell]] = [
+        [name, round(value), f"{100 * value / total:.0f}%" if total else None]
+        for name, value in sorted(seconds.items(), key=lambda item: -item[1])
+    ]
+    return _table(["speaker", "seconds", "share"], rows)
+
+
+def _gd_candidate(events: Sequence[Event]) -> str:
+    turns = sum(event["name"] == "turn" for event in events)
+    stopped = sum(event["name"] == "gd_stopped" for event in events)
+    lines = [f"turns: {turns}", f"stopped an AI: {stopped} times"]
+    if ended := _first(events, "gd_ended"):
+        lines += [
+            (
+                f"invited: {ended['invites']}, of which without an answer: "
+                f"{ended['unanswered_invites']}"
+            ),
+            f"told that they are on mute: {ended['muted_reminders']}",
+            f"all interruptions between speakers: {ended['cut_ins']}",
+        ]
+    return "\n".join(lines)
+
+
+def _gd_prepared(events: Sequence[Event]) -> str:
+    started = sum(event["name"] == "gd_prepared" for event in events)
+    used, ready, spoken = _gd_hits(events)
+    reasons = Counter(
+        event["reason"] for event in events if event["name"] == "gd_prepared_unused"
+    )
+    lines = [
+        (
+            f"prepared: {started}, used: {used} of {spoken} turns, "
+            f"with sound at once: {ready}"
+        ),
+        "not used: " + (", ".join(f"{k} {v}" for k, v in reasons.items()) or "none"),
+    ]
+    for name, meaning in (
+        ("gd_rewrite", "written again, because it repeated something"),
+        ("gd_fallback", "fixed line, because the model gave nothing usable"),
+    ):
+        lines.append(f"{meaning}: {sum(event['name'] == name for event in events)}")
+    return "\n".join(lines)
+
+
+def _gd_usage(events: Sequence[Event]) -> str:
+    usage = [e for e in events if e["name"] == "llm_usage"]
+    voices = [e for e in events if e["name"] == "gd_tts"]
+    tokens = {
+        name: sum(e[f"{name}_tokens"] or 0 for e in usage)
+        for name in ("input", "cached", "output")
+    }
+    return (
+        f"OpenAI: {len(usage)} turns, {tokens['input']} tokens in "
+        f"({tokens['cached']} cached), {tokens['output']} out\n"
+        f"Deepgram: {len(voices)} speeches, "
+        f"{sum(e['characters'] for e in voices)} characters, also unused ones"
+    )
+
+
+def _interview_sections(events: Sequence[Event]) -> list[tuple[str, str]]:
     turns = build_turns(events)
-    sections = [
-        ("Settings", _settings(events)),
+    return [
         ("Turns (ms)", _turns(turns)),
         ("Stages (ms)", _stages(turns)),
         ("Targets", _targets(events, turns)),
@@ -147,7 +307,6 @@ def render(events: Sequence[Event]) -> str:
         ("Said that it cannot hear clearly", _unclear(events)),
         ("Handovers", _handovers(events)),
     ]
-    return "\n\n".join(f"== {title}\n{body}" for title, body in sections)
 
 
 def _settings(events: Sequence[Event]) -> str:
@@ -530,8 +689,9 @@ def _table(headers: Sequence[str], rows: Sequence[Sequence[Cell]]) -> str:
     ]
     widths = [max(len(row[i]) for row in cells) for i in range(len(headers))]
     return "\n".join(
-        "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True))
-        .rstrip()
+        "  ".join(
+            cell.ljust(width) for cell, width in zip(row, widths, strict=True)
+        ).rstrip()
         for row in cells
     )
 

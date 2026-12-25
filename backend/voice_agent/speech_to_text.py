@@ -1,5 +1,6 @@
 """Deepgram Flux, with the turn events that LiveKit does not pass on."""
 
+import itertools
 from typing import Any, Protocol
 
 from livekit.agents import (
@@ -10,6 +11,7 @@ from livekit.agents import (
 )
 from livekit.plugins import deepgram
 
+from voice_agent.agents import Pauses
 from voice_agent.timeline import Timeline
 
 TURN_EVENTS = {
@@ -18,6 +20,23 @@ TURN_EVENTS = {
     "TurnResumed": "resumed",
     "EndOfTurn": "end_of_turn",
 }
+LONG_PAUSE_S = 2.0
+
+
+def find_pauses(words: list[dict[str, Any]]) -> Pauses | None:
+    """None when the times are missing, which is not the same as no pause."""
+    if not words or any(
+        word.get("start") is None or word.get("end") is None for word in words
+    ):
+        return None
+    gaps = [
+        max(0.0, after["start"] - word["end"])
+        for word, after in itertools.pairwise(words)
+    ]
+    return Pauses(
+        longest_ms=round(1000 * max(gaps, default=0.0)),
+        long=sum(gap >= LONG_PAUSE_S for gap in gaps),
+    )
 
 
 class TurnListener(Protocol):
@@ -45,6 +64,8 @@ class FluxSTT(deepgram.STTv2):
         super().__init__(**options)
         self._listener = listener
         self._timeline = timeline
+        # Of the turn that ended last
+        self.last_pauses: Pauses | None = None
 
     def stream(
         self,
@@ -82,6 +103,8 @@ class FluxSTT(deepgram.STTv2):
             quiet_s=quiet_s,
             words=len(words),
         )
+        if event == "end_of_turn":
+            self.last_pauses = find_pauses(words)
         if self._listener is None:
             return
         if event == "start_of_turn":

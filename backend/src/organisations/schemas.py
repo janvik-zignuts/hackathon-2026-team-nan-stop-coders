@@ -356,6 +356,9 @@ class OrganisationRead(BaseModel):
     )
     timezone: str = Field(description="IANA timezone")
     locale: str = Field(description="Language and format, such as `en-IN`")
+    recording_retention_days: int = Field(
+        description="Days until an interview recording is deleted"
+    )
 
 
 class OrganisationDetailsUpdate(BaseModel):
@@ -400,6 +403,12 @@ class OrganisationUpdate(OrganisationDetailsUpdate):
         description="Language, with an optional country",
         default=None,
         examples=["en-IN"],
+    )
+
+    recording_retention_days: Annotated[int, Field(ge=1, le=365)] | None = Field(
+        description="Days until an interview recording is deleted. It counts for "
+        "recordings made from now on. Null: the standard of Verviq",
+        default=None,
     )
 
     _not_null = field_validator("brand_colour", "timezone", "locale", mode="before")(

@@ -14,6 +14,10 @@ class LiveKitUnavailableError(AppError):
     message = LiveKitMessage.UNAVAILABLE
 
 
+class LiveKitLimitError(LiveKitUnavailableError):
+    """The plan allows no more of it at the same time."""
+
+
 class LiveKitWebhookNotValidError(AppError):
     status_code = status.HTTP_401_UNAUTHORIZED
     message = LiveKitMessage.WEBHOOK_NOT_VALID

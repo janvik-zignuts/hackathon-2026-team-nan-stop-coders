@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import secrets
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 import jwt
@@ -16,6 +17,7 @@ from src.voice_interviews.constants import (
     INTERVIEW_COOKIE,
     RecordingMode,
 )
+from src.voice_interviews.schemas import ExportedTranscript
 
 
 def set_interview_cookie(response: Response, invitation_id: str) -> None:
@@ -66,7 +68,7 @@ def hash_code(code: str) -> str:
     return hmac.new(key, f"interview:{cleaned}".encode(), hashlib.sha256).hexdigest()
 
 
-def build_consent_notice(mode: str) -> Notice:
+def build_consent_notice(mode: str, *, has_discussion: bool = False) -> Notice:
     """What a candidate agrees to right before the interview."""
     saved = ["What you and the interviewers say, as text.", "Your chat messages."]
     if mode == RecordingMode.AUDIO:
@@ -79,6 +81,18 @@ def build_consent_notice(mode: str) -> Notice:
         )
     if mode == RecordingMode.OFF:
         saved.append("No sound or video is recorded.")
+    people = ["The interviewers are AI, not people."]
+    if has_discussion:
+        people = [
+            "You start with a group discussion. Everyone else in it is AI, not a person.",
+            "The interviewers after it are AI too.",
+            (
+                "AI scores how you take part: what you say, how you listen and how you "
+                "work with the others. Your accent, your voice and how fast you speak "
+                "are never scored. A person at the company sees the score with its "
+                "reasons and can change it."
+            ),
+        ]
     return Notice(
         title="Before you start",
         version=CONSENT_VERSION,
@@ -86,7 +100,7 @@ def build_consent_notice(mode: str) -> Notice:
             NoticeSection(
                 heading="Who interviews you",
                 items=[
-                    "The interviewers are AI, not people.",
+                    *people,
                     "A person at the company reads the result and makes the decision.",
                 ],
             ),
@@ -102,3 +116,55 @@ def build_consent_notice(mode: str) -> Notice:
             ),
         ],
     )
+
+
+_EVENT_TEXTS = {
+    "phase_change": "The discussion moves on: {detail}",
+    "time_warning": "{detail} seconds of the discussion are left",
+    "candidate_invited": "{who} invites {candidate} to speak",
+    "candidate_unresponsive": "{candidate} does not answer",
+    "candidate_muted_when_invited": "{candidate} is told that nobody can hear them",
+    "cut_in": "{who} cuts in on {whom}",
+    "off_topic_redirect": "{who} brings the group back to the topic",
+    "muted": "{candidate} is on mute",
+    "unmuted": "{candidate} is no longer on mute",
+    "paused": "Pause",
+    "resumed": "The interview goes on",
+    "candidate_disconnected": "{candidate} has lost the connection",
+    "candidate_rejoined": "{candidate} is back",
+}
+
+
+def describe_event(category: str, detail: str, names: Mapping[str, str]) -> str | None:
+    """A plain sentence with names, or None for an event that is only technical."""
+    text = _EVENT_TEXTS.get(category)
+    if text is None:
+        return None
+    first, _, second = detail.partition(":")
+    return text.format(
+        detail=detail.replace("_", " "),
+        who=names.get(first) or "Someone",
+        whom=names.get(second) or "someone",
+        candidate=names.get("candidate") or "The candidate",
+    )
+
+
+def format_clock(seconds: float) -> str:
+    minutes, rest = divmod(max(0, int(seconds)), 60)
+    return f"{minutes:02}:{rest:02}"
+
+
+def write_transcript(transcript: ExportedTranscript) -> str:
+    """For reading: one line for everything that was said, typed or happened."""
+    lines = []
+    if transcript.discussion_topic:
+        lines += [f"Group discussion: {transcript.discussion_topic}", ""]
+    for entry in transcript.entries:
+        text = " ".join(entry.text.split())
+        if entry.type == "event":
+            lines.append(f"[{entry.clock}] ({text})")
+            continue
+        typed = " (typed)" if entry.type == "message" else ""
+        cut = " [cut off]" if entry.was_interrupted else ""
+        lines.append(f"[{entry.clock}] {entry.name}{typed}: {text}{cut}")
+    return "\n".join(lines) + "\n"

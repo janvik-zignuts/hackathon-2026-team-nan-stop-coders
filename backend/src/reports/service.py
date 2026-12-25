@@ -39,6 +39,9 @@ from src.candidates.constants import (
 from src.candidates.models import Application, Candidate, Resume
 from src.code_runs import service as code_run_service
 from src.exceptions import NotFoundError
+from src.gd_evaluations.constants import EvaluationStatus as DiscussionStatus
+from src.gd_evaluations.models import DiscussionEvaluation
+from src.gd_evaluations.utils import to_mark
 from src.interviews.constants import TurnKind
 from src.interviews.models import CandidateQuestion, InterviewTurn, InterviewWindow
 from src.jobs.models import Job
@@ -122,6 +125,7 @@ from src.reports.utils import (
     ApplicationFacts,
     ApplicationOverview,
     AttemptFacts,
+    DiscussionFact,
     SkillTally,
     calculate_score,
     choose_next_action,
@@ -135,6 +139,7 @@ from src.reports.utils import (
     write_csv,
 )
 from src.reviews.models import Decision, Rating, StepLeftOut, TeamNote
+from src.voice_interviews.models import VoiceSession
 from src.work_tasks import service as work_task_service
 from voice_agent.contract import QuestionOrigin
 
@@ -336,6 +341,33 @@ async def _load_facts(
     )
     for application_id, attempt_id, number in not_asked:
         facts[application_id].not_asked[attempt_id] = number
+
+    discussions = await session.execute(
+        select(
+            VoiceSession.application_id,
+            VoiceSession.attempt_id,
+            DiscussionEvaluation.status,
+            DiscussionEvaluation.overall,
+            DiscussionEvaluation.round_weight,
+        )
+        .join(DiscussionEvaluation, DiscussionEvaluation.session_id == VoiceSession.id)
+        .where(
+            VoiceSession.application_id.in_(application_ids),
+            VoiceSession.deleted_at.is_(None),
+            DiscussionEvaluation.is_current,
+            DiscussionEvaluation.is_counted,
+            DiscussionEvaluation.round_weight > 0,
+            # Too little to judge is not a low score, so the interview counts alone
+            DiscussionEvaluation.status != DiscussionStatus.INSUFFICIENT,
+            DiscussionEvaluation.deleted_at.is_(None),
+        )
+    )
+    for application_id, attempt_id, status, overall, weight in discussions:
+        facts[application_id].discussions[attempt_id] = DiscussionFact(
+            weight=weight,
+            mark=to_mark(overall) if overall is not None else None,
+            has_failed=status == DiscussionStatus.FAILED,
+        )
 
     warnings = await session.execute(
         select(Attempt.application_id, func.count(AttemptWarning.id))
@@ -1613,6 +1645,7 @@ async def get_application_detail(
                 weight=step.weight,
                 pass_mark=step.pass_mark,
                 score=result.score if result else None,
+                parts=result.parts if result else None,
                 below_pass_mark=result is not None and result.below_pass_mark,
                 finished=facts.counted(step.id) is not None,
                 answers_to_mark=facts.answers_to_mark(step.id),

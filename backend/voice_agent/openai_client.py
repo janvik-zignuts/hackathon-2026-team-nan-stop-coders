@@ -61,6 +61,8 @@ class _Call:
             logger.debug("The request to OpenAI has no JSON body")
         if request.method == "GET":
             purpose = "connection"
+        elif str(body.get("prompt_cache_key", "")).startswith("verviq-gd"):
+            purpose = "discussion" if body.get("stream") else "discussion_notes"
         elif body.get("stream"):
             purpose = "turn"
         elif "response_format" in body:

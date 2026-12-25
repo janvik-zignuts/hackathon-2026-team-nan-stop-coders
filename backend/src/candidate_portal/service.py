@@ -3,6 +3,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -103,6 +104,11 @@ from src.exceptions import (
 )
 from src.files.models import FileAsset
 from src.files.utils import detect_extension
+from src.gd_evaluations.models import (
+    CompetencyScore,
+    DiscussionEvaluation,
+    DiscussionMetric,
+)
 from src.interviews.constants import TurnKind, WindowState
 from src.interviews.models import CandidateQuestion, InterviewTurn, InterviewWindow
 from src.interviews.utils import window_state
@@ -1148,6 +1154,16 @@ async def _remove_voice_interviews(
             InterviewEvaluation,
             {"summary": "", "questions": [], "skills": [], "limitations": []},
         ),
+        (
+            DiscussionEvaluation,
+            {
+                "passes": [],
+                "strengths": [],
+                "improvements": [],
+                "notable_moments": [],
+                "counting_reason": "",
+            },
+        ),
     ):
         await _overwrite(
             session,
@@ -1157,6 +1173,33 @@ async def _remove_voice_interviews(
             deleted_at=now,
             deleted_by=actor_id,
             **values,
+        )
+    evaluation_ids = select(DiscussionEvaluation.id).where(
+        DiscussionEvaluation.session_id.in_(session_ids)
+    )
+    details: tuple[
+        tuple[type[CompetencyScore | DiscussionMetric], dict[str, Any]], ...
+    ] = (
+        (
+            CompetencyScore,
+            {
+                "evidence": [],
+                "rationale": "",
+                "override_score": None,
+                "override_reason": "",
+            },
+        ),
+        (DiscussionMetric, {"value": None}),
+    )
+    for detail, cleared in details:
+        await _overwrite(
+            session,
+            detail,
+            detail.evaluation_id.in_(evaluation_ids),
+            actor_id=actor_id,
+            deleted_at=now,
+            deleted_by=actor_id,
+            **cleared,
         )
     # The worker deletes a file as soon as its time is over
     await _overwrite(
@@ -1187,6 +1230,8 @@ async def _remove_voice_interviews(
         actor_id=actor_id,
         plan={"agents": []},
         checkpoint=None,
+        discussion_summary=None,
+        discussion_ledger=None,
         evaluation_status=EvaluationStatus.NONE,
         deleted_at=now,
         deleted_by=actor_id,

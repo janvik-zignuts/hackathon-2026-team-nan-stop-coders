@@ -21,6 +21,8 @@ from src.campaigns.models import CampaignStep
 from src.campaigns.schemas import SectionLead
 from src.candidates.constants import MatchResult
 from src.candidates.models import Application, Resume
+from src.group_discussions import utils as discussion_utils
+from src.group_discussions.schemas import DiscussionIntro, DiscussionSetup
 from src.interview_plans.constants import (
     ANSWER_LIMIT_SECONDS,
     CLAIMED_SKILL_QUESTION,
@@ -324,6 +326,7 @@ def _build_sections(
     agent_ids: dict[InterviewerRole, str],
     skills: Sequence[_Skill],
     seconds: int,
+    round_minutes: int,
 ) -> list[live_contract.PlanRound]:
     """One round for each section, in the order that HR chose."""
     leads = {
@@ -336,7 +339,7 @@ def _build_sections(
         for role, rows in groupby(ordered, key=lambda question: question.asked_by)
     ]
     durations = _share_seconds(
-        seconds, [(lead.minutes, len(rows)) for lead, rows in sections], step.minutes
+        seconds, [(lead.minutes, len(rows)) for lead, rows in sections], round_minutes
     )
     names = {skill.name for skill in skills}
     return [
@@ -401,6 +404,34 @@ def _shorten(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rpartition(" ")[0] + "…"
 
 
+def _taken_names(application: Application, personas: Sequence[_Persona]) -> list[str]:
+    return [first_name(application.name), *(persona.name for persona in personas)]
+
+
+async def describe_discussion(
+    session: AsyncSession,
+    application: Application,
+    step: CampaignStep | None,
+    setup: DiscussionSetup,
+    *,
+    minutes: int,
+    seed: str,
+) -> DiscussionIntro | None:
+    """What the candidate sees before the call. None when there is no time for it."""
+    discussion_minutes = discussion_utils.find_minutes(
+        setup, minutes, has_extra_time=application.extra_time
+    )
+    if not discussion_minutes:
+        return None
+    personas = await load_personas(session, step)
+    return discussion_utils.describe(
+        setup,
+        minutes=discussion_minutes,
+        taken_names=_taken_names(application, personas),
+        seed=seed,
+    )
+
+
 async def build_plan(
     session: AsyncSession,
     application: Application,
@@ -454,16 +485,45 @@ async def build_plan(
     personas = await load_personas(session, step)
     agent_ids = {persona.role: generate_id() for persona in personas}
     total = request.minutes * 60
+    discussion_minutes = 0
+    if request.discussion is not None:
+        discussion_minutes = discussion_utils.find_minutes(
+            request.discussion,
+            request.minutes,
+            has_extra_time=application.extra_time,
+        )
+    interview = total - discussion_minutes * 60
     closing = round(
-        min(max(total * CLOSING_SHARE, MIN_CLOSING_SECONDS), MAX_CLOSING_SECONDS)
+        min(max(interview * CLOSING_SHARE, MIN_CLOSING_SECONDS), MAX_CLOSING_SECONDS)
     )
     try:
+        rounds: list[live_contract.PlanRound | live_contract.DiscussionRound] = []
         if step is None:
-            rounds = [_build_panel(planned, agent_ids, skills, total - closing)]
+            rounds += [_build_panel(planned, agent_ids, skills, interview - closing)]
         else:
-            rounds = _build_sections(step, planned, agent_ids, skills, total - closing)
+            rounds += _build_sections(
+                step,
+                planned,
+                agent_ids,
+                skills,
+                interview - closing,
+                # With extra time, the discussion takes more than HR chose
+                max(1, round(step.minutes * interview / total)),
+            )
+        if request.discussion is not None and discussion_minutes:
+            discussion = discussion_utils.build_round(
+                request.discussion,
+                minutes=discussion_minutes,
+                taken_names=_taken_names(application, personas),
+                seed=request.discussion_seed,
+                has_extra_time=application.extra_time,
+            )
+            rounds = [
+                discussion,
+                *(r.model_copy(update={"ord": r.ord + 1}) for r in rounds),
+            ]
         return live_contract.LivePlan(
-            contract_version=3,
+            contract_version=4,
             interview_id=request.interview_id,
             mode=live_contract.Mode.HIRING,
             language="en",

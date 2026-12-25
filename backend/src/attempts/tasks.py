@@ -26,6 +26,7 @@ from src.attempts.constants import (
     DROP_AFTER,
     INTERVIEW_OVERTIME,
     LATE_ANSWER_ALLOWANCE,
+    MARK_ATTEMPT_JOB,
     MARKING_FEATURE,
     MARKING_INSTRUCTIONS,
     MARKING_PROMPT_VERSION,
@@ -48,6 +49,7 @@ from src.attempts.schemas import (
 )
 from src.attempts.utils import is_quote_in, mentions_honesty
 from src.background_jobs import service as job_service
+from src.background_jobs.constants import JobStatus
 from src.background_jobs.models import BackgroundJob
 from src.campaigns.constants import StepKind
 from src.campaigns.models import CampaignSkill, CampaignStep
@@ -64,6 +66,8 @@ from src.exceptions import ExternalServiceError
 from src.files import service as file_service
 from src.files.constants import WORK_MIME_TYPES
 from src.files.models import FileAsset
+from src.gd_evaluations.constants import EvaluationStatus as DiscussionStatus
+from src.gd_evaluations.models import DiscussionEvaluation
 from src.interviews.constants import TurnKind
 from src.interviews.models import CandidateQuestion, InterviewTurn
 from src.projects import tasks as project_tasks
@@ -144,7 +148,7 @@ async def mark_attempt(job: BackgroundJob) -> None:
         await _mark_result(result, job.organisation_id)
         if code_error is not None:
             raise code_error
-        await _queue_recommendation(job)
+        await queue_recommendation(job.subject_id, job.organisation_id)
         return
     await _write_code_notes(job)
     answers = await _load_answers(job)
@@ -162,11 +166,15 @@ async def mark_attempt(job: BackgroundJob) -> None:
     if errors:
         # The other marks are saved, so a new try only asks for the missing ones
         raise next((error for error in errors if error.can_retry), errors[0])
-    await _queue_recommendation(job)
+    await queue_recommendation(job.subject_id, job.organisation_id)
 
 
-async def _queue_recommendation(job: BackgroundJob) -> None:
-    """After the last round, AI sums up the whole application for the recruiter."""
+async def queue_recommendation(attempt_id: str, organisation_id: str | None) -> None:
+    """After the last round, AI sums up the whole application for the recruiter.
+
+    Marks and the score of a group discussion are made at the same time. Whichever is
+    done last starts it, so that it knows the whole score.
+    """
     async with async_session_factory() as session:
         row = (
             await session.execute(
@@ -174,18 +182,41 @@ async def _queue_recommendation(job: BackgroundJob) -> None:
                 .join(CampaignStep, CampaignStep.id == Attempt.step_id)
                 .join(Application, Application.id == Attempt.application_id)
                 .where(
-                    Attempt.id == job.subject_id,
+                    Attempt.id == attempt_id,
                     Attempt.state == AttemptState.SUBMITTED,
                     Attempt.deleted_at.is_(None),
-                    Application.organisation_id == job.organisation_id,
+                    Application.organisation_id == organisation_id,
                     Application.deleted_at.is_(None),
                     Application.withdrawn_at.is_(None),
                 )
             )
         ).one_or_none()
-        if row is None or job.organisation_id is None:
+        if row is None or organisation_id is None:
             return
         application_id, step = row
+        is_waiting = await session.scalar(
+            select(
+                or_(
+                    exists().where(
+                        VoiceSession.attempt_id == attempt_id,
+                        VoiceSession.deleted_at.is_(None),
+                        DiscussionEvaluation.session_id == VoiceSession.id,
+                        DiscussionEvaluation.is_current,
+                        DiscussionEvaluation.status == DiscussionStatus.PROCESSING,
+                        DiscussionEvaluation.deleted_at.is_(None),
+                    ),
+                    # A running one could be at this very check, so it does not wait
+                    exists().where(
+                        BackgroundJob.kind == MARK_ATTEMPT_JOB,
+                        BackgroundJob.subject_id == attempt_id,
+                        BackgroundJob.status == JobStatus.QUEUED,
+                        BackgroundJob.deleted_at.is_(None),
+                    ),
+                )
+            )
+        )
+        if is_waiting:
+            return
         later = await session.scalar(
             select(
                 exists().where(
@@ -201,7 +232,7 @@ async def _queue_recommendation(job: BackgroundJob) -> None:
                 kind=RECOMMEND_JOB,
                 subject_type=Application.__tablename__,
                 subject_id=application_id,
-                organisation_id=job.organisation_id,
+                organisation_id=organisation_id,
                 actor_id=None,
             )
             await session.commit()

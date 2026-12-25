@@ -10,6 +10,8 @@ class RecordingStatus(StrEnum):
     ENDING = "ending"
     COMPLETE = "complete"
     FAILED = "failed"
+    # Nothing was recorded, for a known reason. `error_code` says which
+    SKIPPED = "skipped"
 
 
 class ProcessingStatus(StrEnum):
@@ -19,6 +21,7 @@ class ProcessingStatus(StrEnum):
     ORIGINAL = "original"
     FAILED = "failed"
     DELETED = "deleted"
+    SKIPPED = "skipped"
 
 
 class SpeakerAnalysisStatus(StrEnum):
@@ -64,6 +67,17 @@ class RecordingErrorCode(StrEnum):
     NO_FILE = "no_file"
     COMPRESSION_FAILED = "compression_failed"
     FFMPEG_MISSING = "ffmpeg_missing"
+
+
+class SkipReason(StrEnum):
+    # The invitation was made without a recording
+    TURNED_OFF = "turned_off"
+    # The candidate agreed to an interview without one
+    NO_CONSENT = "no_consent"
+    # Recording is switched off on this server, or has no storage
+    DISABLED = "disabled"
+    # The provider already records as many calls as the plan allows
+    TOO_MANY = "too_many_recordings"
 
 
 class AuditAction(StrEnum):

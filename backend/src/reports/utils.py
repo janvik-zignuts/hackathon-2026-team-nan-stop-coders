@@ -16,7 +16,13 @@ from src.reports.constants import (
     ActionOwner,
     ScoreStatus,
 )
-from src.reports.schemas import NextAction, ScoreSummary, SkillScore, StepScore
+from src.reports.schemas import (
+    NextAction,
+    ScoreParts,
+    ScoreSummary,
+    SkillScore,
+    StepScore,
+)
 from src.rounds.utils import read_interview_setup
 
 RUNNING_STATES = frozenset({AttemptState.OPEN, AttemptState.DROPPED})
@@ -37,6 +43,16 @@ class SkillTally:
     plain_sum: int
     # The interviewer. Empty for a test
     asked_by: str = ""
+
+
+@dataclass(frozen=True)
+class DiscussionFact:
+    """The group discussion of one try, when it counts in the score of the round."""
+
+    weight: int
+    # 0 to 100. Empty while it is scored, or when that failed
+    mark: int | None
+    has_failed: bool = False
 
 
 @dataclass
@@ -64,6 +80,8 @@ class ApplicationFacts:
     left_out: set[str] = field(default_factory=set)
     # By attempt: must-ask questions of an ended interview that were never asked
     not_asked: dict[str, int] = field(default_factory=dict)
+    # By attempt, only those that count
+    discussions: dict[str, DiscussionFact] = field(default_factory=dict)
 
     def counted(self, step_id: str) -> AttemptFacts | None:
         """The latest finished try of a step."""
@@ -153,6 +171,15 @@ def score_attempt(step: CampaignStep, tallies: Sequence[SkillTally]) -> int | No
     return weighted_average(parts)
 
 
+def add_discussion(score: int | None, discussion: DiscussionFact) -> int | None:
+    """The score of an interview round. Never a part of it alone."""
+    if score is None or discussion.mark is None:
+        return None
+    return weighted_average(
+        [(score, 100 - discussion.weight), (discussion.mark, discussion.weight)]
+    )
+
+
 def calculate_score(
     facts: ApplicationFacts,
     steps: Sequence[CampaignStep],
@@ -166,6 +193,7 @@ def calculate_score(
         attempt = facts.counted(step.id)
         score = None
         not_asked = 0
+        parts = None
         if attempt is not None:
             has_started = True
             tallies = facts.tallies.get(attempt.id, [])
@@ -173,6 +201,14 @@ def calculate_score(
             not_asked = facts.not_asked.get(attempt.id, 0)
             # The others answered more questions, so a number would not be fair
             score = None if not_asked else score_attempt(step, tallies)
+            discussion = facts.discussions.get(attempt.id)
+            if discussion is not None:
+                parts = ScoreParts(
+                    interview=score,
+                    discussion=discussion.mark,
+                    discussion_weight=discussion.weight,
+                )
+                score = add_discussion(score, discussion)
         results.append(
             StepScore(
                 step_id=step.id,
@@ -181,6 +217,7 @@ def calculate_score(
                 score=score,
                 below_pass_mark=score is not None and score < step.pass_mark,
                 not_asked=not_asked,
+                parts=parts,
             )
         )
 
@@ -402,6 +439,13 @@ def choose_next_action(
     to_mark = sum(facts.answers_to_mark(step.id) for step in active)
     if to_mark:
         return team(ActionCode.MARK_ANSWERS, f"Mark {_count(to_mark, 'answer')}")
+    if any(
+        (attempt := facts.counted(step.id)) is not None
+        and (found := facts.discussions.get(attempt.id)) is not None
+        and found.has_failed
+        for step in active
+    ):
+        return team(ActionCode.MARK_ANSWERS, "Score the group discussion again")
     if find_next_step(application, facts, steps) is not None:
         return team(ActionCode.NEXT_STEP, "Decide on the next step")
     return team(ActionCode.FINAL_DECISION, "Make the final decision")

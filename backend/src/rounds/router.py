@@ -382,6 +382,8 @@ async def save_round_content(
         "Requires `campaigns.update`. Choose 1 to 5 interviewers, the part each one leads, "
         "and the share of questions about the resume. Do it before AI writes the questions: "
         "it writes them for these interviewers. A change removes the approval of this round. "
+        "`group_discussion` holds a discussion with AI participants first, inside the "
+        "minutes of the round. Leave it out to keep it, or send null to remove it. "
         "When a question belongs to an interviewer who was removed, `problems` says so."
     ),
     responses=error_responses(

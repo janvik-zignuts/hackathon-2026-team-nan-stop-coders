@@ -1,8 +1,8 @@
-# Live interview contract, version 3
+# Live interview contract, version 4
 
-- **Status:** implemented on `feat/interview-engine`; not merged, deployed or run
+- **Status:** version 3 is implemented on `feat/interview-engine`. Version 4 (group discussion) is on `BE/feat/gd-session`; not merged, deployed or run in a live call
 - **Source of truth:** [`voice_agent/contract.py`](../voice_agent/contract.py). The API imports the same file, so both sides cannot differ
-- **Replaces:** version 2 of `feat/voice-agent`. Version 2 plans are refused
+- **Accepted plans:** 3 and 4. Version 3 plans that were saved before still run. Version 2 plans are refused
 
 Three parties talk to each other:
 
@@ -31,7 +31,9 @@ The agent never touches the database. It never receives expected answers, scorin
 |---|---|
 | `question` | Text, interviewer, `origin`, `skill`, `parent_question_id`, `context_ref`, position |
 | `answer` | Text so far, `status` (`answered`, `unanswered`), `channel` (`voice`, `chat`) |
-| `turn` | One spoken line, with start, end and whether it was interrupted |
+| `turn` | One spoken line, with start, end and whether it was interrupted. `agent_id` is the interviewer or the AI participant; `interrupted_by` is `candidate` or the ID of who cut in. Optional: `round_id`, `phase` (`gd_opening`, `gd_discussion`, `gd_conclusion`, `interview`), `is_fixed_line` for a set phrase, and `longest_pause_ms` and `long_pauses` (2 s and more), empty when words had no times |
+| `discussion_summary` | Once, at the end of a group discussion: speaking time and share per person, invitations, points. No marks |
+| `discussion_ledger` | Before the summary: every point with `line_id` (the `record_id` of its turn), who answered which point, repeated points, turns off the topic. The backend scores from it |
 | `chat` | A chat message; `record_id` is the message ID in the room |
 | `event` | Something worth keeping, such as a mute, a hint or another language |
 | `error` | A technical problem without the text of the exception; only Verviq's own staff can read it |
@@ -59,6 +61,22 @@ Outcomes: `saved` (also when it was there before), `retry` (something it needs i
 
 `job.skills[].is_claimed` says whether the resume mentions a skill. When it is false, no interviewer says that the candidate claimed it.
 
+### Group discussion (version 4)
+
+`rounds` can begin with one round of `type: "group_discussion"`. `LivePlan.interview_part()` is the same plan without it and without its time; the interview runs on that part alone.
+
+| Field | Rule |
+|---|---|
+| `topic`, `brief`, `category` | The final text. The agent never reads the topic bank |
+| `duration_s` | 300 to 1200, part of `settings.total_duration_s` |
+| `format`, `conclusion`, `candidate_stance` | `free_flow` or `structured`; `candidate_summarises`, `moderator_summarises` or `none`; `free`, `assigned_for` or `assigned_against` |
+| `moderator` | Name, voice, tone; or null |
+| `participants` | 2 to 5, each with name, voice, tone, stance, personality, verbosity, interrupt tendency, knowledge, instructions |
+| `target_share_min`, `target_share_max`, `invite_after_s` | When the candidate is invited, and when others are heard |
+| `may_interrupt_candidate`, `interrupt_candidate_after_s` | A polite way in after a long speech |
+
+Refused: a second discussion, one that is not first, equal names or voices, no participant for or none against (unless `allow_one_sided`), and a discussion in a version 3 plan.
+
 ## 3. In the room
 
 ### Participant attributes of the agent: the state now
@@ -70,6 +88,10 @@ Outcomes: `saved` (also when it was there before), `retry` (something it needs i
 | `verviq.recording` | The provider's state. Show "Recording" only for `active` |
 | `verviq.ended` | End reason, once |
 | `verviq.error` | A safe sentence for the candidate |
+| `verviq.stage` | Only in a call with a group discussion: `discussion`, then `interview` |
+| `verviq.gd.phase` | `opening`, `opening_statements`, `discussion`, `conclusion` |
+| `verviq.gd.topic` | The topic |
+| `verviq.gd.speaker_id`, `verviq.gd.is_moderator` | Who speaks or spoke last. `verviq.agent_id` and `verviq.display_name` say the same person, `verviq.role_type` is `moderator` or `participant` |
 
 ### Messages: topic `verviq.events`, reliable
 
@@ -95,6 +117,7 @@ Outcomes: `saved` (also when it was there before), `retry` (something it needs i
 | `candidate.typing_changed` | `{is_typing}`. Counts for 10 s |
 | `candidate.visibility_changed` | `{is_visible}`. Hidden for 5 s without sharing pauses the interview |
 | `candidate.pause_requested`, `candidate.resume_requested`, `candidate.end_requested` | `{}` |
+| `candidate.speaking_while_muted` | `{}`. The page noticed a voice while the microphone is off. Only used in a group discussion |
 
 | From the agent | Payload |
 |---|---|
@@ -109,6 +132,13 @@ Outcomes: `saved` (also when it was there before), `retry` (something it needs i
 | `interview.paused`, `interview.resumed` | `{reason, left_s}`, `{left_s}` |
 | `interview.warning` | `{code, message_id?}`: `chat_limit`, `no_pause_left` |
 | `interview.completed`, `interview.error` | `{reason}`, `{message}` |
+| `discussion.state_changed` | `{phase, topic, brief, format, candidate_stance, duration_s, time_left_s, has_interview_next, participants[{participant_id, display_name, is_moderator, is_ai}]}`. Never who takes which side |
+| `discussion.speaker_changed` | `{speaker_id, display_name, is_moderator}` |
+| `discussion.candidate_invited` | `{speaker_id}`: someone asked the candidate to speak |
+| `discussion.mute_reminder` | `{reason}`: `muted`, `no_microphone` |
+| `discussion.completed` | `{has_finished, next}`: `next` is `interview` or `end` |
+
+During a discussion, `interview.state_changed` has `phase: "discussion"` and `question: null`. `time_left_s` in it and in `interview.timer_sync` is that of the whole call; `discussion_time_left_s` is that of the discussion.
 
 The agent accepts page messages only from the participant `candidate-{interview_id}`, checks each payload and drops repeated IDs. They are wishes: the agent decides.
 
@@ -122,7 +152,12 @@ The agent accepts page messages only from the participant `candidate-{interview_
 | `interview.reconnecting` | LiveKit connection state in the browser | A lost connection cannot carry a message |
 | `interview.started`, `interview.progress_updated` | `state_changed`, `question_started` | The same information |
 
-## 4. Changes from version 2
+## 4. Changes from version 3 to version 4
+
+- New: the group discussion round, `interrupted_by`, the records `discussion_summary` and `discussion_ledger`, the optional fields of `turn` above, the event type `discussion` (`phase_change`, `time_warning`, `candidate_invited`, `candidate_unresponsive`, `candidate_muted_when_invited`, `cut_in`, `off_topic_redirect`), the attributes `verviq.stage` and `verviq.gd.*`, five messages from the agent and one from the page.
+- Nothing was removed or renamed. A page for version 3 still works: it ignores the new messages and shows the right name.
+
+## 5. Changes from version 2
 
 - `claim`, `heartbeat`, `recording` and checkpoints are new. The plan is no longer fetched alone.
 - Plan: `job`, `settings.silence`, `settings.hints`, `closing_s`, `max_pause_s`, `max_dynamic_questions`, `language_retries`, `recording`, `next_steps`; items have `kind` and `agent_id`.
