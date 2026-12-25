@@ -91,7 +91,12 @@ from src.candidates.constants import (
 from src.candidates.exceptions import ResumeNotSupportedError, ResumeTooLargeError
 from src.candidates.models import Application, Candidate, Resume
 from src.candidates.schemas import ApplicantDetails
-from src.exceptions import ExternalServiceError, NotFoundError, UnauthorizedError
+from src.exceptions import (
+    AppError,
+    ExternalServiceError,
+    NotFoundError,
+    UnauthorizedError,
+)
 from src.files.models import FileAsset
 from src.files.utils import detect_extension
 from src.interviews.constants import TurnKind, WindowState
@@ -100,6 +105,7 @@ from src.interviews.utils import window_state
 from src.jobs import service as campaign_job_service
 from src.jobs.models import Job
 from src.jobs.service import LinkedJob
+from src.livekit import client as livekit_client
 from src.messages import service as message_service
 from src.messages.constants import MessageStatus, MessageTemplate
 from src.messages.models import Message
@@ -108,9 +114,26 @@ from src.models import AuditedBase, generate_id
 from src.organisations.constants import OrganisationStatus
 from src.organisations.models import Organisation, OrganisationSettings
 from src.pagination import PaginatedData, PaginationParams
+from src.recordings import service as recording_service
+from src.recordings.models import InterviewRecording
 from src.reviews.models import Decision, Rating, StepLeftOut, TeamNote
 from src.storage import client as storage_client
 from src.storage.exceptions import StorageError
+from src.voice_interviews.constants import (
+    REMOVED_REASON,
+    RUNNING_STATUSES,
+    EvaluationStatus,
+    SessionStatus,
+)
+from src.voice_interviews.models import (
+    ChatMessage,
+    InterviewError,
+    InterviewEvaluation,
+    InterviewEvent,
+    InterviewInvitation,
+    TranscriptLine,
+    VoiceSession,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -974,6 +997,7 @@ async def complete_deletion(
     if found is None:
         raise NotFoundError
     application_id, campaign_id = found
+    open_rooms: list[str] = []
     # Always in this order: campaign, application, attempts
     await session.execute(
         select(Campaign.id).where(Campaign.id == campaign_id).with_for_update()
@@ -993,6 +1017,7 @@ async def complete_deletion(
             dedupe_key=f"data_deleted:{application_id}",
             actor_id=actor_id,
         )
+        open_rooms = await _stop_voice_interviews(session, application_id)
         await _remove_related_data(
             session,
             application_id,
@@ -1020,8 +1045,14 @@ async def complete_deletion(
         .join(Resume, Resume.file_id == FileAsset.id)
         .where(Resume.application_id == application_id)
     )
-    # Ends the transaction, so none is open while storage is called
+    # Ends the transaction, so none is open while LiveKit and storage are called
     await session.commit()
+    for room in open_rooms:
+        try:
+            await livekit_client.close_room(room)
+        except AppError as exc:
+            # The agent leaves by itself, because the session is gone
+            logger.warning("Room not closed: %s", type(exc).__name__)
     return DeletionResult(
         id=request_id,
         application_id=application_id,
@@ -1054,6 +1085,91 @@ async def _overwrite(
         .where(where)
         .values(updated_by=actor_id, **values)
         .execution_options(synchronize_session=False)
+    )
+
+
+async def _stop_voice_interviews(
+    session: AsyncSession, application_id: str
+) -> list[str]:
+    """Lock the calls before the attempts, like the agent does. Returns open rooms."""
+    rows = await session.scalars(
+        select(VoiceSession)
+        .where(VoiceSession.application_id == application_id)
+        .order_by(VoiceSession.id)
+        .with_for_update()
+    )
+    running = [voice for voice in rows if voice.status in RUNNING_STATUSES]
+    for voice in running:
+        await recording_service.request_stop(session, voice.id)
+    return [voice.room for voice in running]
+
+
+async def _remove_voice_interviews(
+    session: AsyncSession, application_id: str, *, now: datetime, actor_id: str
+) -> None:
+    """Remove every word of the voice interviews. The worker deletes the recordings."""
+    await _overwrite(
+        session,
+        InterviewInvitation,
+        InterviewInvitation.application_id == application_id,
+        actor_id=actor_id,
+        questions=[],
+        revoked_at=now,
+    )
+    session_ids = select(VoiceSession.id).where(
+        VoiceSession.application_id == application_id
+    )
+    for model, values in (
+        (TranscriptLine, {"body": ""}),
+        (ChatMessage, {"body": ""}),
+        (InterviewEvent, {"detail": "", "review_note": None}),
+        (InterviewError, {"message": "", "stack": ""}),
+        (
+            InterviewEvaluation,
+            {"summary": "", "questions": [], "skills": [], "limitations": []},
+        ),
+    ):
+        await _overwrite(
+            session,
+            model,
+            model.session_id.in_(session_ids),
+            actor_id=actor_id,
+            deleted_at=now,
+            deleted_by=actor_id,
+            **values,
+        )
+    # The worker deletes a file as soon as its time is over
+    await _overwrite(
+        session,
+        InterviewRecording,
+        InterviewRecording.session_id.in_(session_ids),
+        actor_id=actor_id,
+        expires_at=now,
+    )
+    await _overwrite(
+        session,
+        VoiceSession,
+        and_(
+            VoiceSession.application_id == application_id,
+            VoiceSession.status.in_(RUNNING_STATUSES),
+        ),
+        actor_id=actor_id,
+        status=SessionStatus.FAILED,
+        end_reason=REMOVED_REASON,
+        ended_at=now,
+        lease_expires_at=None,
+    )
+    # The plan holds their first name and lines of their resume
+    await _overwrite(
+        session,
+        VoiceSession,
+        VoiceSession.application_id == application_id,
+        actor_id=actor_id,
+        plan={"agents": []},
+        checkpoint=None,
+        evaluation_status=EvaluationStatus.NONE,
+        deleted_at=now,
+        deleted_by=actor_id,
     )
 
 
@@ -1128,6 +1244,10 @@ async def _remove_related_data(
             deleted_at=now,
             deleted_by=actor_id,
         )
+
+    await _remove_voice_interviews(
+        session, application_id, now=now, actor_id=actor_id
+    )
 
     await _overwrite(
         session,

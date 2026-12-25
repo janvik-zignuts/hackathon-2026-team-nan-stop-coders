@@ -18,7 +18,7 @@ from src.campaigns.models import Campaign, CampaignRule
 from src.campaigns.schemas import Notice, NoticeSection
 
 # Raise it when the text of the data notice changes
-DATA_NOTICE_VERSION = 1
+DATA_NOTICE_VERSION = 2
 
 _BLOCKED_PATTERNS = {
     word: re.compile(rf"\b(?:{pattern})\b", re.IGNORECASE)
@@ -150,7 +150,11 @@ def build_data_notice(
                         "What the browser notices during a step. You read the full list "
                         "before each step starts."
                     ),
-                    "No sound, video or pictures are saved.",
+                    (
+                        "Sound or video of an AI interview, only when you agree to it "
+                        "right before that interview."
+                    ),
+                    "No other sound, video or pictures.",
                 ],
             ),
             NoticeSection(heading="How AI is used", items=ai_items),
@@ -192,7 +196,13 @@ def build_monitoring_notice(
         "Closing full screen.",
         "Copying and pasting: only the number of characters, never the text.",
     ]
-    not_saved = ["No pictures, video or sound.", "No copied or pasted text."]
+    no_media = "No pictures, video or sound."
+    if kind == StepKind.INTERVIEW:
+        no_media = (
+            "No pictures, video or sound, unless you agree to a recording right before "
+            "the interview."
+        )
+    not_saved = [no_media, "No copied or pasted text."]
     if monitoring == Monitoring.SCREEN_CAMERA:
         checked.append(
             "With the camera: no face, or more than one face, for several seconds. "
@@ -201,7 +211,7 @@ def build_monitoring_notice(
         not_saved.insert(0, "The camera picture never leaves your computer.")
     if kind == StepKind.INTERVIEW:
         not_saved.append(
-            "If you answer by voice, only the text of your answer is saved."
+            "Without a recording, only the text of what you say is saved."
         )
     return Notice(
         title=f"What is checked during your {step}",

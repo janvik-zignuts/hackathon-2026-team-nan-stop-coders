@@ -57,3 +57,5 @@ Call `generate(...)` from `src/ai/service.py`, only inside a job:
 ## Settings
 
 `B2_ENDPOINT`, `B2_REGION`, `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET`, `OPEN_AI_API_KEY`, and optionally `OPEN_AI_MODEL` and `EXTRACTION_OPEN_AI_MODEL` (reading resumes and job descriptions, and the resume match; empty means `OPEN_AI_MODEL`). The bucket must be private.
+
+Voice interviews add their own jobs and regular work: see [Voice interviews](logic/voice-interviews.md).

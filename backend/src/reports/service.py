@@ -1408,6 +1408,8 @@ async def get_answers(
                 turns=[read_turn(*entry) for entry in turns.get(attempt.id, [])],
             )
             for attempt in attempts
+            # Without a campaign there is no step. Those answers are in the transcript
+            if attempt.step_id is not None
         ],
     )
     audit_service.record_event(
