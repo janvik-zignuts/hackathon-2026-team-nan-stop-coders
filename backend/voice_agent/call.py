@@ -41,6 +41,11 @@ class CallRouter:
         return self.active.is_sharing
 
     @property
+    def is_quiet(self) -> bool:
+        """Nobody speaks or answers. In person there is no discussion."""
+        return isinstance(self.active, InterviewRunner) and self.active.is_quiet
+
+    @property
     def screen(self) -> ScreenReader | None:
         """Nobody looks at a screen during a discussion."""
         return getattr(self.active, "screen", None)

@@ -49,6 +49,12 @@ class RoleType(StrEnum):
     DOMAIN_EXPERT = "domain_expert"
 
 
+class Place(StrEnum):
+    VIRTUAL = "virtual"
+    # At the company, on one computer for each interviewer
+    IN_PERSON = "in_person"
+
+
 class RoundType(StrEnum):
     CONVERSATION = "conversation"
     CODING = "coding"
@@ -439,6 +445,8 @@ class LivePlan(ContractModel):
     # What happens after the interview, approved for candidates
     next_steps: str = ""
     recording: RecordingMode = RecordingMode.OFF
+    # Older plans have no place, and all of them are virtual
+    place: Place = Place.VIRTUAL
     settings: PlanSettings
     # Empty only when the plan is nothing but a group discussion
     agents: Annotated[list[PlanAgent], Field(max_length=5)]
@@ -483,6 +491,11 @@ class LivePlan(ContractModel):
         discussions = [r for r in self.rounds if isinstance(r, DiscussionRound)]
         if discussions:
             self._check_discussion(discussions)
+        if self.place is Place.IN_PERSON:
+            if discussions:
+                raise ValueError("A group discussion is not possible in person.")
+            # A computer belongs to a role, so two agents cannot share one
+            _check_unique((agent.role_type for agent in self.agents), "role_type")
         if not interview:
             return self
         if not self.agents:
@@ -549,6 +562,38 @@ class HeartbeatResult(ContractModel):
     # False: another process took over, so this one must stop
     is_owner: bool
     recording: str
+
+
+class MicrophoneRequest(ContractModel):
+    """In person: which computer should get the microphone now?"""
+
+    epoch: Annotated[int, Field(ge=1)]
+    # The computers in the room
+    present: list[RoleType]
+    # Their microphones gave no sound for a while
+    failed: list[RoleType] = Field(default_factory=list)
+    # What the hiring team asked for during the call
+    wanted: RoleType | None = None
+
+
+class MicrophoneResult(ContractModel):
+    is_owner: bool
+    # None: no microphone works
+    role: RoleType | None
+
+
+# In person, the server names and marks each computer. A page cannot change these
+STATION_ROLE_ATTRIBUTE = "verviq.station_role"
+# "on" for the one live microphone
+MICROPHONE_ATTRIBUTE = "verviq.microphone"
+# "on" while the hiring team waits for the microphone to move here
+MICROPHONE_WANTED_ATTRIBUTE = "verviq.microphone_wanted"
+# Role types of the interviewers whose sound this computer plays, with commas
+PLAYS_ATTRIBUTE = "verviq.plays"
+
+
+def station_identity(interview_id: str, role_type: str) -> str:
+    return f"station-{interview_id}-{role_type}"
 
 
 # Records (agent to backend). The agent creates every ID, so sending twice is safe
