@@ -1107,7 +1107,7 @@ class Orchestrator:
             and self._round_time_left() >= self._limits.probe_min_s
             and not self._must_save_time()
         ):
-            self._probed.add(skill)
+            self._probed.add(self._probe_key(skill))
             self._give_floor(self._owner_of(skill))
             self._phase = _Phase.WRITING_PROBE
             self._probe_skill = skill
@@ -1116,7 +1116,14 @@ class Orchestrator:
             self._next_round()
 
     def _next_probe_skill(self) -> str | None:
-        """A skill of the job that no question touched yet."""
+        """What to ask one more question about, or None."""
+        if self._is_section:
+            # Someone on the hiring team chose it, so earlier questions do not matter
+            topics = self._current_round.probe_topics
+            return next(
+                (s for s in topics if self._probe_key(s) not in self._probed), None
+            )
+        # In a panel: a skill of the job that no question touched yet
         if self._dynamic_used >= self.plan.settings.max_dynamic_questions:
             return None
         coming = {item.skill.casefold() for item in self._queue}
@@ -1126,13 +1133,35 @@ class Orchestrator:
                 return skill
         return None
 
+    @property
+    def _is_section(self) -> bool:
+        """One interviewer leads the round alone. A panel has more of them."""
+        return not self._current_round.panel_agent_ids
+
+    def _probe_key(self, skill: str) -> str:
+        """Two sections can choose the same skill. Then each one asks."""
+        return f"{self._current_round.round_id}:{skill}" if self._is_section else skill
+
     def _describe_probe(self, skill: str) -> str:
         """For the model. A skill the resume does not show is never called claimed."""
         claimed = {s.name.casefold() for s in self.plan.job.skills if s.is_claimed}
         source = (
             "in the resume" if skill.casefold() in claimed else "needed for the job"
         )
-        return f"{skill} ({source}). The job: {self.plan.job.title}"
+        topic = f"{skill} ({source}). The job: {self.plan.job.title}"
+        if not self._is_section:
+            return topic
+        # From the plan and not from the call, so the question can be written in advance
+        planned = [
+            item.text
+            for round_ in self.plan.rounds
+            for item in round_.items
+            if item.skill.casefold() == skill.casefold()
+        ]
+        topic += f". This part of the interview: {self._current_round.name}"
+        return (
+            f"{topic}. Planned questions: {' | '.join(planned)}" if planned else topic
+        )
 
     def _asker_for(self, item: PlanItem) -> str:
         return item.agent_id or self._owner_of(item.skill)

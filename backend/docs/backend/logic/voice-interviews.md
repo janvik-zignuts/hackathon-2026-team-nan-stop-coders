@@ -44,9 +44,9 @@ Python runs the interview; the language model reads a reply and proposes. The or
 | Questions | The same as in the written interview: all must-ask questions, one about the candidate's own test answer, and those about the resume. Only the last ones are optional |
 | Questions of the invitation | Asked too, in the section of their role, or else in the expert's section |
 | Follow-ups | 0 or 1 for each question (`max_follow_ups`) |
-| Extra question | `extra_question_skill`. The agent only asks it when time is left **and no other question was about that skill** |
+| Extra question | `extra_question_skill`. The agent makes up one question about it at the end of the section, also when other questions were about that skill. Only when at least 60 seconds of the section are left, and never at the cost of a must-ask question |
 
-Without a campaign there are no sections: one panel of three interviewers asks about the job's skills.
+Without a campaign there are no sections: one panel of three interviewers asks about the job's skills. There, the agent makes up questions only about skills that no question touched yet.
 
 **Must-ask questions and time.** They are asked even after the time of a section is over. The agent keeps 90 seconds free for each one that waits (`must_ask_reserve_s`): with less, follow-ups and optional questions are skipped. Only the total time stops them. A must-ask question that was never asked leaves the round without a score; it is never a zero.
 
