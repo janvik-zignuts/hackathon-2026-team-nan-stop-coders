@@ -26,7 +26,7 @@ src/
 │   ├── invite/[token]/page.tsx   public entry for candidates
 │   ├── not-authorized/page.tsx
 │   ├── layout.tsx
-│   └── page.tsx                  opens the login page for now
+│   └── page.tsx                  landing page
 ├── components/
 │   ├── ui/                       shadcn/ui components
 │   ├── layout/                   app shell
@@ -47,7 +47,7 @@ src/
 │   ├── forms/                    shows API errors on form fields
 │   ├── hooks/                    hooks shared by features
 │   └── queryClient.ts
-├── providers/                    app-wide providers
+├── providers/                    app-wide providers, including smooth scrolling (Lenis)
 ├── proxy.ts                      sends signed-out visitors to login
 └── styles/globals.css            design tokens
 ```
@@ -119,6 +119,13 @@ If you move this app into a monorepo such as `apps/web`, move `.claude` to the r
 1. Add a function to the feature's service.
 2. Add a hook for it in `api/hooks`.
 3. Use the hook in a component.
+
+## Animation and smooth scrolling
+
+- **Lenis** smooths wheel scrolling on every page. `src/providers/smoothScroll.tsx` mounts it once. Links such as `<a href="#plans">` scroll smoothly on their own, and dialogs, menus and tables keep their own scrolling. If a custom scroll area still misbehaves, add `data-lenis-prevent` to it.
+- **GSAP** runs the scroll animation of the landing page, and only that page loads it. Add `data-reveal` or `data-motion="bob"` to an element; `src/features/landing/motion.ts` lists the motions.
+
+The rules are in the skill: `.claude/skills/frontend-architecture/references/animation.md`.
 
 ## Add a shadcn component
 

@@ -23,6 +23,8 @@ type LogoProps = {
   isIdle?: boolean;
   /** Styles the product name, for example to show the bars alone. */
   wordmarkClassName?: string;
+  /** The bars keep moving. */
+  isLive?: boolean;
 };
 
 export function Logo({
@@ -30,6 +32,7 @@ export function Logo({
   className,
   isSpeaking = false,
   isIdle = false,
+  isLive = false,
   wordmarkClassName,
 }: LogoProps) {
   const isOnPrimary = tone === 'onPrimary';
@@ -52,17 +55,27 @@ export function Logo({
             rx={3}
             className={cn(
               'origin-center [transform-box:fill-box] motion-reduce:animate-none',
-              // Speaking repeats until the loader goes. Otherwise the bars rise once, and speak on hover.
+              // Speaking repeats until the loader goes; live rises then talks; idle moves slowly.
+              // Otherwise the bars rise once, and speak on hover.
               isSpeaking && 'animate-logo-wave',
-              !isSpeaking && isIdle && 'animate-logo-idle',
+              !isSpeaking && isLive && 'animate-logo-live',
+              !isSpeaking && !isLive && isIdle && 'animate-logo-idle',
               !isSpeaking &&
+                !isLive &&
                 !isIdle &&
                 'animate-logo-bar motion-safe:group-hover/logo:animate-logo-say motion-safe:group-hover/logo:[animation-delay:0ms]!',
               index === MIDDLE && (isOnPrimary ? 'fill-sun' : 'fill-logo-accent'),
               index !== MIDDLE && (isOnPrimary ? 'fill-primary-foreground' : 'fill-primary'),
             )}
             style={
-              { '--logo-bar-start': `${start}px`, animationDelay: `${index * (isIdle ? 160 : 80)}ms` } as CSSProperties
+              {
+                '--logo-bar-start': `${start}px`,
+                // Live: the second delay starts the talking after the rise, one bar after another.
+                animationDelay:
+                  !isSpeaking && isLive
+                    ? `${index * 80}ms, ${1100 + index * 150}ms`
+                    : `${index * (!isSpeaking && isIdle ? 160 : 80)}ms`,
+              } as CSSProperties
             }
           />
         ))}
