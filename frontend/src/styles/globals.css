@@ -207,7 +207,7 @@
 
   @keyframes scan {
     to {
-      transform: translateY(62px);
+      transform: translateY(var(--scan-distance, 62px));
     }
   }
 

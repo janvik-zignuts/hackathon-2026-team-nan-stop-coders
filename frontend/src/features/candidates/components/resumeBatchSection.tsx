@@ -6,6 +6,7 @@ import { useId, useState } from 'react';
 import { AsyncContent } from '@/components/asyncContent';
 import { FileDrop } from '@/components/fileDrop';
 import { Panel } from '@/components/panel';
+import { ProgressBar } from '@/components/progressBar';
 import { SelectBox } from '@/components/selectBox';
 import { Button } from '@/components/ui/button';
 import { Field, FieldError, FieldLabel } from '@/components/ui/field';
@@ -19,7 +20,9 @@ import { useReadings } from '../api/hooks/useReadings';
 import { countCandidates, focusOnMount } from '../display';
 import { resumeDraftSchema, toBulkItem, toCreateInput, toResumeDraft, type CandidateInput } from '../schema';
 import type { JobOption, Reading } from '../types';
+import { READING_LABELS } from '../resumeFile';
 import { MAX_RESUMES, useResumeUploads, type ResumeUpload } from '../useResumeUploads';
+import { ReadingPanel } from './readingPanel';
 import { ResumeDraftForm } from './resumeDraftForm';
 import { ResumeList, type ResumeListItem } from './resumeList';
 import { ResumePreview } from './resumePreview';
@@ -103,6 +106,11 @@ function ResumeBatch({ jobs }: { jobs: JobOption[] }) {
     if (problem) return { ...base, status: 'incomplete', note: UNREAD_NOTES[reading?.status ?? 'ready'] ?? problem };
     return { ...base, status: 'ready', note: sample };
   });
+
+  // When the status cannot be loaded, only the uploads still move.
+  const isStalled = !!readings.error;
+  const waitingCount = items.filter(({ status }) => status === 'uploading' || status === 'reading').length;
+  const isReading = items.some(({ status }) => status === 'uploading' || (status === 'reading' && !isStalled));
 
   /** One position and one consent count for every resume. */
   let blockedReason = '';
@@ -198,10 +206,20 @@ function ResumeBatch({ jobs }: { jobs: JobOption[] }) {
           />
         </Field>
         <FileDrop
-          title="Upload the resumes"
-          description={`PDF or DOCX, up to 10 MB each and ${MAX_RESUMES} at a time.`}
+          title={
+            isReading
+              ? `AI is reading ${waitingCount === 1 ? '1 resume' : `${waitingCount} resumes`}`
+              : 'Upload the resumes'
+          }
+          description={
+            isReading
+              ? 'Each one is ready to check as soon as AI has read it. You can add more meanwhile.'
+              : `PDF or DOCX, up to 10 MB each and ${MAX_RESUMES} at a time.`
+          }
+          isReading={isReading}
+          lookingFor={READING_LABELS}
           accept=".pdf,.docx"
-          buttonLabel="Choose files"
+          buttonLabel={rows.length ? 'Add more files' : 'Choose files'}
           isBusy={isSaving || uploads.length >= MAX_RESUMES}
           onFiles={(files) => {
             const tooMany = add(files);
@@ -220,6 +238,9 @@ function ResumeBatch({ jobs }: { jobs: JobOption[] }) {
           <p role="status" className="text-muted-foreground">
             {ready.length} of {rows.length} ready to save.
           </p>
+          {isReading && (
+            <ProgressBar value={((rows.length - waitingCount) / rows.length) * 100} label="Resumes that AI has read" />
+          )}
           {readings.error && (
             <div role="alert" className="flex flex-wrap items-center gap-3 text-destructive">
               <p>{readings.error.message}</p>
@@ -232,6 +253,7 @@ function ResumeBatch({ jobs }: { jobs: JobOption[] }) {
             items={items}
             openKey={openKey}
             isLocked={isSaving}
+            isStalled={isStalled}
             onOpen={setOpenKey}
             onRemove={(key) => {
               remove(key);
@@ -268,10 +290,7 @@ function ResumeBatch({ jobs }: { jobs: JobOption[] }) {
               onSave={(values) => saveOne(open.key, values)}
             />
           ) : (
-            <Panel tone="mint" role="status">
-              <h2>AI is reading the resume…</h2>
-              <p>The details show here when it is ready. You can check another resume meanwhile.</p>
-            </Panel>
+            <ReadingPanel />
           )}
         </section>
       )}

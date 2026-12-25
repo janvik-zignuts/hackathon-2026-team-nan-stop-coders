@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 import { FileDropArt } from './fileDropArt';
+import { LookingFor, type LookingForLabels } from './lookingFor';
 
 type FileDropProps = {
   title: string;
@@ -19,7 +20,7 @@ type FileDropProps = {
   /** Highlights the area and animates the picture while a file is being read. */
   isReading?: boolean;
   /** Four short labels of what the reading looks for. They light up in turn while `isReading`. */
-  lookingFor?: readonly [string, string, string, string];
+  lookingFor?: LookingForLabels;
   /** More buttons, such as "Remove file". */
   actions?: ReactNode;
   className?: string;
@@ -75,19 +76,7 @@ export function FileDrop({
       <div className="flex min-w-0 flex-[1_1_13.75rem] flex-col gap-2">
         <strong className="break-words">{title}</strong>
         <p role="status">{description}</p>
-        {isReading && lookingFor && (
-          <ul aria-label="AI looks for" className="flex flex-wrap gap-2 py-1">
-            {lookingFor.map((label, index) => (
-              <li
-                key={label}
-                className="rounded-sm bg-background px-2.5 py-1 text-sm font-bold motion-safe:animate-looking-for"
-                style={{ animationDelay: `${index * 1.5}s` }}
-              >
-                {label}
-              </li>
-            ))}
-          </ul>
-        )}
+        {isReading && lookingFor && <LookingFor labels={lookingFor} />}
         <div className="flex flex-wrap gap-3">
           <input
             ref={inputRef}

@@ -120,7 +120,7 @@ Never put white text on sun, coral, mint or a status background. `border` (1.34 
 `src/styles/globals.css` is the only place for tokens. It maps them to the shadcn variable names and to Tailwind with `@theme`. Extend it there; do not add a second token file.
 
 - Focus: a 2px `ring` outline with a 2px offset on every focusable element. On teal, use white (`outline-primary-foreground`).
-- Motion: keep it short and purposeful. Everything stops within 5 seconds, except the speaking wave, the picture of `FileDrop` while a file is being read (the "Stop reading" button ends it) and the landing page's header logo, hero interviewers and interview room, which loop with no pause button. All animation is off with `prefers-reduced-motion`.
+- Motion: keep it short and purposeful. Everything stops within 5 seconds, except the speaking wave, the picture of `FileDrop` while a file is being read (the "Stop reading" button ends it), the rows of the resume list while AI reads them and the landing page's header logo, hero interviewers and interview room, which loop with no pause button. All animation is off with `prefers-reduced-motion`.
 - Scrolling: Lenis smooths the mouse wheel on every page (`src/providers/smoothScroll.tsx`). Touch and keyboard scrolling stay native. Dialogs, menus and areas that scroll by themselves keep their own.
 - Entrances: GSAP, through `src/lib/motion`. `AppShell` fades in each block of a page once, as it comes into view, so a screen needs no animation code. Add `REVEAL_GROUP` to a layout whose children should follow one another. `ProgressBar` grows, `ScoreRing` draws itself and `HeroBand` has its own entrance.
 - Switching a filter: about a third of a second. The highlight of `FilterPills` slides to the new choice, and position cards glide to their new place (`useFlip`).
@@ -220,9 +220,9 @@ Named after the artifact's "Common components" page, in `src/components/`:
 | Card, one large number | `Panel` (`tone`: default, mint, sun, coral, muted), `StatPanel` |
 | Progress and scores | `ProgressBar`, `BarList`, `ScoreRing`, `LevelBars`, `Steps` |
 | Choices | `FilterPills`, `PillButton`, `OptionCard`, `PercentStepper`, `SelectBox` |
-| Text pieces | `Chip`, `Initials`, `KeyValueList`, `LineList` |
+| Text pieces | `Chip` (tones default, success, sun, warning; with `onRemove` it is 36px tall with a 28px remove button), `Initials`, `KeyValueList`, `LineList` |
 | Rows of data | `DataTable`, `RowActions` |
-| Upload | `FileDrop`; `isReading` highlights it in mint and animates its picture, and `lookingFor` adds four labels that light up in turn |
+| Upload | `FileDrop`; `isReading` highlights it in mint and animates its picture, and `lookingFor` (also on its own, `LookingFor`) adds four labels that light up in turn |
 | Loading, error, empty | `AsyncContent`, `EmptyState` |
 | Pictures | `Illustration`, with its files in `public/illustrations` |
 

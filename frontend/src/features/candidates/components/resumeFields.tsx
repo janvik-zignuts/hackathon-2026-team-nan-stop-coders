@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field';
 
 import { isSameSkill } from '../match';
-import { isResumeFile, RESUME_FILE_ERROR } from '../resumeFile';
+import { isResumeFile, READING_LABELS, RESUME_FILE_ERROR } from '../resumeFile';
 import { RESUME_DETAILS, type CandidateInput } from '../schema';
 import type { JobOption, Reading, ReadingFields, ReadResumeInput } from '../types';
 import { ProfileLinkFields } from './candidateDetailFields';
@@ -130,7 +130,7 @@ function ResumeUpload({
         buttonLabel={resume ? 'Replace file' : 'Choose file'}
         isBusy={isReading}
         isReading={isReading}
-        lookingFor={['Contact details', 'Experience', 'Skills', 'Profile links']}
+        lookingFor={READING_LABELS}
         onFile={(file) => void read(file)}
         actions={
           isReading ? (
