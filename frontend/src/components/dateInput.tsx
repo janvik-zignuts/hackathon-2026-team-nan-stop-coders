@@ -26,6 +26,8 @@ import { cn } from '@/lib/utils';
 const DEFAULT_TIME = '09:00';
 /** How far the year list reaches from today, where the field itself has no nearer limit. */
 const YEARS_AROUND = 10;
+/** Without a limit, browsers take a year of up to six digits. */
+const LAST_DATES = { date: '9999-12-31', 'datetime-local': '9999-12-31T23:59' };
 
 const toDay = (date: Date) => format(date, 'yyyy-MM-dd');
 
@@ -93,7 +95,9 @@ function DatePanel({ value, onValueChange, onClose, hasTime, isClearable, firstD
   const today = startOfDay(new Date());
   const isTodayAllowed = (!firstDay || today >= firstDay) && (!lastDay || today <= lastDay);
   const nearestDay = firstDay && today < firstDay ? firstDay : lastDay && today > lastDay ? lastDay : today;
-  const [month, setMonth] = useState(selected ?? nearestDay);
+  // A chosen day outside the limits would open a month without any day to choose.
+  const isInLimits = selected && (!firstDay || selected >= firstDay) && (!lastDay || selected <= lastDay);
+  const [month, setMonth] = useState(isInLimits ? selected : nearestDay);
 
   // The list of years holds the chosen one too, however far away it is.
   const firstYear = latest([addYears(today, -YEARS_AROUND), firstDay ?? 0]);
@@ -218,6 +222,7 @@ export function DateInput({ type, label, className, onBlur, onClick, onKeyDown, 
       <Input
         {...inputProps}
         type={type}
+        max={max || LAST_DATES[type]}
         onClick={handleClick}
         onKeyDown={handleKeyDown}
         onBlur={handleBlur}

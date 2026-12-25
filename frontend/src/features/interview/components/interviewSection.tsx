@@ -12,7 +12,9 @@ import { closeFullScreen, openFullScreen } from '@/lib/hooks/useScreenLock';
 import { useInterview } from '../api/hooks/useInterview';
 import { useInterviewSession } from '../api/hooks/useInterviewSession';
 import { useJoinInterview } from '../api/hooks/useJoinInterview';
+import { requiresCamera, usesCamera } from '../cameraNeeds';
 import { createMediaStore } from '../media/mediaStore';
+import { useMedia } from '../media/useMedia';
 import { isFinalRefusal } from '../refusals';
 import type { InterviewInfo, JoinDetails, SavedChatMessage } from '../types';
 import { ComputerStep } from './computerStep';
@@ -95,10 +97,13 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
   const session = useInterviewSession();
   // Owned here, above the test and the room, so the browser asks for the microphone once.
   const [media] = useState(createMediaStore);
+  const { camera } = useMedia(media);
   const [isTested, setIsTested] = useState(false);
   const [call, setCall] = useState<Call | null>(null);
   const [hasEnded, setHasEnded] = useState(false);
   const [isRefused, setIsRefused] = useState(false);
+  const needsCamera = usesCamera(info);
+  const isCameraRequired = needsCamera && requiresCamera(info);
 
   // Also when the page is hidden by a client-side navigation: nobody is recorded without seeing it.
   useEffect(() => () => media.close(), [media]);
@@ -149,7 +154,9 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
   }
 
   const refusal = join.error instanceof ApiError ? join.error : null;
-  const step = info.consent.is_needed ? 0 : isTested ? 2 : 1;
+  // Back to the test when a required camera stops before they enter.
+  const isReady = isTested && (!isCameraRequired || camera.status === 'on');
+  const step = info.consent.is_needed ? 0 : isReady ? 2 : 1;
   return (
     <InterviewShell
       aside={
@@ -176,7 +183,9 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
           {step === 1 && (
             <ComputerStep
               media={media}
-              needsCamera={info.recording_mode === 'video'}
+              needsCamera={needsCamera}
+              isCameraRequired={isCameraRequired}
+              isCameraRecorded={info.recording_mode === 'video'}
               canSkip={info.state === 'running'}
               onDone={() => setIsTested(true)}
             />
@@ -198,7 +207,7 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
               isFullScreenRefused={isRefused}
               onEnter={() => {
                 // Does nothing for what is on. After a visit to another page they are off, and Safari needs a click.
-                void media.open({ camera: info.recording_mode === 'video' });
+                void media.open({ camera: needsCamera });
                 void enterFullScreen();
               }}
               onTimeReached={onRefresh}

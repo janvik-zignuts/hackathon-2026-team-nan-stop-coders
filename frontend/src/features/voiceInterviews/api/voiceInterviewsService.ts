@@ -7,8 +7,10 @@ import type {
   EventReviewInput,
   InterviewEvent,
   Invitation,
+  InvitationLinkResult,
   InvitationInput,
   InviteContext,
+  ProctoringOptions,
   Recording,
   RecordingLink,
   Transcript,
@@ -29,6 +31,13 @@ export const voiceInterviewsService = {
     );
     return invitation;
   },
+
+  /** Needs `candidates.update`, also to read. */
+  getInvitationLink: (applicationId: string, options?: Options) =>
+    api.get<InvitationLinkResult>(urls.VOICE_INTERVIEWS.INVITATION_LINK(applicationId), options),
+
+  getProctoringOptions: (options?: Options) =>
+    api.get<ProctoringOptions>(urls.VOICE_INTERVIEWS.PROCTORING_OPTIONS, options),
 
   /** An earlier invitation stops working. No email is sent. */
   invite: (applicationId: string, input: InvitationInput) =>

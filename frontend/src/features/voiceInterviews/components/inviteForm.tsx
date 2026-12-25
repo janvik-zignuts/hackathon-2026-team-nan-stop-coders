@@ -1,9 +1,10 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { addDays, format } from 'date-fns';
+import { addHours, format, isValid, parseISO } from 'date-fns';
 import { PlusIcon, Trash2Icon } from 'lucide-react';
-import { FormProvider, useFieldArray, useForm, useFormContext, useFormState } from 'react-hook-form';
+import { useEffect, useEffectEvent, useState } from 'react';
+import { FormProvider, useFieldArray, useForm, useFormContext, useFormState, useWatch } from 'react-hook-form';
 
 import { AsyncContent } from '@/components/asyncContent';
 import { FormError } from '@/components/form/formError';
@@ -19,8 +20,9 @@ import { Button } from '@/components/ui/button';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 
 import { useInviteContext } from '../api/hooks/useInviteContext';
+import { useProctoringOptions } from '../api/hooks/useProctoringOptions';
 import { RECORDING_MODES } from '../display';
-import { inviteSchema, MAX_QUESTIONS, type InviteFormInput } from '../schema';
+import { inviteSchema, MAX_QUESTIONS, MAX_WINDOW_HOURS, type InviteFormInput } from '../schema';
 import type { InvitationInput, RecordingMode } from '../types';
 import { JobSkillsSetup } from './jobSkillsSetup';
 
@@ -68,14 +70,16 @@ export function InviteForm({ applicationId, isCampaign, onSubmit }: InviteFormPr
 }
 
 function toInvitation(values: InviteFormInput): InvitationInput {
-  const { hasTimes, starts_at, ends_at, minutes, recording_mode, questions } = values;
-  if (!hasTimes) return { recording_mode };
+  const { hasTimes, starts_at, ends_at, minutes, recording_mode, isProctored, questions } = values;
+  const proctoring = { is_enabled: isProctored };
+  if (!hasTimes) return { recording_mode, proctoring };
   return {
     starts_at: new Date(starts_at).toISOString(),
     ends_at: new Date(ends_at).toISOString(),
     time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     minutes: Number(minutes),
     recording_mode,
+    proctoring,
     questions,
   };
 }
@@ -89,9 +93,10 @@ function Fields({ isCampaign, skills, onSubmit }: FieldsProps) {
     defaultValues: {
       hasTimes: !isCampaign,
       starts_at: toInput(new Date()),
-      ends_at: toInput(addDays(new Date(), 7)),
+      ends_at: toInput(addHours(new Date(), MAX_WINDOW_HOURS)),
       minutes: '30',
       recording_mode: 'audio',
+      isProctored: false,
       questions: [],
     },
   });
@@ -113,11 +118,7 @@ function Fields({ isCampaign, skills, onSubmit }: FieldsProps) {
               <Note>The time, the length and the questions come from the campaign.</Note>
             ) : (
               <>
-                <p>When can they join? Times are in your time zone. They can start at any moment in between.</p>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <TextField<InviteFormInput> name="starts_at" type="datetime-local" label="Opens" required />
-                  <TextField<InviteFormInput> name="ends_at" type="datetime-local" label="Closes" required />
-                </div>
+                <TimeFields />
                 <SelectField<InviteFormInput> name="minutes" label="Length" options={MINUTES} required />
               </>
             )}
@@ -128,6 +129,7 @@ function Fields({ isCampaign, skills, onSubmit }: FieldsProps) {
               description="The candidate reads this and agrees before the interview starts."
               required
             />
+            <ProctoringOption />
             {!isCampaign && <Questions skills={skills} />}
             <FormError />
           </div>
@@ -138,6 +140,39 @@ function Fields({ isCampaign, skills, onSubmit }: FieldsProps) {
   );
 }
 
+/** The two times depend on each other, so a change of one checks both. */
+function TimeFields() {
+  const { trigger } = useFormContext<InviteFormInput>();
+  const [startsAt, endsAt] = useWatch<InviteFormInput, ['starts_at', 'ends_at']>({ name: ['starts_at', 'ends_at'] });
+  const [now] = useState(() => toInput(new Date()));
+
+  const check = useEffectEvent(() => void trigger(['starts_at', 'ends_at']));
+  useEffect(() => check(), [startsAt, endsAt]);
+
+  // The calendar of "Closes" offers only what fits. "Opens" stays free, or nobody could move both to another week.
+  const opens = parseISO(startsAt);
+  const latestEnd = isValid(opens) ? toInput(addHours(opens, MAX_WINDOW_HOURS)) : undefined;
+  return (
+    <>
+      <p>
+        When can they join? Times are in your time zone. They can start at any moment in between, for at most{' '}
+        {MAX_WINDOW_HOURS} hours.
+      </p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TextField<InviteFormInput> name="starts_at" type="datetime-local" label="Opens" min={now} required />
+        <TextField<InviteFormInput>
+          name="ends_at"
+          type="datetime-local"
+          label="Closes"
+          min={latestEnd && startsAt}
+          max={latestEnd}
+          required
+        />
+      </div>
+    </>
+  );
+}
+
 function Footer() {
   const { isSubmitting } = useFormState<InviteFormInput>();
   return (
@@ -145,6 +180,21 @@ function Footer() {
       <ModalCancel />
       <SubmitButton pendingLabel="Creating…">Create link</SubmitButton>
     </ModalFooter>
+  );
+}
+
+/** Off until the server says that it can check a camera. */
+function ProctoringOption() {
+  const { register } = useFormContext<InviteFormInput>();
+  const { data, error } = useProctoringOptions();
+  let description =
+    'We ask the candidate to agree. Then software looks at their camera and notes things such as a second person or a phone, for you to review. They can say no and still take the interview.';
+  if (error) description = 'We could not load this option. Close this window and open it again to try once more.';
+  else if (data && !data.can_proctor) description = 'This server is not set up for camera checks.';
+  return (
+    <OptionCard {...register('isProctored')} disabled={!data?.can_proctor} description={description}>
+      Enable proctoring
+    </OptionCard>
   );
 }
 

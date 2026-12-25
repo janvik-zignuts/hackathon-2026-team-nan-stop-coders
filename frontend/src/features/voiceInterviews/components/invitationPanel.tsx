@@ -20,8 +20,12 @@ import { useInvite } from '../api/hooks/useInvite';
 import { useRevokeInvitation } from '../api/hooks/useRevokeInvitation';
 import { invitationBadge, RECORDING_MODES } from '../display';
 import type { Invitation } from '../types';
+import { InvitationLinkSection } from './invitationLinkSection';
 import { InviteCreatedView } from './inviteCreatedView';
 import { InviteForm } from './inviteForm';
+
+/** The candidate can still use the link, also to come back to an interview that goes on. */
+const USABLE_STATES: Invitation['state'][] = ['upcoming', 'open', 'running'];
 
 type InvitationPanelProps = {
   applicationId: string;
@@ -40,7 +44,7 @@ export function InvitationPanel({ applicationId, isCampaign }: InvitationPanelPr
 
   const close = () => {
     setIsInviting(false);
-    // The link and the code must not come back when the pop-up opens again.
+    // The pop-up opens with the form again.
     invite.reset();
   };
 
@@ -62,6 +66,9 @@ export function InvitationPanel({ applicationId, isCampaign }: InvitationPanelPr
                 AI interviewers talk with the candidate and ask about the skills of the job. You decide what happens
                 next.
               </p>
+            )}
+            {canInvite && current && USABLE_STATES.includes(current.state) && (
+              <InvitationLinkSection applicationId={applicationId} invitationId={current.id} />
             )}
             {canInvite && current?.state === 'running' && (
               <p className="text-muted-foreground">The invitation cannot change while the interview is going on.</p>
@@ -88,7 +95,7 @@ export function InvitationPanel({ applicationId, isCampaign }: InvitationPanelPr
         title={invite.data ? 'The interview link is ready' : 'Create an interview link'}
         description={
           invite.data
-            ? 'Copy it now. For safety, we cannot show the link or the code again.'
+            ? 'Send it to the candidate. You also find it on this page later.'
             : invitation.data
               ? 'The link and the code from before stop working.'
               : undefined
@@ -105,7 +112,7 @@ export function InvitationPanel({ applicationId, isCampaign }: InvitationPanelPr
 }
 
 function InvitationDetails({ invitation }: { invitation: Invitation }) {
-  const { starts_at, ends_at, time_zone, minutes, recording_mode, questions, consented_at } = invitation;
+  const { starts_at, ends_at, time_zone, minutes, recording_mode, proctoring, questions, consented_at } = invitation;
   const badge = invitationBadge(invitation);
   return (
     <>
@@ -116,6 +123,7 @@ function InvitationDetails({ invitation }: { invitation: Invitation }) {
           { label: 'Closes', value: formatDateTime(ends_at, time_zone) },
           { label: 'Length', value: plural(minutes, 'minute') },
           { label: 'Recording', value: RECORDING_MODES[recording_mode] },
+          { label: 'Camera checks', value: proctoring?.is_enabled ? 'On' : 'Off' },
           ...(questions.length ? [{ label: 'Your own questions', value: questions.length }] : []),
           { label: 'Notice', value: consented_at ? `Accepted ${formatDateTime(consented_at)}` : 'Not accepted yet' },
         ]}

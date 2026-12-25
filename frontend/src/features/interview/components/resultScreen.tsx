@@ -58,33 +58,69 @@ function CheckFailed({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-function getStopText({ status, end_reason: reason }: SessionState, company: string): { title: string; text: string } {
-  const next = `${company} will tell you what happens next.`;
-  if (status === 'no_show') return { title: 'Your interview did not start', text: next };
-  if (reason === 'candidate_left') {
-    return {
-      title: 'Your interview has ended',
-      text: `The connection to the room was closed. What you said so far is kept. ${next}`,
-    };
+/** How the candidate left. `null` when the interview ended in another way. */
+type LeaveCause = 'too_often' | 'by_choice' | 'connection';
+
+function getLeaveCause({ session_id: id, end_reason: reason }: SessionState): LeaveCause | null {
+  // These endings are not about leaving, also when they left too often before.
+  if (reason === 'completed' || reason === 'time_up') return null;
+  // Checked first: the page ends it as if the candidate had asked for it.
+  if (id && hasLeftTooOften(id)) return 'too_often';
+  if (reason === 'candidate_ended') return 'by_choice';
+  // A lost connection and a closed page look the same to the server.
+  return reason === 'candidate_left' ? 'connection' : null;
+}
+
+const LEAVE_TEXT: Record<LeaveCause, { title: string; text: string }> = {
+  too_often: {
+    title: 'Your interview was ended automatically',
+    text: 'You left the interview page more than once, so it closed by itself. This can also happen by mistake, for example when you switch to another tab or window.',
+  },
+  by_choice: {
+    title: 'You left the interview',
+    text: 'You ended the interview yourself.',
+  },
+  connection: {
+    title: 'You were disconnected from the interview',
+    text: 'Your connection was lost or the page was closed, and you did not come back in time.',
+  },
+};
+
+function getStopText(session: SessionState): { title: string; text: string } {
+  if (session.status === 'no_show') {
+    return { title: 'Your interview did not start', text: 'We did not see you in the interview room in time.' };
   }
-  if (reason === 'pause_limit' || reason === 'candidate_paused') {
-    return {
-      title: 'Your interview has ended',
-      text: `It ended during a pause. What you said so far is kept. ${next}`,
-    };
+  const cause = getLeaveCause(session);
+  if (cause) return { title: LEAVE_TEXT[cause].title, text: `${LEAVE_TEXT[cause].text} What you said so far is kept.` };
+  if (session.end_reason === 'pause_limit' || session.end_reason === 'candidate_paused') {
+    return { title: 'Your interview has ended', text: 'It ended during a pause. What you said so far is kept.' };
   }
   return {
     title: 'Your interview stopped early',
-    text: `What you said so far is kept. ${next} The stop itself is not counted against you.`,
+    text: 'What you said so far is kept. The stop itself is not counted against you.',
   };
 }
 
 function Stopped({ company, session }: { company: string; session: SessionState }) {
   const titleRef = useFocusOnMount<HTMLHeadingElement>();
   return (
-    <MessageScreen titleRef={titleRef} icon={<TriangleAlertIcon />} {...getStopText(session, company)}>
-      <LeftTooOften sessionId={session.session_id} />
+    <MessageScreen titleRef={titleRef} icon={<TriangleAlertIcon />} {...getStopText(session)}>
+      <HrSteps company={company} session={session} />
+      <p>You can close this page.</p>
     </MessageScreen>
+  );
+}
+
+/** Tells people whose interview ended early that they hear from the company next. */
+function HrSteps({ company, session }: { company: string; session: SessionState }) {
+  const cause = getLeaveCause(session);
+  const canBeMistake = cause === 'too_often' || cause === 'connection';
+  return (
+    <NextSteps>
+      The HR team at {company} {session.status !== 'no_show' && 'will review your interview. They '}
+      will contact you about the next step, at the email on your application.
+      {canBeMistake && ' If you left by mistake, tell them what happened.'}
+    </NextSteps>
   );
 }
 
@@ -154,26 +190,27 @@ function getSavedTitle(endReason: string | null, firstName: string): string {
   }
 }
 
-/** Why the page ended the interview by itself. */
-function LeftTooOften({ sessionId }: { sessionId: string | null }) {
-  if (!sessionId || !hasLeftTooOften(sessionId)) return null;
-  return (
-    <p className="rounded-lg bg-warning px-4 py-3 text-warning-foreground">
-      You left the interview more than once, so it was ended for you.
-    </p>
-  );
+/** Why the interview ended before its last question, when the candidate left. */
+function LeaveNote({ session }: { session: SessionState }) {
+  const cause = getLeaveCause(session);
+  if (!cause) return null;
+  return <p className="rounded-lg bg-warning px-4 py-3 text-warning-foreground">{LEAVE_TEXT[cause].text}</p>;
 }
 
 function Saved({ info, session }: { info: InterviewInfo; session: SessionState }) {
   const endReason = session.end_reason;
   const titleRef = useFocusOnMount<HTMLHeadingElement>();
   const text = `Your answers are saved and sent to ${info.company}. You can close this page.`;
-  const nextSteps = <NextSteps>{info.next_steps}</NextSteps>;
+  const nextSteps = getLeaveCause(session) ? (
+    <HrSteps company={info.company} session={session} />
+  ) : (
+    <NextSteps>{info.next_steps}</NextSteps>
+  );
 
   if (endReason === 'abusive') {
     return (
       <MessageScreen titleRef={titleRef} icon={<CircleCheckIcon />} title="Your interview has ended" text={text}>
-        <LeftTooOften sessionId={session.session_id} />
+        <LeaveNote session={session} />
         {nextSteps}
       </MessageScreen>
     );
@@ -187,7 +224,7 @@ function Saved({ info, session }: { info: InterviewInfo; session: SessionState }
         </h1>
         <p className="text-lg">{text}</p>
       </div>
-      <LeftTooOften sessionId={session.session_id} />
+      <LeaveNote session={session} />
       {nextSteps}
     </div>
   );

@@ -17,14 +17,14 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
-import type { RoomPhase, RoomToggle } from '../types';
+import type { RoomPhase, RoomToggle, RoomViewProps } from '../types';
 
 const NO_DEVICES: RoomPhase[] = ['connecting', 'reconnecting', 'paused', 'ending'];
 
 type RoomControlsProps = {
   phase: RoomPhase;
   microphone: RoomToggle;
-  camera?: RoomToggle;
+  camera?: RoomViewProps['camera'];
   sharing?: RoomToggle;
   hasCaptions: boolean;
   onCaptions: () => void;
@@ -52,6 +52,8 @@ export function RoomControls({
   inert,
 }: RoomControlsProps) {
   const isOff = NO_DEVICES.includes(phase);
+  const isCameraLocked = camera !== undefined && camera.isRequired && camera.isOn;
+  const cameraTip = camera?.isOn ? 'Turn off your camera' : 'Turn on your camera';
   return (
     <footer
       inert={inert}
@@ -76,10 +78,10 @@ export function RoomControls({
           {camera && (
             <RoundButton
               label="Camera"
-              tip={camera.isOn ? 'Turn off your camera' : 'Turn on your camera'}
+              tip={isCameraLocked ? 'Your camera stays on in this interview' : cameraTip}
               tone={camera.isOn ? 'on' : 'muted'}
               aria-pressed={camera.isOn}
-              isUnavailable={isOff || camera.isBusy}
+              isUnavailable={isOff || camera.isBusy || isCameraLocked}
               onClick={camera.onToggle}
             >
               {camera.isOn ? <VideoIcon aria-hidden /> : <VideoOffIcon aria-hidden />}

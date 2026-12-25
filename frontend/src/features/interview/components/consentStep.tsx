@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api/errors';
 
 import { useAcceptConsent } from '../api/hooks/useAcceptConsent';
+import { requiresCamera } from '../cameraNeeds';
 import { ROLE_LABELS } from '../format';
 import type { InterviewInfo, Notice, RecordingMode } from '../types';
 import { useFocusOnMount } from '../useFocusOnMount';
@@ -56,26 +57,34 @@ const isNoticeChanged = (error: Error | null) =>
 export function ConsentStep({ info }: { info: InterviewInfo }) {
   const accept = useAcceptConsent();
   const [isAgreed, setIsAgreed] = useState(false);
+  // Empty until they choose, so that nobody agrees by accident.
+  const [checksAnswer, setChecksAnswer] = useState<'yes' | 'no' | null>(null);
   const headingRef = useFocusOnMount<HTMLHeadingElement>();
   const checkboxRef = useRef<HTMLInputElement>(null);
   const id = useId();
   const { consent } = info;
   const notices = [consent.notice, consent.data_notice, consent.monitoring_notice].filter((notice) => notice !== null);
+  // Has its own answer, because it is a separate agreement.
+  const checksNotice = consent.proctoring_notice ?? null;
+  const isRefusalBlocked = checksNotice !== null && checksAnswer === 'no' && requiresCamera(info);
+  const canSave = isAgreed && (checksNotice === null || checksAnswer !== null) && !isRefusalBlocked;
 
   const save = () => {
     // The button keeps its focus while it is disabled, so a second press can still arrive here.
-    if (!isAgreed || accept.isPending) return;
+    if (!canSave || accept.isPending) return;
     accept.mutate(
       {
         version: consent.version,
         accepted: true,
         monitoring_version: consent.monitoring_notice?.version ?? null,
+        accept_proctoring: checksNotice ? checksAnswer === 'yes' : null,
       },
       {
         // By now the new notice has loaded.
         onError: (error) => {
           if (!isNoticeChanged(error)) return;
           setIsAgreed(false);
+          setChecksAnswer(null);
           checkboxRef.current?.focus();
         },
       },
@@ -91,7 +100,7 @@ export function ConsentStep({ info }: { info: InterviewInfo }) {
           </h1>
           <p className="text-lg">
             It takes about {info.minutes} minutes. Sit somewhere quiet
-            {info.recording_mode === 'video' && ' with good light'}, on a computer.
+            {(info.recording_mode === 'video' || checksNotice) && ' with good light'}, on a computer.
           </p>
         </div>
         <div className="text-lg">
@@ -112,7 +121,7 @@ export function ConsentStep({ info }: { info: InterviewInfo }) {
             <CircleAlertIcon aria-hidden />
             <AlertDescription>
               {isNoticeChanged(accept.error)
-                ? 'The notice changed. Please read it again, then tick the box.'
+                ? 'The notice changed. Please read it again, then answer again.'
                 : accept.error.message}
             </AlertDescription>
           </Alert>
@@ -125,21 +134,52 @@ export function ConsentStep({ info }: { info: InterviewInfo }) {
         >
           I understand that AI runs this interview. {AGREEMENTS[info.recording_mode]}
         </OptionCard>
+        {checksNotice && (
+          <>
+            <NoticePanel notice={checksNotice} position={null} />
+            <fieldset className="flex min-w-0 flex-col gap-3">
+              <legend className="mb-3 font-bold">Do you agree to the camera checks?</legend>
+              <OptionCard
+                type="radio"
+                name={`${id}-checks`}
+                checked={checksAnswer === 'yes'}
+                onChange={() => setChecksAnswer('yes')}
+              >
+                Yes, I agree to the camera checks
+              </OptionCard>
+              <OptionCard
+                type="radio"
+                name={`${id}-checks`}
+                checked={checksAnswer === 'no'}
+                onChange={() => setChecksAnswer('no')}
+              >
+                No, I do not agree
+              </OptionCard>
+            </fieldset>
+            {isRefusalBlocked && (
+              <p role="status">
+                You need the camera checks to start this interview. If you cannot use a camera, contact {info.company}.
+              </p>
+            )}
+          </>
+        )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Button
             type="button"
             size="lg"
             focusableWhenDisabled
-            disabled={!isAgreed || accept.isPending}
+            disabled={!canSave || accept.isPending}
             aria-busy={accept.isPending}
-            aria-describedby={isAgreed ? undefined : `${id}-hint`}
+            aria-describedby={canSave || isRefusalBlocked ? undefined : `${id}-hint`}
             onClick={save}
           >
             {accept.isPending ? 'Saving…' : 'Agree and continue'}
           </Button>
-          {!isAgreed && (
+          {!canSave && !isRefusalBlocked && (
             <p id={`${id}-hint`} className="text-muted-foreground">
-              Tick the box to continue.
+              {checksNotice
+                ? 'Tick the box and answer the question about camera checks to continue.'
+                : 'Tick the box to continue.'}
             </p>
           )}
         </div>

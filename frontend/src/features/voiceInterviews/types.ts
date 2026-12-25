@@ -15,6 +15,8 @@ export type Invitation = {
   minutes: number;
   recording_mode: RecordingMode;
   questions: InvitationQuestion[];
+  /** Left out or null for an invitation from before camera checks existed, which means off. */
+  proctoring?: { is_enabled: boolean } | null;
   consented_at: string | null;
   /** The time passed and nobody joined. */
   is_no_show: boolean;
@@ -28,10 +30,25 @@ export type InvitationInput = {
   minutes?: number;
   recording_mode: RecordingMode;
   questions?: InvitationQuestion[];
+  /** Without `settings`: a campaign refuses them, and otherwise the standard ones apply. */
+  proctoring: { is_enabled: boolean };
 };
 
-/** The link and the code come only here. They cannot be read again. */
-export type CreatedInvitation = { invitation: Invitation; url: string; code: string };
+/** `can_proctor` is false when this server is not set up for camera checks. */
+export type ProctoringOptions = { can_proctor: boolean };
+
+/** Whoever has one of these can take the interview. Never store them in the browser. */
+export type InvitationLink = { url: string; code: string };
+export type CreatedInvitation = InvitationLink & { invitation: Invitation };
+
+export type InvitationLinkResult = {
+  link: InvitationLink | null;
+  /**
+   * `none`: no active invitation. `closed`: finished, stopped or the time has passed. `not_recoverable`: the link
+   * still works, but the API cannot show it.
+   */
+  unavailable_reason: 'none' | 'closed' | 'not_recoverable' | null;
+};
 
 /** What the invite form needs to know about a person. */
 export type InviteContext = {

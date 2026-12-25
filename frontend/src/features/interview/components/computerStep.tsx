@@ -33,6 +33,10 @@ import { TrackVideo } from './trackVideo';
 type ComputerStepProps = {
   media: MediaStore;
   needsCamera: boolean;
+  /** Nobody goes on before the camera gives a picture. */
+  isCameraRequired: boolean;
+  /** False when it is only for camera checks. */
+  isCameraRecorded: boolean;
   /** They were already in the call, so they may go back without a test. */
   canSkip: boolean;
   onDone: () => void;
@@ -115,7 +119,14 @@ const getDeviceResult = (device: MediaDevice<unknown>, isProven: boolean, texts:
 };
 
 /** A check only says "Ready" after something was measured, or the candidate confirmed it. */
-export function ComputerStep({ media, needsCamera, canSkip, onDone }: ComputerStepProps) {
+export function ComputerStep({
+  media,
+  needsCamera,
+  isCameraRequired,
+  isCameraRecorded,
+  canSkip,
+  onDone,
+}: ComputerStepProps) {
   const { microphone, camera } = useMedia(media);
   const { refetch } = useInterview();
   // Also true when they come back to this step with everything still on.
@@ -215,6 +226,7 @@ export function ComputerStep({ media, needsCamera, canSkip, onDone }: ComputerSt
     { label: 'Speaker', icon: Volume2Icon, result: hasStarted ? SPEAKER_RESULTS[speaker] : WAITING },
   ];
   const isReady = checks.every(({ result }) => result.status === 'ok' || result.status === 'warning');
+  const isCameraMissing = isCameraRequired && cameraResult.status !== 'ok';
   const isAsking = devices.some(({ status }) => status === 'asking');
 
   const warnings = [
@@ -222,7 +234,13 @@ export function ComputerStep({ media, needsCamera, canSkip, onDone }: ComputerSt
     isMicrophoneOn &&
       !isHeard &&
       'We did not hear you yet. If your microphone does not work, you can answer in the chat.',
-    needsCamera && cameraResult.status !== 'ok' && 'Without a camera, the recording does not show you.',
+    isCameraMissing && 'You can only start with your camera on. Turn it on to continue.',
+    needsCamera &&
+      !isCameraRequired &&
+      cameraResult.status !== 'ok' &&
+      (isCameraRecorded
+        ? 'Without a camera, the recording does not show you.'
+        : 'Without a camera, the hiring team sees a note that it was off.'),
     internet.status === 'problem' && 'With a bad connection, the call can stop.',
     SPEAKER_WARNINGS[speaker],
   ].filter((warning) => typeof warning === 'string');
@@ -273,7 +291,12 @@ export function ComputerStep({ media, needsCamera, canSkip, onDone }: ComputerSt
       <div className="grid items-start gap-6 panel:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] panel:gap-8">
         <div className="flex min-w-0 flex-col gap-4">
           {needsCamera ? (
-            <CameraPicture camera={camera} isSeen={isSeen} onSeen={() => setIsSeen(true)} />
+            <CameraPicture
+              camera={camera}
+              isSeen={isSeen}
+              onSeen={() => setIsSeen(true)}
+              onTurnOn={hasStarted ? openMedia : startTest}
+            />
           ) : (
             <div className="flex min-h-56 flex-col items-center justify-center gap-3 rounded-xl bg-secondary p-5 text-center panel:aspect-16/10">
               {bars}
@@ -391,16 +414,20 @@ export function ComputerStep({ media, needsCamera, canSkip, onDone }: ComputerSt
                 size="lg"
                 variant={isReady ? 'default' : 'outline'}
                 aria-describedby={isReady ? undefined : warningId}
-                onClick={onDone}
+                focusableWhenDisabled
+                disabled={isCameraMissing}
+                onClick={() => {
+                  if (!isCameraMissing) onDone();
+                }}
               >
-                {isReady ? 'Continue' : 'Continue anyway'}
+                {isReady || isCameraMissing ? 'Continue' : 'Continue anyway'}
               </Button>
               <Button type="button" size="lg" variant={isReady ? 'outline' : 'ghost'} onClick={startTest}>
                 Test again
               </Button>
             </>
           )}
-          {canSkip && (!hasStarted || isAsking) && (
+          {canSkip && !isCameraRequired && (!hasStarted || isAsking) && (
             <Button type="button" size="lg" variant="outline" onClick={skip}>
               Skip and go back in
             </Button>
@@ -428,9 +455,10 @@ type CameraPictureProps = {
   camera: ReturnType<MediaStore['getState']>['camera'];
   isSeen: boolean;
   onSeen: () => void;
+  onTurnOn: () => void;
 };
 
-function CameraPicture({ camera, isSeen, onSeen }: CameraPictureProps) {
+function CameraPicture({ camera, isSeen, onSeen, onTurnOn }: CameraPictureProps) {
   // Stays on screen while another camera starts.
   const track = camera.status === 'on' || camera.status === 'asking' ? camera.track : null;
   return (
@@ -456,6 +484,11 @@ function CameraPicture({ camera, isSeen, onSeen }: CameraPictureProps) {
             <CameraIcon aria-hidden className="size-8" />
           </span>
           <p className="font-bold">{getCameraTitle(camera)}</p>
+          {(camera.status === 'off' || camera.status === 'problem') && (
+            <Button type="button" onClick={onTurnOn}>
+              Turn on the camera
+            </Button>
+          )}
         </div>
       )}
     </div>

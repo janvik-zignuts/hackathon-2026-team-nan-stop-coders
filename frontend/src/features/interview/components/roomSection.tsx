@@ -14,6 +14,7 @@ import { ScreenCover } from '@/components/screenCover';
 import { useLeaveLimit } from '@/lib/hooks/useLeaveLimit';
 import { closeFullScreen, useFullScreen, useScreenLock } from '@/lib/hooks/useScreenLock';
 
+import { requiresCamera, usesCamera } from '../cameraNeeds';
 import { canShareScreen } from '../media/canShareScreen';
 import { useMicrophoneSilence } from '../media/useMicrophoneSilence';
 import { useWakeLock } from '../media/useWakeLock';
@@ -128,8 +129,8 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
     isConnected,
     isHeld: isPaused,
   });
-  // Without a video recording nobody would see the camera, so it stays out of the room.
-  const hasCamera = info.recording_mode === 'video';
+  // Without a video recording or camera checks nobody would see the camera, so it stays out of the room.
+  const hasCamera = usesCamera(info);
   const camera = usePublishedDevice({ room, media, kind: 'camera', isNeeded: hasCamera, isConnected });
   useDeviceNotes('microphone', microphone.issue, note);
   useDeviceNotes('camera', hasCamera ? camera.issue : null, note);
@@ -260,6 +261,7 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
                 isOn: camera.isOn,
                 isBusy: camera.isBusy,
                 onToggle: camera.toggle,
+                isRequired: requiresCamera(info),
                 track: camera.isOn && camera.track?.kind === 'video' ? camera.track : null,
               }
             : undefined

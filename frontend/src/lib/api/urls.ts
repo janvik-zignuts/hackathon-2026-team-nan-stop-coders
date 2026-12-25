@@ -68,7 +68,10 @@ export const urls = {
   },
   /** The hiring team's side of voice interviews. */
   VOICE_INTERVIEWS: {
+    PROCTORING_OPTIONS: '/proctoring/options',
     INVITATION: (applicationId: string) => `/applications/${encodeURIComponent(applicationId)}/voice-invitation`,
+    INVITATION_LINK: (applicationId: string) =>
+      `/applications/${encodeURIComponent(applicationId)}/voice-invitation/link`,
     REVOKE_INVITATION: (applicationId: string) =>
       `/applications/${encodeURIComponent(applicationId)}/voice-invitation/revoke`,
     LIST: (applicationId: string) => `/applications/${encodeURIComponent(applicationId)}/voice-interviews`,

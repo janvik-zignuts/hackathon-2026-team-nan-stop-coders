@@ -52,6 +52,14 @@ export const voiceInterviewQueries = {
       refetchOnWindowFocus: ({ state }) => canInvitationChange(state.data),
     }),
 
+  /** The ID in the key keeps the link of a replaced invitation from showing. A link stays the same, so it is read once. */
+  invitationLink: (applicationId: string, invitationId: string) =>
+    queryOptions({
+      queryKey: [...all, 'invitationLink', applicationId, invitationId],
+      queryFn: ({ signal }) => voiceInterviewsService.getInvitationLink(applicationId, { signal }),
+      staleTime: ({ state }) => (state.data?.link ? Infinity : 0),
+    }),
+
   inviteContext: (applicationId: string, isEnabled: boolean) =>
     queryOptions({
       queryKey: [...all, 'inviteContext', applicationId],
@@ -60,6 +68,12 @@ export const voiceInterviewQueries = {
         : skipToken,
       // The skills can have changed on the page of the opening, so each opening of the pop-up asks again.
       staleTime: 0,
+    }),
+
+  proctoringOptions: () =>
+    queryOptions({
+      queryKey: [...all, 'proctoringOptions'],
+      queryFn: ({ signal }) => voiceInterviewsService.getProctoringOptions({ signal }),
     }),
 
   /** The first try is not seen here: `useInvitation` asks again when the candidate has joined. */

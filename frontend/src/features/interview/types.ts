@@ -23,6 +23,13 @@ export type InterviewInfo = {
   time_zone: string;
   server_now: string;
   recording_mode: RecordingMode;
+  /** For the recording or for camera checks. Only right after the consent. Read it through `usesCamera`. */
+  needs_camera?: boolean;
+  /**
+   * Announced by the backend and not built yet, so the names can still change. Left out means that nobody has to turn
+   * the camera on. Read it through `requiresCamera`.
+   */
+  proctoring?: { is_mandatory: boolean; can_skip_reason: 'excused' | 'unavailable' | null } | null;
   /** One to five. Each role is there once at most, and the hiring team can choose the names. */
   interviewers: { name: string; role: InterviewerRole }[];
   consent: {
@@ -31,13 +38,21 @@ export type InterviewInfo = {
     notice: Notice;
     data_notice: Notice | null;
     monitoring_notice: Notice | null;
+    /** Camera checks (proctoring). Only there while the candidate still has to agree to them. */
+    proctoring_notice?: Notice | null;
   };
   next_steps: string;
 };
 
 export type InvitationKey = { token: string } | { code: string };
 
-export type ConsentInput = { version: number; accepted: true; monitoring_version: number | null };
+export type ConsentInput = {
+  version: number;
+  accepted: true;
+  monitoring_version: number | null;
+  /** Null when there was no `proctoring_notice`. A no does not stop the interview. */
+  accept_proctoring: boolean | null;
+};
 
 /** What the page needs to enter the LiveKit room. The token lives in memory only. */
 export type JoinDetails = { session_id: string; url: string; token: string; is_new: boolean };
@@ -196,8 +211,12 @@ export type RoomViewProps = {
   /** Problems that stay until they are solved, the most urgent first. */
   notices: RoomNotice[];
   microphone: RoomToggle;
-  /** Left out when the camera is not part of the recording. The track is null while it is off. */
-  camera?: RoomToggle & { track: LocalVideoTrack | null };
+  /** Left out when the interview does not use the camera. The track is null while it is off. */
+  camera?: RoomToggle & {
+    track: LocalVideoTrack | null;
+    /** The candidate may turn it on, but not off. */
+    isRequired: boolean;
+  };
   /** Left out when the browser cannot share a screen, such as on a phone. */
   sharing?: RoomToggle & { track: LocalVideoTrack | null };
   /** Collected since the page joined, the newest last. */
