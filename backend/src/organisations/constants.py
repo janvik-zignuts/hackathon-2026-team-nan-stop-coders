@@ -19,6 +19,13 @@ class JoinMethod(StrEnum):
     PLATFORM_INVITE = "platform_invite"
 
 
+class RegistrationStep(StrEnum):
+    """What a company does next after it registers."""
+
+    SET_PASSWORD = "set_password"
+    PAY = "pay"
+
+
 class MembershipStatus(StrEnum):
     ACTIVE = "active"
     INACTIVE = "inactive"
@@ -121,6 +128,8 @@ class AuditAction(StrEnum):
 
 class OrganisationMessage:
     REGISTERED = "Your organisation is registered. Set your password to continue."
+    REGISTERED_PAY = "Your organisation is registered. Please pay to continue."
+    SWITCHED_TO_FREE = "You are on the Free plan. Set your password to continue."
     INVITE_VALID = "This invite is valid."
     INVITE_ACCEPTED = "Invite accepted. You can now log in."
     MEMBERS_LISTED = "Members fetched successfully."
@@ -156,6 +165,10 @@ class OrganisationMessage:
     ALREADY_INVITED = "This email already has an invite. Renew it to get a new link."
     OWNER_ALREADY_INVITED = (
         "Verviq already invited this email. Please use the link in that email."
+    )
+    REGISTRATION_PAID = (
+        "You have already registered and paid. Please use the link we emailed you, or "
+        "contact Verviq."
     )
     NAME_REQUIRED = "Please enter your name."
     WRONG_PASSWORD = "This email already has an account. Enter its existing password."

@@ -100,7 +100,6 @@ from src.jobs.schemas import CampaignJobInput, JobCount
 from src.jobs.service import LinkedJob
 from src.messages.constants import MessageTemplate
 from src.models import AuditedBase, generate_id
-from src.organisations import service as organisation_service
 from src.organisations.constants import MembershipStatus
 from src.organisations.models import (
     Membership,
@@ -111,7 +110,7 @@ from src.organisations.models import (
     Permission,
     RolePermission,
 )
-from src.pagination import PaginationParams
+from src.pagination import PaginationParams, fetch_page
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.reviews.models import StepLeftOut
 
@@ -449,7 +448,7 @@ async def list_campaigns(
         query = query.order_by(Campaign.closes_on.asc().nulls_last())
     query = query.order_by(Campaign.created_at.desc(), Campaign.id)
 
-    rows, total = await organisation_service.fetch_page(session, query, page)
+    rows, total = await fetch_page(session, query, page)
     jobs = await campaign_job_service.list_campaign_jobs(
         session, [campaign.id for campaign, _ in rows]
     )

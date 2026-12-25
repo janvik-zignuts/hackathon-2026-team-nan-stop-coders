@@ -6,17 +6,23 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from src.ai_interviewers.router import router as ai_interviewers_router
+from src.analytics.router import router as analytics_router
 from src.attempts.router import router as attempts_router
 from src.auth.dependencies import verify_origin
 from src.auth.exceptions import SessionEndedError, session_ended_handler
 from src.auth.router import router as auth_router
 from src.background_jobs.router import router as background_jobs_router
+from src.billing.router import owner_router as billing_router
+from src.billing.router import platform_router as platform_billing_router
+from src.billing.router import public_router as plans_router
 from src.campaigns.router import router as campaigns_router
 from src.candidate_portal.router import candidate_router, public_router, team_router
 from src.candidates.router import router as candidates_router
 from src.config import settings
 from src.constants import ResponseMessage
 from src.database import check_database_connection, engine
+from src.discussion_topics.router import router as discussion_topics_router
 from src.email import client as email_client
 from src.exceptions import (
     AppError,
@@ -29,8 +35,11 @@ from src.files.router import router as files_router
 from src.interviews.router import router as interviews_router
 from src.messages.router import router as messages_router
 from src.organisations.router import router as organisations_router
+from src.payments.router import router as payments_router
+from src.payments.router import webhook_router
 from src.platform_admin.router import router as platform_admin_router
 from src.questions.router import router as questions_router
+from src.razorpay import client as razorpay_client
 from src.reports.router import router as reports_router
 from src.reviews.router import router as reviews_router
 from src.schemas import ApiResponse
@@ -42,6 +51,7 @@ logging.basicConfig(level=logging.INFO)
 async def lifespan(app: FastAPI):
     yield
     await email_client.close()
+    await razorpay_client.close()
     await engine.dispose()
 
 
@@ -93,7 +103,14 @@ async def health_check(response: Response) -> ApiResponse[dict]:
 api_v1 = APIRouter(prefix=settings.API_V1_PREFIX, dependencies=[Depends(verify_origin)])
 api_v1.include_router(auth_router)
 api_v1.include_router(organisations_router)
+api_v1.include_router(plans_router)
+api_v1.include_router(billing_router)
+api_v1.include_router(payments_router)
 api_v1.include_router(platform_admin_router)
+api_v1.include_router(platform_billing_router)
+api_v1.include_router(ai_interviewers_router)
+api_v1.include_router(discussion_topics_router)
+api_v1.include_router(analytics_router)
 api_v1.include_router(files_router)
 api_v1.include_router(background_jobs_router)
 api_v1.include_router(campaigns_router)
@@ -108,3 +125,5 @@ api_v1.include_router(candidate_router)
 api_v1.include_router(attempts_router)
 api_v1.include_router(interviews_router)
 app.include_router(api_v1)
+# Razorpay sends no Origin header. Its signature proves who sent it
+app.include_router(webhook_router, prefix=settings.API_V1_PREFIX)

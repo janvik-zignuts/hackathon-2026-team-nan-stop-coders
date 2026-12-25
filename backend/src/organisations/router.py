@@ -4,12 +4,15 @@ from fastapi import APIRouter, Depends, Path, Query, status
 
 from src.auth.dependencies import DbSession, Owner, require_permission
 from src.auth.service import AuthContext
+from src.billing.constants import BillingMessage
+from src.billing.schemas import CheckoutRequest
 from src.exceptions import raise_api_error
 from src.organisations import service
 from src.organisations.constants import (
     InviteStatus,
     MembershipStatus,
     OrganisationMessage,
+    RegistrationStep,
 )
 from src.organisations.schemas import (
     AccessOptions,
@@ -79,16 +82,19 @@ OLD_INVITE = "The link has expired"
     operation_id="register_organisation",
     summary="Register a company",
     description=(
-        "Public. Creates the organisation as `invited`, on the free plan with every "
-        "module on, and invites the admin as its owner. Open `set_password_link` next: "
-        "accepting it creates the login and makes the organisation active. No approval "
-        "is needed. The same link is emailed to the admin. Registering again before the "
-        "password is set replaces the first registration."
+        "Public. Creates the organisation as `invited`, with every module on. No "
+        "approval is needed. Free plan: open `set_password_link` next, which creates the "
+        "login and makes the organisation active. Paid plan: open `checkout_link` next; "
+        "the link to set a password is emailed when the payment is confirmed. "
+        "Registering again before the password is set replaces the first registration, "
+        "unless a payment was made or reported."
     ),
     responses=error_responses(
         {
+            400: BillingMessage.PLAN_NOT_AVAILABLE,
             403: WRONG_ORIGIN,
-            409: "The admin email belongs to an organisation, or Verviq invited it",
+            409: "The admin email belongs to an organisation, Verviq invited it, or it "
+            "already paid",
             422: INVALID,
             503: "The seed script has not run",
         }
@@ -99,9 +105,41 @@ async def register_organisation(
 ) -> ApiResponse[OrganisationRegistered]:
     try:
         registered = await service.register(session, data)
-        return success(
-            OrganisationMessage.REGISTERED, registered, status.HTTP_201_CREATED
+        message = (
+            OrganisationMessage.REGISTERED_PAY
+            if registered.next_step == RegistrationStep.PAY
+            else OrganisationMessage.REGISTERED
         )
+        return success(message, registered, status.HTTP_201_CREATED)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@joining_router.post(
+    "/checkout/switch-to-free",
+    operation_id="switch_checkout_to_free",
+    summary="Use the Free plan instead of paying, before the first login",
+    description=(
+        "Public: the token of the payment link is the only credential. Cancels the "
+        "unpaid order. Open `set_password_link` next; it is also emailed."
+    ),
+    responses=error_responses(
+        {
+            403: WRONG_ORIGIN,
+            404: BillingMessage.CHECKOUT_NOT_VALID,
+            409: "The order is paid, cancelled, or its payment is being checked",
+            422: INVALID,
+        }
+    ),
+)
+async def switch_checkout_to_free(
+    data: CheckoutRequest, session: DbSession
+) -> ApiResponse[OrganisationRegistered]:
+    try:
+        registered = await service.switch_registration_to_free(
+            session, data.token.get_secret_value()
+        )
+        return success(OrganisationMessage.SWITCHED_TO_FREE, registered)
     except Exception as exc:
         raise_api_error(exc)
 
@@ -141,8 +179,8 @@ async def preview_invite(
         "Public. Works once. A new person sends a new password, and a name when the "
         "preview has none; a person "
         "with an account confirms the existing password. Role and module choices apply "
-        "together. An invited owner also makes the organisation active. Does not log "
-        "in: call `POST /auth/login` next."
+        "together. An invited owner also makes the organisation active, and its credits "
+        "start. Does not log in: call `POST /auth/login` next."
     ),
     responses=error_responses(
         {

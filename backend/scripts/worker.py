@@ -25,6 +25,7 @@ from src.background_jobs import service
 from src.background_jobs.constants import JOB_TIMEOUT, JobErrorCode
 from src.background_jobs.exceptions import JobFailedError
 from src.background_jobs.models import BackgroundJob
+from src.billing import tasks as billing_tasks
 from src.campaigns import tasks as campaign_tasks
 from src.campaigns.constants import SUGGEST_SETUP_JOB
 from src.candidate_portal import models as candidate_portal_models  # noqa: F401
@@ -107,19 +108,29 @@ async def work(worker: str, stop: asyncio.Event) -> None:
             await wait(stop, DATABASE_RETRY_SECONDS)
 
 
-async def close_expired(stop: asyncio.Event) -> None:
-    """Every minute, end tests whose time is up and notice lost interviews."""
+# Run every minute, one after the other: end tests whose time is up and notice lost
+# interviews, record expired credits, and warn owners whose credits run low
+REGULAR_WORK: tuple[Callable[[], Awaitable[None]], ...] = (
+    attempt_tasks.close_expired,
+    billing_tasks.close_expired_packs,
+    billing_tasks.warn_owners,
+)
+
+
+async def do_regular_work(stop: asyncio.Event) -> None:
     while not stop.is_set():
-        try:
-            async with asyncio.timeout(JOB_TIMEOUT.total_seconds()):
-                await attempt_tasks.close_expired()
-        except Exception as exc:
-            # Tried again in a minute. The message can hold candidate data
-            logger.error(
-                "Closing expired attempts failed: %s\n%s",
-                type(exc).__name__,
-                "".join(traceback.format_tb(exc.__traceback__)),
-            )
+        for run in REGULAR_WORK:
+            try:
+                async with asyncio.timeout(JOB_TIMEOUT.total_seconds()):
+                    await run()
+            except Exception as exc:
+                # Tried again in a minute. The message can hold candidate data
+                logger.error(
+                    "%s failed: %s\n%s",
+                    run.__name__,
+                    type(exc).__name__,
+                    "".join(traceback.format_tb(exc.__traceback__)),
+                )
         await wait(stop, CLOSE_EXPIRED_SECONDS)
 
 
@@ -136,7 +147,7 @@ async def main() -> None:
         async with asyncio.TaskGroup() as group:
             for slot in range(JOBS_AT_ONCE):
                 group.create_task(work(f"{worker}:{slot}", stop))
-            group.create_task(close_expired(stop))
+            group.create_task(do_regular_work(stop))
     finally:
         await ai_client.close()
         await email_client.close()
