@@ -9,6 +9,12 @@ type Options = {
 
 const TIMEOUT_MS = 15_000;
 
+// ngrok's free plan answers with a warning page instead of the API unless this header is set.
+// Only sent while the backend address is an ngrok one, so other backends never see it.
+const NGROK_HEADERS: Record<string, string> = process.env.NEXT_PUBLIC_BACKEND_BASE_URL?.includes('ngrok')
+  ? { 'ngrok-skip-browser-warning': 'true' }
+  : {};
+
 // A 401 from these is the answer itself, not an expired session.
 const NEVER_REFRESH: readonly string[] = [urls.AUTH.LOGIN, urls.AUTH.REFRESH];
 
@@ -24,7 +30,10 @@ async function sendJson(
     return await fetch(`/api/v1${path}`, {
       method,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      headers: body === undefined || isFormData ? undefined : { 'Content-Type': 'application/json' },
+      headers: {
+        ...NGROK_HEADERS,
+        ...(body === undefined || isFormData ? undefined : { 'Content-Type': 'application/json' }),
+      },
       body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
     });
   } catch (error) {
