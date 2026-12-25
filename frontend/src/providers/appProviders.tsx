@@ -8,9 +8,12 @@ import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { getQueryClient } from '@/lib/queryClient';
 
+import { SmoothScroll } from './smoothScroll';
+
 export function AppProviders({ children }: { children: ReactNode }) {
   return (
     <NuqsAdapter>
+      <SmoothScroll />
       <QueryClientProvider client={getQueryClient()}>
         <TooltipProvider>{children}</TooltipProvider>
         <Toaster />

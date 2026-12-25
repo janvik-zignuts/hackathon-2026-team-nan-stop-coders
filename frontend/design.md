@@ -1,6 +1,6 @@
 # Verviq AI — Design System
 
-Version 2.0 · Matches the "Verviq AI" design artifact, version `1798186063-9bc2` (2026-12-25)
+Version 2.0 · Matches the "Verviq AI" design artifact, version `1798191410-5892` (2026-12-25)
 
 ## 1. Purpose and scope
 
@@ -31,6 +31,8 @@ One family: **Nunito**, loaded with `next/font` in `src/app/layout.tsx`. Three w
 | Role | Phone | Web | Weight | How |
 |---|---|---|---|---|
 | Display (brand panel) | 1.625rem / 1.1 | 2.75rem / 1.1 | 800 | `text-display-sm lg:text-display` |
+| Landing title | 2.5rem / 1.06 | 3.75rem / 1.06 | 800 | `text-hero-sm md:text-hero` |
+| Landing section title | 1.875rem / 1.12 | 2.5rem / 1.12 | 800 | `text-section-sm md:text-section` |
 | Page title (`h1`) | 1.875rem / 1.15 | 2.25rem / 1.15 | 800 | plain `<h1>` |
 | Section (`h2`) | 1.375rem / 1.25 | 1.5rem / 1.25 | 800 | plain `<h2>` |
 | Subsection (`h3`) | 1.25rem / 1.3 | 1.25rem / 1.3 | 800 | plain `<h3>` |
@@ -40,7 +42,7 @@ One family: **Nunito**, loaded with `next/font` in `src/app/layout.tsx`. Three w
 | Button | 1rem / 1.2 | 1rem / 1.2 | 800 | `Button` |
 | Supporting text, badge | 0.875rem / 1.5 | 0.875rem / 1.5 | 400 / 700 | `text-sm` |
 
-Display and `h1` use -0.02em letter spacing. Headings are styled by element in `globals.css`, so do not repeat size classes on them.
+Display and `h1` use -0.02em letter spacing. The landing title uses -0.03em. Headings are styled by element in `globals.css`, so do not repeat size classes on them, except on the landing page.
 
 Use sentence case and left alignment for prose. Use `tabular-nums` for timers, scores and money. Keep reading lines around 45–75 characters. Use one logical `h1` per page and ordered heading levels. Never go below 14px. Avoid fixed-height text containers and ellipsis for essential content. Allow user text spacing overrides and 200% text resize.
 
@@ -69,6 +71,8 @@ Tokens live in `src/styles/globals.css`. In components use the Tailwind class, s
 | danger | #FCE9E6 / #B3261E | `--danger` / `--danger-foreground` | `--destructive-soft` / `--destructive` | Failed, rejected, error messages |
 | destructive | #B3261E | `--destructive` | `--destructive` | Destructive buttons, field errors |
 | logo-accent | #F5B91F | `--logo-accent` | none | Middle bar of the logo on white only |
+
+The `--art-*` variables in `globals.css` hold the skin, hair and mouth colours of the three interviewers. Use them only in that illustration.
 
 For status colours, the plain name is the background and `-foreground` is its text.
 
@@ -107,6 +111,8 @@ Never put white text on sun, coral, mint or a status background. `border` (1.34 
 
 - Focus: a 2px `ring` outline with a 2px offset on every focusable element. On teal, use white (`outline-primary-foreground`).
 - Motion: keep it short and purposeful. Everything stops within 5 seconds, except the speaking wave, which has a pause button. All animation is off with `prefers-reduced-motion`.
+- Scrolling: Lenis smooths the mouse wheel on every page. Touch and keyboard scrolling stay native. Dialogs and menus keep their own.
+- Landing page: content rises into place once as it scrolls into view, and each picture plays once. Everything is visible without JavaScript and with reduced motion.
 - The logo's bars rise once when it appears, and bounce when the pointer is over it. The auth illustration's voice bars pulse for under 3 seconds.
 - Test forced colors: controls keep a visible border.
 
@@ -119,6 +125,7 @@ Never put white text on sun, coral, mint or a status background. `border` (1.34 
 - Mobile first: one column by default. Add columns when the content fits, not for a device name.
 - Workspace: a 264px side menu and the main area, at most 1232px wide. On phones the side menu becomes a top bar and bottom tabs.
 - **Auth pages** (`src/features/auth/components/authLayout.tsx`): brand panel and form side by side from 1024px. Below that, a short brand panel sits above the form. The form is at most 440px wide. The illustration hides on very short screens, so the form stays in reach.
+- **Landing page** (`src/features/landing/`): at most 1240px wide, 40px at the sides (20px on phones), 92px above and below each section (56px on phones). The menu becomes a Menu button below 1024px.
 - Support 320 CSS px width and 400% zoom without loss or two-dimensional scrolling, except for data tables. Keep table scrolling local and keyboard accessible.
 - Use logical CSS properties for RTL readiness; test long names, translated strings and large text.
 
