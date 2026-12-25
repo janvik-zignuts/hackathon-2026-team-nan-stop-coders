@@ -13,8 +13,9 @@ EXPLORE_BELOW = 60
 # The recommendation. Handled by src/reports/tasks.py
 RECOMMEND_JOB = "recommend_application"
 RECOMMENDATION_FEATURE = "recommendation"
-RECOMMENDATION_PROMPT_VERSION = "1"
+RECOMMENDATION_PROMPT_VERSION = "2"
 MAX_REASONS = 6
+MAX_NEXT_QUESTIONS = 3
 MIN_ANSWERS_FOR_CONFIDENCE = 3
 RECOMMENDATION_NOTE = "AI recommends, a recruiter decides."
 RECOMMENDATION_INSTRUCTIONS = """\
@@ -28,9 +29,14 @@ what it covered or missed. Write simple English.
   - `not_recommended`: the answers clearly miss several required skills.
 - confidence: `high` only when most skills have answers with marks that point the same way. \
 `low` when few answers have a mark or required skills have no answers.
+- headline: at most 12 words about the skills, such as "Strong on API design, less on \
+databases". Without a name.
 - summary: one or two sentences about the skills that were shown and those that were not.
 - reasons: 2 to 5. Each is one sentence about one answer, with its `number` in `answer`. \
-Give reasons for and against when there are both.
+Give reasons for and against when there are both. `kind` is `strength` for what the \
+answer shows, and `explore` for what it misses or leaves open.
+- next_questions: 2 or 3 questions that a person could ask this candidate next, about \
+skills without answers or points that were missed. Each is one question about the work.
 - Skills with more `weight` and those with `need` `required` matter more. A skill without \
 answers is unknown, and never a weakness.
 - Use only what is in the JSON. Never write about honesty, personality, confidence, accent, \
@@ -49,6 +55,42 @@ RECOMMENDATION_TEXTS = {
     RecommendationLabel.RECOMMEND_ADVANCE: "Recommend advance",
     RecommendationLabel.REVIEW_FURTHER: "Review further",
     RecommendationLabel.NOT_RECOMMENDED: "Not recommended",
+}
+
+
+class ReasonKind(StrEnum):
+    STRENGTH = "strength"
+    EXPLORE = "explore"
+
+
+class ReportState(StrEnum):
+    """Which page of the report to show."""
+
+    NOT_STARTED = "not_started"
+    IN_PROGRESS = "in_progress"
+    NEEDS_TEAM = "needs_team"
+    PREPARING = "preparing"
+    READY = "ready"
+    FAILED = "failed"
+    NO_ANSWERS = "no_answers"
+    REMOVED = "removed"
+
+
+class CheckSource(StrEnum):
+    """Where a check comes from. Each has its own endpoint to review it."""
+
+    WARNING = "warning"
+    VOICE_EVENT = "voice_event"
+
+
+REPORT_NOTE = "AI wrote this report. A person must read it before any decision."
+# How well the answers show a skill, never what the person is like
+LEVEL_TEXTS = {
+    1: "Not shown yet",
+    2: "Limited",
+    3: "Developing",
+    4: "Solid",
+    5: "Strong",
 }
 
 
@@ -154,6 +196,7 @@ class ReportMessage:
     APPLICATIONS_FETCHED = "Candidates fetched successfully."
     BOARD_FETCHED = "Board fetched successfully."
     APPLICATION_FETCHED = "Candidate fetched successfully."
+    REPORT_FETCHED = "Report fetched successfully."
     ANSWERS_FETCHED = "Answers fetched successfully."
     WARNINGS_FETCHED = "Warnings fetched successfully."
     RATINGS_FETCHED = "Ratings fetched successfully."

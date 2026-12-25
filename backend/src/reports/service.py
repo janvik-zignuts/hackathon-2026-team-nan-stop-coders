@@ -8,7 +8,14 @@ from sqlalchemy import ColumnElement, Select, and_, case, exists, func, or_, sel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.attempts import service as attempt_service
-from src.attempts.constants import AttemptMode, AttemptState, MarkedBy, SubmittedBy
+from src.attempts.constants import (
+    MARK_ATTEMPT_JOB,
+    AttemptMode,
+    AttemptState,
+    MarkedBy,
+    SubmittedBy,
+    WarningReview,
+)
 from src.attempts.models import Attempt, AttemptWarning, Mark, SecondTry, TestAnswer
 from src.audit import service as audit_service
 from src.audit.models import AuditEvent
@@ -16,6 +23,7 @@ from src.auth.models import AppUser
 from src.auth.service import AuthContext
 from src.background_jobs import schemas as job_schemas
 from src.background_jobs import service as job_service
+from src.background_jobs.constants import JobStatus
 from src.background_jobs.models import BackgroundJob
 from src.campaigns import service as campaign_service
 from src.campaigns.constants import CampaignStatus, StepKind
@@ -54,6 +62,7 @@ from src.questions.models import InterviewQuestion, TestQuestion
 from src.reports.constants import (
     EXPLORE_BELOW,
     INTERVIEWER_ACTIONS,
+    LEVEL_TEXTS,
     MAX_BOARD_CARDS,
     MAX_COMPUTED_APPLICATIONS,
     MAX_EXPORT_ROWS,
@@ -61,6 +70,7 @@ from src.reports.constants import (
     RECOMMEND_JOB,
     RECOMMENDATION_NOTE,
     RECOMMENDATION_TEXTS,
+    REPORT_NOTE,
     SOURCE_TEXTS,
     STRENGTH_FROM,
     ActionCode,
@@ -68,8 +78,11 @@ from src.reports.constants import (
     AnswerSource,
     ApplicationSort,
     AuditAction,
+    CheckSource,
     Confidence,
+    ReasonKind,
     RecommendationLabel,
+    ReportState,
     RequestKind,
     ScoreStatus,
     SkillGroup,
@@ -82,6 +95,7 @@ from src.reports.schemas import (
     ApplicationDetail,
     ApplicationItem,
     ApplicationRatings,
+    ApplicationReport,
     AttemptAnswers,
     AttemptRead,
     Board,
@@ -103,6 +117,10 @@ from src.reports.schemas import (
     PersonRatings,
     RecommendationRead,
     RecommendationReason,
+    ReportCheck,
+    ReportRound,
+    ReportSkill,
+    ReportText,
     ReviewedRead,
     RuleRead,
     SecondTryRead,
@@ -122,6 +140,7 @@ from src.reports.schemas import (
     WindowRead,
 )
 from src.reports.utils import (
+    WORKING,
     ApplicationFacts,
     ApplicationOverview,
     AttemptFacts,
@@ -132,16 +151,26 @@ from src.reports.utils import (
     export_filename,
     find_current_step,
     find_next_step,
+    find_report_state,
+    has_answer,
     is_time_missed,
     label_action,
+    list_next_steps,
+    list_shares,
     tally_criteria,
     to_level,
     write_csv,
 )
 from src.reviews.models import Decision, Rating, StepLeftOut, TeamNote
-from src.voice_interviews.models import VoiceSession
+from src.rounds.constants import KIND_NAMES
+from src.voice_interviews.constants import EvaluationStatus
+from src.voice_interviews.models import (
+    InterviewEvaluation,
+    InterviewEvent,
+    VoiceSession,
+)
 from src.work_tasks import service as work_task_service
-from voice_agent.contract import QuestionOrigin
+from voice_agent.contract import EventType, QuestionOrigin
 
 MAIN_TURNS = (TurnKind.QUESTION, TurnKind.OWN_ANSWER)
 
@@ -193,6 +222,25 @@ async def can_see_marks(
     return _is_hr(context) or bool(
         await _list_rated(session, context, [application.id])
     )
+
+
+async def queue_report_when_finished(
+    session: AsyncSession, application: Application, *, actor_id: str | None
+) -> None:
+    """Make the report once every round that counts is finished. Does not commit."""
+    if application.campaign_job_id is None:
+        return
+    await session.flush()
+    overview, steps, _ = await _load_overview(session, application)
+    if _has_finished_all(overview.facts, steps):
+        await job_service.add_job(
+            session,
+            kind=RECOMMEND_JOB,
+            subject_type=Application.__tablename__,
+            subject_id=application.id,
+            organisation_id=application.organisation_id,
+            actor_id=actor_id,
+        )
 
 
 async def _load_facts(
@@ -1261,6 +1309,7 @@ async def _find_skills(
                 group=group,
                 no_evidence=no_evidence,
                 quote=mark.quote if mark else None,
+                reason=(mark.reason or None) if mark else None,
                 attempt_id=mark.attempt_id if mark else None,
                 question_id=mark.question_id if mark else None,
                 turn_id=mark.turn_id if mark else None,
@@ -1310,6 +1359,11 @@ def _list_counted(facts: ApplicationFacts, steps: Sequence[CampaignStep]) -> lis
         if step.id not in facts.left_out
         and (attempt := facts.counted(step.id)) is not None
     ]
+
+
+def _has_finished_all(facts: ApplicationFacts, steps: Sequence[CampaignStep]) -> bool:
+    active = [step for step in steps if step.id not in facts.left_out]
+    return bool(active) and len(_list_counted(facts, steps)) == len(active)
 
 
 async def load_evidence(session: AsyncSession, application: Application) -> Evidence:
@@ -1393,16 +1447,34 @@ async def request_recommendation(
     if application.campaign_job_id is None or application.withdrawn_at is not None:
         raise NotFoundError
     overview, steps, _ = await _load_overview(session, application)
-    if not _list_counted(overview.facts, steps):
+    counted = _list_counted(overview.facts, steps)
+    if not counted:
         raise NothingFinishedError
-    job = await job_service.add_job(
-        session,
-        kind=RECOMMEND_JOB,
-        subject_type=Application.__tablename__,
-        subject_id=application.id,
-        organisation_id=application.organisation_id,
-        actor_id=context.user.id,
-    )
+    job = None
+    if _has_finished_all(overview.facts, steps):
+        # Marks that could not be made come first. The report follows by itself
+        marking = await campaign_service.list_background_jobs(
+            session, application.organisation_id, MARK_ATTEMPT_JOB, counted
+        )
+        for attempt_id, row in marking.items():
+            if row.status == JobStatus.FAILED:
+                job = await job_service.add_job(
+                    session,
+                    kind=MARK_ATTEMPT_JOB,
+                    subject_type=Attempt.__tablename__,
+                    subject_id=attempt_id,
+                    organisation_id=application.organisation_id,
+                    actor_id=context.user.id,
+                )
+    if job is None:
+        job = await job_service.add_job(
+            session,
+            kind=RECOMMEND_JOB,
+            subject_type=Application.__tablename__,
+            subject_id=application.id,
+            organisation_id=application.organisation_id,
+            actor_id=context.user.id,
+        )
     audit_service.record_event(
         session,
         action=AuditAction.RECOMMENDATION_REQUESTED,
@@ -1441,7 +1513,9 @@ async def _read_recommendation(
         label=label,
         label_text=RECOMMENDATION_TEXTS[label],
         confidence=Confidence(found.confidence),
+        headline=found.headline,
         summary=found.summary,
+        next_questions=found.next_questions,
         reasons=[RecommendationReason.model_validate(row) for row in found.reasons],
         skills_not_covered=[
             SkillRef(skill_id=skill.id, name=skill.name)
@@ -1759,6 +1833,295 @@ async def get_application_detail(
         previous_id=await _find_neighbour(session, context, application, newer=True),
         next_id=await _find_neighbour(session, context, application, newer=False),
     )
+
+
+# The report
+
+
+async def get_report(
+    session: AsyncSession, context: AuthContext, application_id: str
+) -> ApplicationReport:
+    """What a person needs to read before deciding, put together from saved results."""
+    detail = await get_application_detail(session, context, application_id)
+    application = await candidate_service.get_application(
+        session, context, application_id
+    )
+    active = {step.step_id for step in detail.steps if not step.left_out}
+    counted = [row for row in detail.attempts if row.counted and row.step_id in active]
+    counted_ids = [row.id for row in counted]
+    marking = await campaign_service.list_background_jobs(
+        session, application.organisation_id, MARK_ATTEMPT_JOB, counted_ids
+    )
+    writing = (
+        await campaign_service.list_background_jobs(
+            session, application.organisation_id, RECOMMEND_JOB, [application.id]
+        )
+    ).get(application.id)
+    is_scoring = await _is_scoring_discussion(session, counted_ids)
+    state = find_report_state(
+        detail,
+        has_text=await find_recommendation(session, application.id) is not None,
+        is_scoring=is_scoring,
+        marking=[row.status for row in marking.values()],
+        writing=writing.status if writing else None,
+    )
+    is_updating = (
+        state == ReportState.READY and writing is not None and writing.status in WORKING
+    )
+    error_code = None
+    if state == ReportState.FAILED and _is_hr(context):
+        failed = [
+            row
+            for row in (writing, *marking.values())
+            if row is not None and row.status == JobStatus.FAILED
+        ]
+        error_code = failed[0].error_code or None if failed else None
+
+    limitations: list[str] = []
+    hints_used = 0
+    if not detail.marks_hidden:
+        limitations, hints_used = await _load_voice_notes(session, counted_ids)
+    answered, asked = await _count_answers(session, counted_ids)
+    checks = await _list_checks(session, context, application)
+    to_review = sum(check.review is None for check in checks)
+    text = _read_report_text(detail.recommendation) if detail.recommendation else None
+    return ApplicationReport(
+        id=detail.id,
+        campaign_id=detail.campaign_id,
+        name=detail.name,
+        job=detail.job,
+        type=detail.type,
+        stage=detail.stage,
+        on_hold=detail.on_hold,
+        version=detail.version,
+        state=state,
+        is_updating=is_updating,
+        error_code=error_code,
+        can_make_again="reports.create" in context.permissions
+        and bool(counted)
+        and not is_updating
+        and state
+        not in (ReportState.PREPARING, ReportState.NO_ANSWERS, ReportState.REMOVED),
+        marks_hidden=detail.marks_hidden,
+        text=text,
+        finished_at=max(
+            (row.submitted_at for row in counted if row.submitted_at), default=None
+        ),
+        questions_answered=answered,
+        questions_total=asked
+        + sum(step.not_asked for step in detail.steps if not step.left_out),
+        score=detail.score,
+        skills=[_read_report_skill(skill) for skill in detail.skills],
+        rounds=_list_rounds(detail),
+        limitations=limitations,
+        hints_used=hints_used,
+        checks=checks,
+        checks_to_review=to_review,
+        next_steps=list_next_steps(
+            detail, text, checks_to_review=to_review, is_scoring=is_scoring
+        )
+        if text
+        else [],
+        next_action=detail.next_action,
+        reviewed_at=detail.reviewed_at,
+        reviewed_by=detail.reviewed_by,
+        allowed=detail.allowed,
+    )
+
+
+def _read_report_text(found: RecommendationRead) -> ReportText:
+    return ReportText(
+        headline=found.headline,
+        summary=found.summary,
+        strengths=[row for row in found.reasons if row.kind == ReasonKind.STRENGTH],
+        to_explore=[row for row in found.reasons if row.kind == ReasonKind.EXPLORE],
+        skills_not_covered=found.skills_not_covered,
+        next_questions=found.next_questions,
+        note=REPORT_NOTE,
+        # One from before reasons had a kind cannot fill the report
+        is_outdated=found.is_outdated or any(row.kind is None for row in found.reasons),
+        is_simulated=found.is_simulated,
+        created_at=found.created_at,
+    )
+
+
+def _read_report_skill(skill: SkillFinding) -> ReportSkill:
+    level = to_level(skill.score)
+    if level is not None:
+        level_text = LEVEL_TEXTS[level]
+    else:
+        level_text = "Not tested" if skill.no_evidence else "Not marked yet"
+    return ReportSkill(**skill.model_dump(), level=level, level_text=level_text)
+
+
+def _list_rounds(detail: ApplicationDetail) -> list[ReportRound]:
+    active = [step for step in detail.steps if not step.left_out]
+    shares = dict(
+        zip(
+            [step.step_id for step in active],
+            list_shares([step.weight for step in active]),
+            strict=True,
+        )
+    )
+    minutes = {
+        row.step_id: round((row.submitted_at - row.started_at).total_seconds() / 60)
+        for row in detail.attempts
+        if row.counted and row.submitted_at is not None
+    }
+    has_total = detail.score is not None and detail.score.total is not None
+    rounds = []
+    for step in detail.steps:
+        share = shares.get(step.step_id, 0.0)
+        points = None
+        if has_total and step.score is not None and not step.left_out:
+            points = round(step.score * share / 100, 1)
+        rounds.append(
+            ReportRound(
+                step_id=step.step_id,
+                kind=step.kind,
+                name=step.name or KIND_NAMES[step.kind],
+                finished=step.finished,
+                left_out=step.left_out,
+                share=share,
+                score=step.score,
+                points=points,
+                parts=step.parts,
+                pass_mark=step.pass_mark,
+                below_pass_mark=step.below_pass_mark,
+                minutes=minutes.get(step.step_id),
+                answers_to_mark=step.answers_to_mark,
+                not_asked=step.not_asked,
+            )
+        )
+    return rounds
+
+
+async def _is_scoring_discussion(
+    session: AsyncSession, attempt_ids: Sequence[str]
+) -> bool:
+    return bool(
+        await session.scalar(
+            select(
+                exists().where(
+                    VoiceSession.attempt_id.in_(attempt_ids),
+                    VoiceSession.deleted_at.is_(None),
+                    DiscussionEvaluation.session_id == VoiceSession.id,
+                    DiscussionEvaluation.is_current,
+                    DiscussionEvaluation.status == DiscussionStatus.PROCESSING,
+                    DiscussionEvaluation.deleted_at.is_(None),
+                )
+            )
+        )
+    )
+
+
+async def _count_answers(
+    session: AsyncSession, attempt_ids: Sequence[str]
+) -> tuple[int, int]:
+    """Answered and all questions of these tries. Follow-ups are part of a question."""
+    if not attempt_ids:
+        return 0, 0
+    answered_turns, turns = (
+        await session.execute(
+            select(
+                func.count(InterviewTurn.id).filter(InterviewTurn.answer != ""),
+                func.count(InterviewTurn.id),
+            ).where(
+                InterviewTurn.attempt_id.in_(attempt_ids),
+                InterviewTurn.kind.in_(MAIN_TURNS),
+                InterviewTurn.deleted_at.is_(None),
+            )
+        )
+    ).one()
+    # A finished test has a mark for each of its questions, also for skipped ones
+    test_questions = await session.scalar(
+        select(func.count(Mark.id)).where(
+            Mark.attempt_id.in_(attempt_ids),
+            Mark.question_id.is_not(None),
+            Mark.deleted_at.is_(None),
+        )
+    )
+    values = await session.scalars(
+        select(TestAnswer.value).where(
+            TestAnswer.attempt_id.in_(attempt_ids), TestAnswer.deleted_at.is_(None)
+        )
+    )
+    return (
+        answered_turns + sum(has_answer(value) for value in values),
+        turns + (test_questions or 0),
+    )
+
+
+async def _load_voice_notes(
+    session: AsyncSession, attempt_ids: Sequence[str]
+) -> tuple[list[str], int]:
+    """What the assessment of a voice interview adds: its limits and the hints.
+
+    Its levels stay out of the report, so each answer has one score: the mark.
+    """
+    rows = (
+        await session.execute(
+            select(InterviewEvaluation.limitations, InterviewEvaluation.hints_used)
+            .join(VoiceSession, VoiceSession.id == InterviewEvaluation.session_id)
+            .where(
+                VoiceSession.attempt_id.in_(attempt_ids),
+                VoiceSession.evaluation_status == EvaluationStatus.READY,
+                VoiceSession.deleted_at.is_(None),
+                InterviewEvaluation.deleted_at.is_(None),
+            )
+        )
+    ).all()
+    limitations = dict.fromkeys(text for texts, _ in rows for text in texts)
+    return list(limitations), sum(hints for _, hints in rows)
+
+
+async def _list_checks(
+    session: AsyncSession, context: AuthContext, application: Application
+) -> list[ReportCheck]:
+    """Warnings of the browser and events of voice interviews, in one list."""
+    warnings = await list_warnings(session, context, application.id)
+    events = await session.scalars(
+        select(InterviewEvent)
+        .join(VoiceSession, VoiceSession.id == InterviewEvent.session_id)
+        .where(
+            VoiceSession.application_id == application.id,
+            VoiceSession.organisation_id == application.organisation_id,
+            VoiceSession.deleted_at.is_(None),
+            InterviewEvent.type == EventType.INTEGRITY,
+            InterviewEvent.deleted_at.is_(None),
+        )
+    )
+    checks = [
+        ReportCheck(
+            id=row.id,
+            source=CheckSource.WARNING,
+            session_id=None,
+            code=row.type,
+            detail=row.place,
+            seconds=row.seconds,
+            explanation=row.explanation,
+            happened_at=row.happened_at,
+            review=row.review,
+            review_note=row.review_note,
+        )
+        for row in warnings.items
+    ]
+    checks.extend(
+        ReportCheck(
+            id=event.id,
+            source=CheckSource.VOICE_EVENT,
+            session_id=event.session_id,
+            code=event.category,
+            detail=event.detail,
+            seconds=None,
+            explanation=None,
+            happened_at=event.happened_at,
+            review=WarningReview(event.review) if event.review else None,
+            review_note=event.review_note,
+        )
+        for event in events
+    )
+    return sorted(checks, key=lambda check: (check.happened_at, check.id))
 
 
 def _read_mark(mark: Mark | None, names: dict[str | None, str]) -> MarkRead | None:
