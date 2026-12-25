@@ -61,7 +61,7 @@ class QuestionMessage:
     SAVED_ADDED = "Saved questions added successfully."
 
     LIST_CHANGED = "The questions have changed. Load them again and try once more."
-    LIMIT = "This campaign has too many questions. Remove some first."
+    LIMIT = "This job has too many questions. Remove some first."
     LAST_QUESTION = (
         "A published campaign needs at least one question in each step. Add another "
         "question first."

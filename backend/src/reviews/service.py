@@ -156,9 +156,9 @@ def _check_undecided(application: Application) -> None:
 
 
 async def _get_step(
-    session: AsyncSession, campaign_id: str, step_id: str
+    session: AsyncSession, campaign_job_id: str, step_id: str
 ) -> CampaignStep:
-    for step in await campaign_service.list_steps(session, campaign_id):
+    for step in await campaign_service.list_job_steps(session, campaign_job_id):
         if step.id == step_id:
             return step
     raise NotFoundError
@@ -290,8 +290,10 @@ async def _decide(
         raise ApplicationChangedError(data={"version": application.version})
     _check_undecided(application)
 
-    steps = await campaign_service.list_steps(session, campaign.id)
-    skills = await campaign_service.list_skills(session, campaign.id)
+    steps = await campaign_service.list_job_steps(session, application.campaign_job_id)
+    skills = await campaign_service.list_job_skills(
+        session, application.campaign_job_id
+    )
     overviews = await report_service.load_overviews(
         session, [application], steps, skills
     )
@@ -499,19 +501,19 @@ async def _check_same_next_step(
     # Unknown IDs get their own problem in the result
     if not applications:
         return
-    steps = await campaign_service.list_steps(session, campaign.id)
-    skills = await campaign_service.list_skills(session, campaign.id)
+    steps = await campaign_service.list_campaign_steps(session, [campaign.id])
+    skills = await campaign_service.list_campaign_skills(session, [campaign.id])
     overviews = await report_service.load_overviews(
         session, applications, steps, skills
     )
-    next_steps = {
-        step.id if (step := overviews[application.id].next_step) else None
+    # Each job has its own steps, so people of different jobs are compared by the kind
+    kinds = {
+        step.kind if (step := overviews[application.id].next_step) else None
         for application in applications
     }
-    if len(next_steps) != 1 or None in next_steps:
+    if len(kinds) != 1 or None in kinds:
         raise ReviewConflictError(ReviewMessage.DIFFERENT_STEPS)
-    kind = next(step.kind for step in steps if step.id in next_steps)
-    if kind == StepKind.INTERVIEW and window is None:
+    if StepKind.INTERVIEW in kinds and window is None:
         raise InvalidFieldError("body.window", ReviewMessage.WINDOW_REQUIRED)
     # Read without a lock, so each person must be read again before the decision
     for application in applications:
@@ -545,7 +547,9 @@ async def add_ratings(
         raise ReviewConflictError(ReviewMessage.ALREADY_RATED)
     if not await _has_finished(session, application.id):
         raise ReviewConflictError(ReviewMessage.NOTHING_TO_RATE)
-    skills = await campaign_service.list_skills(session, campaign.id)
+    skills = await campaign_service.list_job_skills(
+        session, application.campaign_job_id
+    )
     if sorted(rating.skill_id for rating in ratings) != sorted(
         skill.id for skill in skills
     ):
@@ -764,9 +768,9 @@ async def leave_step_out(
     application_id: str,
     data: LeaveOutRequest,
 ) -> LeaveOutResult:
-    campaign, application = await _lock_application(session, context, application_id)
+    _, application = await _lock_application(session, context, application_id)
     _check_undecided(application)
-    steps = await campaign_service.list_steps(session, campaign.id)
+    steps = await campaign_service.list_job_steps(session, application.campaign_job_id)
     step = next((step for step in steps if step.id == data.step_id), None)
     if step is None:
         raise NotFoundError
@@ -842,7 +846,7 @@ async def offer_second_try(
     _check_undecided(application)
     if campaign.status == CampaignStatus.CLOSED:
         raise ReviewConflictError(ReviewMessage.CAMPAIGN_CLOSED)
-    step = await _get_step(session, campaign.id, data.step_id)
+    step = await _get_step(session, application.campaign_job_id, data.step_id)
     if step.id in await _list_left_out(session, application.id):
         raise ReviewConflictError(ReviewMessage.LEFT_OUT)
     latest = await _lock_latest_attempt(session, application.id, step.id)

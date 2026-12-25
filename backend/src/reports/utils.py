@@ -1,7 +1,7 @@
 import csv
 import io
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -354,12 +354,3 @@ def write_csv(columns: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
 def export_filename(campaign_name: str, day: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", campaign_name.lower()).strip("-") or "campaign"
     return f"{slug[:60]}-results-{day}.csv"
-
-
-def group_by_campaign[T: (CampaignStep, CampaignSkill)](
-    rows: Iterable[T],
-) -> Mapping[str, list[T]]:
-    groups: dict[str, list[T]] = {}
-    for row in rows:
-        groups.setdefault(row.campaign_id, []).append(row)
-    return groups

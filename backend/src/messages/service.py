@@ -20,6 +20,7 @@ from src.candidates import service as candidate_service
 from src.candidates.models import Application, Candidate
 from src.exceptions import NotFoundError
 from src.interviews.models import InterviewWindow
+from src.jobs.models import Job
 from src.messages.constants import (
     LINK_LABEL,
     LINK_MIN_LIFETIME,
@@ -168,10 +169,11 @@ async def _render(
     template: MessageTemplate,
     values: dict[str, str],
 ) -> tuple[str, str]:
-    campaign_name, organisation_name = (
+    campaign_name, organisation_name, job_title = (
         await session.execute(
-            select(Campaign.name, Organisation.name)
+            select(Campaign.name, Organisation.name, Job.title)
             .join(Organisation, Organisation.id == Campaign.organisation_id)
+            .join(Job, Job.id == application.job_id)
             .where(Campaign.id == application.campaign_id)
         )
     ).one()
@@ -190,7 +192,10 @@ async def _render(
         meeting = MEETING_PARAGRAPH.format(meeting_url=values["meeting_url"])
     parts = {
         "first_name": first_name(application.name),
-        "campaign": campaign_name,
+        # One person can have an application for several jobs of the same campaign
+        "campaign": campaign_name
+        if job_title in ("", campaign_name)
+        else f"{job_title} ({campaign_name})",
         "organisation": organisation_name,
         "link": LINK_PARAGRAPH.format(link=LINK_PLACEHOLDER),
         "times": times,
@@ -210,7 +215,7 @@ async def _add_interview_values(
     found: dict[str, str] = {}
     minutes = await session.scalar(
         select(CampaignStep.minutes).where(
-            CampaignStep.campaign_id == application.campaign_id,
+            CampaignStep.campaign_job_id == application.campaign_job_id,
             CampaignStep.kind == StepKind.INTERVIEW,
             CampaignStep.deleted_at.is_(None),
         )

@@ -27,6 +27,7 @@ from src.candidate_portal.constants import (
 )
 from src.candidates.constants import NAME_MAX_LENGTH, PHONE_MAX_LENGTH
 from src.candidates.schemas import clean_line
+from src.jobs.schemas import JobDetails
 
 MIN_PHONE_DIGITS = 7
 PHONE_CHARACTERS = set("0123456789+-() .")
@@ -83,18 +84,30 @@ class PublicStep(BaseModel):
     minutes: int
 
 
-class PublicCampaignDetails(BaseModel):
-    openings: int
-    job_description: str = Field(description="Plain text. Never show it as HTML")
-    fields: list[FormField] = Field(
-        description="Extra form fields to show. Each one is required. Name, email, "
-        "phone and resume are always shown"
+class PublicJob(JobDetails):
+    steps: list[PublicStep] = Field(
+        description="What happens after applying for this job, in order"
     )
-    steps: list[PublicStep] = Field(description="What happens after applying, in order")
     has_interview: bool = Field(
         description="Show `You will talk to an AI interviewer, not a person`"
     )
-    data_notice: Notice
+    data_notice: Notice = Field(
+        description="Show the one of the chosen job next to the consent box"
+    )
+
+
+class PublicCampaignDetails(BaseModel):
+    description: str = Field(
+        description="About the campaign. Can be empty. Plain text, never show it as HTML"
+    )
+    jobs: list[PublicJob] = Field(
+        description="The jobs people can apply for. With more than one, let the person "
+        "choose and send its `job_id`"
+    )
+    fields: list[FormField] = Field(
+        description="Extra form fields to show. Each one is required. Name, email, "
+        "phone and resume are always shown. The same for every job"
+    )
 
 
 class PublicCampaign(BaseModel):
@@ -120,13 +133,14 @@ class ApplicationForm(BaseModel):
     marks_percent: Decimal | None
     experience_years: Decimal | None
     location: str
+    job_id: str | None
     accept_notice: bool
 
 
 class ApplyResult(BaseModel):
     status: ApplyStatus = Field(
         description="`created`: open the candidate's page. `check_email`: this email "
-        "already applied, so only a link was sent and nobody is logged in"
+        "already applied for this job, so only a link was sent and nobody is logged in"
     )
     resume_saved: bool | None = Field(
         description="`false`: the application was saved, but the resume was not. Null "
@@ -192,6 +206,7 @@ class OwnHelpRequest(BaseModel):
 class CandidatePage(BaseModel):
     organisation_name: str
     job_name: str
+    campaign_name: str
     first_name: str
     must_accept_data_notice: bool = Field(
         description="Show the data notice first. No step can start before it is accepted"
@@ -255,6 +270,7 @@ class DeletionRequestRead(BaseModel):
     application_id: str
     campaign_id: str
     campaign_name: str
+    job_title: str
     name: str | None = Field(description="Null when the data was deleted")
     email: str | None = Field(description="Null when the data was deleted")
     status: DeletionStatus

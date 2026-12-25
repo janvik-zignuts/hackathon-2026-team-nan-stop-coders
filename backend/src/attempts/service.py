@@ -67,7 +67,7 @@ from src.billing import service as billing_service
 from src.billing.constants import PlanLimit
 from src.campaigns import service as campaign_service
 from src.campaigns.constants import CampaignStatus, Monitoring, StepKind
-from src.campaigns.models import Campaign, CampaignStep
+from src.campaigns.models import Campaign, CampaignJob, CampaignStep
 from src.campaigns.utils import build_monitoring_notice
 from src.candidate_portal.dependencies import CandidateContext
 from src.candidates.constants import FINAL_STAGES
@@ -262,7 +262,7 @@ async def _build_test_marks(
     session: AsyncSession, attempt: Attempt, step: CampaignStep
 ) -> list[Mark]:
     questions = await question_service.list_test_questions(
-        session, step.campaign_id, approved_only=True
+        session, step.campaign_job_id, approved_only=True
     )
     answers = {
         answer.question_id: answer.value
@@ -334,7 +334,7 @@ async def _get_step(
     step = await session.scalar(
         select(CampaignStep).where(
             CampaignStep.id == step_id,
-            CampaignStep.campaign_id == candidate.campaign.id,
+            CampaignStep.campaign_job_id == candidate.application.campaign_job_id,
             CampaignStep.deleted_at.is_(None),
         )
     )
@@ -423,7 +423,7 @@ async def start_attempt(
     The last value tells if the attempt is new. Does not commit, so the first question
     of an interview can be saved in the same transaction.
     """
-    campaign, application = await _lock_for_start(session, candidate)
+    campaign, link, application = await _lock_for_start(session, candidate)
     step = await _get_step(session, candidate, step_id)
     now = datetime.now(UTC)
 
@@ -498,9 +498,10 @@ async def start_attempt(
         second_try.mark_updated(None)
     if step.kind == StepKind.INTERVIEW:
         await _clear_time_request(session, application.id)
-    if campaign.scoring_locked_at is None:
-        # From now on everyone gets the same questions and rules
-        campaign.scoring_locked_at = now
+    if link.scoring_locked_at is None:
+        # From now on everyone who applies for this job gets the same questions
+        link.scoring_locked_at = now
+        link.mark_updated(None)
         campaign_service.touch_campaign(campaign, None)
     record_event(
         session,
@@ -530,9 +531,14 @@ async def _clear_time_request(session: AsyncSession, application_id: str) -> Non
 
 async def _lock_for_start(
     session: AsyncSession, candidate: CandidateContext
-) -> tuple[Campaign, Application]:
+) -> tuple[Campaign, CampaignJob, Application]:
     """Lock the campaign and then the application, and read both again."""
-    is_first_start = candidate.campaign.scoring_locked_at is None
+    link_query = select(CampaignJob).where(
+        CampaignJob.id == candidate.application.campaign_job_id,
+        CampaignJob.deleted_at.is_(None),
+    )
+    link = await session.scalar(link_query)
+    is_first_start = link is None or link.scoring_locked_at is None
     campaign = await session.scalar(
         select(Campaign)
         .where(Campaign.id == candidate.campaign.id, Campaign.deleted_at.is_(None))
@@ -540,6 +546,8 @@ async def _lock_for_start(
         .with_for_update(read=not is_first_start)
         .execution_options(populate_existing=True)
     )
+    # Again, because another first start or an edit could have held the lock
+    link = await session.scalar(link_query.execution_options(populate_existing=True))
     application = await session.scalar(
         select(Application)
         .where(
@@ -550,9 +558,9 @@ async def _lock_for_start(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if campaign is None or application is None:
+    if campaign is None or link is None or application is None:
         raise NotFoundError
-    return campaign, application
+    return campaign, link, application
 
 
 async def _get_unfinished(
@@ -695,7 +703,7 @@ async def read_attempt(
     # A finished test does not show its questions again
     if is_test and attempt.state != AttemptState.SUBMITTED:
         questions = await question_service.list_test_questions(
-            session, step.campaign_id, approved_only=True
+            session, step.campaign_job_id, approved_only=True
         )
         answers = await _list_answers(session, attempt)
     return AttemptRead(
@@ -736,7 +744,7 @@ async def _get_question(
     question = await session.scalar(
         select(TestQuestion).where(
             TestQuestion.id == question_id,
-            TestQuestion.campaign_id == step.campaign_id,
+            TestQuestion.campaign_job_id == step.campaign_job_id,
             TestQuestion.approved_at.is_not(None),
             TestQuestion.deleted_at.is_(None),
         )

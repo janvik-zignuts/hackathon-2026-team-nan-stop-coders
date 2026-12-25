@@ -24,6 +24,7 @@ from src.candidates.constants import (
     RuleName,
     RuleResult,
 )
+from src.schemas import IdStr
 
 
 def clean_line(value: str) -> str:
@@ -87,9 +88,20 @@ class UploadRow(BaseModel):
     marks: RawValue = Field(default="", description="Percent, such as `78.5` or `78%`")
     experience: RawValue = Field(default="", description="Years, such as `2.5`")
     location: RawValue = ""
+    source: RawValue = Field(
+        default="",
+        description="Where the person came from, such as `REFERRAL`, `LinkedIn` or "
+        "`Job portal`. Send `HR_MANUAL` for someone added by hand. Empty means "
+        "`CSV_IMPORT`",
+    )
 
 
 class UploadRequest(BaseModel):
+    job_id: IdStr | None = Field(
+        default=None,
+        description="The job everyone in the list is added for. Required when the "
+        "campaign has more than one active job",
+    )
     rows: list[UploadRow] = Field(
         min_length=1,
         max_length=MAX_UPLOAD_ROWS,

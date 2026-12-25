@@ -81,8 +81,7 @@ SUGGEST_SETUP_JOB = "suggest_setup"
 
 NAME_MIN_LENGTH = 2
 NAME_MAX_LENGTH = 120
-JOB_DESCRIPTION_MIN_LENGTH = 40
-JOB_DESCRIPTION_MAX_LENGTH = 20_000
+DESCRIPTION_MAX_LENGTH = 20_000
 MAX_SKILLS = 20
 FULL_SHARE = 100
 
@@ -203,9 +202,7 @@ class CampaignMessage:
     PROGRESS_FETCHED = "Progress fetched successfully."
 
     CLOSED = "This campaign is closed. Copy it to hire again."
-    DETAILS_LOCKED = (
-        "The name and job description cannot change after the first application."
-    )
+    DETAILS_LOCKED = "The name cannot change after the first application."
     SETUP_MUST_STAY_COMPLETE = (
         "This campaign is already published, so its setup must stay complete."
     )
@@ -214,11 +211,12 @@ class CampaignMessage:
     NOT_PUBLISHED = "Publish the campaign first."
     STATUS_CHANGE_NOT_ALLOWED = "This is not possible in the campaign's status."
     NO_STEPS = "Add a hiring step first."
+    NO_SUGGESTIONS = (
+        "AI can only prepare a job of a draft, or an inactive job that nobody applied "
+        "for."
+    )
 
     NAME_MISSING = "Add a campaign name first."
-    JOB_DESCRIPTION_SHORT = (
-        "Paste a little more of the job description, at least two sentences."
-    )
     DATES_MISSING = "Add the opening and closing dates."
     CLOSES_BEFORE_OPENING = "Choose a date after the opening date."
     CLOSES_IN_PAST = "Choose a closing date that has not passed."
@@ -227,7 +225,7 @@ class CampaignMessage:
         "Choose a skill that people can show in an answer."
     )
     SKILL_REPEATED = "This skill is already in the list."
-    SKILL_UNKNOWN = "This skill does not belong to the campaign."
+    SKILL_UNKNOWN = "This skill does not belong to this job."
     SKILLS_MISSING = "Add at least one skill."
     STEPS_MISSING = "Add at least one step."
     REVIEWER_UNKNOWN = "One or more people cannot rate candidates."

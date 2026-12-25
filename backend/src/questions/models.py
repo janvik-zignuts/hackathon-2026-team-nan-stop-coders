@@ -14,6 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from src.campaigns.models import link_to_campaign_job
 from src.models import ID_LENGTH, AuditedBase
 
 
@@ -32,12 +33,18 @@ class TestQuestion(AuditedBase):
             "source IN ('ai', 'person', 'bank')", name="ck_test_question_source_allowed"
         ),
         CheckConstraint("marks BETWEEN 1 AND 100", name="ck_test_question_marks"),
-        Index("ix_test_question_campaign_id_position", "campaign_id", "position"),
+        link_to_campaign_job("test_question"),
+        Index(
+            "ix_test_question_campaign_job_id_position", "campaign_job_id", "position"
+        ),
         {"comment": "Questions of the online test"},
     )
 
     campaign_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), ForeignKey("campaign.id"), comment="Campaign"
+        String(ID_LENGTH), ForeignKey("campaign.id"), index=True, comment="Campaign"
+    )
+    campaign_job_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), comment="Job of the campaign"
     )
     skill_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("campaign_skill.id"), index=True, comment="Skill"
@@ -90,12 +97,20 @@ class InterviewQuestion(AuditedBase):
         CheckConstraint(
             "source IN ('ai', 'person')", name="ck_interview_question_source_allowed"
         ),
-        Index("ix_interview_question_campaign_id_position", "campaign_id", "position"),
+        link_to_campaign_job("interview_question"),
+        Index(
+            "ix_interview_question_campaign_job_id_position",
+            "campaign_job_id",
+            "position",
+        ),
         {"comment": "Questions of the AI interview"},
     )
 
     campaign_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), ForeignKey("campaign.id"), comment="Campaign"
+        String(ID_LENGTH), ForeignKey("campaign.id"), index=True, comment="Campaign"
+    )
+    campaign_job_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), comment="Job of the campaign"
     )
     skill_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("campaign_skill.id"), index=True, comment="Skill"

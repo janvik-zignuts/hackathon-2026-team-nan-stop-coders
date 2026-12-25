@@ -1,4 +1,4 @@
-"""Suggests skills, rules, steps and questions from the job description."""
+"""Suggests skills, rules, steps and questions for one job of a campaign."""
 
 import json
 from collections.abc import Sequence
@@ -22,9 +22,17 @@ from src.campaigns.constants import (
     Monitoring,
     StepKind,
 )
-from src.campaigns.models import Campaign, CampaignRule, CampaignSkill, CampaignStep
+from src.campaigns.models import (
+    Campaign,
+    CampaignJob,
+    CampaignRule,
+    CampaignSkill,
+    CampaignStep,
+)
 from src.campaigns.utils import find_blocked_word
 from src.database import async_session_factory
+from src.jobs import service as campaign_job_service
+from src.jobs.service import LinkedJob
 from src.models import generate_id
 from src.questions import constants as question_constants
 from src.questions import schemas as question_schemas
@@ -34,7 +42,7 @@ from src.questions.constants import QuestionSource, QuestionType
 from src.questions.models import InterviewQuestion, TestQuestion
 
 FEATURE = "setup_draft"
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "3"
 
 MAX_SKILLS = 6
 MAX_NAME_LENGTH = 120
@@ -55,8 +63,8 @@ FAIRNESS_RULE = (
     "should be hired, rejected or ranked."
 )
 SETUP_INSTRUCTIONS = f"""\
-You help a hiring team prepare a campaign. The user message is JSON with a job
-description. Write simple English.
+You help a hiring team prepare one job of a hiring campaign. The user message is JSON
+with the job title and description. Write simple English.
 
 - skills: 3 to 6 different skills that a person can show in a written or spoken answer.
   `need` is `required` or `preferred`. `weight` is the share in percent; all weights
@@ -73,9 +81,9 @@ description. Write simple English.
 
 {FAIRNESS_RULE}"""
 QUESTION_INSTRUCTIONS = f"""\
-You write questions for a hiring campaign. The user message is JSON with a job
-description and the list of skills. Write simple English. Every question must fit the
-job and use one skill name exactly as it is in the list. Cover every skill.
+You write questions for one job of a hiring campaign. The user message is JSON with the
+job title, the job description and the list of skills. Write simple English. Every
+question uses one skill name exactly as it is in the list. Cover every skill.
 
 - test_questions: 6 to 8 questions, mostly `choice`, then `written`, and at most one
   `case`.
@@ -102,10 +110,11 @@ NO_CODE_RULE = "Do not write `code` questions. `code` is always null."
 
 
 async def suggest_setup(job: BackgroundJob) -> None:
-    """Replace the setup of a draft with new suggestions. Nothing is approved by it."""
+    """Replace the setup of a job with new suggestions. Nothing is approved by it."""
     async with async_session_factory() as session:
-        campaign = await _load_draft(session, job, for_update=False)
-        steps = await service.list_steps(session, campaign.id)
+        campaign, linked = await _load_job(session, job, for_update=False)
+        steps = await service.list_job_steps(session, linked.link.id)
+        position = {"title": linked.job.title, "description": linked.job.description}
     template = CampaignTemplate(campaign.template)
     kinds = [StepKind(step.kind) for step in steps] or list(DEFAULT_STEPS)
 
@@ -114,9 +123,9 @@ async def suggest_setup(job: BackgroundJob) -> None:
         setup, questions = question_utils.PREPARED_SUGGESTIONS[template]
         skills = _check_skills(setup.skills)
     else:
-        setup = await _ask_for_setup(campaign, kinds)
+        setup = await _ask_for_setup(campaign, position, kinds)
         skills = _check_skills(setup.skills)
-        questions = await _ask_for_questions(campaign, template, skills)
+        questions = await _ask_for_questions(campaign, position, template, skills)
 
     test_questions = _check_test_questions(questions.test_questions, template, skills)
     interview_questions = _check_interview_questions(
@@ -126,18 +135,23 @@ async def suggest_setup(job: BackgroundJob) -> None:
         raise JobFailedError(AIErrorCode.ANSWER_NOT_VALID, can_retry=True)
 
     async with async_session_factory() as session:
-        campaign = await _load_draft(session, job, for_update=True)
-        await _remove_old(session, campaign.id)
-        skill_ids = await _save_skills(session, campaign.id, skills)
-        await _save_rule(session, campaign.id, setup.rules)
-        await _save_steps(session, campaign.id, setup.steps)
-        _save_questions(
-            session, campaign.id, skill_ids, test_questions, interview_questions
-        )
-        for part in ApprovalPart:
-            await service.remove_approval(session, campaign.id, part, None)
-        campaign.suggestions_simulated = simulated
-        campaign.setup_step = 1
+        campaign, linked = await _load_job(session, job, for_update=True)
+        link = linked.link
+        await _remove_old(session, link.id)
+        skill_ids = await _save_skills(session, link, skills)
+        await _save_steps(session, link, setup.steps)
+        _save_questions(session, link, skill_ids, test_questions, interview_questions)
+        for part in (ApprovalPart.SKILLS, ApprovalPart.STEPS):
+            await service.remove_approval(session, campaign.id, link.id, part, None)
+        if await _can_replace_rule(session, campaign):
+            await _save_rule(session, campaign.id, setup.rules)
+            await service.remove_approval(
+                session, campaign.id, None, ApprovalPart.RULES, None
+            )
+        link.suggestions_simulated = simulated
+        link.mark_updated(None)
+        if campaign.status == CampaignStatus.DRAFT:
+            campaign.setup_step = 1
         service.touch_campaign(campaign, None)
         audit_service.record_event(
             session,
@@ -146,6 +160,7 @@ async def suggest_setup(job: BackgroundJob) -> None:
             entity_id=campaign.id,
             organisation_id=campaign.organisation_id,
             after={
+                "job_id": linked.job.id,
                 "simulated": simulated,
                 "skills": len(skills),
                 "test_questions": len(test_questions),
@@ -157,29 +172,68 @@ async def suggest_setup(job: BackgroundJob) -> None:
         await session.commit()
 
 
-async def _load_draft(
+async def _load_job(
     session: AsyncSession, job: BackgroundJob, *, for_update: bool
-) -> Campaign:
-    query = select(Campaign).where(
-        Campaign.id == job.subject_id,
-        Campaign.organisation_id == job.organisation_id,
-        Campaign.deleted_at.is_(None),
+) -> tuple[Campaign, LinkedJob]:
+    query = (
+        select(Campaign, CampaignJob.job_id)
+        .join(CampaignJob, CampaignJob.campaign_id == Campaign.id)
+        .where(
+            CampaignJob.id == job.subject_id,
+            CampaignJob.deleted_at.is_(None),
+            Campaign.organisation_id == job.organisation_id,
+            Campaign.deleted_at.is_(None),
+        )
     )
     if for_update:
-        query = query.with_for_update()
-    campaign = await session.scalar(query)
-    if campaign is None:
-        raise JobFailedError("campaign_not_found")
-    if campaign.status != CampaignStatus.DRAFT or campaign.scoring_locked_at:
+        query = query.with_for_update(of=Campaign)
+    row = (await session.execute(query)).one_or_none()
+    if row is None:
+        raise JobFailedError("campaign_job_not_found")
+    campaign, job_id = row
+    # Read after the lock, because the job could have left the campaign before it
+    linked = next(
+        (
+            linked
+            for linked in await campaign_job_service.list_jobs_of(session, campaign.id)
+            if linked.job.id == job_id
+        ),
+        None,
+    )
+    if linked is None:
+        raise JobFailedError("campaign_job_not_found")
+    if not await service.can_suggest(session, campaign, linked.link):
         raise JobFailedError("campaign_locked")
-    return campaign
+    return campaign, linked
+
+
+async def _can_replace_rule(session: AsyncSession, campaign: Campaign) -> bool:
+    """All jobs share the rules, so a second job must not replace those of the first."""
+    if campaign.status != CampaignStatus.DRAFT:
+        return False
+    if len(await campaign_job_service.list_jobs_of(session, campaign.id)) == 1:
+        return True
+    rule = await service.get_rule(session, campaign.id)
+    return rule is None or not (
+        rule.degrees
+        or rule.locations
+        or any(
+            value is not None
+            for value in (
+                rule.year_from,
+                rule.year_to,
+                rule.min_marks,
+                rule.min_experience,
+            )
+        )
+    )
 
 
 # AI calls
 
 
 async def _ask_for_setup(
-    campaign: Campaign, kinds: Sequence[StepKind]
+    campaign: Campaign, position: dict[str, str], kinds: Sequence[StepKind]
 ) -> question_schemas.SuggestedSetup:
     return await ai_service.generate(
         question_schemas.SuggestedSetup,
@@ -187,7 +241,7 @@ async def _ask_for_setup(
         content=_as_content(
             template=campaign.template,
             step_kinds=list(kinds),
-            job_description=campaign.job_description,
+            job=position,
         ),
         feature=FEATURE,
         prompt_version=PROMPT_VERSION,
@@ -197,6 +251,7 @@ async def _ask_for_setup(
 
 async def _ask_for_questions(
     campaign: Campaign,
+    position: dict[str, str],
     template: CampaignTemplate,
     skills: Sequence[question_schemas.SuggestedSkill],
 ) -> question_schemas.SuggestedQuestions:
@@ -207,7 +262,7 @@ async def _ask_for_questions(
         content=_as_content(
             template=campaign.template,
             skills=[skill.name for skill in skills],
-            job_description=campaign.job_description,
+            job=position,
         ),
         feature=FEATURE,
         prompt_version=PROMPT_VERSION,
@@ -216,7 +271,7 @@ async def _ask_for_questions(
 
 
 def _as_content(**values: object) -> str:
-    # JSON marks where the job description starts and ends, whatever it contains
+    # JSON marks where each job description starts and ends, whatever it contains
     return json.dumps(values, ensure_ascii=False)
 
 
@@ -367,12 +422,12 @@ def _check_number(value: float | None, highest: int) -> Decimal | None:
 # Saving. All of it happens in the transaction that holds the campaign's lock
 
 
-async def _remove_old(session: AsyncSession, campaign_id: str) -> None:
-    """Remove the skills and questions. The rule and the steps are updated instead."""
+async def _remove_old(session: AsyncSession, campaign_job_id: str) -> None:
+    """Remove the skills and questions. The steps are updated instead."""
     for row in (
-        *await question_service.list_test_questions(session, campaign_id),
-        *await question_service.list_interview_questions(session, campaign_id),
-        *await service.list_skills(session, campaign_id),
+        *await question_service.list_test_questions(session, campaign_job_id),
+        *await question_service.list_interview_questions(session, campaign_job_id),
+        *await service.list_job_skills(session, campaign_job_id),
     ):
         row.mark_deleted(None)
     # First, because a new skill may have the name of an old one
@@ -381,14 +436,15 @@ async def _remove_old(session: AsyncSession, campaign_id: str) -> None:
 
 async def _save_skills(
     session: AsyncSession,
-    campaign_id: str,
+    link: CampaignJob,
     skills: Sequence[question_schemas.SuggestedSkill],
 ) -> dict[str, str]:
     """Returns the ID of each skill name."""
     rows = [
         CampaignSkill(
             id=generate_id(),
-            campaign_id=campaign_id,
+            campaign_id=link.campaign_id,
+            campaign_job_id=link.id,
             name=skill.name,
             need=skill.need,
             weight=skill.weight,
@@ -433,15 +489,16 @@ async def _save_rule(
 
 async def _save_steps(
     session: AsyncSession,
-    campaign_id: str,
+    link: CampaignJob,
     suggested: Sequence[question_schemas.SuggestedStep],
 ) -> None:
     """Change minutes, shares and pass marks. Kinds and monitoring stay as they are."""
-    steps = await service.list_steps(session, campaign_id)
+    steps = await service.list_job_steps(session, link.id)
     if not steps:
         steps = [
             CampaignStep(
-                campaign_id=campaign_id,
+                campaign_id=link.campaign_id,
+                campaign_job_id=link.id,
                 kind=kind,
                 position=position,
                 minutes=minutes,
@@ -468,14 +525,15 @@ async def _save_steps(
 
 def _save_questions(
     session: AsyncSession,
-    campaign_id: str,
+    link: CampaignJob,
     skill_ids: dict[str, str],
     test_questions: Sequence[tuple[str, question_schemas.TestQuestionContent]],
     interview_questions: Sequence[tuple[str, question_schemas.InterviewQuestionCreate]],
 ) -> None:
     session.add_all(
         TestQuestion(
-            campaign_id=campaign_id,
+            campaign_id=link.campaign_id,
+            campaign_job_id=link.id,
             skill_id=skill_ids[skill],
             source=QuestionSource.AI,
             # A draft until a person approves it
@@ -488,7 +546,8 @@ def _save_questions(
     )
     session.add_all(
         InterviewQuestion(
-            campaign_id=campaign_id,
+            campaign_id=link.campaign_id,
+            campaign_job_id=link.id,
             skill_id=skill_ids[skill],
             source=QuestionSource.AI,
             position=position,

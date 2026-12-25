@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, status
 from src.auth.dependencies import DbSession, require_permission
 from src.auth.service import AuthContext
 from src.exceptions import raise_api_error
+from src.jobs.schemas import SetupJobId
 from src.pagination import PaginatedData, PaginationParams, pagination_params
 from src.questions import service
 from src.questions.constants import QuestionMessage, QuestionType
@@ -54,7 +55,7 @@ REMOVE_ERRORS = {
 @router.get(
     "/campaigns/{campaign_id}/questions",
     operation_id="list_campaign_questions",
-    summary="List the test and interview questions",
+    summary="List the test and interview questions of a job",
     description=(
         "Requires `campaigns.update`. Includes drafts, correct options and expected "
         "answers, so never show it to a candidate."
@@ -62,10 +63,13 @@ REMOVE_ERRORS = {
     responses=error_responses(READ_ERRORS),
 )
 async def list_campaign_questions(
-    campaign_id: IdStr, context: CanUpdate, session: DbSession
+    campaign_id: IdStr,
+    context: CanUpdate,
+    session: DbSession,
+    job_id: SetupJobId = None,
 ) -> ApiResponse[QuestionsRead]:
     try:
-        questions = await service.get_questions(session, context, campaign_id)
+        questions = await service.get_questions(session, context, campaign_id, job_id)
         return success(QuestionMessage.FETCHED, questions)
     except Exception as exc:
         raise_api_error(exc)
@@ -77,7 +81,8 @@ async def list_campaign_questions(
     operation_id="add_test_question",
     summary="Write a test question",
     description=(
-        "Requires `campaigns.update`. It is added at the end and approved at once. "
+        "Requires `campaigns.update`. It is added at the end of the test of the job that "
+        "`skill_id` belongs to, and approved at once. "
         "`choice` needs 2 to 6 different options and one correct option; `code` needs "
         "starter code, sample tests and hidden tests."
     ),
@@ -111,10 +116,11 @@ async def approve_test_questions(
     data: ApproveAllRequest,
     context: CanUpdate,
     session: DbSession,
+    job_id: SetupJobId = None,
 ) -> ApiResponse[ApprovedQuestions]:
     try:
         result = await service.approve_test_questions(
-            session, context, campaign_id, list(data.ids)
+            session, context, campaign_id, job_id, list(data.ids)
         )
         return success(QuestionMessage.APPROVED_ALL, result)
     except Exception as exc:
@@ -134,11 +140,15 @@ async def approve_test_questions(
     ),
 )
 async def order_test_questions(
-    campaign_id: IdStr, data: OrderRequest, context: CanUpdate, session: DbSession
+    campaign_id: IdStr,
+    data: OrderRequest,
+    context: CanUpdate,
+    session: DbSession,
+    job_id: SetupJobId = None,
 ) -> ApiResponse[TestQuestionsChanged]:
     try:
         result = await service.order_test_questions(
-            session, context, campaign_id, list(data.ids)
+            session, context, campaign_id, job_id, list(data.ids)
         )
         return success(QuestionMessage.ORDERED, result)
     except Exception as exc:
@@ -152,16 +162,22 @@ async def order_test_questions(
     summary="Add saved questions to the test",
     description=(
         "Requires `campaigns.update`. Copies are added at the end and approved at once. "
-        "Each gets the campaign skill with the same name, or `skill_id` when there is "
+        "Each gets the skill of the job with the same name, or `skill_id` when there is "
         "none. Without either, nothing is added and the answer is 422."
     ),
     responses=error_responses(ADD_ERRORS),
 )
 async def add_saved_questions_to_campaign(
-    campaign_id: IdStr, data: FromSavedRequest, context: CanUpdate, session: DbSession
+    campaign_id: IdStr,
+    data: FromSavedRequest,
+    context: CanUpdate,
+    session: DbSession,
+    job_id: SetupJobId = None,
 ) -> ApiResponse[TestQuestionsChanged]:
     try:
-        result = await service.add_from_saved(session, context, campaign_id, data)
+        result = await service.add_from_saved(
+            session, context, campaign_id, job_id, data
+        )
         return success(QuestionMessage.SAVED_ADDED, result, status.HTTP_201_CREATED)
     except Exception as exc:
         raise_api_error(exc)
@@ -235,7 +251,8 @@ async def remove_test_question(
     operation_id="add_interview_question",
     summary="Add an interview question",
     description=(
-        "Requires `campaigns.update`. Interview questions have no approval of their "
+        "Requires `campaigns.update`. It is added to the job that `skill_id` belongs to. "
+        "Interview questions have no approval of their "
         "own: publishing the campaign approves them."
     ),
     responses=error_responses(ADD_ERRORS),

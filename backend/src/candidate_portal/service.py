@@ -77,13 +77,14 @@ from src.candidate_portal.schemas import (
     ProgressStep,
     PublicCampaign,
     PublicCampaignDetails,
+    PublicJob,
     PublicStep,
 )
 from src.candidates import constants as candidate_constants
 from src.candidates import service as candidate_service
 from src.candidates.constants import (
     MAX_RESUME_SIZE,
-    ApplicationSource,
+    CandidateSource,
     Stage,
 )
 from src.candidates.exceptions import ResumeNotSupportedError, ResumeTooLargeError
@@ -95,6 +96,9 @@ from src.files.utils import detect_extension
 from src.interviews.constants import TurnKind, WindowState
 from src.interviews.models import InterviewTurn, InterviewWindow
 from src.interviews.utils import window_state
+from src.jobs import service as campaign_job_service
+from src.jobs.models import Job
+from src.jobs.service import LinkedJob
 from src.messages import service as message_service
 from src.messages.constants import MessageStatus, MessageTemplate
 from src.messages.models import Message
@@ -166,12 +170,14 @@ async def _find_public_campaign(
     if row is None:
         raise NotFoundError
     campaign, organisation, settings = row
-    today = today_in(_time_zone(settings))
+    state = Availability(accepts_applications(campaign, today_in(_time_zone(settings))))
+    if state == Availability.OPEN and not campaign.registration_enabled:
+        state = Availability.CLOSED
     return PublicCampaignContext(
         campaign=campaign,
         organisation=organisation,
         settings=settings,
-        state=Availability(accepts_applications(campaign, today)),
+        state=state,
     )
 
 
@@ -206,23 +212,37 @@ def _build_notice(
     )
 
 
+def _read_public_job(
+    found: PublicCampaignContext, linked: LinkedJob, steps: Sequence[CampaignStep]
+) -> PublicJob:
+    return PublicJob(
+        **campaign_job_service.read_details(linked).model_dump(),
+        steps=[
+            PublicStep(kind=StepKind(step.kind), minutes=step.minutes) for step in steps
+        ],
+        has_interview=any(step.kind == StepKind.INTERVIEW for step in steps),
+        data_notice=_build_notice(found.organisation, found.settings, steps),
+    )
+
+
 async def get_public_campaign(session: AsyncSession, slug: str) -> PublicCampaign:
     found = await _find_public_campaign(session, slug)
     campaign = found.campaign
     details = None
     if found.state == Availability.OPEN:
         rule = await campaign_service.get_rule(session, campaign.id)
-        steps = await campaign_service.list_steps(session, campaign.id)
+        steps = campaign_service.group_by_job(
+            await campaign_service.list_campaign_steps(session, [campaign.id])
+        )
+        jobs = await campaign_job_service.list_jobs_of(session, campaign.id)
         details = PublicCampaignDetails(
-            openings=campaign.openings,
-            job_description=campaign.job_description,
-            fields=_list_form_fields(rule),
-            steps=[
-                PublicStep(kind=StepKind(step.kind), minutes=step.minutes)
-                for step in steps
+            description=campaign.description,
+            jobs=[
+                _read_public_job(found, linked, steps.get(linked.link.id, []))
+                for linked in jobs
+                if linked.is_active
             ],
-            has_interview=any(step.kind == StepKind.INTERVIEW for step in steps),
-            data_notice=_build_notice(found.organisation, found.settings, steps),
+            fields=_list_form_fields(rule),
         )
     return PublicCampaign(
         state=found.state,
@@ -282,9 +302,10 @@ async def apply(
     application, is_new = await candidate_service.add_application(
         session,
         campaign=found.campaign,
+        job_id=form.job_id,
         email=form.email,
         details=details,
-        source=ApplicationSource.LINK,
+        source=CandidateSource.PUBLIC_LINK,
         data_notice_accepted=True,
         actor_id=None,
     )
@@ -337,7 +358,8 @@ async def _queue_new_link(session: AsyncSession, application: Application) -> No
 
 async def request_link(session: AsyncSession, data: LinkRequest) -> None:
     """Send a new personal link. The caller never learns whether the email applied."""
-    application = await session.scalar(
+    # One for each job, because every application has its own page
+    applications = await session.scalars(
         select(Application)
         .join(Candidate, Candidate.id == Application.candidate_id)
         .join(Campaign, Campaign.id == Application.campaign_id)
@@ -353,9 +375,9 @@ async def request_link(session: AsyncSession, data: LinkRequest) -> None:
             Organisation.deleted_at.is_(None),
         )
     )
-    if application is not None:
+    for application in applications.all():
         await _queue_new_link(session, application)
-        await session.commit()
+    await session.commit()
 
 
 # The candidate's own page
@@ -396,7 +418,7 @@ async def _load_facts(
             )
         )
     )
-    steps = await campaign_service.list_steps(session, application.campaign_id)
+    steps = await campaign_service.list_job_steps(session, application.campaign_job_id)
     attempts = await session.scalars(
         select(Attempt)
         .where(Attempt.application_id == application.id, Attempt.deleted_at.is_(None))
@@ -616,9 +638,11 @@ async def get_page(session: AsyncSession, candidate: CandidateContext) -> Candid
         None,
     )
     factor = EXTRA_TIME_FACTOR if application.extra_time else 1
+    job = await session.get_one(Job, application.job_id)
     return CandidatePage(
         organisation_name=candidate.organisation.name,
-        job_name=candidate.campaign.name,
+        job_name=job.title,
+        campaign_name=candidate.campaign.name,
         first_name=first_name(application.name),
         must_accept_data_notice=must_accept,
         data_notice=data_notice,
@@ -773,7 +797,7 @@ def _check_reply(data: HelpReply, help_type: str) -> None:
 async def _leave_out_interview(
     session: AsyncSession, application: Application, user_id: str
 ) -> None:
-    steps = await campaign_service.list_steps(session, application.campaign_id)
+    steps = await campaign_service.list_job_steps(session, application.campaign_job_id)
     step = next((step for step in steps if step.kind == StepKind.INTERVIEW), None)
     if step is None:
         return
@@ -891,17 +915,18 @@ async def list_deletion_requests(
         .where(*filters)
     )
     rows = await session.execute(
-        select(DeletionRequest, Application, Candidate.email, Campaign.name)
+        select(DeletionRequest, Application, Candidate.email, Campaign.name, Job.title)
         .join(Application, Application.id == DeletionRequest.application_id)
         .join(Candidate, Candidate.id == Application.candidate_id)
         .join(Campaign, Campaign.id == Application.campaign_id)
+        .join(Job, Job.id == Application.job_id)
         .where(*filters)
         .order_by(DeletionRequest.created_at.desc(), DeletionRequest.id)
         .offset((page.page - 1) * page.page_size)
         .limit(page.page_size)
     )
     items = []
-    for request, application, email, campaign_name in rows:
+    for request, application, email, campaign_name, job_title in rows:
         is_done = application.withdrawn_at is not None
         items.append(
             DeletionRequestRead(
@@ -909,6 +934,7 @@ async def list_deletion_requests(
                 application_id=application.id,
                 campaign_id=application.campaign_id,
                 campaign_name=campaign_name,
+                job_title=job_title,
                 name=None if is_done else application.name,
                 email=None if is_done else email,
                 status=DeletionStatus(request.status),
@@ -1246,6 +1272,8 @@ async def _remove_candidate(
         organisation_id=application.organisation_id,
         email=email,
         name=REMOVED,
+        type=candidate.type,
+        source=candidate.source,
     )
     nameless.mark_created(actor_id)
     session.add(nameless)

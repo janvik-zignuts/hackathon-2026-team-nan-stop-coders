@@ -39,6 +39,7 @@ from src.campaigns.schemas import (
     TemplateRead,
 )
 from src.exceptions import raise_api_error
+from src.jobs.schemas import SetupJobId
 from src.pagination import PaginatedData, PaginationParams, pagination_params
 from src.schemas import ApiResponse, IdStr, error_responses, success
 
@@ -59,7 +60,7 @@ INVALID = "Validation failed. `data.errors` lists each `field` and `error`"
 CHANGED_OR_LOCKED = (
     "Someone else saved first, the campaign is closed, or it is locked because someone "
     "has started. After publishing also when the setup would become incomplete: "
-    "`data.missing` then lists `{step, text}`"
+    "`data.missing` then lists `{step, job_id, text}`"
 )
 
 
@@ -196,20 +197,23 @@ async def get_campaign(
 @router.patch(
     "/{campaign_id}",
     operation_id="update_campaign",
-    summary="Save the job details",
+    summary="Save the details and jobs",
     description=(
         "Requires `campaigns.update`. Made for saving while typing: a draft accepts "
-        "incomplete values, and publishing checks them. After publishing, the values must be "
-        "complete, dates and openings can change until the campaign closes, and the name and "
-        "job description until the first application. `setup_step` can always be saved."
+        "incomplete values, and publishing checks them. `jobs` holds one or more jobs: send "
+        "`job_id` for a job that exists, or leave it out to create one. After publishing, "
+        "the values must be complete, and dates, openings and jobs can change until the "
+        "campaign closes. The name can change until the first application, and the details "
+        "of a job while nobody applied for it and no other campaign uses it. `setup_step` "
+        "can always be saved."
     ),
     responses=error_responses(
         {
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
             404: NOT_FOUND,
-            409: "Someone else saved first, the campaign is closed, or someone has already "
-            "applied",
+            409: "Someone else saved first, the campaign is closed, someone has already "
+            "applied, or another campaign uses the job",
             422: INVALID,
         }
     ),
@@ -233,9 +237,11 @@ async def update_campaign(
     operation_id="suggest_campaign_setup",
     summary="Get suggestions from AI",
     description=(
-        "Requires `campaigns.update`. Only for a draft with a job description of 40 "
-        "characters or more. Starts a background job that replaces the skills, rules, steps "
-        "and questions, so ask first when there are any. Follow the job with "
+        "Requires `campaigns.update`. Prepares one job, which needs a description of 40 "
+        "characters or more. Only in a draft, or for an inactive job that nobody applied "
+        "for. Starts a background job that replaces the skills, steps and questions of "
+        "that job, so ask first when there are any. In a draft it also suggests who can "
+        "apply, when that is still empty or this is the only job. Follow the job with "
         "`GET /background-jobs/{job_id}`, then load the campaign again. A second request "
         "while the job is unfinished returns the same job."
     ),
@@ -244,16 +250,19 @@ async def update_campaign(
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
             404: NOT_FOUND,
-            409: "The campaign is not a draft",
-            422: "The job description is too short",
+            409: "People can already apply for this job, or someone has started",
+            422: "No job was chosen, or its description is too short",
         }
     ),
 )
 async def suggest_campaign_setup(
-    campaign_id: IdStr, context: CanUpdate, session: DbSession
+    campaign_id: IdStr,
+    context: CanUpdate,
+    session: DbSession,
+    job_id: SetupJobId = None,
 ) -> ApiResponse[job_schemas.JobQueued]:
     try:
-        job = await service.request_suggestions(session, context, campaign_id)
+        job = await service.request_suggestions(session, context, campaign_id, job_id)
         return success(
             CampaignMessage.SUGGESTIONS_STARTED,
             job_schemas.JobQueued(job_id=job.id, status=JobStatus(job.status)),
@@ -268,7 +277,7 @@ async def suggest_campaign_setup(
     operation_id="save_campaign_skills",
     summary="Save all skills",
     description=(
-        "Requires `campaigns.update`. Send the full list. Skills keep their IDs. A removed "
+        "Requires `campaigns.update`. Send the full list of one job. Skills keep their IDs. A removed "
         "skill also removes its questions. The shares may differ from 100 while a draft. A "
         "change removes the approval of `skills`."
     ),
@@ -283,10 +292,16 @@ async def suggest_campaign_setup(
     ),
 )
 async def save_campaign_skills(
-    campaign_id: IdStr, data: SkillsUpdate, context: CanUpdate, session: DbSession
+    campaign_id: IdStr,
+    data: SkillsUpdate,
+    context: CanUpdate,
+    session: DbSession,
+    job_id: SetupJobId = None,
 ) -> ApiResponse[CampaignRead]:
     try:
-        campaign = await service.save_skills(session, context, campaign_id, data)
+        campaign = await service.save_skills(
+            session, context, campaign_id, job_id, data
+        )
         return success(
             CampaignMessage.SAVED,
             await service.read_campaign(session, context, campaign),
@@ -332,7 +347,7 @@ async def save_campaign_rules(
     operation_id="save_campaign_steps",
     summary="Save the hiring steps",
     description=(
-        "Requires `campaigns.update`. Send one or two steps. One step always counts for "
+        "Requires `campaigns.update`. Send one or two steps for one job. One step always counts for "
         "100%. A change removes the approval of `steps`. Questions of a removed step are "
         "kept, in case it is added again."
     ),
@@ -347,10 +362,14 @@ async def save_campaign_rules(
     ),
 )
 async def save_campaign_steps(
-    campaign_id: IdStr, data: StepsUpdate, context: CanUpdate, session: DbSession
+    campaign_id: IdStr,
+    data: StepsUpdate,
+    context: CanUpdate,
+    session: DbSession,
+    job_id: SetupJobId = None,
 ) -> ApiResponse[CampaignRead]:
     try:
-        campaign = await service.save_steps(session, context, campaign_id, data)
+        campaign = await service.save_steps(session, context, campaign_id, job_id, data)
         return success(
             CampaignMessage.SAVED,
             await service.read_campaign(session, context, campaign),
@@ -364,7 +383,8 @@ async def save_campaign_steps(
     operation_id="approve_campaign_part",
     summary="Approve a part of the setup",
     description=(
-        "Requires `campaigns.update`. Skills and steps need shares that total 100. The body "
+        "Requires `campaigns.update`. `skills` and `steps` are approved for each job and "
+        "need shares that total 100. `rules` belong to all jobs, so `job_id` is ignored. The body "
         "is optional. Approving twice keeps the first approval."
     ),
     responses=error_responses(
@@ -383,12 +403,14 @@ async def approve_campaign_part(
     context: CanUpdate,
     session: DbSession,
     data: ApprovalCreate | None = None,
+    job_id: SetupJobId = None,
 ) -> ApiResponse[CampaignRead]:
     try:
         campaign = await service.approve_part(
             session,
             context,
             campaign_id,
+            job_id,
             part,
             updated_at=data.updated_at if data else None,
         )
@@ -419,10 +441,16 @@ async def approve_campaign_part(
     ),
 )
 async def reopen_campaign_part(
-    campaign_id: IdStr, part: ApprovalPart, context: CanUpdate, session: DbSession
+    campaign_id: IdStr,
+    part: ApprovalPart,
+    context: CanUpdate,
+    session: DbSession,
+    job_id: SetupJobId = None,
 ) -> ApiResponse[CampaignRead]:
     try:
-        campaign = await service.reopen_part(session, context, campaign_id, part)
+        campaign = await service.reopen_part(
+            session, context, campaign_id, job_id, part
+        )
         return success(
             CampaignMessage.APPROVAL_REMOVED,
             await service.read_campaign(session, context, campaign),
@@ -436,7 +464,7 @@ async def reopen_campaign_part(
     operation_id="set_campaign_monitoring",
     summary="Choose how to check for cheating",
     description=(
-        "Requires `campaigns.update`. Sets the choice for every step, until the campaign "
+        "Requires `campaigns.update`. Sets the choice for every step of every job, until the campaign "
         "closes. A change raises `notice_version`, so people who have not started must accept "
         "the new notice."
     ),
@@ -471,7 +499,7 @@ async def set_campaign_monitoring(
     summary="Read what candidates will read",
     description=(
         "Requires `campaigns.update`. The exact data notice, and the monitoring notice of "
-        "each step."
+        "each step, for one job."
     ),
     responses=error_responses(
         {
@@ -483,10 +511,13 @@ async def set_campaign_monitoring(
     ),
 )
 async def get_campaign_notice(
-    campaign_id: IdStr, context: CanUpdate, session: DbSession
+    campaign_id: IdStr,
+    context: CanUpdate,
+    session: DbSession,
+    job_id: SetupJobId = None,
 ) -> ApiResponse[CampaignNotice]:
     try:
-        notice = await service.read_notice(session, context, campaign_id)
+        notice = await service.read_notice(session, context, campaign_id, job_id)
         return success(CampaignMessage.NOTICE_FETCHED, notice)
     except Exception as exc:
         raise_api_error(exc)
@@ -558,7 +589,8 @@ async def set_campaign_reviewers(
     operation_id="get_campaign_missing",
     summary="See what blocks publishing",
     description=(
-        "Requires `campaigns.update`. Each item names the setup screen that fixes it."
+        "Requires `campaigns.update`. Each item names the setup screen that fixes it, and "
+        "the job when it is about one. Inactive jobs are not checked."
     ),
     responses=error_responses(
         {
@@ -586,7 +618,7 @@ async def get_campaign_missing(
     description=(
         "Requires `campaigns.update`. Creates the public link and approves the interview "
         "questions. When something is missing, the answer is 409 and `data.missing` lists "
-        "`{step, text}`."
+        "`{step, job_id, text}`."
     ),
     responses=error_responses(
         {

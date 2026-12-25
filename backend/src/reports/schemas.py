@@ -13,8 +13,14 @@ from src.attempts.constants import (
 )
 from src.campaigns.constants import CampaignStatus, StepKind
 from src.candidate_portal.constants import HelpStatus, HelpType
-from src.candidates.constants import ApplicationSource, RuleResult, Stage
+from src.candidates.constants import (
+    CandidateSource,
+    CandidateType,
+    RuleResult,
+    Stage,
+)
 from src.interviews.constants import TurnKind
+from src.jobs.schemas import JobBrief
 from src.questions.constants import InterviewerRole, QuestionType
 from src.reports.constants import (
     ActionCode,
@@ -29,6 +35,11 @@ MARKS_HIDDEN = (
     "True for an interviewer who has not rated yet: show `Rate first, then see the AI "
     "scores`"
 )
+
+APPLICATION_TYPE = "`CAMPAIGN`: applied inside a campaign. `NORMAL`: without one"
+APPLICATION_SOURCE = "Where this application came from"
+CANDIDATE_TYPE = "How the person was first added. Later applications do not change it"
+CANDIDATE_SOURCE = "Where the person first came from. It does not change either"
 
 
 class StepScore(BaseModel):
@@ -70,8 +81,12 @@ class ApplicationItem(BaseModel):
     id: str
     name: str
     email: str
+    job: JobBrief = Field(description="The job they applied for")
     applied_at: datetime
-    source: ApplicationSource
+    type: CandidateType = Field(description=APPLICATION_TYPE)
+    source: CandidateSource = Field(description=APPLICATION_SOURCE)
+    candidate_type: CandidateType = Field(description=CANDIDATE_TYPE)
+    candidate_source: CandidateSource = Field(description=CANDIDATE_SOURCE)
     stage: Stage
     on_hold: bool
     version: int = Field(description="Send it back with a decision")
@@ -220,6 +235,7 @@ class ApplicationDetail(BaseModel):
     campaign_id: str
     campaign_name: str
     campaign_status: CampaignStatus
+    job: JobBrief = Field(description="The job they applied for")
     name: str
     email: str
     phone: str
@@ -228,7 +244,10 @@ class ApplicationDetail(BaseModel):
     marks_percent: float | None
     experience_years: float | None
     location: str
-    source: ApplicationSource
+    type: CandidateType = Field(description=APPLICATION_TYPE)
+    source: CandidateSource = Field(description=APPLICATION_SOURCE)
+    candidate_type: CandidateType = Field(description=CANDIDATE_TYPE)
+    candidate_source: CandidateSource = Field(description=CANDIDATE_SOURCE)
     applied_at: datetime
     data_notice_accepted_at: datetime | None = Field(
         description="Null for an uploaded person who has not accepted it yet"
@@ -421,6 +440,7 @@ class HomeAction(BaseModel):
     application_id: str
     campaign_id: str
     campaign_name: str
+    job_title: str
     name: str
     stage: Stage
     on_hold: bool

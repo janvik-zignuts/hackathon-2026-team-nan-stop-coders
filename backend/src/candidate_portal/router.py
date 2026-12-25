@@ -113,16 +113,18 @@ async def get_public_campaign(
     description=(
         "Public. Send `multipart/form-data`. A new person gets 201 with "
         "`status: created` and the candidate cookie: open the candidate's page. An "
-        "email that already applied gets 200 with `status: check_email` and no cookie: "
+        "email that already applied for this job gets 200 with `status: check_email` and "
+        "no cookie: "
         "show `Check your email`. Someone who does not meet a rule can still apply. "
-        "Send the fields of `details.fields`; others are ignored. A refused resume "
+        "Send the fields of `details.fields`; others are ignored. The same person can "
+        "apply for each job once. A refused resume "
         "(413, 415) saves nothing."
     ),
     dependencies=[Depends(limit_requests(APPLY_LIMIT))],
     responses={
         200: {
             "model": ApiResponse[ApplyResult],
-            "description": "This email already applied. A link was sent to it",
+            "description": "This email already applied for this job. A link was sent to it",
         },
         **error_responses(
             {
@@ -163,6 +165,10 @@ async def apply_to_campaign(
         str,
         Form(max_length=DETAIL_MAX_LENGTH, description="City. Required when shown"),
     ] = "",
+    job_id: Annotated[
+        IdStr | None,
+        Form(description="From `details.jobs`. Required when there is more than one"),
+    ] = None,
     resume: Annotated[
         UploadFile | None, File(description="Optional. PDF or DOCX, up to 5 MB")
     ] = None,
@@ -177,6 +183,7 @@ async def apply_to_campaign(
             marks_percent=marks_percent,
             experience_years=experience_years,
             location=location.strip(),
+            job_id=job_id,
             accept_notice=accept_notice,
         )
         file = None
@@ -200,7 +207,8 @@ async def apply_to_campaign(
     summary="Ask for a new personal link",
     description=(
         "Public. Always gives the same answer, whether or not the email applied, so "
-        "nobody can find out who did. At most one email is sent each minute."
+        "nobody can find out who did. At most one email is sent each minute for each job "
+        "the person applied for."
     ),
     dependencies=[Depends(limit_requests(LINK_LIMIT))],
     responses=error_responses({403: WRONG_ORIGIN, 422: INVALID, 429: TOO_MANY}),

@@ -16,7 +16,7 @@ from pydantic import (
 
 from src.background_jobs import schemas as job_schemas
 from src.campaigns.constants import (
-    JOB_DESCRIPTION_MAX_LENGTH,
+    DESCRIPTION_MAX_LENGTH,
     MAX_SKILLS,
     NAME_MAX_LENGTH,
     ApprovalPart,
@@ -28,6 +28,9 @@ from src.campaigns.constants import (
     SkillNeed,
     StepKind,
 )
+from src.candidates.constants import CandidateSource
+from src.jobs.constants import MAX_CAMPAIGN_JOBS
+from src.jobs.schemas import CampaignJobInput, CampaignJobRead, JobBrief, JobCount
 from src.schemas import IdStr
 
 
@@ -86,7 +89,9 @@ class StepNotice(BaseModel):
 
 class CampaignNotice(BaseModel):
     data_notice: Notice = Field(description="Read before applying")
-    steps: list[StepNotice] = Field(description="Read before each step starts")
+    steps: list[StepNotice] = Field(
+        description="Read before each step of this job starts"
+    )
 
 
 # Templates and list
@@ -120,13 +125,15 @@ class CampaignListItem(BaseModel):
     id: str
     name: str = Field(description="Can be empty while a draft")
     template: CampaignTemplate
-    openings: int
+    jobs: list[JobBrief] = Field(description="In order, also inactive ones")
+    openings: int = Field(description="All active jobs together")
     opens_on: date | None = Field(description="In the organisation's timezone")
     closes_on: date | None = Field(description="In the organisation's timezone")
     status: CampaignStatus
     setup_step: int = Field(description="Setup screen a draft reopens at, 0 to 3")
     candidate_count: int = Field(
-        description="People who applied, without those whose data was deleted"
+        description="Applications, without those whose data was deleted. Someone who "
+        "applied for two jobs counts twice"
     )
     created_at: datetime
 
@@ -191,18 +198,37 @@ class ApprovalRead(BaseModel):
     approved_at: datetime
 
 
+class JobSetup(BaseModel):
+    """The setup of one job. Its steps are in `jobs[].steps`."""
+
+    job_id: str
+    skills: list[SkillRead]
+    approvals: list[ApprovalRead] = Field(
+        description="`skills` and `steps` of this job, only when approved"
+    )
+    is_locked: bool = Field(
+        description="Someone has started a step of this job: its skills, steps and "
+        "questions are read only"
+    )
+    suggestions_simulated: bool = Field(
+        description="The last suggestions came from a prepared template, not from AI"
+    )
+    suggestion_job: job_schemas.JobRead | None = Field(
+        description="The latest request for suggestions for this job, or null"
+    )
+
+
 class CampaignSetup(BaseModel):
     """Everything for the setup and settings screens."""
 
-    job_description: str = Field(description="Plain text. Never show it as HTML")
     setup_step: int = Field(description="Setup screen to reopen, 0 to 3")
     first_step_access: FirstStepAccess = Field(
         description="`open`: start at once. `approval`: wait for a person"
     )
-    skills: list[SkillRead]
-    rules: RuleRead
-    approvals: list[ApprovalRead] = Field(
-        description="Only approved parts. A part that is not here still needs approval"
+    jobs: list[JobSetup] = Field(description="In the order of `jobs`")
+    rules: RuleRead = Field(description="Who can apply, the same for every job")
+    rules_approval: ApprovalRead | None = Field(
+        description="Null while who can apply still needs approval"
     )
     monitoring: Monitoring | None = Field(
         description="The choice for every step. Null when there is no step"
@@ -213,34 +239,32 @@ class CampaignSetup(BaseModel):
     copied_from_id: str | None
     published_at: datetime | None
     closed_at: datetime | None
-    is_locked: bool = Field(
-        description="Someone has started: skills, steps and questions are read only"
-    )
     has_applications: bool = Field(
-        description="Someone applied: a published campaign keeps its name and job "
-        "description"
-    )
-    suggestions_simulated: bool = Field(
-        description="The last suggestions came from a prepared template, not from AI"
-    )
-    suggestion_job: job_schemas.JobRead | None = Field(
-        description="The latest request for suggestions, or null"
+        description="Someone applied: a published campaign keeps its name"
     )
     updated_at: datetime = Field(
         description="Send it back, unchanged, with the next save"
     )
 
 
+class CampaignJobDetail(CampaignJobRead):
+    steps: list[StepRead] = Field(description="What people do for this job, in order")
+
+
 class CampaignRead(BaseModel):
     id: str
     name: str
     template: CampaignTemplate
-    openings: int
+    description: str = Field(description="Plain text. Never show it as HTML")
+    jobs: list[CampaignJobDetail] = Field(description="In order, also inactive ones")
+    openings: int = Field(description="All active jobs together")
     opens_on: date | None
     closes_on: date | None
+    registration_enabled: bool = Field(
+        description="False: the public link takes nobody new"
+    )
     status: CampaignStatus
     created_at: datetime
-    steps: list[StepRead]
     rules_in_words: list[str] = Field(
         description="Who can apply, one line for each rule. Empty when nothing matters"
     )
@@ -268,15 +292,24 @@ class CampaignUpdate(BaseModel):
         ]
         | None
     ) = None
-    job_description: (
+    description: (
         Annotated[
             str,
-            StringConstraints(max_length=JOB_DESCRIPTION_MAX_LENGTH),
+            StringConstraints(max_length=DESCRIPTION_MAX_LENGTH),
             BeforeValidator(_remove_null_characters),
         ]
         | None
-    ) = None
-    openings: Annotated[int, Field(ge=1, le=100_000)] | None = None
+    ) = Field(default=None, description="About the campaign, for the apply page")
+    jobs: (
+        Annotated[list[CampaignJobInput], Field(max_length=MAX_CAMPAIGN_JOBS)] | None
+    ) = Field(
+        default=None,
+        description="Replaces the whole list, in this order. A job that is left out "
+        "leaves the campaign with its setup, which is refused when someone applied for "
+        "it here. A new job gets the steps of the template. After publishing, add it as "
+        "`inactive`, prepare it, and then make it `active`",
+    )
+    registration_enabled: bool | None = None
     opens_on: date | None = Field(default=None, description="Null only in a draft")
     closes_on: date | None = Field(default=None, description="Null only in a draft")
     setup_step: Annotated[int, Field(ge=0, le=3)] | None = Field(
@@ -286,8 +319,9 @@ class CampaignUpdate(BaseModel):
 
     @field_validator(
         "name",
-        "job_description",
-        "openings",
+        "description",
+        "jobs",
+        "registration_enabled",
         "setup_step",
         "first_step_access",
         mode="before",
@@ -412,6 +446,7 @@ class ReviewerOptions(BaseModel):
 
 class MissingItem(BaseModel):
     step: SetupStep = Field(description="Setup screen that fixes it")
+    job_id: str | None = Field(description="The job it is about, or null")
     text: str
 
 
@@ -431,24 +466,24 @@ class StageCounts(BaseModel):
     rejected: int = 0
 
 
-class SourceCounts(BaseModel):
-    link: int = 0
-    upload: int = 0
-
-
 class CampaignProgress(BaseModel):
     """People whose data was deleted are not counted."""
 
-    applied: int = Field(description="Everyone who applied or was uploaded")
+    applied: int = Field(
+        description="All applications. Someone who applied for two jobs counts twice"
+    )
     tested: int | None = Field(
         description="People who finished the online test, whatever happened later. "
-        "Null when the campaign has no test"
+        "Null when no job has a test"
     )
     interviewed: int | None = Field(
         description="People who finished the AI interview, whatever happened later. "
-        "Null when the campaign has no interview"
+        "Null when no job has an interview"
     )
     selected: int
     on_hold: int = Field(description="People on hold who are not decided yet")
     stages: StageCounts = Field(description="Where people are now")
-    sources: SourceCounts = Field(description="Where people come from")
+    sources: dict[CandidateSource, int] = Field(
+        description="Where people come from. Every source is there, also with 0"
+    )
+    jobs: list[JobCount] = Field(description="In order, also inactive ones")
