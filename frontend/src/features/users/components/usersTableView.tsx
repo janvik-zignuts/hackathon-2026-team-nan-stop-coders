@@ -1,13 +1,5 @@
 import { Button } from '@/components/ui/button';
-import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 import type { User } from '../types';
 
@@ -17,8 +9,10 @@ export type UsersTableViewProps = {
   isRefreshing?: boolean;
   error?: { message: string } | null;
   onRetry?: () => void;
-  onEdit: (user: User) => void;
-  onDelete: (user: User) => void;
+  /** Omit to hide the action. */
+  onEdit?: (user: User) => void;
+  /** Omit to hide the action. */
+  onDelete?: (user: User) => void;
 };
 
 export function UsersTableView({
@@ -47,6 +41,8 @@ export function UsersTableView({
 
   if (!users?.length) return <p>No users yet.</p>;
 
+  const hasActions = !!onEdit || !!onDelete;
+
   return (
     <Table aria-busy={isRefreshing}>
       <TableCaption className="sr-only">Users</TableCaption>
@@ -54,7 +50,7 @@ export function UsersTableView({
         <TableRow>
           <TableHead>Name</TableHead>
           <TableHead>Email</TableHead>
-          <TableHead className="text-right">Actions</TableHead>
+          {hasActions && <TableHead className="text-right">Actions</TableHead>}
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -62,14 +58,20 @@ export function UsersTableView({
           <TableRow key={user.id}>
             <TableCell>{user.name}</TableCell>
             <TableCell>{user.email}</TableCell>
-            <TableCell className="text-right">
-              <Button type="button" variant="ghost" size="sm" onClick={() => onEdit(user)}>
-                Edit
-              </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={() => onDelete(user)}>
-                Delete
-              </Button>
-            </TableCell>
+            {hasActions && (
+              <TableCell className="text-right">
+                {onEdit && (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => onEdit(user)}>
+                    Edit
+                  </Button>
+                )}
+                {onDelete && (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => onDelete(user)}>
+                    Delete
+                  </Button>
+                )}
+              </TableCell>
+            )}
           </TableRow>
         ))}
       </TableBody>

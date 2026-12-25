@@ -1,0 +1,25 @@
+# Python 3.12 is the minimum: scripts/seed.py uses its generic function syntax.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copied by name so that stray local files never end up in the image.
+COPY alembic.ini logging.ini ./
+COPY alembic ./alembic
+COPY scripts ./scripts
+COPY src ./src
+
+RUN useradd --system --no-create-home appuser
+USER appuser
+
+EXPOSE 10000
+
+# Render sets PORT and terminates HTTPS at its proxy. Trusting the forwarded
+# headers keeps redirect URLs on https.
+CMD ["sh", "-c", "exec uvicorn src.main:app --host 0.0.0.0 --port ${PORT:-10000} --forwarded-allow-ips='*'"]

@@ -2,7 +2,7 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
-    /** Messages by field name, from FastAPI's 422 response. */
+    /** Messages by field name, from the backend's 422 response. */
     readonly fieldErrors: Record<string, string> = {},
   ) {
     super(message);
@@ -10,15 +10,16 @@ export class ApiError extends Error {
   }
 }
 
-type FastApiIssue = { loc: (string | number)[]; msg: string };
+// The backend's error envelope (backend/src/exceptions.py). `field` starts with its location: "body.email".
+type ErrorEnvelope = { message?: string; data?: { errors?: { field: string; error: string }[] } };
 
 export function toApiError(body: unknown, status: number): ApiError {
-  const detail = (body as { detail?: unknown } | undefined)?.detail;
-  if (Array.isArray(detail)) {
+  const { message, data } = (body ?? {}) as ErrorEnvelope;
+  if (Array.isArray(data?.errors)) {
     const fieldErrors = Object.fromEntries(
-      (detail as FastApiIssue[]).map((issue) => [issue.loc.slice(1).join('.'), issue.msg]),
+      data.errors.map(({ field, error }) => [field.split('.').slice(1).join('.'), error]),
     );
     return new ApiError(status, 'Please check the highlighted fields.', fieldErrors);
   }
-  return new ApiError(status, typeof detail === 'string' ? detail : 'Something went wrong. Please try again.');
+  return new ApiError(status, message || 'Something went wrong. Please try again.');
 }

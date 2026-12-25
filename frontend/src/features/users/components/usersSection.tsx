@@ -6,6 +6,8 @@ import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/confirmDialog';
 import { Modal } from '@/components/modal';
 import { Button } from '@/components/ui/button';
+import { Can } from '@/lib/rbac/can';
+import { usePermissions } from '@/lib/rbac/usePermissions';
 
 import { useDeleteUser } from '../api/hooks/useDeleteUser';
 import { useUsers } from '../api/hooks/useUsers';
@@ -20,25 +22,28 @@ type FormTarget = User | null | undefined;
 export function UsersSection() {
   const { data, error, isPending, refetch } = useUsers();
   const deleteUser = useDeleteUser();
+  const { can } = usePermissions();
 
   const [formTarget, setFormTarget] = useState<FormTarget>(undefined);
   const [deletingUser, setDeletingUser] = useState<User | null>(null);
 
   return (
     <>
-      <div className="flex justify-end">
-        <Button type="button" onClick={() => setFormTarget(null)}>
-          Add user
-        </Button>
-      </div>
+      <Can permissions={['users:create']}>
+        <div className="flex justify-end">
+          <Button type="button" onClick={() => setFormTarget(null)}>
+            Add user
+          </Button>
+        </div>
+      </Can>
 
       <UsersTableView
         users={data}
         isPending={isPending}
         error={error}
         onRetry={() => void refetch()}
-        onEdit={setFormTarget}
-        onDelete={setDeletingUser}
+        onEdit={can('users:update') ? setFormTarget : undefined}
+        onDelete={can('users:delete') ? setDeletingUser : undefined}
       />
 
       <Modal

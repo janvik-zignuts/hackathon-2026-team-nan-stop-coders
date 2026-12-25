@@ -4,27 +4,27 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Default shadcn/ui variables. Replace the values when the theme is decided. */
+/* Tokens from design.md, section 4, on the shadcn variable names. Light mode only for now. */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --radius: 0.625rem;
+  color-scheme: light;
+  --background: #f8f7f3;
+  --foreground: #24344d;
+  --card: #ffffff;
+  --card-foreground: #24344d;
+  --popover: #ffffff;
+  --popover-foreground: #24344d;
+  --primary: #365d91;
+  --primary-foreground: #ffffff;
+  --secondary: #f4e3c5;
+  --secondary-foreground: #24344d;
+  --muted: #f8f7f3;
+  --muted-foreground: #526174;
+  --accent: #dce9f5;
+  --accent-foreground: #24344d;
+  --destructive: #b91c1c;
+  --border: #dddcd6;
+  --input: #8291a3;
+  --ring: #365d91;
 }
 
 .dark {
@@ -67,10 +67,12 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --font-sans: var(--font-ui), system-ui, sans-serif;
+  --font-heading: var(--font-editorial), Georgia, serif;
 }
 
 @layer base {

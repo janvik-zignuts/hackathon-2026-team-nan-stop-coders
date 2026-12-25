@@ -3,6 +3,9 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
+  // RouteGuard holds protected pages back until access is confirmed, so the dev-only instant navigation check
+  // would warn on every one of them. A page can still opt in with `export const instant = true`.
+  experimental: { instantInsights: { validationLevel: 'manual-warning' } },
 
   images: {
     // Add the hosts that next/image may load from:
