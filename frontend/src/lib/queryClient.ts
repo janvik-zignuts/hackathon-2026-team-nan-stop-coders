@@ -1,9 +1,20 @@
-import { environmentManager, QueryClient } from '@tanstack/react-query';
+import { environmentManager, MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '@/lib/api/errors';
+import { sessionQueries } from '@/lib/auth/sessionQueries';
 
-const makeQueryClient = () =>
-  new QueryClient({
+function makeQueryClient(): QueryClient {
+  // A 401 from any request means the session ended. Clearing it makes RouteGuard send the user to login.
+  // A 403 is left alone: the user stays signed in and the view shows the error.
+  const onError = (error: unknown) => {
+    if (error instanceof ApiError && error.status === 401) {
+      client.setQueryData(sessionQueries.current().queryKey, null);
+    }
+  };
+
+  const client = new QueryClient({
+    queryCache: new QueryCache({ onError }),
+    mutationCache: new MutationCache({ onError }),
     defaultOptions: {
       queries: {
         staleTime: 30_000,
@@ -12,6 +23,8 @@ const makeQueryClient = () =>
       },
     },
   });
+  return client;
+}
 
 let browserQueryClient: QueryClient | undefined;
 

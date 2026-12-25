@@ -1,0 +1,28 @@
+import { createParser } from 'nuqs/server'; // this entry works on the server and the client
+
+export const DEFAULT_PAGE_SIZE = 20;
+/** The backend refuses a larger page with a 422. */
+export const MAX_PAGE_SIZE = 100;
+const MAX_PAGE = 999_999;
+
+/** Whole numbers from 1 to `max`. Anything else in the URL ("-1", "abc", "1.5") gives the default. */
+const parseAsIntegerUpTo = (max: number) =>
+  createParser({
+    parse: (value) => (/^[1-9]\d{0,5}$/.test(value) && Number(value) <= max ? Number(value) : null),
+    serialize: String,
+  });
+
+/** Keys match the API's query parameters. Page changes are pushed so that Back returns to the previous page. */
+export const paginationSearchParams = {
+  page: parseAsIntegerUpTo(MAX_PAGE).withDefault(1).withOptions({ history: 'push' }),
+  page_size: parseAsIntegerUpTo(MAX_PAGE_SIZE).withDefault(DEFAULT_PAGE_SIZE),
+};
+
+const clampInteger = (value: number, max: number, fallback: number) =>
+  Number.isNaN(value) ? fallback : Math.min(Math.max(Math.trunc(value), 1), max);
+
+export const clampPage = (page: number) => clampInteger(page, MAX_PAGE, 1);
+export const clampPageSize = (pageSize: number) => clampInteger(pageSize, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE);
+
+/** At least 1, so an empty list is still "page 1 of 1". */
+export const getPageCount = (total: number, pageSize: number) => clampPage(Math.ceil(total / pageSize));

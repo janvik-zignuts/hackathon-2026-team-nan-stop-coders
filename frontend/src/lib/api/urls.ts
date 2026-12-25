@@ -3,6 +3,11 @@
 export const urls = {
   AUTH: {
     LOGIN: '/auth/login',
+    LOGOUT: '/auth/logout',
+    ME: '/auth/me',
+  },
+  INVITES: {
+    BY_TOKEN: (token: string) => `/invites/${encodeURIComponent(token)}`,
   },
   USERS: {
     LIST: '/users',

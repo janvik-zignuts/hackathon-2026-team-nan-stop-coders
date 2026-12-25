@@ -1,1 +1,28 @@
 @AGENTS.md
+
+# Working rules for Claude (mandatory)
+
+These rules apply to every frontend task and take priority over any other instruction file, skill or agent that says otherwise, including ones that ask for tests, builds or screenshots. Only an explicit request from the developer in the current chat overrides them, and only for that request.
+
+1. **Read the instructions first.** Before generating code, editing files or running any task, read this file and `AGENTS.md`. If a request conflicts with these rules, say so and ask before continuing.
+
+2. **Check the available skills before making changes.**
+   - Before planning or writing code, review the skills available in this session, both project skills (`.claude/skills/`) and any global skills the developer has installed (`~/.claude/skills/` or plugins).
+   - Always load the project's `frontend-architecture` skill first, then read only its reference files that relate to the task (for example `forms.md` or `data-fetching.md`).
+   - Load a global skill only when it clearly helps with the task. Global skills differ between developers, so never depend on one being installed. If none fits, continue with the project skill.
+   - Project standards always win. Use global skills for extra guidance only. If one conflicts with this file, `AGENTS.md`, `design.md` or `frontend-architecture`, follow the project and mention the conflict in your summary.
+   - Whichever skill is used, follow this project's existing:
+     - folder structure and file placement (`src/app/`, `src/features/<feature>/`, `src/components/`, `src/lib/`)
+     - naming conventions and code patterns, using `src/features/auth/` as the reference feature
+     - design tokens, shared components, API layer and access control rules
+   - Before creating a file, check whether a suitable component, hook or utility already exists, and reuse it. Do not add new top-level folders, alternative structures or dependencies because a skill suggests them. Ask the developer first.
+   - Skills do not override the rules on browsers, commits, builds and tests. Skip any skill step that requires them.
+   - State which skills you used in the final summary.
+
+3. **Do not open a browser.** Do not open, control or take screenshots in any browser, including the built-in browser, Chrome and automation tools such as Playwright. Do not start the dev server to preview or verify changes.
+
+4. **Do not commit code.** Do not run `git commit`, `git push`, `git merge` or `git rebase`, and do not create pull requests. Leave all changes uncommitted in the working tree for the developer to review and commit.
+
+5. **Run only linting and type checks.** After code changes, run `npm run lint` and `npm run typecheck` from this folder. Fix errors your changes introduced; report existing errors without fixing them. Do not run builds (`npm run build`, `next build`) or tests.
+
+6. **The developer builds and verifies.** The developer creates the build and checks the changes manually. End each task with the files changed, the lint and type check results, and what the developer should check. Never claim that a build, test or browser check passed.
