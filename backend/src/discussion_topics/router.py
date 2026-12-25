@@ -2,7 +2,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, status
 
-from src.auth.dependencies import DbSession, PlatformAdmin
+from src.auth.dependencies import DbSession, PlatformAdmin, require_permission
+from src.auth.service import AuthContext
 from src.discussion_topics import service
 from src.discussion_topics.constants import Level, TopicMessage, WorkField
 from src.discussion_topics.schemas import TopicCreate, TopicRead, TopicUpdate
@@ -11,6 +12,10 @@ from src.pagination import PaginatedData, PaginationParams, pagination_params
 from src.schemas import ApiResponse, EmptyData, IdStr, error_responses, success
 
 router = APIRouter(prefix="/platform/discussion-topics", tags=["platform settings"])
+# The same list for the teams that set up rounds. They can only read it
+team_router = APIRouter(prefix="/discussion-topics", tags=["rounds"])
+
+CanUpdate = Annotated[AuthContext, Depends(require_permission("campaigns.update"))]
 
 TopicId = Annotated[IdStr, Path(description="Discussion topic ID")]
 
@@ -28,13 +33,55 @@ TITLE_IN_USE = {409: TopicMessage.TITLE_IN_USE}
     operation_id="list_discussion_topics",
     summary="List group discussion topics",
     description=(
-        "Platform admin only. Newest first. All organisations share them. No group "
-        "discussion uses them yet."
+        "Platform admin only. Newest first. All organisations share them, and teams "
+        "can choose one for a group discussion."
     ),
     responses=error_responses(ERRORS),
 )
 async def list_discussion_topics(
     _: PlatformAdmin,
+    session: DbSession,
+    page: Annotated[PaginationParams, Depends(pagination_params)],
+    field: Annotated[
+        WorkField | None, Query(description="Only this field of work")
+    ] = None,
+    level: Annotated[Level | None, Query(description="Only this level")] = None,
+    search: Annotated[
+        str | None,
+        Query(max_length=200, description="Part of the title or description"),
+    ] = None,
+) -> ApiResponse[PaginatedData[TopicRead]]:
+    try:
+        items, total = await service.list_topics(
+            session, field=field, level=level, search=search, page=page
+        )
+        data = PaginatedData[TopicRead](
+            items=items, total=total, page=page.page, page_size=page.page_size
+        )
+        return success(TopicMessage.LISTED, data)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@team_router.get(
+    "",
+    operation_id="list_topics_for_round",
+    summary="List topics for a group discussion",
+    description=(
+        "Requires `campaigns.update`. Newest first. Copy `title` and `description` into "
+        "`topic` and `background` of the round, and save it with `PUT "
+        "/rounds/{step_id}/content`. A later change of the topic does not change the round."
+    ),
+    responses=error_responses(
+        {
+            401: "Not logged in, or the session has ended",
+            403: "No permission for this action",
+            422: "Validation failed",
+        }
+    ),
+)
+async def list_topics_for_round(
+    _: CanUpdate,
     session: DbSession,
     page: Annotated[PaginationParams, Depends(pagination_params)],
     field: Annotated[

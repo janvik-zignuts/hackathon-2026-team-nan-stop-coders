@@ -39,3 +39,7 @@ class JobPublishedError(AppError):
 class NothingToWriteError(AppError):
     status_code = status.HTTP_409_CONFLICT
     message = RoundMessage.ALL_WRITTEN
+
+
+class ProjectNotCheckableError(AppError):
+    status_code = status.HTTP_409_CONFLICT

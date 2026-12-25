@@ -6,11 +6,16 @@ class Stage(StrEnum):
     APPLIED = "applied"
     TEST = "test"
     INTERVIEW = "interview"
+    WORK_TASK = "work_task"
+    GROUP_DISCUSSION = "group_discussion"
     SELECTED = "selected"
     REJECTED = "rejected"
 
 
 FINAL_STAGES = frozenset({Stage.SELECTED, Stage.REJECTED})
+# In a round. The stage has the name of its kind, and `current_step_id` says which one,
+# because a job can have several rounds of the same kind
+ROUND_STAGES = frozenset(Stage) - FINAL_STAGES - {Stage.APPLIED}
 
 
 class CandidateType(StrEnum):

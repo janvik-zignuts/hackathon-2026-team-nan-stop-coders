@@ -1,6 +1,7 @@
 """The only place that calls OpenAI."""
 
 import base64
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -37,23 +38,32 @@ def _get_client() -> openai.AsyncOpenAI:
     return openai.AsyncOpenAI(api_key=api_key, timeout=TIMEOUT_SECONDS, max_retries=0)
 
 
-def _build_input(content: str, file: InputFile | None) -> str | list[dict]:
-    if file is None:
+def _build_input(
+    content: str, file: InputFile | None, pictures: Sequence[InputFile]
+) -> str | list[dict]:
+    if file is None and not pictures:
         return content
-    encoded = base64.b64encode(file.data).decode("ascii")
-    return [
-        {
-            "role": "user",
-            "content": [
-                {
-                    "type": "input_file",
-                    "filename": file.filename,
-                    "file_data": f"data:{file.content_type};base64,{encoded}",
-                },
-                {"type": "input_text", "text": content},
-            ],
-        }
+    parts: list[dict[str, str]] = []
+    if file is not None:
+        parts.append(
+            {
+                "type": "input_file",
+                "filename": file.filename,
+                "file_data": _encode(file),
+            }
+        )
+    parts += [
+        {"type": "input_image", "image_url": _encode(picture), "detail": "high"}
+        for picture in pictures
     ]
+    return [
+        {"role": "user", "content": [*parts, {"type": "input_text", "text": content}]}
+    ]
+
+
+def _encode(file: InputFile) -> str:
+    encoded = base64.b64encode(file.data).decode("ascii")
+    return f"data:{file.content_type};base64,{encoded}"
 
 
 async def generate[T: BaseModel](
@@ -63,16 +73,17 @@ async def generate[T: BaseModel](
     instructions: str,
     content: str,
     file: InputFile | None = None,
+    pictures: Sequence[InputFile] = (),
 ) -> Answer[T]:
     """Ask for an answer in the shape of `output_type`. `output` is None if declined.
 
-    `file` is sent inline, so OpenAI keeps no copy of it.
+    `file` and `pictures` are sent inline, so OpenAI keeps no copy of them.
     """
     try:
         response = await _get_client().responses.parse(
             model=model,
             instructions=instructions,
-            input=_build_input(content, file),
+            input=_build_input(content, file, pictures),
             text_format=output_type,
             max_output_tokens=MAX_OUTPUT_TOKENS,
             # Resumes are personal data, so OpenAI should not keep the answer

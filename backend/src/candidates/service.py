@@ -16,7 +16,7 @@ from src.background_jobs import service as job_service
 from src.campaigns import constants as campaign_constants
 from src.campaigns import service as campaign_service
 from src.campaigns import utils as campaign_utils
-from src.campaigns.models import Campaign, CampaignReviewer
+from src.campaigns.models import Campaign, CampaignReviewer, CampaignStep
 from src.candidates.constants import (
     APPLICATION_SUBJECT,
     FINAL_STAGES,
@@ -134,19 +134,14 @@ async def _get_timezone(session: AsyncSession, organisation_id: str) -> str:
     return timezone or DEFAULT_TIMEZONE
 
 
-async def _get_first_stage(
+async def _get_first_step(
     session: AsyncSession, campaign: Campaign, campaign_job_id: str
-) -> Stage:
-    """Where a new person starts. The only stage that no person chooses."""
+) -> CampaignStep | None:
+    """The round a new person starts in. The only move that no person chooses."""
     if campaign.first_step_access == campaign_constants.FirstStepAccess.APPROVAL:
-        return Stage.APPLIED
-    kinds = {
-        step.kind
-        for step in await campaign_service.list_job_steps(session, campaign_job_id)
-    }
-    if campaign_constants.StepKind.TEST in kinds:
-        return Stage.TEST
-    return Stage.INTERVIEW if kinds else Stage.APPLIED
+        return None
+    steps = await campaign_service.list_job_steps(session, campaign_job_id)
+    return steps[0] if steps else None
 
 
 async def _ensure_candidates(
@@ -299,7 +294,7 @@ async def _build_applications(
     actor_id: str | None,
 ) -> list[Application]:
     rule = await campaign_service.get_rule(session, campaign.id)
-    stage = await _get_first_stage(session, campaign, linked.link.id)
+    first_step = await _get_first_step(session, campaign, linked.link.id)
     accepted_at = datetime.now(UTC) if data_notice_accepted else None
     applications = []
     for candidate_id, details, source in people:
@@ -320,7 +315,8 @@ async def _build_applications(
             campaign_id=campaign.id,
             candidate_id=candidate_id,
             **details.model_dump(),
-            stage=stage,
+            stage=Stage(first_step.kind) if first_step else Stage.APPLIED,
+            current_step_id=first_step.id if first_step else None,
             source=source,
             rule_result=result,
             rule_reasons=reasons,
@@ -355,6 +351,7 @@ async def _save_applications(
     for application in waiting:
         window = InterviewWindow(
             application_id=application.id,
+            step_id=application.current_step_id,
             starts_at=starts_at,
             ends_at=starts_at + interview_constants.OPEN_INTERVIEW_WINDOW,
             time_zone=timezone,

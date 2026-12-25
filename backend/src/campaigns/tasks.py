@@ -37,7 +37,7 @@ from src.questions import utils as question_utils
 from src.rounds.utils import clean, clean_list, to_hundred
 
 FEATURE = "setup_draft"
-PROMPT_VERSION = "4"
+PROMPT_VERSION = "5"
 
 MIN_SKILLS = 4
 MAX_SKILLS = 7
@@ -68,12 +68,9 @@ must-have requirements. Write simple English.
   `topics` are 2 to 5 short topics of the skill that matter for this job.
   `proof` is the best way for a person to prove the skill:
   - `know`: they know facts, rules or methods, or can reason with them.
-  - `explain`: they explain their experience, decisions or approach.
-  - `handle_person`: they handle a live situation with another person, such as a
-    customer, patient or parent.
+  - `explain`: they explain their experience, decisions or approach. Also for handling
+    people, and for work with hands, tools or vehicles: here they can only talk about it.
   - `make`: they make something on a computer, such as a text, design, sheet or code.
-  - `do_physically`: they do it with their hands or body, with tools, machines,
-    vehicles, food or people, so it cannot be judged on a screen.
   `score_guide` says in one sentence each what a low, middle and high result looks like.
 - rules: only what the job clearly states. Use null or an empty list for everything
   else, and never guess. `year_from` and `year_to` are graduation years. `min_marks` is a

@@ -33,13 +33,12 @@ from src.auth.service import AuthContext
 from src.background_jobs.service import add_job
 from src.billing import service as billing_service
 from src.campaigns import service as campaign_service
-from src.campaigns.constants import StepKind
 from src.campaigns.models import Campaign, CampaignStep
 from src.campaigns.utils import build_data_notice
 from src.candidate_portal import service as portal_service
 from src.candidate_portal.dependencies import CandidateContext
 from src.candidates import service as candidate_service
-from src.candidates.constants import FINAL_STAGES, Stage
+from src.candidates.constants import FINAL_STAGES
 from src.candidates.models import Application
 from src.exceptions import AppError, NotFoundError
 from src.interview_plans import service as plan_service
@@ -147,12 +146,21 @@ class _Times:
 
 
 async def _get_step(
-    session: AsyncSession, application: Application
+    session: AsyncSession, application: Application, invitation: InterviewInvitation
 ) -> CampaignStep | None:
+    """The interview round of an invitation. A job can have several."""
     if application.campaign_job_id is None:
         return None
     steps = await campaign_service.list_job_steps(session, application.campaign_job_id)
-    return next((step for step in steps if step.kind == StepKind.INTERVIEW), None)
+    for step in steps:
+        if step.id == invitation.step_id:
+            return step
+    return await interview_service.find_interview_step(session, application)
+
+
+def _is_time_of(window: InterviewWindow, step: CampaignStep) -> bool:
+    """Not the time of another interview of the same candidate."""
+    return window.step_id in (None, step.id)
 
 
 def _get_times(
@@ -162,7 +170,9 @@ def _get_times(
     window: InterviewWindow | None,
 ) -> _Times:
     """In a campaign the interview time decides, because the team can still move it."""
-    source = window if step is not None and window is not None else invitation
+    source: InterviewWindow | InterviewInvitation = invitation
+    if step is not None and window is not None and _is_time_of(window, step):
+        source = window
     minutes = step.minutes if step is not None else invitation.minutes
     if application.extra_time:
         minutes = math.ceil(minutes * EXTRA_TIME_FACTOR)
@@ -190,20 +200,22 @@ def _get_recording_mode(
 
 
 async def _find_latest_session(
-    session: AsyncSession, application_id: str
+    session: AsyncSession, application_id: str, step_id: str | None = None
 ) -> tuple[VoiceSession, Attempt] | None:
-    row = (
-        await session.execute(
-            select(VoiceSession, Attempt)
-            .join(Attempt, Attempt.id == VoiceSession.attempt_id)
-            .where(
-                VoiceSession.application_id == application_id,
-                VoiceSession.deleted_at.is_(None),
-                Attempt.deleted_at.is_(None),
-            )
-            .order_by(VoiceSession.created_at.desc())
-            .limit(1)
+    """The newest call of a candidate, or of one interview round."""
+    query = (
+        select(VoiceSession, Attempt)
+        .join(Attempt, Attempt.id == VoiceSession.attempt_id)
+        .where(
+            VoiceSession.application_id == application_id,
+            VoiceSession.deleted_at.is_(None),
+            Attempt.deleted_at.is_(None),
         )
+    )
+    if step_id is not None:
+        query = query.where(Attempt.step_id == step_id)
+    row = (
+        await session.execute(query.order_by(VoiceSession.created_at.desc()).limit(1))
     ).one_or_none()
     return (row[0], row[1]) if row else None
 
@@ -233,7 +245,9 @@ async def _find_current(
     session: AsyncSession, invitation: InterviewInvitation
 ) -> tuple[VoiceSession, Attempt] | None:
     """The newest call, unless the team has allowed a new one after it."""
-    latest = await _find_latest_session(session, invitation.application_id)
+    latest = await _find_latest_session(
+        session, invitation.application_id, invitation.step_id
+    )
     if latest is None or latest[1].state != AttemptState.SUBMITTED:
         return latest
     voice, attempt = latest
@@ -268,7 +282,7 @@ async def _active_invitation(
 async def _read_invitation(
     session: AsyncSession, application: Application, invitation: InterviewInvitation
 ) -> InvitationRead:
-    step = await _get_step(session, application)
+    step = await _get_step(session, application, invitation)
     window = await interview_service.get_window(session, application.id)
     times = _get_times(invitation, application, step, window)
     latest = await _find_current(session, invitation)
@@ -293,15 +307,15 @@ async def _choose_times(
 ) -> tuple[CampaignStep | None, _Times]:
     now = datetime.now(UTC)
     if application.campaign_job_id is not None:
-        step = await _get_step(session, application)
+        step = await interview_service.find_interview_step(session, application)
         if step is None:
             raise VoiceConflictError(VoiceMessage.NO_STEP, "no_step")
-        if application.stage != Stage.INTERVIEW:
+        if not await interview_service.is_interview_due(session, application, step):
             raise VoiceConflictError(VoiceMessage.NOT_IN_INTERVIEW, "wrong_stage")
         if data.starts_at is not None or data.minutes is not None:
             raise VoiceConflictError(VoiceMessage.OWN_TIME, "own_time")
         window = await interview_service.get_window(session, application.id)
-        if window is None or window.ends_at <= now:
+        if window is None or not _is_time_of(window, step) or window.ends_at <= now:
             raise VoiceConflictError(VoiceMessage.TIME_NEEDED, "time_needed")
         return step, _Times(
             window.starts_at, window.ends_at, window.time_zone, step.minutes
@@ -534,7 +548,7 @@ async def load_candidate(session: AsyncSession, invitation_id: str) -> VoiceCand
         application=application,
         organisation=row[1],
         campaign=row[2],
-        step=await _get_step(session, application),
+        step=await _get_step(session, application, row[3]),
         invitation=row[3],
     )
 
@@ -848,6 +862,7 @@ async def _create_session(
     plan = await plan_service.build_plan(
         session,
         candidate.application,
+        candidate.step,
         PlanRequest(
             interview_id=session_id,
             minutes=times.minutes,

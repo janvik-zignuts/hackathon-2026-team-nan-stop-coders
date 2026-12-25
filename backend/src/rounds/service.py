@@ -24,14 +24,19 @@ from src.campaigns.exceptions import (
 from src.campaigns.models import Campaign, CampaignJob, CampaignStep
 from src.campaigns.schemas import InterviewSetup, StepRead
 from src.exceptions import NotFoundError
+from src.files import service as file_service
 from src.jobs import service as campaign_job_service
 from src.jobs.service import LinkedJob
+from src.projects.exceptions import ProjectsNotAvailableError
+from src.projects.utils import can_run as can_run_project
+from src.projects.utils import is_same_project
 from src.questions import service as question_service
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.questions.schemas import InterviewQuestionRead, TestQuestionRead
 from src.reviews.exceptions import InvalidFieldError
 from src.rounds import utils
 from src.rounds.constants import (
+    CHECK_PROJECT_JOB,
     MATCH_ROUND_JOB,
     QUESTION_KINDS,
     REWRITE_QUESTION_JOB,
@@ -46,16 +51,19 @@ from src.rounds.exceptions import (
     NotAnInterviewError,
     NothingToWriteError,
     PlanNotApprovedError,
+    ProjectNotCheckableError,
     RoundHasQuestionsError,
     RoundNotReadyError,
     SkillsNotApprovedError,
 )
 from src.rounds.schemas import (
+    Attachment,
     JobRounds,
     RoundContent,
     RoundOption,
     RoundRead,
     RoundRequestRead,
+    WorkTaskContent,
 )
 
 CONTENT: TypeAdapter[RoundContent] = TypeAdapter(RoundContent)
@@ -189,6 +197,12 @@ async def _read_job_rounds(
         WRITE_ROUND_JOB,
         [step.id for step in steps],
     )
+    checking_jobs = await campaign_service.list_background_jobs(
+        session,
+        campaign.organisation_id,
+        CHECK_PROJECT_JOB,
+        [step.id for step in steps],
+    )
     return JobRounds(
         job_id=linked.job.id,
         rounds=[
@@ -211,9 +225,10 @@ async def _read_job_rounds(
                     step, [row.asked_by for row in interviews if row.step_id == step.id]
                 )
                 if step.kind == StepKind.INTERVIEW
-                else [],
+                else utils.find_work_task_warnings(step),
                 can_run=step.kind in RUNNABLE_KINDS,
                 writing_job=_read_job(writing_jobs.get(step.id)),
+                checking_job=_read_job(checking_jobs.get(step.id)),
             )
             for step in steps
         ],
@@ -306,6 +321,24 @@ async def request_content(
     return job
 
 
+async def request_project_check(
+    session: AsyncSession, context: AuthContext, step_id: str
+) -> BackgroundJob:
+    """Queue a run of the saved hidden tests with the saved solution."""
+    campaign, linked, step = await _lock_round(session, context, step_id)
+    await _check_can_suggest(session, campaign, linked.link)
+    project = (step.content or {}).get("project")
+    if not project:
+        raise ProjectNotCheckableError(RoundMessage.NOT_A_PROJECT)
+    if not project["hidden_tests"] or not project["solution"]:
+        raise ProjectNotCheckableError(RoundMessage.CHECK_NEEDS)
+    if not can_run_project():
+        raise ProjectsNotAvailableError
+    job = await _add_job(session, context, CHECK_PROJECT_JOB, step)
+    await session.commit()
+    return job
+
+
 async def request_question(
     session: AsyncSession, context: AuthContext, step_id: str, question_id: str
 ) -> BackgroundJob:
@@ -368,6 +401,26 @@ async def read_match(
 # Content and approval of one round
 
 
+async def _fill_attachments(
+    session: AsyncSession, context: AuthContext, content: WorkTaskContent
+) -> None:
+    files = await file_service.list_task_files(
+        session, context.organisation_id, [row.id for row in content.attachments]
+    )
+    attachments = {}
+    for index, row in enumerate(content.attachments):
+        file = files.get(row.id)
+        if file is None:
+            raise SetupFieldError(
+                f"body.content.attachments.{index}.id", RoundMessage.FILE_UNKNOWN
+            )
+        attachments[file.id] = Attachment(
+            id=file.id, filename=file.filename, mime_type=file.mime_type, size=file.size
+        )
+    # Each file once
+    content.attachments = list(attachments.values())
+
+
 async def save_content(
     session: AsyncSession,
     context: AuthContext,
@@ -389,7 +442,15 @@ async def save_content(
             raise SetupFieldError(
                 f"body.content.criteria.{index}.skill_id", RoundMessage.SKILL_UNKNOWN
             )
+    if isinstance(content, WorkTaskContent):
+        await _fill_attachments(session, context, content)
     values = content.model_dump(mode="json")
+    if project := values.get("project"):
+        # Only the server knows whether these tests were checked
+        old = (step.content or {}).get("project") or {}
+        is_same = is_same_project(project, old)
+        project["test_count"] = old.get("test_count") if is_same else None
+        project["check_problems"] = old.get("check_problems", []) if is_same else []
     if values != step.content:
         step.content = values
         await campaign_service.reopen_round(

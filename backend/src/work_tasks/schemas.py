@@ -1,0 +1,90 @@
+from datetime import datetime
+from typing import Annotated
+
+from pydantic import AfterValidator, BaseModel, Field
+
+from src.attempts.constants import MAX_CODE_LENGTH, MAX_TEXT_LENGTH, AttemptState
+from src.projects.schemas import ProjectFile, ProjectFiles, ProjectTask
+from src.questions.constants import CodeLanguage
+from src.rounds.constants import FileType, SubmitAs
+from src.work_tasks.constants import MAX_FILES, MAX_LINK_LENGTH, WorkTaskMessage
+
+
+def _remove_null_characters(value: str) -> str:
+    # PostgreSQL cannot store them
+    return value.replace("\x00", "")
+
+
+def _check_link(value: str) -> str:
+    value = value.strip()
+    # The team opens it, so nothing but a web page
+    if value and (
+        not value.lower().startswith(("https://", "http://"))
+        or any(char.isspace() or not char.isprintable() for char in value)
+        or "." not in value.partition("://")[2].partition("/")[0]
+    ):
+        raise ValueError(WorkTaskMessage.LINK_NOT_VALID)
+    return value
+
+
+SafeText = Annotated[str, AfterValidator(_remove_null_characters)]
+
+
+class WorkSave(BaseModel):
+    """Everything that is written so far. It replaces what was saved before."""
+
+    text: SafeText = Field(default="", max_length=MAX_TEXT_LENGTH)
+    link: Annotated[str, AfterValidator(_check_link)] = Field(
+        default="", max_length=MAX_LINK_LENGTH, description="A full web address"
+    )
+    language: CodeLanguage | None = Field(default=None, description="Only with `code`")
+    code: SafeText = Field(default="", max_length=MAX_CODE_LENGTH)
+    project_files: ProjectFiles = Field(
+        default=[], description="Every file of the project, also the unchanged ones"
+    )
+
+
+class WorkFileRead(BaseModel):
+    id: str
+    filename: str
+    mime_type: str
+    size: int = Field(description="In bytes")
+
+
+class WorkRead(BaseModel):
+    """What was handed in."""
+
+    text: str
+    link: str
+    language: str
+    code: str
+    files: list[WorkFileRead] = Field(description="Oldest first")
+    project_files: list[ProjectFile]
+    saved_at: datetime | None = Field(description="Null when nothing was written")
+
+
+class WorkTaskRead(BaseModel):
+    attempt_id: str
+    state: AttemptState
+    brief: str = Field(description="Plain text. Empty after submitting")
+    submit_as: list[SubmitAs] = Field(description="Show only these. Any one is enough")
+    file_types: list[FileType]
+    accepted_extensions: list[str] = Field(
+        description="For the file picker, such as `.pdf`"
+    )
+    project: ProjectTask | None = Field(
+        description="Only when `submit_as` has `project`. Null after submitting"
+    )
+    attachments: list[WorkFileRead] = Field(
+        description="Files that HR gives to the candidate. Download one with `GET "
+        "/candidate/attempts/{attempt_id}/attachments/{file_id}/link`. Empty after "
+        "submitting"
+    )
+    max_files: int = MAX_FILES
+    work: WorkRead
+    server_now: datetime
+    deadline_at: datetime
+
+
+class WorkSaved(BaseModel):
+    saved_at: datetime

@@ -81,6 +81,7 @@ RequiredText = Annotated[FreeText, Field(min_length=1)]
 
 class PublicStep(BaseModel):
     kind: StepKind
+    name: str = Field(description="Such as `SQL test`. A kind can come more than once")
     minutes: int
 
 
@@ -163,6 +164,7 @@ class SessionRequest(BaseModel):
 class ProgressStep(BaseModel):
     step_id: str
     kind: StepKind
+    name: str = Field(description="Such as `SQL test`. A kind can come more than once")
     minutes: int = Field(description="Time limit, with approved extra time")
     state: ProgressState = Field(
         description="`waiting` until the candidate can start it"
