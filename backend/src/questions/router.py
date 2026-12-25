@@ -84,7 +84,7 @@ async def list_campaign_questions(
         "Requires `campaigns.update`. It is added at the end of the test of the job that "
         "`skill_id` belongs to, and approved at once. "
         "`choice` needs 2 to 6 different options and one correct option; `code` needs "
-        "starter code, sample tests and hidden tests."
+        "starter code for at least one language. Its code is not run: AI suggests the mark."
     ),
     responses=error_responses(ADD_ERRORS),
 )

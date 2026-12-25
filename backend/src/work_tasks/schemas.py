@@ -6,6 +6,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from src.attempts.constants import MAX_CODE_LENGTH, MAX_TEXT_LENGTH, AttemptState
 from src.projects.schemas import ProjectFile, ProjectFiles, ProjectTask
 from src.questions.constants import CodeLanguage
+from src.questions.schemas import CodeTest
 from src.rounds.constants import FileType, SubmitAs
 from src.work_tasks.constants import MAX_FILES, MAX_LINK_LENGTH, WorkTaskMessage
 
@@ -63,6 +64,23 @@ class WorkRead(BaseModel):
     saved_at: datetime | None = Field(description="Null when nothing was written")
 
 
+class CodeTask(BaseModel):
+    """What the candidate needs to write and run code. Never the hidden tests."""
+
+    languages: list[CodeLanguage] = Field(description="Offer only these")
+    can_run: list[CodeLanguage] = Field(
+        description="The languages that can run right now. Hide the run buttons for the "
+        "others: that code can still be handed in"
+    )
+    starter: dict[str, str] = Field(
+        description="First code for each language. Show it while `work.code` is empty. "
+        "Can be empty"
+    )
+    sample_tests: list[CodeTest] = Field(
+        description="Examples. When empty, only own input can be run"
+    )
+
+
 class WorkTaskRead(BaseModel):
     attempt_id: str
     state: AttemptState
@@ -71,6 +89,10 @@ class WorkTaskRead(BaseModel):
     file_types: list[FileType]
     accepted_extensions: list[str] = Field(
         description="For the file picker, such as `.pdf`"
+    )
+    code_task: CodeTask | None = Field(
+        description="Only when `submit_as` has `code`. Run the code with `POST "
+        "/candidate/attempts/{attempt_id}/run`. Null after submitting"
     )
     project: ProjectTask | None = Field(
         description="Only when `submit_as` has `project`. Null after submitting"

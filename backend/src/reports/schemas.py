@@ -421,8 +421,8 @@ class TestAnswerRead(BaseModel):
     saved_at: datetime | None
     mark: MarkRead | None = Field(description="Null when hidden or not finished")
     code_result: CodeResult | None = Field(
-        description="Only for `code`: the hidden tests. Null when hidden, not run yet, or "
-        "when a person has to mark it"
+        description="Only for older `code` answers: the hidden tests. Code of a test is no "
+        "longer run, so it is null for new ones: `mark` has the reason and the quote of AI"
     )
 
 
@@ -484,6 +484,10 @@ class AttemptAnswers(BaseModel):
     work: WorkRead | None = Field(
         description="Work task: what was handed in. Open a file with "
         "`GET /applications/{application_id}/work-files/{file_id}/link`"
+    )
+    code_result: CodeResult | None = Field(
+        description="Work task with code: the hidden tests. Null before they ran, without "
+        "hidden tests, or while marks are hidden"
     )
     project_result: ProjectResult | None = Field(
         description="Work task with a project: the hidden tests. Null before they ran, "

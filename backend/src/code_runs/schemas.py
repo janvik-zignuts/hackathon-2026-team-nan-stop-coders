@@ -5,7 +5,6 @@ from pydantic import AfterValidator, BaseModel, Field
 from src.attempts.constants import MAX_CODE_LENGTH
 from src.code_runs.constants import MAX_CUSTOM_INPUT, RunStatus, TestStatus
 from src.questions.constants import CodeLanguage
-from src.schemas import IdStr
 
 
 def _remove_null_characters(value: str) -> str:
@@ -20,13 +19,13 @@ SafeText = Annotated[str, AfterValidator(_remove_null_characters)]
 
 
 class RunRequest(BaseModel):
-    question_id: IdStr
     language: CodeLanguage
     code: SafeText = Field(min_length=1, max_length=MAX_CODE_LENGTH)
     custom_input: SafeText | None = Field(
         default=None,
         max_length=MAX_CUSTOM_INPUT,
-        description="The candidate's own input. Without it, the examples are used",
+        description="The candidate's own input, which can be empty text. Null: the "
+        "examples are used",
     )
 
 
@@ -41,7 +40,6 @@ class RunResult(BaseModel):
 
 class RunRead(BaseModel):
     id: str
-    question_id: str
     status: RunStatus = Field(
         description="`running`: load again every second. `failed`: offer to run again"
     )
@@ -71,13 +69,6 @@ class CodeResult(BaseModel):
     total: int
     compile_error: str
     note: str = Field(
-        description="AI about the quality of the code. It never changes the mark"
+        description="Only for older tests: AI about the quality of the code. Else empty"
     )
     tests: list[HiddenTestResult]
-
-
-# What the AI returns
-
-
-class SuggestedNote(BaseModel):
-    note: str = Field(description="One to three short sentences about the code")

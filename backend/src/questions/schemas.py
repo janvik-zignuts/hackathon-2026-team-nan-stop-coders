@@ -84,21 +84,30 @@ class CodeTest(BaseModel):
     output: CodeText = Field(description="What the program must print")
 
 
-class CodeContent(BaseModel):
-    starter: dict[CodeLanguage, StarterCode] = Field(
+Starter = Annotated[
+    dict[CodeLanguage, StarterCode],
+    Field(
         min_length=1,
         description="Code the candidate starts from, for each allowed language",
         examples=[{"python": "def solve():\n    pass"}],
-    )
+    ),
+]
+
+
+class CodeContent(BaseModel):
+    """Code in an online test is not run: AI reads it and suggests the mark."""
+
+    starter: Starter
     sample_tests: list[CodeTest] = Field(
-        min_length=1,
+        default=[],
         max_length=MAX_SAMPLE_TESTS,
-        description="Shown to the candidate",
+        description="Examples that the candidate can read. Can be empty",
     )
     hidden_tests: list[CodeTest] = Field(
-        min_length=1,
+        default=[],
         max_length=MAX_HIDDEN_TESTS,
-        description="Used for marking. Never shown to the candidate",
+        description="Not used any more, so do not ask for them. Older questions can "
+        "still have some. Never shown to the candidate",
     )
 
 
@@ -359,7 +368,6 @@ class SuggestedCodeTest(BaseModel):
 class SuggestedCode(BaseModel):
     starter: list[SuggestedStarter]
     sample_tests: list[SuggestedCodeTest]
-    hidden_tests: list[SuggestedCodeTest]
 
 
 class SuggestedTestQuestion(BaseModel):
