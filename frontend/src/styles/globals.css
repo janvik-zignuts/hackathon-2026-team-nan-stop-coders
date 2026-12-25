@@ -148,6 +148,184 @@
   --animate-take-seat: take-seat 0.9s cubic-bezier(0.3, 1.3, 0.5, 1) backwards;
   --animate-logo-bar: logo-bar 0.8s cubic-bezier(0.3, 1.5, 0.5, 1) backwards;
   --animate-logo-say: logo-say 0.5s ease-in-out 6 alternate;
+  /* The header logo: the bars rise, then keep talking. */
+  --animate-logo-live:
+    logo-bar 0.8s cubic-bezier(0.3, 1.5, 0.5, 1) backwards, logo-say 0.9s ease-in-out infinite alternate;
+  /* The hero: the interviewers take turns, 3 seconds each. */
+  --animate-turn-bubble: turn-bubble 9s ease-in-out infinite;
+  --animate-turn-speak: turn-speak 9s linear infinite;
+  --animate-turn-quiet: turn-quiet 9s linear infinite;
+
+  /* The interview room of the landing page. */
+  --animate-turn-timer: turn-timer 6s linear forwards;
+  --animate-sound-ring: sound-ring 2s ease-out infinite;
+  --animate-breathe: breathe 3.6s ease-in-out infinite alternate;
+  --animate-float: float 3s ease-in-out infinite alternate;
+  --animate-dot: dot 0.6s ease-in-out infinite alternate;
+  --animate-step: step 6s ease-in-out infinite;
+  --animate-step-glow: step-glow 6s linear infinite;
+  --animate-step-fill: step-fill 6s linear infinite;
+  --animate-ring-fill: ring-fill 3s ease-in-out infinite alternate;
+  --animate-nudge: nudge 0.8s ease-in-out infinite alternate;
+  --animate-arc-lift: arc-lift 6s linear infinite;
+  --animate-blink-step: blink-step 2.4s ease-in-out infinite;
+  --animate-highlight: highlight 4s ease-in-out infinite;
+
+  @keyframes arc-lift {
+    0%,
+    32% {
+      stroke-width: 38px;
+    }
+    36%,
+    97% {
+      stroke-width: 26px;
+    }
+  }
+
+  /* A light runs along the filled parts of a score. */
+  @keyframes blink-step {
+    20% {
+      opacity: 0.55;
+    }
+    40% {
+      opacity: 1;
+    }
+  }
+
+  /* A marker pen goes over the words, again and again. */
+  @keyframes highlight {
+    0% {
+      background-size: 0% 100%;
+    }
+    40%,
+    100% {
+      background-size: 100% 100%;
+    }
+  }
+
+  @keyframes step-glow {
+    0%,
+    32% {
+      border-color: var(--primary);
+    }
+    36%,
+    97% {
+      border-color: transparent;
+    }
+  }
+
+  @keyframes step-fill {
+    0% {
+      transform: scaleX(0);
+    }
+    32% {
+      transform: scaleX(1);
+    }
+    34%,
+    100% {
+      transform: scaleX(0);
+    }
+  }
+
+  @keyframes ring-fill {
+    from {
+      stroke-dasharray: 12 100;
+    }
+  }
+
+  @keyframes nudge {
+    from {
+      translate: 0 -50%;
+    }
+    to {
+      translate: 5px -50%;
+    }
+  }
+
+  @keyframes turn-timer {
+    from {
+      transform: scaleX(0);
+    }
+  }
+
+  @keyframes sound-ring {
+    from {
+      opacity: 0.9;
+    }
+    to {
+      opacity: 0;
+      transform: scale(1.45);
+    }
+  }
+
+  @keyframes breathe {
+    to {
+      transform: translateY(-4px) scale(1.03);
+    }
+  }
+
+  @keyframes float {
+    to {
+      transform: translateY(-10px);
+    }
+  }
+
+  @keyframes dot {
+    to {
+      opacity: 0.35;
+      transform: translateY(-4px);
+    }
+  }
+
+  @keyframes step {
+    0%,
+    33%,
+    100% {
+      transform: scale(1);
+    }
+    16% {
+      transform: scale(1.18);
+    }
+  }
+
+  /* Middle seat, right seat, left seat. The seats are 130 units apart. */
+  @keyframes turn-bubble {
+    0%,
+    29%,
+    100% {
+      transform: translateX(0);
+    }
+    33%,
+    62% {
+      transform: translateX(130px);
+    }
+    66%,
+    95% {
+      transform: translateX(-130px);
+    }
+  }
+
+  @keyframes turn-speak {
+    0%,
+    32% {
+      opacity: 1;
+    }
+    33.4%,
+    99% {
+      opacity: 0;
+    }
+  }
+
+  @keyframes turn-quiet {
+    0%,
+    32% {
+      opacity: 0;
+    }
+    33.4%,
+    99% {
+      opacity: 1;
+    }
+  }
 
   @keyframes voice {
     to {

@@ -110,10 +110,16 @@ Never put white text on sun, coral, mint or a status background. `border` (1.34 
 `src/styles/globals.css` is the only place for tokens. It maps them to the shadcn variable names and to Tailwind with `@theme`. Extend it there; do not add a second token file.
 
 - Focus: a 2px `ring` outline with a 2px offset on every focusable element. On teal, use white (`outline-primary-foreground`).
-- Motion: keep it short and purposeful. Everything stops within 5 seconds, except the speaking wave, which has a pause button. All animation is off with `prefers-reduced-motion`.
+- Motion: keep it short and purposeful. Everything stops within 5 seconds, except the speaking wave and the landing page's header logo, hero interviewers and interview room, which loop with no pause button. All animation is off with `prefers-reduced-motion`.
 - Scrolling: Lenis smooths the mouse wheel on every page. Touch and keyboard scrolling stay native. Dialogs and menus keep their own.
 - Landing page: content rises into place once as it scrolls into view, and each picture plays once. Everything is visible without JavaScript and with reduced motion.
-- The logo's bars rise once when it appears, and bounce when the pointer is over it. The auth illustration's voice bars pulse for under 3 seconds.
+- The logo's bars rise once when it appears, and bounce when the pointer is over it. In the landing header and footer (`isLive`) they keep moving.
+- Landing "Pick a field": the interviewers take turns every 6 seconds. The turn waits while the pointer or keyboard focus is in the room. The speaker has sound rings and a voice wave, the others breathe and show listening dots, and the field picture floats. With reduced motion nothing moves and nobody takes turns by itself. The selected field stays in place. Under the room, three step cards light up in turn, 2 seconds each.
+- Landing rounds: a wheel of the score weights and three round cards light up in turn, 2 seconds each.
+- Landing report: on teal. A light runs along the score blocks, the key words of the quote are marked again and again, and the three decisions pulse in turn.
+- Landing candidates: six white cards on sun, icons float. Plans: the fitting plan is filled teal and stays in place; every plan has a register button. Questions: each is its own card, the open one has a teal edge; a floating picture sits under the title.
+- Landing end: the closing call is a teal card on white with the interviewers, and the footer is light, so they read as two blocks. A floating back-to-top button appears after 400px, with a ring for how far the page is read and a "Back to top" tooltip.
+- Landing hero: the speech bubble moves between the three interviewers every 3 seconds, and the one who has it talks. The auth illustration's voice bars pulse for under 3 seconds.
 - Test forced colors: controls keep a visible border.
 
 ## 6. Layout and geometry

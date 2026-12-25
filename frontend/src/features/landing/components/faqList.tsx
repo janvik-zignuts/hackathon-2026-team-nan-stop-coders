@@ -19,7 +19,7 @@ export function FaqList() {
     });
 
   return (
-    <div>
+    <div className="flex flex-col gap-3">
       {FAQS.map(({ question, answer }) => (
         <FaqItem
           key={question}

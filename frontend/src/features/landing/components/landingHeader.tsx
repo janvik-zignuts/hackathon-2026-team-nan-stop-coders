@@ -13,7 +13,7 @@ export function LandingHeader() {
     <header>
       <Container className="flex min-h-16 items-center gap-2 lg:min-h-20">
         <a href="#main" aria-label="Verviq AI, top of the page" className="py-2">
-          <Logo className="text-[1.56rem]" />
+          <Logo isLive className="text-[1.56rem]" />
         </a>
         <nav aria-label="Main" className="ms-auto hidden lg:block">
           <ul className="flex gap-1">

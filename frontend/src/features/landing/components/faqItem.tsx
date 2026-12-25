@@ -54,7 +54,7 @@ export function FaqItem({ question, answer, isOpen, onOpenChange, defaultOpen }:
       ref={details}
       open={defaultOpen}
       data-reveal
-      className="border-b"
+      className="rounded-xl border-2 border-transparent bg-muted px-5 transition-colors duration-300 open:border-primary open:bg-background"
       // The browser can also open it, for example for a match in "Find in page".
       onToggle={(event) => onOpenChange(event.currentTarget.open)}
     >
@@ -63,16 +63,17 @@ export function FaqItem({ question, answer, isOpen, onOpenChange, defaultOpen }:
           event.preventDefault();
           onOpenChange(!isOpen);
         }}
-        className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 pe-1.5 text-lg font-bold [&::-webkit-details-marker]:hidden"
+        className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 text-lg font-bold [&::-webkit-details-marker]:hidden"
       >
         {question}
-        <PlusIcon
-          aria-hidden
+        <span
           className={cn(
-            'size-5 shrink-0 transition-transform duration-450 ease-in-out motion-reduce:transition-none',
-            isOpen && 'rotate-45',
+            'flex size-9 shrink-0 items-center justify-center rounded-full transition-[rotate,background-color,color] duration-450 ease-in-out motion-reduce:transition-none',
+            isOpen ? 'rotate-45 bg-primary text-primary-foreground' : 'bg-background',
           )}
-        />
+        >
+          <PlusIcon aria-hidden className="size-5" />
+        </span>
       </summary>
       <div ref={panel} className="overflow-hidden">
         <p className="max-w-[68ch] pb-5 md:pe-10">{answer}</p>

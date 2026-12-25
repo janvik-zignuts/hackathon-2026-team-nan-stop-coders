@@ -1,30 +1,36 @@
-import { ArrowUpIcon } from 'lucide-react';
+import { MailIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { Logo } from '@/components/logo';
 import { LOGIN_PATHS } from '@/lib/rbac/routes';
 
 import { NAV_LINKS } from '../content';
+import { BackToTop } from './backToTop';
 import { Container } from './landingSection';
 
-const titleClass = 'text-lg md:text-lg';
+const titleClass = 'text-sm font-extrabold tracking-widest text-primary uppercase md:text-sm';
 const linkClass =
-  'inline-flex min-h-11 items-center gap-2 underline-offset-4 hover:underline focus-visible:outline-primary-foreground';
+  'inline-flex min-h-11 items-center font-bold text-muted-foreground underline-offset-4 transition-[color,translate] hover:translate-x-1 hover:text-primary hover:underline motion-reduce:transition-none';
+
+const ORGANISATION_LINKS = [
+  { href: '/register', label: 'Register' },
+  { href: LOGIN_PATHS.organisation, label: 'Log in' },
+];
 
 export function LandingFooter() {
   return (
-    <footer className="bg-primary-hover text-primary-foreground">
-      <Container className="pt-14 pb-6 md:pt-18">
-        <div className="grid gap-x-12 gap-y-10 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)]">
+    <footer className="border-t bg-muted">
+      <Container className="pt-14 md:pt-18">
+        <div className="grid gap-x-12 gap-y-10 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.5fr)]">
           <div className="flex flex-col items-start gap-4">
-            <Logo tone="onPrimary" className="text-[1.56rem]" />
-            <p className="max-w-80">Three AI interviewers ask. You decide who to hire.</p>
+            <Logo isLive className="text-[1.56rem]" />
+            <p className="max-w-72 text-muted-foreground">Three AI interviewers ask. You decide who to hire.</p>
           </div>
           <nav aria-labelledby="footer-product">
             <h2 id="footer-product" className={titleClass}>
               Product
             </h2>
-            <ul className="mt-2">
+            <ul className="mt-3">
               {NAV_LINKS.map(({ href, label }) => (
                 <li key={href}>
                   <a href={href} className={linkClass}>
@@ -38,36 +44,34 @@ export function LandingFooter() {
             <h2 id="footer-organisations" className={titleClass}>
               For organisations
             </h2>
-            <ul className="mt-2">
-              <li>
-                <Link href="/register" className={linkClass}>
-                  Register
-                </Link>
-              </li>
-              <li>
-                <Link href={LOGIN_PATHS.organisation} className={linkClass}>
-                  Log in
-                </Link>
-              </li>
+            <ul className="mt-3">
+              {ORGANISATION_LINKS.map(({ href, label }) => (
+                <li key={href}>
+                  <Link href={href} className={linkClass}>
+                    {label}
+                  </Link>
+                </li>
+              ))}
             </ul>
           </nav>
-          <div>
-            <h2 className={titleClass}>For candidates</h2>
-            <p className="mt-4 max-w-80">
+          <div className="self-start rounded-xl bg-background p-6">
+            <span className="mb-4 flex size-12 items-center justify-center rounded-lg bg-sun text-sun-foreground">
+              <MailIcon aria-hidden className="size-6" />
+            </span>
+            <h2 className="text-lg md:text-lg">For candidates</h2>
+            <p className="mt-2 text-muted-foreground">
               Coming for an interview? You do not need an account. Open the link in your invite.
             </p>
           </div>
         </div>
-        <div className="mt-12 flex flex-wrap items-center justify-between gap-x-10 gap-y-2 border-t border-primary-foreground/25 pt-4">
+        {/* The space at the end keeps the floating button clear of the text. */}
+        <div className="mt-12 flex flex-wrap items-center justify-between gap-x-10 gap-y-2 border-t py-6 pe-20 text-sm text-muted-foreground">
           {/* Written out: reading the clock would stop this page from being static. */}
           <p>© 2026 Verviq AI</p>
-          {/* "#top" is the top of the page in every browser and in Lenis. It needs no element with that id. */}
-          <a href="#top" className={`${linkClass} font-bold`}>
-            Back to top
-            <ArrowUpIcon aria-hidden className="size-5" />
-          </a>
+          <p>The AI never hires or rejects anyone.</p>
         </div>
       </Container>
+      <BackToTop />
     </footer>
   );
 }

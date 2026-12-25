@@ -9,7 +9,28 @@ const EYES = (
   </g>
 );
 
-function Mouth({ isSpeaking, light = false }: { isSpeaking: boolean; light?: boolean }) {
+type MouthProps = {
+  isSpeaking: boolean;
+  light?: boolean;
+  /** Takes turns in a 9 second loop, starting at this many seconds into it (zero or less). */
+  turnDelay?: number;
+};
+
+function Mouth({ isSpeaking, light = false, turnDelay }: MouthProps) {
+  if (turnDelay !== undefined) {
+    const style = { animationDelay: `${turnDelay}s` };
+    return (
+      <>
+        {/* Without motion only the smile shows. */}
+        <g className="motion-safe:animate-turn-quiet" style={style}>
+          <Mouth isSpeaking={false} light={light} />
+        </g>
+        <g className="opacity-0 motion-safe:animate-turn-speak" style={style}>
+          <Mouth isSpeaking light={light} />
+        </g>
+      </>
+    );
+  }
   if (isSpeaking)
     return (
       <ellipse
@@ -18,8 +39,6 @@ function Mouth({ isSpeaking, light = false }: { isSpeaking: boolean; light?: boo
         rx={6}
         ry={light ? 4 : 5}
         className={`origin-center [transform-box:fill-box] motion-safe:animate-mouth ${light ? 'fill-(--art-mouth-light)' : 'fill-(--art-mouth)'}`}
-        // The pause button sets this on a parent.
-        style={{ animationPlayState: 'var(--voice-state, running)' }}
       />
     );
   return (
@@ -86,6 +105,14 @@ const PEOPLE: Record<InterviewerId, (mouth: Omit<Parameters<typeof Mouth>[0], 'l
 };
 
 /** One AI interviewer, drawn in a 120 by 124 space. Put it inside an `<svg>`. */
-export function Interviewer({ id, isSpeaking = false }: { id: InterviewerId; isSpeaking?: boolean }) {
-  return PEOPLE[id]({ isSpeaking });
+export function Interviewer({
+  id,
+  isSpeaking = false,
+  turnDelay,
+}: {
+  id: InterviewerId;
+  isSpeaking?: boolean;
+  turnDelay?: number;
+}) {
+  return PEOPLE[id]({ isSpeaking, turnDelay });
 }

@@ -161,9 +161,9 @@ const ART: Record<FieldId, ReactNode> = {
   ),
 };
 
-export function FieldArt({ field }: { field: FieldId }) {
+export function FieldArt({ field, className }: { field: FieldId; className: string }) {
   return (
-    <svg aria-hidden data-motion="pop" viewBox="0 0 120 120" className="size-55">
+    <svg aria-hidden data-motion="pop" viewBox="0 0 120 120" className={className}>
       {ART[field]}
     </svg>
   );

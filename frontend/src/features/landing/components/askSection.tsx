@@ -8,7 +8,8 @@ export function AskSection() {
         <div className="flex max-w-180 flex-col gap-2">
           <SectionTitle id="ask-title">Pick a field and see what they ask</SectionTitle>
           <Lead>
-            One interviewer speaks at a time. They follow up on answers and give a hint when a candidate is stuck.
+            Every candidate for a job is scored on the same points. Three interviewers ask and follow up, and you decide
+            who to hire.
           </Lead>
         </div>
         <AskPanel />

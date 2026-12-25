@@ -17,9 +17,11 @@ type LogoProps = {
   tone?: 'default' | 'onPrimary';
   /** Set the size with a font size: the mark and the spacing follow it. */
   className?: string;
+  /** The bars keep moving. */
+  isLive?: boolean;
 };
 
-export function Logo({ tone = 'default', className }: LogoProps) {
+export function Logo({ tone = 'default', className, isLive = false }: LogoProps) {
   const isOnPrimary = tone === 'onPrimary';
   return (
     <span
@@ -39,13 +41,21 @@ export function Logo({ tone = 'default', className }: LogoProps) {
             height={22}
             rx={3}
             className={cn(
-              'origin-center animate-logo-bar [transform-box:fill-box] motion-reduce:animate-none',
+              'origin-center [transform-box:fill-box] motion-reduce:animate-none',
+              isLive ? 'animate-logo-live' : 'animate-logo-bar',
               // Hovering makes the bars speak, all together.
-              'motion-safe:group-hover/logo:animate-logo-say motion-safe:group-hover/logo:[animation-delay:0ms]!',
+              !isLive &&
+                'motion-safe:group-hover/logo:animate-logo-say motion-safe:group-hover/logo:[animation-delay:0ms]!',
               index === MIDDLE && (isOnPrimary ? 'fill-sun' : 'fill-logo-accent'),
               index !== MIDDLE && (isOnPrimary ? 'fill-primary-foreground' : 'fill-primary'),
             )}
-            style={{ '--logo-bar-start': `${start}px`, animationDelay: `${index * 80}ms` } as CSSProperties}
+            style={
+              {
+                '--logo-bar-start': `${start}px`,
+                // Live: the second delay starts the talking after the rise, one bar after another.
+                animationDelay: isLive ? `${index * 80}ms, ${1100 + index * 150}ms` : `${index * 80}ms`,
+              } as CSSProperties
+            }
           />
         ))}
       </svg>

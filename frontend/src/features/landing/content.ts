@@ -23,6 +23,11 @@ export const FIELDS = [
       kabir: 'A payment request is sent twice. How do you stop a double charge?',
       ritu: 'A release is late and a client is waiting. What do you tell them first?',
     },
+    followUps: {
+      anaya: 'What did you check first, and why?',
+      kabir: 'What if both requests arrive at the same moment?',
+      ritu: 'What would you leave out of that message?',
+    },
   },
   {
     id: 'management',
@@ -31,6 +36,11 @@ export const FIELDS = [
       anaya: 'How do you give feedback to someone senior to you?',
       kabir: 'Two teams need the same person this week. How do you choose?',
       ritu: 'Your project will miss its budget. When do you raise it, and how?',
+    },
+    followUps: {
+      anaya: 'How did they take it?',
+      kabir: 'What would change your choice?',
+      ritu: 'What options would you bring with you?',
     },
   },
   {
@@ -41,6 +51,11 @@ export const FIELDS = [
       kabir: 'A contract has no exit clause. What do you advise first?',
       ritu: 'A partner disagrees with your view. How do you make your case?',
     },
+    followUps: {
+      anaya: 'Give us an example of what you said.',
+      kabir: 'What if the other side refuses to add one?',
+      ritu: 'What if they still disagree?',
+    },
   },
   {
     id: 'commerce',
@@ -49,6 +64,11 @@ export const FIELDS = [
       anaya: 'Tell us about a time you found your own mistake.',
       kabir: 'The bank balance and the books do not match. Where do you start?',
       ritu: 'A manager wants a payment made without a bill. What do you do?',
+    },
+    followUps: {
+      anaya: 'What did you change afterwards?',
+      kabir: 'What if the difference is very small?',
+      ritu: 'What if the manager insists?',
     },
   },
   {
@@ -59,6 +79,11 @@ export const FIELDS = [
       kabir: 'A buyer says the price is too high. What do you ask next?',
       ritu: 'You can keep only one campaign. How do you pick it?',
     },
+    followUps: {
+      anaya: 'What keeps you going on a bad week?',
+      kabir: 'What if they will not give a reason?',
+      ritu: 'Which number would prove you right?',
+    },
   },
   {
     id: 'design',
@@ -67,6 +92,11 @@ export const FIELDS = [
       anaya: 'Tell us about feedback that changed your work.',
       kabir: 'Users miss the main button. How do you find out why?',
       ritu: 'The deadline moved up a week. What do you leave out?',
+    },
+    followUps: {
+      anaya: 'What did you do differently next time?',
+      kabir: 'What would you test first?',
+      ritu: 'How do you explain that cut to the client?',
     },
   },
   {
@@ -77,6 +107,11 @@ export const FIELDS = [
       kabir: 'A part fails after 200 hours of use. How do you find the cause?',
       ritu: 'Safety checks will delay the handover. What do you decide?',
     },
+    followUps: {
+      anaya: 'How did you know they understood?',
+      kabir: 'What if you cannot make it fail again?',
+      ritu: 'Who do you tell, and when?',
+    },
   },
   {
     id: 'education',
@@ -85,6 +120,11 @@ export const FIELDS = [
       anaya: 'What do you do when a class loses interest?',
       kabir: 'Half the class fails a test. What do you change next?',
       ritu: 'A parent disagrees with a grade. How do you respond?',
+    },
+    followUps: {
+      anaya: 'How can you tell that it worked?',
+      kabir: 'What if the next test goes the same way?',
+      ritu: 'What would you show the parent?',
     },
   },
   {
@@ -95,8 +135,19 @@ export const FIELDS = [
       kabir: 'Two patients need help at once. How do you decide who is first?',
       ritu: 'You notice a colleague skip a safety step. What do you do?',
     },
+    followUps: {
+      anaya: 'What do you do when that is not enough?',
+      kabir: 'What if their condition changes while you wait?',
+      ritu: 'What if they say it is fine?',
+    },
   },
-] as const satisfies readonly { id: string; name: string; questions: Record<InterviewerId, string> }[];
+] as const satisfies readonly {
+  id: string;
+  name: string;
+  questions: Record<InterviewerId, string>;
+  /** Examples of a second question. The real one depends on the candidate's answer. */
+  followUps: Record<InterviewerId, string>;
+}[];
 
 export type FieldId = (typeof FIELDS)[number]['id'];
 

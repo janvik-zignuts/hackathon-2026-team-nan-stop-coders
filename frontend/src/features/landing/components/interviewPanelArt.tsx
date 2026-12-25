@@ -1,32 +1,51 @@
 import { Interviewer } from './interviewer';
 
 const SEATS = [
-  { id: 'anaya', center: 70, circle: 'fill-coral-soft' },
-  { id: 'kabir', center: 200, circle: 'fill-secondary' },
-  { id: 'ritu', center: 330, circle: 'fill-sun-soft' },
+  { id: 'anaya', center: 70, circle: 'fill-coral-soft', turnDelay: -3 },
+  { id: 'kabir', center: 200, circle: 'fill-secondary', turnDelay: 0 },
+  { id: 'ritu', center: 330, circle: 'fill-sun-soft', turnDelay: -6 },
 ] as const;
 
-/** The hero picture. The interviewers take their seats one after another when the page opens. */
+// The voice in the speech bubble.
+const VOICE = [
+  { x: 176, y: 18, height: 14 },
+  { x: 186, y: 13, height: 24 },
+  { x: 196, y: 10, height: 30 },
+  { x: 206, y: 14, height: 22 },
+  { x: 216, y: 19, height: 12 },
+];
+
+/** The hero picture. The interviewers take their seats when the page opens, then speak in turn. */
 export function InterviewPanelArt({ className }: { className?: string }) {
   return (
     <svg role="img" aria-label="Three AI interviewers sitting at a table" viewBox="0 0 400 230" className={className}>
-      <rect className="fill-sun" x={150} y={4} width={100} height={42} rx={21} />
-      <path className="fill-sun" d="M192 44h20l-14 14z" />
-      <g className="fill-sun-foreground" data-motion="beat">
-        <rect x={176} y={18} width={5} height={14} rx={2.5} />
-        <rect x={186} y={13} width={5} height={24} rx={2.5} />
-        <rect x={196} y={10} width={5} height={30} rx={2.5} />
-        <rect x={206} y={14} width={5} height={22} rx={2.5} />
-        <rect x={216} y={19} width={5} height={12} rx={2.5} />
+      {/* The bubble moves to whoever is speaking. */}
+      <g className="motion-safe:animate-turn-bubble">
+        <rect className="fill-sun" x={150} y={4} width={100} height={42} rx={21} />
+        <path className="fill-sun" d="M192 44h20l-14 14z" />
+        <g className="fill-sun-foreground">
+          {VOICE.map(({ x, y, height }, index) => (
+            <rect
+              key={x}
+              x={x}
+              y={y}
+              width={5}
+              height={height}
+              rx={2.5}
+              className="origin-center [transform-box:fill-box] motion-safe:animate-voice"
+              style={{ animationDelay: `${index * -0.3}s` }}
+            />
+          ))}
+        </g>
       </g>
-      {SEATS.map(({ id, center, circle }, index) => (
+      {SEATS.map(({ id, center, circle, turnDelay }, index) => (
         <g key={id}>
           <circle className={circle} cx={center} cy={122} r={54} />
           {/* This svg clips at the table, so each person comes up from behind it. */}
           <svg x={center - 54} y={62} width={108} height={118} viewBox="0 0 120 124">
             {/* CSS and not GSAP: it starts with the first paint, before any JavaScript has loaded. */}
             <g className="motion-safe:animate-take-seat" style={{ animationDelay: `${index * 140}ms` }}>
-              <Interviewer id={id} />
+              <Interviewer id={id} turnDelay={turnDelay} />
             </g>
           </svg>
         </g>
