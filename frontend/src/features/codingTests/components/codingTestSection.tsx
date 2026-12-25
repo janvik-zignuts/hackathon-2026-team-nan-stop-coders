@@ -23,7 +23,6 @@ export function CodingTestSection() {
   return (
     <>
       <PageHeader
-        backLink={{ href: '/templates/coding', label: 'Back to coding problems' }}
         title="Set up a coding test"
         description={data && `${data.test.jobTitle}. Every candidate for this position gets the same test.`}
       />

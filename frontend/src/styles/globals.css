@@ -555,6 +555,11 @@
     @apply bg-background text-foreground;
   }
 
+  /* Keeps focused and linked-to content clear of the app's sticky header. */
+  html:has([data-app-header]) {
+    scroll-padding-top: 5.5rem;
+  }
+
   /* Thin, theme-coloured native scrollbar. `.no-scrollbar` elements opt out. */
   html {
     scrollbar-width: thin;

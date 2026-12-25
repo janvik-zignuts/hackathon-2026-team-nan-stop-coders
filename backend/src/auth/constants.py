@@ -57,7 +57,7 @@ class AuthMessage:
     PROFILE_UPDATED = "Profile updated successfully."
 
     INVALID_CREDENTIALS = "Incorrect email or password."
-    USE_ADMIN_LOGIN = "Please use the admin login page."
+    USE_ADMIN_LOGIN = "This account cannot log in on this page."
     USE_ORGANISATION_LOGIN = "Please use the organisation login page."
     WRONG_CURRENT_PASSWORD = "The current password is incorrect."
     ACCOUNT_LOCKED = "Too many wrong passwords. Please try again in 15 minutes."

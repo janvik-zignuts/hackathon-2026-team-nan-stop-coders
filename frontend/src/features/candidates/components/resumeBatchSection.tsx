@@ -273,7 +273,7 @@ function ResumeBatch({ jobs }: { jobs: JobOption[] }) {
           aria-label={`Details of ${open.filename}`}
           className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 outline-none lg:grid-cols-2 lg:gap-8"
         >
-          <div className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-6">
+          <div className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-24">
             <h2 className="wrap-anywhere">{open.filename}</h2>
             <ResumePreview readingId={open.readingId} filename={open.filename} isWaiting={!open.draft} />
           </div>
