@@ -8,6 +8,7 @@ export const NAV_ICONS: Record<NavHref, NavIconName> = {
   '/admin/users': 'users',
   '/dashboard': 'house',
   '/positions': 'briefcase',
+  '/campaigns': 'megaphone',
   '/candidates': 'users',
   '/templates': 'layers',
   '/discussions': 'message',

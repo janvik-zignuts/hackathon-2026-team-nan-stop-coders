@@ -7,7 +7,7 @@ export type AccountType = 'super_admin' | 'organisation';
  * The backend's starter roles. A role that an organisation creates itself has no code.
  * Candidates are not here: they join by invite link and have no account.
  */
-export type RoleCode = 'organisation_admin' | 'recruiter';
+export type RoleCode = 'organisation_admin' | 'recruiter' | 'interviewer' | 'viewer';
 
 export const getAccountType = (session: Session): AccountType =>
   session.user.is_platform_admin ? 'super_admin' : 'organisation';

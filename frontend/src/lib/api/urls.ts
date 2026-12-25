@@ -36,4 +36,34 @@ export const urls = {
     INVITES: '/team/invites',
     ROLES: '/team/roles',
   },
+  CAMPAIGNS: {
+    LIST: '/campaigns',
+    TEMPLATES: '/campaigns/templates',
+    ONE: (id: string) => `/campaigns/${encodeURIComponent(id)}`,
+    /** Parts of one campaign, such as `skills`, `publish` or `applications`. */
+    PART: (id: string, part: string) => `/campaigns/${encodeURIComponent(id)}/${part}`,
+    TEST_QUESTION: (id: string) => `/test-questions/${encodeURIComponent(id)}`,
+    INTERVIEW_QUESTION: (id: string) => `/interview-questions/${encodeURIComponent(id)}`,
+    BACKGROUND_JOB: (id: string) => `/background-jobs/${encodeURIComponent(id)}`,
+  },
+  APPLICATIONS: {
+    ONE: (id: string) => `/applications/${encodeURIComponent(id)}`,
+    /** Parts of one application, such as `decisions` or `personal-link`. */
+    PART: (id: string, part: string) => `/applications/${encodeURIComponent(id)}/${part}`,
+  },
+  /** No login. */
+  PUBLIC: {
+    CAMPAIGN: (slug: string) => `/public/campaigns/${encodeURIComponent(slug)}`,
+    APPLY: (slug: string) => `/public/campaigns/${encodeURIComponent(slug)}/applications`,
+    LINKS: '/public/links',
+  },
+  /** The candidate's own cookie, not the team's. */
+  CANDIDATE: {
+    SESSION: '/candidate/session',
+    LOGOUT: '/candidate/logout',
+    ME: '/candidate/me',
+    DATA_NOTICE: '/candidate/data-notice',
+    DELETION_REQUEST: '/candidate/deletion-request',
+    ASK_NEW_TIME: '/candidate/interview-window/request',
+  },
 } as const;

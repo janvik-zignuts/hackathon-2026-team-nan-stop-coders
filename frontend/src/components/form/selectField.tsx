@@ -16,6 +16,8 @@ type SelectFieldProps<T extends FieldValues> = {
   labelAction?: ReactNode;
   /** Adds "(optional)" to the label. */
   isOptional?: boolean;
+  /** Shows a star on the label. */
+  required?: boolean;
   disabled?: boolean;
 };
 
@@ -26,6 +28,7 @@ export function SelectField<T extends FieldValues>({
   description,
   labelAction,
   isOptional,
+  required,
   ...selectProps
 }: SelectFieldProps<T>) {
   const id = useId();
@@ -38,7 +41,7 @@ export function SelectField<T extends FieldValues>({
       render={({ field, fieldState }) => (
         <Field data-invalid={fieldState.invalid}>
           <div className="flex flex-wrap items-center justify-between gap-x-3">
-            <FieldLabel htmlFor={id}>
+            <FieldLabel htmlFor={id} required={required}>
               {label}
               {isOptional && <span className="font-normal text-muted-foreground">(optional)</span>}
             </FieldLabel>
@@ -52,6 +55,7 @@ export function SelectField<T extends FieldValues>({
             onValueChange={field.onChange}
             onBlur={field.onBlur}
             aria-invalid={fieldState.invalid}
+            aria-required={required}
             aria-describedby={
               [description && `${id}-description`, fieldState.error && `${id}-error`].filter(Boolean).join(' ') ||
               undefined

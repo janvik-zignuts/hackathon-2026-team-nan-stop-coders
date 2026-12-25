@@ -14,8 +14,6 @@ type AppShellProps = {
   currentHref?: string;
   /** Bottom of the sidebar: the user and account actions. */
   account: ReactNode;
-  /** Beside the menu button on phones, such as the credits left. */
-  topStatus?: ReactNode;
   children: ReactNode;
 };
 
@@ -26,7 +24,7 @@ const SIZES = { '--sidebar-width': '18rem', '--sidebar-width-icon': '4.5rem' } a
 const wasCollapsed = () => typeof document !== 'undefined' && /(^|; )sidebar_state=false(;|$)/.test(document.cookie);
 
 /** Sidebar and main area for signed-in pages. */
-export function AppShell({ context, navItems, currentHref, account, topStatus, children }: AppShellProps) {
+export function AppShell({ context, navItems, currentHref, account, children }: AppShellProps) {
   const [defaultOpen] = useState(() => !wasCollapsed());
   const mainRef = useRef<HTMLElement>(null);
   useRevealOnScroll(mainRef);
@@ -43,10 +41,7 @@ export function AppShell({ context, navItems, currentHref, account, topStatus, c
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between gap-3 border-b bg-card px-4 py-2 md:hidden print:hidden">
           <Logo />
-          <div className="flex items-center gap-3">
-            {topStatus}
-            <SidebarTrigger aria-label="Open menu" />
-          </div>
+          <SidebarTrigger aria-label="Open menu" />
         </header>
         <main
           ref={mainRef}

@@ -7,7 +7,6 @@ import {
   DEMO_RESUME,
   DEMO_SCREEN_SETUP,
 } from '@/constants/demo/candidates';
-import { DEMO_ORGANISATION } from '@/constants/demo/organisation';
 import { ApiError } from '@/lib/api/errors';
 import { demoResponse } from '@/lib/demo/demoResponse';
 
@@ -36,7 +35,6 @@ let candidates = DEMO_CANDIDATES;
 /** Candidates whose third computer is connected. */
 const connected = new Set<string>();
 
-const creditsLeft = DEMO_ORGANISATION.credits.total - DEMO_ORGANISATION.credits.used;
 const isSameEmail = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 function find(id: string): Candidate {
@@ -182,7 +180,6 @@ export const candidatesService = {
         worksUntil,
         templates: templates.map(({ id: templateId, label }) => ({ id: templateId, label })),
         suggestedTemplateId: (templates.find((template) => template.job === job) ?? templates[0]).id,
-        creditsLeft,
       },
       options,
     );
@@ -200,7 +197,6 @@ export const candidatesService = {
     return demoResponse(
       {
         ...setup,
-        creditsLeft,
         stations: stations.map((station) =>
           station.isReady || !connected.has(id) ? station : { ...station, isReady: true, detail: 'Sound works' },
         ),

@@ -11,7 +11,6 @@ import { usePermissions } from '@/lib/rbac/usePermissions';
 
 import { useOrganisationOverview } from '../api/hooks/useOrganisationOverview';
 import { useUpdateOrganisationProfile } from '../api/hooks/useUpdateOrganisationProfile';
-import { CreditsPanel } from './creditsPanel';
 import { OrganisationProfileForm } from './organisationProfileForm';
 
 /** `team` sits beside the profile. The page passes it in, because it belongs to another feature. */
@@ -24,9 +23,8 @@ export function OrganisationSection({ team }: { team?: ReactNode }) {
     <>
       <PageHeader title="Organisation" description={data && `${data.name}, on the ${data.plan} plan.`} />
       <AsyncContent data={data} error={error} onRetry={() => void refetch()} loadingLabel="Loading your organisation…">
-        {({ name, contactEmail, credits }) => (
+        {({ name, contactEmail }) => (
           <>
-            <CreditsPanel credits={credits} />
             <SplitLayout>
               <div className="flex min-w-0 flex-col gap-4">{team}</div>
               <Panel aria-labelledby="profile-title">

@@ -10,6 +10,8 @@ export class ApiError extends Error {
      * needs to find the same request in their log, without the frontend exposing the backend's URL.
      */
     readonly requestId?: string,
+    /** Extra details of a refusal, such as what is still missing before publishing (409). */
+    readonly data?: unknown,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -27,7 +29,7 @@ export function toApiError(body: unknown, status: number, requestId?: string): A
     );
     return new ApiError(status, 'Please check the highlighted fields.', fieldErrors, requestId);
   }
-  return new ApiError(status, message || 'Something went wrong. Please try again.', {}, requestId);
+  return new ApiError(status, message || 'Something went wrong. Please try again.', {}, requestId, data);
 }
 
 // `fetch` itself rejecting (no connection, DNS, CORS) or our own timeout, as opposed to an HTTP error

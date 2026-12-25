@@ -8,7 +8,7 @@ export const MODULES = {
   dashboard: ['read'],
   /** Shown to users as "Positions". */
   campaigns: ['read', 'create', 'update', 'delete'],
-  candidates: ['read', 'create', 'update', 'delete', 'invite'],
+  candidates: ['read', 'create', 'update', 'delete', 'invite', 'review'],
   templates: ['read', 'create', 'update', 'delete', 'approve'],
   interviews: ['read'],
   practicals: ['read'],

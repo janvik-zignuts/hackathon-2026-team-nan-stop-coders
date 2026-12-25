@@ -4,18 +4,24 @@ import { urls } from './urls';
 type Options = { body?: unknown; signal?: AbortSignal };
 
 const TIMEOUT_MS = 15_000;
+// Uploading a file takes longer than asking a question.
+const UPLOAD_TIMEOUT_MS = 60_000;
 
 // A 401 from these is the answer itself, not an expired session.
 const NEVER_REFRESH: readonly string[] = [urls.AUTH.LOGIN, urls.AUTH.REFRESH];
+// Candidates and visitors are not team users: the team's session is none of their business.
+const NOT_TEAM = /^\/(candidate|public)\//;
 
 async function sendJson(method: string, path: string, { body, signal }: Options = {}): Promise<Response> {
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  // The browser writes the Content-Type of a form with files itself.
+  const isForm = body instanceof FormData;
+  const timeout = AbortSignal.timeout(isForm ? UPLOAD_TIMEOUT_MS : TIMEOUT_MS);
   try {
     return await fetch(`/api/v1${path}`, {
       method,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined || isForm ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
     });
   } catch (error) {
     // The caller's own signal (unmount, query cancellation) aborted this: let TanStack Query see
@@ -51,7 +57,8 @@ function refreshSession(): Promise<boolean> {
 
 async function request<T>(method: string, path: string, options?: Options): Promise<T> {
   let response = await sendJson(method, path, options);
-  if (response.status === 401 && !NEVER_REFRESH.includes(path) && (await refreshSession())) {
+  const canRefresh = !NEVER_REFRESH.includes(path) && !NOT_TEAM.test(path);
+  if (response.status === 401 && canRefresh && (await refreshSession())) {
     response = await sendJson(method, path, options);
   }
 
@@ -67,5 +74,5 @@ export const api = {
     request<T>('POST', path, { ...options, body }),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, { body }),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, { body }),
-  delete: <T>(path: string) => request<T>('DELETE', path),
+  delete: <T>(path: string, body?: unknown) => request<T>('DELETE', path, { body }),
 };

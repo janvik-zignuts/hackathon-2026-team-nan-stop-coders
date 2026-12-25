@@ -181,7 +181,7 @@ export function CandidateForm({
                   <ErrorCount />
                   <p className="text-sm text-muted-foreground">
                     {isNew
-                      ? 'Saving is free. 1 credit is used only when the interview starts.'
+                      ? 'Saving sends nothing. You invite the candidate from their profile.'
                       : 'If you change the email, send the invite again from the profile.'}
                   </p>
                 </Panel>

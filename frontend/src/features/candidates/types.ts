@@ -92,7 +92,6 @@ export type InviteSetup = {
   templates: { id: string; label: string }[];
   /** The template made for this candidate's job. */
   suggestedTemplateId: string;
-  creditsLeft: number;
 };
 
 export type Station = {
@@ -109,6 +108,5 @@ export type ScreenSetup = {
   address: string;
   code: string;
   codeMinutes: number;
-  creditsLeft: number;
   stations: Station[];
 };

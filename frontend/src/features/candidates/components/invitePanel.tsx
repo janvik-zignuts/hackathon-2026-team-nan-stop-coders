@@ -4,7 +4,6 @@ import { format } from 'date-fns';
 import { CopyIcon, MailIcon } from 'lucide-react';
 import { useId, useState } from 'react';
 
-import { Note } from '@/components/note';
 import { OptionCard } from '@/components/optionCard';
 import { Panel } from '@/components/panel';
 import { SelectBox } from '@/components/selectBox';
@@ -98,9 +97,6 @@ export function InvitePanel({ candidateId, setup, message, isSending, onCopy, on
       <p role="status" className="empty:hidden">
         {message}
       </p>
-      <Note>
-        <strong>Uses 1 credit when the interview starts.</strong> You have {setup.creditsLeft} left.
-      </Note>
     </Panel>
   );
 }

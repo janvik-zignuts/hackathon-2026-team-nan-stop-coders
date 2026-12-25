@@ -142,7 +142,7 @@ Never put white text on sun, coral, mint or a status background. `border` (1.34 
 - Heights: button 44px, field 48px, checkbox 24px in a 44px row.
 - 1px borders. Shadows only on menus, popovers and dialogs.
 - Mobile first: one column by default. Add columns when the content fits, not for a device name.
-- Workspace: a 264px side menu and the main area, at most 1232px wide. Below 768px the side menu becomes a drawer, opened from a top bar. An organisation's credits show above the account in the menu, and in the top bar on phones.
+- Workspace: a 264px side menu and the main area, at most 1232px wide. Below 768px the side menu becomes a drawer, opened from a top bar. At the bottom of the menu: one row with the person's initials, name and role that opens their account, and Log out. Credits are not shown until the backend has them, although the UI artifact still draws them.
 - From 820px (the `panel:` breakpoint) workspace screens get more padding and wider columns.
 - A main column with a side column (`SplitLayout`) stacks below 1024px, because the side menu already takes 264px.
 - **Auth pages** (`src/features/auth/components/authLayout.tsx`): brand panel and form side by side from 1024px. Below that, a short brand panel sits above the form. The form is at most 440px wide. The illustration hides on very short screens, so the form stays in reach.

@@ -130,7 +130,7 @@ export function ImportReview({ file, jobs, isSaving, onCancel, onSave }: ImportR
         <Button type="button" className="self-start" disabled={isSaving} aria-busy={isSaving} onClick={save}>
           {chosen.length ? `Save ${countCandidates(chosen.length)}` : 'Save candidates'}
         </Button>
-        <p className="text-sm">Saving is free and sends nothing. 1 credit is used only when an interview starts.</p>
+        <p className="text-sm">Saving sends nothing.</p>
       </Panel>
     </div>
   );

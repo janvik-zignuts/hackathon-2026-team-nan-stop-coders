@@ -24,6 +24,7 @@ export type SelectBoxProps = {
   ref?: Ref<HTMLButtonElement>;
   'aria-label'?: string;
   'aria-invalid'?: boolean;
+  'aria-required'?: boolean;
   'aria-describedby'?: string;
 };
 

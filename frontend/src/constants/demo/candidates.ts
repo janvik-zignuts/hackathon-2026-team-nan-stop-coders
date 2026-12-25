@@ -538,7 +538,7 @@ export const DEMO_INVITE = {
   ],
 };
 
-export const DEMO_SCREEN_SETUP: Omit<ScreenSetup, 'creditsLeft'> = {
+export const DEMO_SCREEN_SETUP: ScreenSetup = {
   address: 'verviq.example/screen',
   code: '482 617',
   codeMinutes: 30,
