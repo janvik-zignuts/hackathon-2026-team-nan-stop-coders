@@ -73,6 +73,7 @@ export const urls = {
   },
   ANALYTICS: {
     DASHBOARD: '/analytics/dashboard',
+    CAMPAIGN: (id: string) => `/analytics/campaigns/${encodeURIComponent(id)}`,
   },
   /** Super admin only. */
   PLATFORM: {
@@ -102,7 +103,6 @@ export const urls = {
     CANCEL_ORDER: (id: string) => `/platform/orders/${encodeURIComponent(id)}/cancel`,
     ORDER_PAYMENT: (id: string) => `/platform/orders/${encodeURIComponent(id)}/payment`,
     PAYMENTS: '/platform/payments',
-    REFUND_PAYMENT: (id: string) => `/platform/payments/${encodeURIComponent(id)}/refund`,
     INVOICES: '/platform/invoices',
     INVOICE: (id: string) => `/platform/invoices/${encodeURIComponent(id)}`,
     INTERVIEWERS: '/platform/ai-interviewers',

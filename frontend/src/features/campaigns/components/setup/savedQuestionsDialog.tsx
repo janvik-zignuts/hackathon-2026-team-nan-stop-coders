@@ -7,10 +7,9 @@ import { AsyncContent } from '@/components/asyncContent';
 import { Modal, ModalCancel, ModalFooter } from '@/components/modal';
 import { OptionCard } from '@/components/optionCard';
 import { PageControls } from '@/components/pageControls';
+import { SearchInput } from '@/components/searchInput';
 import { SelectField } from '@/components/selectField';
-import { TextInput } from '@/components/textInput';
 import { Button } from '@/components/ui/button';
-import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
 import { notify } from '@/lib/notify';
 import { plural } from '@/lib/plural';
 
@@ -47,7 +46,7 @@ function Chooser({ campaignId, jobId, skills, onClose }: ChooserProps) {
   const [skillId, setSkillId] = useState<string | null>(null);
   /** The question whose delete button was pressed once. */
   const [removing, setRemoving] = useState<string | null>(null);
-  const saved = useSavedQuestions({ search: useDebouncedValue(search.trim()), page, page_size: PAGE_SIZE });
+  const saved = useSavedQuestions({ search: search.trim(), page, page_size: PAGE_SIZE });
   const add = useAddFromSaved(campaignId, jobId);
   const remove = useDeleteSavedQuestion();
   const onError = (error: unknown) => notify.danger(errorText(error));
@@ -63,15 +62,15 @@ function Chooser({ campaignId, jobId, skills, onClose }: ChooserProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      <TextInput
-        type="search"
+      <SearchInput
         label="Search by question or skill"
-        autoComplete="off"
+        placeholder="Search saved questions"
         value={search}
         onValueChange={(next) => {
           setSearch(next);
           setPage(1);
         }}
+        containerClassName="max-w-none"
       />
       <AsyncContent
         data={saved.data}

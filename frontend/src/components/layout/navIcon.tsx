@@ -78,6 +78,30 @@ const SHAPES = {
       />
     </>
   ),
+  repeat: (
+    <>
+      <path className="ni-draw" pathLength={1} d="M3 11v-1a4 4 0 0 1 4-4h14" />
+      <path d="m17 2 4 4-4 4" />
+      <path className="ni-draw ni-d2" pathLength={1} d="M21 13v1a4 4 0 0 1-4 4H3" />
+      <path d="m7 22-4-4 4-4" />
+    </>
+  ),
+  file: (
+    <>
+      <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z" />
+      <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+      <path className="ni-draw" pathLength={1} d="M8 9h2" />
+      <path className="ni-draw ni-d2" pathLength={1} d="M8 13h8" />
+      <path className="ni-draw ni-d4" pathLength={1} d="M8 17h8" />
+    </>
+  ),
+  card: (
+    <>
+      <rect width="20" height="14" x="2" y="5" rx="3" />
+      <path className="ni-draw" pathLength={1} d="M2 10h20" />
+      <path className="ni-draw ni-d3" pathLength={1} d="M6 15h4" />
+    </>
+  ),
   message: (
     <path
       className="ni-settle"

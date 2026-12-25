@@ -10,13 +10,12 @@ import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
 import { PageControls } from '@/components/pageControls';
 import { PillButton } from '@/components/pillButton';
+import { SearchInput } from '@/components/searchInput';
 import { SelectField } from '@/components/selectField';
-import { TextInput } from '@/components/textInput';
 import { Button } from '@/components/ui/button';
 import { CANDIDATE_SOURCES, sourceLabels, stageDisplay, STAGES } from '@/lib/candidateStage';
 import { downloadCsv } from '@/lib/downloadText';
 import { useClampPage } from '@/lib/hooks/useClampPage';
-import { useDebouncedValue } from '@/lib/hooks/useDebouncedValue';
 import { notify } from '@/lib/notify';
 import { Can } from '@/lib/rbac/can';
 import { usePermissions } from '@/lib/rbac/usePermissions';
@@ -67,7 +66,7 @@ export function CampaignCandidatesSection({ campaign }: { campaign: Campaign }) 
   const [{ q, job, stage, source, type, sort, todo, view, page, page_size }, setParams] =
     useQueryStates(candidateListSearchParams);
   const [isAdding, setIsAdding] = useState(false);
-  const search = useDebouncedValue(q.trim());
+  const search = q.trim();
   const chosen = (value: string) => (value === 'all' ? undefined : value);
   // Interviewers cannot open the board, so the address alone does not show it to them.
   const isBoard = view === 'board' && can('candidates.read');
@@ -159,10 +158,9 @@ export function CampaignCandidatesSection({ campaign }: { campaign: Campaign }) 
       </Can>
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(13rem,100%),1fr))] items-start gap-4">
-        <TextInput
-          type="search"
+        <SearchInput
           label="Search by name or email"
-          autoComplete="off"
+          placeholder="Search candidates"
           value={q}
           onValueChange={(next) => filter({ q: next })}
         />

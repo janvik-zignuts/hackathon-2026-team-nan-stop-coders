@@ -4,11 +4,11 @@ import Link from 'next/link';
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
 import { RowMenu, RowMenuItem, RowMenuSkeleton } from '@/components/rowActions';
-import { Badge } from '@/components/ui/badge';
 import { formatMoney } from '@/lib/platform/money';
 
-import { formatDate, isOpenOrder, isPaymentToCheck, ORDER_STATUS_DISPLAY } from '../display';
+import { formatDate, isOpenOrder } from '../display';
 import type { AdminOrder } from '../types';
+import { SubscriptionStatus } from './subscriptionStatus';
 
 export type OrderActions = {
   onView: (order: AdminOrder) => void;
@@ -43,16 +43,17 @@ const getColumns = (actions: OrderActions): DataTableColumn<AdminOrder>[] => [
       </>
     ),
   },
+  {
+    id: 'validity',
+    header: 'Valid for',
+    cell: ({ valid_days }) =>
+      valid_days === null ? 'No end date' : `${valid_days} ${valid_days === 1 ? 'day' : 'days'}`,
+  },
   { id: 'created', header: 'Created', cell: (order) => formatDate(order.created_at) },
   {
     id: 'status',
     header: 'Status',
-    cell: (order) => (
-      <span className="flex flex-wrap gap-1.5">
-        <Badge variant={ORDER_STATUS_DISPLAY[order.status].variant}>{ORDER_STATUS_DISPLAY[order.status].label}</Badge>
-        {isPaymentToCheck(order) && <Badge variant="sun">Payment to check</Badge>}
-      </span>
-    ),
+    cell: ({ status }) => <SubscriptionStatus status={status} />,
   },
   {
     id: 'total',
@@ -86,7 +87,7 @@ const getColumns = (actions: OrderActions): DataTableColumn<AdminOrder>[] => [
   },
 ];
 
-type OrdersTableViewProps = OrderActions & {
+type SubscriptionsTableViewProps = OrderActions & {
   orders: AdminOrder[] | undefined;
   isPending: boolean;
   isFiltered: boolean;
@@ -94,18 +95,18 @@ type OrdersTableViewProps = OrderActions & {
   onRetry: () => void;
 };
 
-export function OrdersTableView({
+export function SubscriptionsTableView({
   orders,
   isFiltered,
   onView,
   onRecordPayment,
   onCancelOrder,
   ...tableProps
-}: OrdersTableViewProps) {
+}: SubscriptionsTableViewProps) {
   return (
     <DataTable
       {...tableProps}
-      caption="Orders"
+      caption="Subscriptions"
       stackWhenNarrow
       columns={getColumns({ onView, onRecordPayment, onCancelOrder })}
       data={orders}
@@ -116,8 +117,8 @@ export function OrdersTableView({
         ) : (
           <EmptyState
             icon={<ReceiptTextIcon />}
-            title="No orders yet"
-            description="Orders show here when a plan is bought or given."
+            title="No subscriptions yet"
+            description="They show here when a plan is bought or given."
           />
         )
       }
@@ -126,11 +127,11 @@ export function OrdersTableView({
 }
 
 /** The loading table on its own, for a Suspense fallback. */
-export function OrdersTableSkeleton() {
+export function SubscriptionsTableSkeleton() {
   const noop = () => {};
   return (
     <DataTable
-      caption="Orders"
+      caption="Subscriptions"
       stackWhenNarrow
       columns={getColumns({ onView: noop, onRecordPayment: noop, onCancelOrder: noop })}
       data={undefined}

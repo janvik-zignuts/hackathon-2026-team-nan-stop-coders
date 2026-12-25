@@ -1,7 +1,5 @@
-import { SearchIcon } from 'lucide-react';
-
+import { SearchInput } from '@/components/searchInput';
 import { SelectField, type SelectOption } from '@/components/selectField';
-import { TextInput } from '@/components/textInput';
 
 import { STATUS_DISPLAY } from '../status';
 import { ORGANISATION_STATUSES, type OrganisationStatus } from '../types';
@@ -23,16 +21,12 @@ type OrganisationFiltersProps = {
 export function OrganisationFilters({ search, status, onSearchChange, onStatusChange }: OrganisationFiltersProps) {
   return (
     <div role="search" className="flex flex-wrap items-end justify-between gap-4">
-      <TextInput
-        type="search"
+      <SearchInput
         label="Search by name or owner email"
         placeholder="Search organisations"
-        startIcon={<SearchIcon />}
-        maxLength={200}
         value={search}
-        debounceMs={300}
         onValueChange={onSearchChange}
-        containerClassName="min-w-0 flex-1 basis-64 sm:max-w-md"
+        containerClassName="flex-1 basis-64"
       />
       <SelectField
         label="Status"

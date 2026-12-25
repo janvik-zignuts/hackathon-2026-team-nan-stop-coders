@@ -20,7 +20,7 @@ export function AccountSettings() {
   const { id, name, email } = session.user;
 
   return (
-    <div className="@container flex w-full max-w-5xl flex-col gap-6">
+    <div className="@container flex w-full flex-col gap-6">
       <PageHeader title="My account" description="Your name, password and logged in devices." />
 
       {/* Who is signed in. */}

@@ -3,16 +3,7 @@ import { toQuery } from '@/lib/api/toQuery';
 import { urls } from '@/lib/api/urls';
 import type { Paginated, PaymentCreate } from '@/lib/platform/types';
 
-import type {
-  AdminOrder,
-  Invoice,
-  InvoiceItem,
-  OrderStatus,
-  Payment,
-  PaymentRecorded,
-  PaymentStatus,
-  RefundCreate,
-} from '../types';
+import type { AdminOrder, Invoice, InvoiceItem, OrderStatus, Payment, PaymentRecorded } from '../types';
 
 type ListParams = { page: number; page_size: number; organisation_id: string | null };
 export type InvoiceListParams = ListParams;
@@ -21,7 +12,7 @@ export type OrderListParams = ListParams & {
   status: OrderStatus | null;
   payment_reported: boolean | null;
 };
-export type PaymentListParams = ListParams & { search: string; status: PaymentStatus | null };
+export type PaymentListParams = ListParams & { search: string };
 
 type Options = { signal?: AbortSignal };
 
@@ -35,7 +26,6 @@ export const billingService = {
   cancelOrder: (orderId: string, body: { reason: string }) => api.post(urls.PLATFORM.CANCEL_ORDER(orderId), body),
   payments: (params: PaymentListParams, options?: Options) =>
     api.get<Paginated<Payment>>(`${urls.PLATFORM.PAYMENTS}${toQuery(params)}`, options),
-  refund: (paymentId: string, body: RefundCreate) => api.post(urls.PLATFORM.REFUND_PAYMENT(paymentId), body),
   invoices: (params: InvoiceListParams, options?: Options) =>
     api.get<Paginated<InvoiceItem>>(`${urls.PLATFORM.INVOICES}${toQuery(params)}`, options),
   invoice: (id: string, options?: Options) => api.get<Invoice>(urls.PLATFORM.INVOICE(id), options),

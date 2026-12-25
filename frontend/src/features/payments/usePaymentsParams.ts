@@ -5,9 +5,9 @@ import { useQueryStates } from 'nuqs';
 import { usePagination } from '@/lib/hooks/usePagination';
 import { DEFAULT_ROWS } from '@/lib/pagination';
 
-import { paymentsSearchParams, type Section } from './searchParams';
+import { paymentsSearchParams } from './searchParams';
 
-/** The URL of the payments screen. A filter change always returns to page 1. */
+/** The URL of the subscriptions, invoices and transactions pages. A filter change always returns to page 1. */
 export function usePaymentsParams() {
   const [params, setParams] = useQueryStates(paymentsSearchParams);
   const pagination = usePagination(DEFAULT_ROWS);
@@ -21,13 +21,6 @@ export function usePaymentsParams() {
     },
     setSearch: (search: string) => {
       void setParams({ search: search || null });
-      pagination.resetPage();
-    },
-    openSection: (tab: Section) => {
-      void setParams(
-        { tab, search: null, status: null, payment_reported: null, order: null, invoice: null },
-        { history: 'push' },
-      );
       pagination.resetPage();
     },
     openOrder: (order: string) => void setParams({ order }, { history: 'push' }),

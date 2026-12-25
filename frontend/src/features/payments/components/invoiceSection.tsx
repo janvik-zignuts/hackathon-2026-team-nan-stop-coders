@@ -1,22 +1,24 @@
 'use client';
 
-import { ArrowLeftIcon, PrinterIcon } from 'lucide-react';
+import { ArrowLeftIcon, DownloadIcon, PrinterIcon } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
 import { AsyncContent } from '@/components/asyncContent';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { notify } from '@/lib/notify';
 
+import { useDownloadInvoice } from '../api/hooks/useDownloadInvoice';
 import { useInvoice } from '../api/hooks/useInvoice';
-import { INVOICE_KINDS } from '../display';
+import { getInvoiceFileName } from '../display';
 import type { Invoice } from '../types';
 import { InvoiceView } from './invoiceView';
 
 /** The browser names a saved PDF after the page's title, so it is the document's number while printing. */
-function print({ kind, number }: Invoice) {
+function print(invoice: Invoice) {
   const title = document.title;
   window.addEventListener('afterprint', () => (document.title = title), { once: true });
-  document.title = `${INVOICE_KINDS[kind]} ${number.replaceAll('/', '-')}`;
+  document.title = getInvoiceFileName(invoice);
   window.print();
 }
 
@@ -50,6 +52,7 @@ function InvoiceSkeleton() {
 /** One invoice in place of the list, so that printing the page prints only the invoice. */
 export function InvoiceSection({ invoiceId, onBack }: { invoiceId: string; onBack: () => void }) {
   const { data, error, refetch } = useInvoice(invoiceId);
+  const downloadInvoice = useDownloadInvoice();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const isLoaded = !!data;
 
@@ -63,10 +66,25 @@ export function InvoiceSection({ invoiceId, onBack }: { invoiceId: string; onBac
           <ArrowLeftIcon aria-hidden />
           Back to invoices
         </Button>
-        <Button type="button" disabled={!data} onClick={() => data && print(data)}>
-          <PrinterIcon aria-hidden />
-          Print or save as PDF
-        </Button>
+        <div className="flex flex-wrap gap-3">
+          <Button type="button" variant="outline" disabled={!data} onClick={() => data && print(data)}>
+            <PrinterIcon aria-hidden />
+            Print
+          </Button>
+          <Button
+            type="button"
+            disabled={!data || downloadInvoice.isPending}
+            onClick={() =>
+              downloadInvoice.mutate(invoiceId, {
+                onSuccess: () => notify.success('Invoice downloaded.'),
+                onError: (failure) => notify.danger(failure.message),
+              })
+            }
+          >
+            <DownloadIcon aria-hidden />
+            Download PDF
+          </Button>
+        </div>
       </div>
       <AsyncContent
         data={data}

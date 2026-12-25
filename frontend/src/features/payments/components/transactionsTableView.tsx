@@ -1,19 +1,19 @@
-import { EyeIcon, IndianRupeeIcon, SearchXIcon, Undo2Icon } from 'lucide-react';
+import { DownloadIcon, EyeIcon, IndianRupeeIcon, SearchXIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
 import { RowMenu, RowMenuItem, RowMenuSkeleton } from '@/components/rowActions';
-import { Badge } from '@/components/ui/badge';
 import { PAYMENT_METHODS } from '@/lib/forms/paymentFields';
 import { formatMoney } from '@/lib/platform/money';
 
-import { formatDate, PAYMENT_STATUS_DISPLAY } from '../display';
+import { formatDate, hasReceipt } from '../display';
 import type { Payment } from '../types';
+import { TransactionStatusBadge } from './transactionStatusBadge';
 
-type PaymentActions = { onView: (payment: Payment) => void; onRefund: (payment: Payment) => void };
+type TransactionActions = { onView: (payment: Payment) => void; onDownload: (payment: Payment) => void };
 
-const getColumns = (actions: PaymentActions): DataTableColumn<Payment>[] => [
+const getColumns = (actions?: TransactionActions): DataTableColumn<Payment>[] => [
   {
     id: 'organisation',
     header: 'Organisation',
@@ -45,22 +45,13 @@ const getColumns = (actions: PaymentActions): DataTableColumn<Payment>[] => [
   {
     id: 'status',
     header: 'Status',
-    cell: ({ status }) => (
-      <Badge variant={PAYMENT_STATUS_DISPLAY[status].variant}>{PAYMENT_STATUS_DISPLAY[status].label}</Badge>
-    ),
+    cell: ({ status }) => <TransactionStatusBadge status={status} />,
   },
   {
     id: 'amount',
     header: 'Amount',
     align: 'end',
-    cell: ({ amount_minor, refund_minor, currency }) => (
-      <span className="tabular-nums">
-        {formatMoney(amount_minor, currency)}
-        {refund_minor > 0 && (
-          <span className="block text-muted-foreground">{formatMoney(refund_minor, currency)} paid back</span>
-        )}
-      </span>
-    ),
+    cell: ({ amount_minor, currency }) => <span className="tabular-nums">{formatMoney(amount_minor, currency)}</span>,
   },
   {
     id: 'actions',
@@ -69,12 +60,12 @@ const getColumns = (actions: PaymentActions): DataTableColumn<Payment>[] => [
     isActions: true,
     cell: (payment) => (
       <RowMenu label={`Actions for payment ${payment.reference}`}>
-        <RowMenuItem icon={<EyeIcon />} onClick={() => actions.onView(payment)}>
+        <RowMenuItem icon={<EyeIcon />} onClick={() => actions?.onView(payment)}>
           View details
         </RowMenuItem>
-        {payment.status === 'received' && payment.refund_minor === 0 && (
-          <RowMenuItem icon={<Undo2Icon />} isDanger onClick={() => actions.onRefund(payment)}>
-            Refund
+        {hasReceipt(payment) && (
+          <RowMenuItem icon={<DownloadIcon />} onClick={() => actions?.onDownload(payment)}>
+            Download receipt
           </RowMenuItem>
         )}
       </RowMenu>
@@ -83,7 +74,7 @@ const getColumns = (actions: PaymentActions): DataTableColumn<Payment>[] => [
   },
 ];
 
-type PaymentsTableViewProps = PaymentActions & {
+type TransactionsTableViewProps = TransactionActions & {
   payments: Payment[] | undefined;
   isPending: boolean;
   isFiltered: boolean;
@@ -91,26 +82,47 @@ type PaymentsTableViewProps = PaymentActions & {
   onRetry: () => void;
 };
 
-export function PaymentsTableView({ payments, isFiltered, onView, onRefund, ...tableProps }: PaymentsTableViewProps) {
+export function TransactionsTableView({
+  payments,
+  isFiltered,
+  onView,
+  onDownload,
+  ...tableProps
+}: TransactionsTableViewProps) {
   return (
     <DataTable
       {...tableProps}
-      caption="Payments"
+      caption="Transactions"
       stackWhenNarrow
-      columns={getColumns({ onView, onRefund })}
+      columns={getColumns({ onView, onDownload })}
       data={payments}
       getRowId={(payment) => payment.id}
       emptyState={
         isFiltered ? (
-          <EmptyState icon={<SearchXIcon />} title="No matches" description="Try another search or status." />
+          <EmptyState icon={<SearchXIcon />} title="No matches" description="Try another search." />
         ) : (
           <EmptyState
             icon={<IndianRupeeIcon />}
-            title="No payments yet"
-            description="Successful and failed payments show here."
+            title="No transactions yet"
+            description="Payments show here once money is received."
           />
         )
       }
+    />
+  );
+}
+
+/** The loading table on its own, for a Suspense fallback. */
+export function TransactionsTableSkeleton() {
+  return (
+    <DataTable
+      caption="Transactions"
+      stackWhenNarrow
+      columns={getColumns()}
+      data={undefined}
+      getRowId={(payment) => payment.id}
+      emptyState={null}
+      isPending
     />
   );
 }

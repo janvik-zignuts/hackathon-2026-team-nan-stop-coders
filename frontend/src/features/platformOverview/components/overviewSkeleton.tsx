@@ -35,7 +35,7 @@ export function OverviewSkeleton() {
       <div className="grid gap-4 @3xl:grid-cols-2">
         <Panel as="div">
           <Skeleton className="h-7 w-36" />
-          <DetailsSkeleton rows={4} />
+          <DetailsSkeleton rows={3} />
         </Panel>
         <Stat />
       </div>

@@ -62,8 +62,6 @@ export type Payment = {
   created_at: string;
 };
 
-export type RefundCreate = { amount_minor?: number; reference?: string; reason: string };
-
 export type InvoiceItem = {
   id: string;
   number: string;

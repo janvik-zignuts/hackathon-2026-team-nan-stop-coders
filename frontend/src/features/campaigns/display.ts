@@ -15,6 +15,7 @@ import type {
   MessageStatus,
   MessageTemplate,
   QuestionType,
+  RoundKind,
   StepKind,
   TimeWindow,
   WarningReview,
@@ -34,6 +35,13 @@ export const campaignStatusDisplay: Record<
 };
 
 export const stepLabels: Record<StepKind, string> = { test: 'Test', interview: 'AI interview' };
+
+export const roundLabels: Record<RoundKind, string> = {
+  ...stepLabels,
+  roleplay: 'Roleplay',
+  work_task: 'Work task',
+  external: 'External round',
+};
 
 export const questionTypeLabels: Record<QuestionType, string> = {
   choice: 'Multiple choice',
