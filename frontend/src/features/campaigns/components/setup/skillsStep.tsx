@@ -11,6 +11,7 @@ import { FormFields } from '@/components/form/formFields';
 import { SelectField } from '@/components/form/selectField';
 import { TextAreaField } from '@/components/form/textAreaField';
 import { TextField } from '@/components/form/textField';
+import { TagsField } from '@/components/form/tagsField';
 import { Note } from '@/components/note';
 import { Button } from '@/components/ui/button';
 
@@ -29,7 +30,6 @@ import {
   toSkillsPayload,
   type SkillsInput,
 } from '../../schema';
-import { canAskAi } from '../../setupSteps';
 import { PROOFS } from '../../types';
 import { showSaveProblem } from './saveProblem';
 import { useSetupNavigation } from './setupContext';
@@ -37,7 +37,6 @@ import { OutdatedNotice, ReadyBadge, StepFooter, StepIntro } from './setupParts'
 import type { PositionStepParts } from './positionParts';
 import { AiGate, AskAi } from './askAi';
 import { ShareTotal } from './shareTotal';
-import { TagsField } from './tagsField';
 import { useSectionForm } from './useSectionForm';
 
 const resolver = zodResolver(skillsSchema);
@@ -107,10 +106,10 @@ function SkillsForm({ campaign, position, setup, isReadOnly }: PositionStepParts
   return (
     <>
       <StepIntro title="Skills" badge={<ReadyBadge approval={isDirty ? null : approval} />}>
-        What do you want to check for this position? The shares say how much each skill counts.
+        What do you want to check for this opening? The shares say how much each skill counts.
       </StepIntro>
       {!isDirty &&
-        canAskAi(campaign, position, setup) &&
+        !isReadOnly &&
         (hasPositionDetails(position) ? (
           <AskAi
             campaignId={campaign.id}
@@ -125,10 +124,10 @@ function SkillsForm({ campaign, position, setup, isReadOnly }: PositionStepParts
           </AskAi>
         ) : (
           <Note>
-            AI can prepare the skills once the position has a title and a job description of {MIN_DESCRIPTION}{' '}
-            characters or more.{' '}
+            AI can prepare the skills once the opening has a title and a job description of {MIN_DESCRIPTION} characters
+            or more.{' '}
             <Button type="button" variant="link" className="h-auto p-0" onClick={() => goTo('details')}>
-              Add them
+              See the details
             </Button>
           </Note>
         ))}

@@ -3,7 +3,6 @@ import * as z from 'zod';
 import { findDescriptionProblem } from '@/lib/jobDescription';
 
 export const EMPLOYMENT_TYPES = ['full_time', 'part_time', 'contract', 'internship'] as const;
-export const SKILL_NEEDS = ['required', 'preferred'] as const;
 /** Every status an opening can be in. The create form only offers `draft` and `active`. */
 export const JOB_STATUSES = ['draft', 'active', 'closed'] as const;
 
@@ -23,28 +22,11 @@ function yearsField(max: number) {
 
 const employmentTypeField = z.enum([...EMPLOYMENT_TYPES, '']).transform((value) => (value === '' ? undefined : value));
 
-const jobSkillSchema = z.object({
-  name: z.string().trim().min(1, 'Enter a skill name.').max(120, 'Use 120 characters or fewer.'),
-  need: z.enum(SKILL_NEEDS).default('required'),
-});
-
-const skillsSchema = z
-  .array(jobSkillSchema)
-  .max(40, 'Keep 40 skills or fewer.')
-  .superRefine((skills, context) => {
-    const seen = new Set<string>();
-    skills.forEach(({ name }, index) => {
-      const key = name.trim().toLowerCase();
-      if (seen.has(key)) {
-        context.addIssue({ code: 'custom', path: [index, 'name'], message: 'Each skill can be added once.' });
-      }
-      seen.add(key);
-    });
-  });
-
 const jobObjectSchema = z.object({
   title: z.string().trim().min(2, 'Use at least 2 characters.').max(255, 'Use 255 characters or fewer.'),
   description: z.string().trim().max(20_000, 'Use 20,000 characters or fewer.'),
+  industry: z.string().trim().max(200, 'Use 200 characters or fewer.'),
+  requirements: z.array(z.string().trim().min(1).max(300, 'Use 300 characters or fewer.')).max(20, 'Keep 20 or fewer.'),
   department: z.string().trim().max(100, 'Use 100 characters or fewer.'),
   employment_type: employmentTypeField,
   experience_min: yearsField(60),
@@ -57,7 +39,6 @@ const jobObjectSchema = z.object({
     .refine((value) => value >= 1 && value <= 100_000, { error: 'Use a number from 1 to 100,000.' }),
   /** Every value is offered on the form only once the opening already exists; see `jobForm.tsx`. */
   status: z.enum(JOB_STATUSES),
-  skills: skillsSchema,
 });
 
 type Experience = { experience_min?: number; experience_max?: number };
@@ -76,6 +57,8 @@ export const jobSchema = jobObjectSchema.superRefine(checkExperience);
 /** For an opening whose details can change. The rule is on the field, so it shows together with every other error. */
 export const editableJobSchema = jobObjectSchema
   .extend({
+    // The team's own rule: the API accepts an opening without a domain.
+    industry: jobObjectSchema.shape.industry.min(1, 'Choose a domain, or write your own.'),
     description: jobObjectSchema.shape.description.superRefine((text, context) => {
       const message = findDescriptionProblem(text);
       if (message) context.addIssue({ code: 'custom', message });

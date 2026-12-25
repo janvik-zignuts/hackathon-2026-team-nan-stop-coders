@@ -1,6 +1,6 @@
 import { ApiError } from '@/lib/api/errors';
 
-import { getTitle, toPositionWords } from './display';
+import { getTitle, toOpeningWords } from './display';
 import type { SetupStep } from './searchParams';
 import type { MissingItem, PositionBrief } from './types';
 
@@ -20,7 +20,7 @@ const KNOWN: Record<string, { step: SetupStep; text: string }> = {
   'Add at least one skill': { step: 'skills', text: 'Add at least one skill' },
   'Make the shares of the skills 100%': { step: 'skills', text: 'Make the skill shares add up to 100%' },
   'Approve the rounds': { step: 'rounds', text: 'Mark the rounds as ready' },
-  'Finalise this job': { step: 'review', text: 'Finalise this position' },
+  'Finalise this job': { step: 'review', text: 'Finalise this opening' },
 };
 const FALLBACK: Record<MissingItem['step'], SetupStep> = {
   job: 'details',
@@ -37,7 +37,7 @@ export function readMissing(item: MissingItem, positions: readonly PositionBrief
   const prefix = item.job_id ? `${position?.title.trim() || 'New job'}: ` : '';
   const body = item.text.startsWith(prefix) ? item.text.slice(prefix.length) : item.text;
   const known = KNOWN[body];
-  const text = known?.text ?? toPositionWords(body.replace(/Approve this round$/, 'Mark this round as ready'));
+  const text = known?.text ?? toOpeningWords(body.replace(/Approve this round$/, 'Mark this round as ready'));
   return {
     text: position ? `${getTitle(position)}: ${text}` : text,
     step: known?.step ?? FALLBACK[item.step],

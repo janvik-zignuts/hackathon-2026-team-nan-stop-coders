@@ -17,7 +17,6 @@ export const NAV_ICONS: Record<NavHref, NavIconName> = {
   '/openings': 'briefcase',
   '/campaigns': 'megaphone',
   '/candidates': 'users',
-  '/templates': 'layers',
   '/discussions': 'message',
   '/team': 'userCog',
   '/billing': 'card',

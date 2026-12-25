@@ -3,7 +3,7 @@ import { keepPreviousData, queryOptions, skipToken } from '@tanstack/react-query
 import { followJob } from '@/lib/api/followJob';
 import { CAMPAIGN_KEYS } from '@/lib/campaigns/keys';
 
-import type { CampaignListQuery } from '../types';
+import type { CampaignListQuery, SavedPositionQuery } from '../types';
 import { campaignsService } from './campaignsService';
 
 // What belongs to one campaign sits under its detail key, so a change of the questions refreshes it too.
@@ -47,11 +47,23 @@ export const campaignQueries = {
       queryKey: [...CAMPAIGN_KEYS.people(id), 'progress'],
       queryFn: ({ signal }) => campaignsService.progress(id, { signal }),
     }),
-  savedPositions: (query: { search: string; page: number; page_size: number }) =>
+  savedPositions: (query: SavedPositionQuery) =>
     queryOptions({
       queryKey: ['jobs', 'list', 'for-campaign', query],
       queryFn: ({ signal }) => campaignsService.savedPositions(query, { signal }),
       placeholderData: keepPreviousData,
+      staleTime: 0, // openings change in another tab, so coming back must load them again
+    }),
+  savedPosition: (id: string) =>
+    queryOptions({
+      queryKey: ['jobs', 'for-campaign', id],
+      queryFn: ({ signal }) => campaignsService.savedPosition(id, { signal }),
+      staleTime: 0,
+    }),
+  openingSetup: (id: string | null) =>
+    queryOptions({
+      queryKey: ['jobs', 'setup', id],
+      queryFn: id === null ? skipToken : ({ signal }) => campaignsService.openingSetup(id, { signal }),
     }),
   /** Under the campaign's key, so that every change of the campaign or its questions refreshes it too. */
   rounds: (id: string, jobId: string) =>

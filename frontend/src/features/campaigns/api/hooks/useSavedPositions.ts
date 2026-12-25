@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 
+import type { SavedPositionQuery } from '../../types';
 import { campaignQueries } from '../campaignsQueries';
 
-export const useSavedPositions = (query: { search: string; page: number; page_size: number }) =>
-  useQuery(campaignQueries.savedPositions(query));
+export const useSavedPositions = (query: SavedPositionQuery) => useQuery(campaignQueries.savedPositions(query));

@@ -58,7 +58,7 @@ const testQuestionObject = z.object({
   expected_points: pointsField,
   code: z.object({
     languages: z.array(z.enum(CODE_LANGUAGES)),
-    starter: z.object({ python: z.string(), javascript: z.string(), java: z.string() }),
+    starter: z.object({ python: z.string(), javascript: z.string(), java: z.string(), cpp: z.string() }),
     sample_tests: z.array(z.object({ input: z.string(), output: z.string() })),
     hidden_tests: z.array(z.object({ input: z.string(), output: z.string() })),
   }),
@@ -136,6 +136,7 @@ export const toTestQuestionInput = (question: TestQuestion | null): TestQuestion
       python: question?.code?.starter.python ?? '',
       javascript: question?.code?.starter.javascript ?? '',
       java: question?.code?.starter.java ?? '',
+      cpp: question?.code?.starter.cpp ?? '',
     },
     sample_tests: question?.code?.sample_tests ?? [{ input: '', output: '' }],
     hidden_tests: question?.code?.hidden_tests ?? [{ input: '', output: '' }],

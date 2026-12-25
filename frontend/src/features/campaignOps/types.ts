@@ -5,7 +5,6 @@ import type { EmploymentType } from '@/lib/employmentType';
 
 export const CAMPAIGN_STATUSES = ['draft', 'published', 'paused', 'closed'] as const;
 export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
-export type CampaignTemplate = 'campus' | 'lateral' | 'sales' | 'blank';
 
 export type StepKind = 'test' | 'interview';
 export type SkillNeed = 'required' | 'preferred';
@@ -20,7 +19,6 @@ export type CampaignListItem = {
   id: string;
   /** Can be empty while a draft. */
   name: string;
-  template: CampaignTemplate;
   jobs: { job_id: string; title: string }[];
   openings: number;
   opens_on: string | null;
@@ -31,10 +29,9 @@ export type CampaignListItem = {
   created_at: string;
 };
 
-export type TemplateStep = { kind: StepKind; minutes: number; weight: number; pass_mark: number };
-export type Template = { code: CampaignTemplate; title: string; notes: string; steps: TemplateStep[] };
+export type StepSettings = { kind: StepKind; minutes: number; weight: number; pass_mark: number };
 
-export type Step = TemplateStep & {
+export type Step = StepSettings & {
   id: string;
   skill_ids: string[];
   position: number;
@@ -42,7 +39,7 @@ export type Step = TemplateStep & {
   notice_version: number;
 };
 /** One round as it is saved. The list is the whole plan: a round left out of it is deleted. */
-export type StepInput = TemplateStep & { id?: string; skill_ids?: string[] };
+export type StepInput = StepSettings & { id?: string; skill_ids?: string[] };
 
 export type CampaignJob = {
   job_id: string;
@@ -113,7 +110,6 @@ export type Setup = {
 export type Campaign = {
   id: string;
   name: string;
-  template: CampaignTemplate;
   description: string;
   jobs: CampaignJob[];
   openings: number;
@@ -253,7 +249,7 @@ export type Progress = {
 };
 
 /** Every kind of round a result can be about. The setup offers only `StepKind`. */
-export type RoundKind = StepKind | 'roleplay' | 'work_task' | 'external';
+export type RoundKind = StepKind | 'work_task' | 'group_discussion';
 
 export type RoundResult = {
   kind: RoundKind;

@@ -12,7 +12,7 @@ import { Hints } from './roundsStep';
 import { useSetupNavigation } from './setupContext';
 import { MissingList, ProblemNotice, StepFooter, StepIntro } from './setupParts';
 
-/** The last look at one position. After this it is read only, and can be published. */
+/** The last look at one opening. After this it is read only, and campaigns can use it. */
 export function ReviewStep(parts: PositionStepParts) {
   return <WithRounds {...parts}>{(plan) => <Review {...parts} plan={plan} />}</WithRounds>;
 }
@@ -27,7 +27,7 @@ function Review({ campaign, position, setup, plan }: PositionStepParts & { plan:
   const finish = () =>
     finalise.mutate(position.job_id, {
       onSuccess: () => {
-        notify.success('Position finalised.');
+        notify.success('The opening is ready. Campaigns can use it now.');
         goNext();
       },
     });
@@ -36,8 +36,8 @@ function Review({ campaign, position, setup, plan }: PositionStepParts & { plan:
     <>
       <StepIntro title="Final review">
         {canFinalise
-          ? 'Every part is ready. Look once more, then finalise the position so that it can be published.'
-          : 'The whole position at a glance.'}
+          ? 'Every part is ready. Look once more, then finalise the opening so that campaigns can use it.'
+          : 'The whole opening at a glance.'}
       </StepIntro>
       {!isComplete && (
         <Panel as="div" tone="sun">
@@ -47,7 +47,7 @@ function Review({ campaign, position, setup, plan }: PositionStepParts & { plan:
       )}
       {blockers.length > 0 && (
         <div className="flex flex-col gap-2">
-          <p className="font-bold">The campaign cannot be published yet, because:</p>
+          <p className="font-bold">Campaigns cannot use it yet, because:</p>
           <Hints items={blockers} />
         </div>
       )}
@@ -71,7 +71,7 @@ function Review({ campaign, position, setup, plan }: PositionStepParts & { plan:
       </Panel>
       {finalise.error && <ProblemNotice>{getErrorText(finalise.error)}</ProblemNotice>}
       <StepFooter
-        label={canFinalise ? 'Finalise position' : 'Continue'}
+        label={canFinalise ? 'Finalise opening' : finalised_at ? 'Back to openings' : 'Finish later'}
         onContinue={() => (canFinalise ? finish() : goNext())}
         isBusy={finalise.isPending}
         hasSaveState={false}

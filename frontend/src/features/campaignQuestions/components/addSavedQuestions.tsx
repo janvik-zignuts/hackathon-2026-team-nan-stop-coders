@@ -157,7 +157,7 @@ export function AddSavedQuestions({ campaignId, jobId, stepId, skills, maxPicked
           label="Skill for the questions without a match"
           description={
             missingSkills.length
-              ? `This position does not have: ${missingSkills.join(', ')}. Those questions will check the skill you choose.`
+              ? `This opening does not have: ${missingSkills.join(', ')}. Those questions will check the skill you choose.`
               : undefined
           }
           placeholder="Choose a skill"

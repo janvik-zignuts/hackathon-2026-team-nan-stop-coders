@@ -1,6 +1,6 @@
 export const CAMPAIGN_STATUSES = ['draft', 'published', 'paused', 'closed'] as const;
-export const PROOFS = ['know', 'explain', 'handle_person', 'make', 'do_physically'] as const;
-export const STEP_KINDS = ['test', 'interview', 'roleplay', 'work_task', 'external'] as const;
+export const PROOFS = ['know', 'explain', 'make'] as const;
+export const STEP_KINDS = ['test', 'interview', 'work_task', 'group_discussion'] as const;
 export const INTERVIEWER_ROLES = ['hr', 'technical', 'domain', 'manager', 'culture'] as const;
 export const SKILL_NEEDS = ['required', 'preferred'] as const;
 export const EMPLOYMENT_TYPES = ['full_time', 'part_time', 'contract', 'internship'] as const;
@@ -60,7 +60,13 @@ export type Interviewer = {
   strictness: string;
   extra_question_skill: string;
 };
-export type InterviewSetup = { interviewers: Interviewer[]; resume_percent: number };
+export type InterviewSetup = {
+  interviewers: Interviewer[];
+  resume_percent: number;
+  /** No screen shows these two yet. Saving sends them back as they were, because leaving them out removes them. */
+  group_discussion?: unknown;
+  proctoring?: unknown;
+};
 
 export type HiringStep = {
   id: string;
@@ -90,9 +96,6 @@ export type Position = PositionBrief & {
   openings: number;
   status: PositionStatus;
   job_status: JobStatus;
-  /** False: only the openings and the status can change, and the title with `can_edit_title`. */
-  can_edit: boolean;
-  can_edit_title: boolean;
   steps: HiringStep[];
 };
 
@@ -138,13 +141,15 @@ export type PositionSetup = {
   job_id: string;
   skills: Skill[];
   approvals: Approval[];
-  /** Someone applied or was invited: details, skills, rounds and questions are read only for good. */
+  /** Someone applied or was invited: skills, rounds and questions are read only for good. */
   is_locked: boolean;
   /** The suggestions are prepared examples, not from AI. */
   suggestions_simulated: boolean;
   suggestion_job: AiJob | null;
   /** A person confirmed the whole setup. It is read only until it is opened again. */
   finalised_at: string | null;
+  /** Only in a draft: the opening itself has a newer setup than the copy in this campaign. */
+  can_update_from_opening?: boolean;
 };
 
 export type CampaignSetup = {
@@ -157,7 +162,6 @@ export type CampaignSetup = {
   reviewers: Person[];
   public_slug: string | null;
   public_url: string | null;
-  copied_from_id: string | null;
   published_at: string | null;
   closed_at: string | null;
   has_applications: boolean;
@@ -184,23 +188,8 @@ export type Campaign = {
 /** A campaign that this person may change. */
 export type EditableCampaign = Campaign & { setup: CampaignSetup };
 
-export type PositionDetails = {
-  title: string;
-  description: string;
-  industry: string;
-  requirements: string[];
-  department: string;
-  employment_type: EmploymentType | null;
-  experience_min: number | null;
-  experience_max: number | null;
-};
-
-/** Without `job_id` a new position is created. With it, only what changed is sent. */
-export type PositionInput = Partial<PositionDetails> & {
-  job_id?: string;
-  openings?: number;
-  status: PositionStatus;
-};
+/** A position that stays in the campaign. What is left out keeps its value. */
+export type PositionInput = { job_id: string; status?: PositionStatus };
 
 export type CampaignChanges = Partial<{
   name: string;
@@ -234,14 +223,69 @@ export type RoundInput = {
   pass_mark: number;
 };
 
+export const SUBMIT_WAYS = ['text', 'file', 'link', 'code', 'project'] as const;
+export const FILE_TYPES = ['pdf', 'image', 'document', 'sheet'] as const;
+/** How people hand in a work task. */
+export type SubmitWay = (typeof SUBMIT_WAYS)[number];
+export type FileType = (typeof FILE_TYPES)[number];
+
+/** A file for the candidates. */
+export type TaskFile = { id: string; filename: string; mime_type: string; size: number };
+
+export type CodeProblem = {
+  title: string;
+  description: string;
+  /** Code to start from, for each allowed language. */
+  starter: Record<string, string>;
+  sample_tests: { input: string; output: string }[];
+  hidden_tests: { input: string; output: string }[];
+};
+
+type ProjectFile = { path: string; content: string };
+export type ProjectContent = {
+  kit: string;
+  starter_files: ProjectFile[];
+  hidden_tests: ProjectFile[];
+  solution: ProjectFile[];
+  /** How many hidden tests a right solution passed. Null: not checked, or the check failed. */
+  test_count: number | null;
+  check_problems: string[];
+};
+
+/** One line of the scoring guide. */
+export type Criterion = {
+  skill_id: string;
+  text: string;
+  marks: number;
+  /** The hidden tests give this mark. */
+  by_tests: boolean;
+  /** With `by_tests`: the number of one coding problem, from 1. Null: all of them together. */
+  problem: number | null;
+};
+
+export type WorkTaskContent = {
+  kind: 'work_task';
+  brief: string;
+  attachments: TaskFile[];
+  submit_as: SubmitWay[];
+  file_types: FileType[];
+  code_tasks: CodeProblem[];
+  project: ProjectContent | null;
+  criteria: Criterion[];
+};
+
 export type Round = HiringStep & {
+  /** Only for a round without questions, once it is written. */
+  content: WorkTaskContent | { kind: 'group_discussion' } | null;
   test_questions: { id: string }[];
   interview_questions: { id: string }[];
   problems: string[];
   warnings: string[];
-  /** False while candidates cannot take this kind of round. It blocks publishing. */
+  /** False while candidates cannot take this kind of round. The opening cannot be finalised with it. */
   can_run: boolean;
   writing_job: AiJob | null;
+  /** The last check of the hidden tests of a project. */
+  checking_job: AiJob | null;
 };
 
 /** Everything from the rounds to the final review of one position. */
@@ -260,7 +304,7 @@ export type PositionRounds = {
   campaign_updated_at: string;
 };
 
-/** What copying a position gives back. */
+/** What adding an opening gives back. */
 export type AddedPosition = { job_id: string; campaign: Campaign };
 export type ReviewerOption = Person & { roles: string[] };
 
@@ -297,7 +341,7 @@ export type CampaignProgress = {
   jobs: (PositionBrief & { applied: number })[];
 };
 
-/** A position of the organisation, from `GET /jobs`. */
+/** An opening of the organisation, from `GET /jobs`. */
 export type SavedPosition = {
   id: string;
   title: string;
@@ -309,5 +353,30 @@ export type SavedPosition = {
   status: JobStatus;
   skill_count: number;
   active_applications: number;
+  /** Finalised and not closed, so a campaign can use it. */
+  is_ready: boolean;
   created_at: string;
+};
+
+/** `GET /jobs/{job_id}`: the same opening with everything that a campaign shows of it. */
+export type SavedPositionDetail = SavedPosition & {
+  description: string;
+  industry: string;
+  requirements: string[];
+  skills: { name: string; need: SkillNeed }[];
+};
+
+export type SavedPositionQuery = { search: string; is_ready: true; page: number; page_size: number };
+
+/** `GET /jobs/{job_id}/setup`: where the skills, rounds and questions of an opening are. */
+export type OpeningSetup = {
+  job_id: string;
+  /** The campaign that holds them, which no list shows. Null until the setup was started. */
+  campaign_id: string | null;
+  status: CampaignStatus | null;
+  is_ready: boolean;
+  /** Someone joined, so the skills and rounds can no longer change. */
+  is_locked: boolean;
+  /** People who were added to the opening and wait until it is finalised. */
+  waiting_count: number;
 };

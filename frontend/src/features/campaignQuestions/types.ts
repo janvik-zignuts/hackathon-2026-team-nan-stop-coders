@@ -1,7 +1,7 @@
 export const QUESTION_TYPES = ['choice', 'written', 'case', 'code'] as const;
 export const INTERVIEWER_ROLES = ['hr', 'domain', 'manager', 'technical', 'culture'] as const;
 export const DIFFICULTIES = ['easy', 'medium', 'hard'] as const;
-export const CODE_LANGUAGES = ['python', 'javascript', 'java'] as const;
+export const CODE_LANGUAGES = ['python', 'javascript', 'java', 'cpp'] as const;
 
 export type QuestionType = (typeof QUESTION_TYPES)[number];
 export type InterviewerRole = (typeof INTERVIEWER_ROLES)[number];
@@ -89,7 +89,7 @@ export type InterviewQuestionBody = Pick<
   'skill_id' | 'asked_by' | 'body' | 'follow_up' | 'expected_points' | 'difficulty' | 'answer_seconds'
 >;
 
-/** The round of a new question. A position can have two rounds of the same kind. */
+/** The round of a new question. An opening can have two rounds of the same kind. */
 export type InRound = { step_id?: string };
 
 export type FromSavedBody = InRound & { ids: string[]; skill_id?: string };
@@ -113,8 +113,7 @@ export type QuestionRound = {
 
 /** The parts of `GET /campaigns/{id}` that the questions need. */
 export type CampaignForQuestions = {
-  status: 'draft' | 'published' | 'paused' | 'closed';
-  jobs: { job_id: string; status: 'active' | 'inactive'; steps: QuestionRound[] }[];
+  jobs: { job_id: string; steps: QuestionRound[] }[];
   /** Null for people without `campaigns.update`. */
   setup: {
     jobs: { job_id: string; skills: JobSkill[]; suggestions_simulated: boolean; finalised_at: string | null }[];

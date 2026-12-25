@@ -1,10 +1,8 @@
-import { ArrowUpIcon, PlusIcon, Trash2Icon } from 'lucide-react';
-import Link from 'next/link';
+import { ArrowUpIcon, Trash2Icon } from 'lucide-react';
 
 import { Initials } from '@/components/initials';
 import { LineList } from '@/components/lineList';
 import { RowAction } from '@/components/rowActions';
-import { Button } from '@/components/ui/button';
 
 import type { ProblemSummary } from '../types';
 import { ProblemLevelLabel } from './problemLevelLabel';
@@ -20,10 +18,6 @@ export function TestProblemList({ problems, onChange }: TestProblemListProps) {
     <section aria-labelledby="problems-title" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="problems-title">Problems, in order</h2>
-        <Button variant="outline" nativeButton={false} render={<Link href="/templates/coding" />}>
-          <PlusIcon aria-hidden />
-          Add a problem
-        </Button>
       </div>
       <LineList as="ol">
         {problems.map(({ id, name, level, minutes, checkCount }, index) => (

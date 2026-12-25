@@ -37,8 +37,8 @@ function PublishedReview({ campaign }: { campaign: EditableCampaign }) {
         <Panel as="div" tone="sun">
           <h3>Not taking new people</h3>
           <p>
-            {joinWords(waiting.map(getTitle))}. When a position is prepared, open &ldquo;Details and positions&rdquo;
-            and choose &ldquo;Take new people&rdquo; in its menu.
+            {joinWords(waiting.map(getTitle))}. To let people choose it, open &ldquo;Details and positions&rdquo; and
+            choose &ldquo;Take new people&rdquo; in its menu.
           </p>
         </Panel>
       )}

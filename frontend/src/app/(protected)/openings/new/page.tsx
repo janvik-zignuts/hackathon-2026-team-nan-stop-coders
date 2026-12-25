@@ -1,15 +1,16 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
-import { PageHeader } from '@/components/pageHeader';
-import { JobFormSection } from '@/features/jobs/components/jobFormSection';
+import { CampaignSetupSkeleton } from '@/features/campaigns/components/setup/campaignSetupSkeleton';
 import { RouteGuard } from '@/lib/rbac/routeGuard';
 
-export const metadata: Metadata = { title: 'Create an opening' };
+import { OpeningSetupEntry } from './openingSetupEntry';
+
+export const metadata: Metadata = { title: 'Prepare an opening' };
 
 export default function NewJobPage({ searchParams }: PageProps<'/openings/new'>) {
   return (
-    <Suspense fallback={<p role="status">Loading the form…</p>}>
+    <Suspense fallback={<CampaignSetupSkeleton label="Loading the opening…" />}>
       <NewJobEntry searchParams={searchParams} />
     </Suspense>
   );
@@ -23,12 +24,8 @@ async function NewJobEntry({ searchParams }: Pick<PageProps<'/openings/new'>, 's
 
   return (
     <RouteGuard rule={{ permissions: [isEditing ? 'campaigns.update' : 'campaigns.create'] }}>
-      <PageHeader
-        title={isEditing ? 'Edit opening' : 'Create an opening'}
-        description="Tell us about the opening, then add the skills to assess."
-      />
-      {/* The opening to edit is read from the URL. */}
-      <JobFormSection />
+      {/* The opening and the step are read from the URL. */}
+      <OpeningSetupEntry />
     </RouteGuard>
   );
 }

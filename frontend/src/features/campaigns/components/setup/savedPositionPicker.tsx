@@ -13,8 +13,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { DEFAULT_ROWS } from '@/lib/pagination';
 
 import { useSavedPositions } from '../../api/hooks/useSavedPositions';
-import { count, describeExperience, EMPLOYMENT_LABELS, getErrorText, getTitle } from '../../display';
+import { useSavedPosition } from '../../api/hooks/useSavedPosition';
+import { count, describeExperience, EMPLOYMENT_LABELS, getErrorText, getTitle, joinWords } from '../../display';
 import type { SavedPosition } from '../../types';
+import { OpeningDetails } from './openingDetails';
+import { EditOpeningLink, OpeningsLink } from './openingLinks';
 import { ProblemNotice } from './setupParts';
 
 type SavedPositionPickerProps = {
@@ -23,33 +26,16 @@ type SavedPositionPickerProps = {
   onAdd: (position: SavedPosition) => Promise<unknown>;
 };
 
-/** Inside a `Modal`. The search and page belong to the pop-up, so they are not in the address. */
+/** Inside a `Modal`. First the choice of an opening, then its details to check. The search and page belong to the pop-up, so they are not in the address. */
 export function SavedPositionPicker({ usedIds, onAdd }: SavedPositionPickerProps) {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_ROWS);
   const [chosen, setChosen] = useState<SavedPosition | null>(null);
-  const [isAdding, setIsAdding] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
-  const positions = useSavedPositions({ search: search.trim(), page, page_size: pageSize });
+  const [isChecking, setIsChecking] = useState(false);
+  const positions = useSavedPositions({ search: search.trim(), is_ready: true, page, page_size: pageSize });
 
-  const add = async () => {
-    if (!chosen) return;
-    setIsAdding(true);
-    setError(null);
-    try {
-      await onAdd(chosen);
-    } catch (failure) {
-      setError(failure instanceof Error ? failure : new Error('Something went wrong. Please try again.'));
-    }
-    setIsAdding(false);
-  };
-
-  /** Why it cannot be added, or undefined. */
-  const getProblem = ({ id, status }: SavedPosition) => {
-    if (usedIds.includes(id)) return 'Already in this campaign';
-    return status === 'closed' ? 'Closed' : undefined;
-  };
+  if (chosen && isChecking) return <ChosenOpening opening={chosen} onBack={() => setIsChecking(false)} onAdd={onAdd} />;
 
   return (
     <>
@@ -57,7 +43,7 @@ export function SavedPositionPicker({ usedIds, onAdd }: SavedPositionPickerProps
         <TextInput
           type="search"
           label="Search by title"
-          placeholder="Search positions"
+          placeholder="Search openings"
           startIcon={<SearchIcon />}
           maxLength={200}
           value={search}
@@ -71,7 +57,7 @@ export function SavedPositionPicker({ usedIds, onAdd }: SavedPositionPickerProps
           data={positions.data}
           error={positions.error}
           onRetry={() => void positions.refetch()}
-          loadingLabel="Loading positions…"
+          loadingLabel="Loading openings…"
           skeleton={Array.from({ length: 4 }, (_, index) => (
             <Skeleton key={index} className="h-16 rounded-lg" />
           ))}
@@ -79,16 +65,12 @@ export function SavedPositionPicker({ usedIds, onAdd }: SavedPositionPickerProps
           {({ items, total }) =>
             items.length ? (
               <>
-                <fieldset
-                  disabled={isAdding}
-                  aria-busy={positions.isPlaceholderData}
-                  className="flex min-w-0 flex-col gap-2"
-                >
-                  <legend className="sr-only">Positions</legend>
+                <fieldset aria-busy={positions.isPlaceholderData} className="flex min-w-0 flex-col gap-2">
+                  <legend className="sr-only">Openings</legend>
                   {items.map((position) => {
-                    const problem = getProblem(position);
+                    const isUsed = usedIds.includes(position.id);
                     const facts = [
-                      problem,
+                      isUsed && 'Already in this campaign',
                       position.department,
                       position.employment_type && EMPLOYMENT_LABELS[position.employment_type],
                       describeExperience(position.experience_min, position.experience_max),
@@ -100,7 +82,7 @@ export function SavedPositionPicker({ usedIds, onAdd }: SavedPositionPickerProps
                         type="radio"
                         name="saved-position"
                         checked={chosen?.id === position.id}
-                        disabled={!!problem}
+                        disabled={isUsed}
                         onChange={() => setChosen(position)}
                         description={facts.filter(Boolean).join(' · ')}
                       >
@@ -122,11 +104,7 @@ export function SavedPositionPicker({ usedIds, onAdd }: SavedPositionPickerProps
               </>
             ) : (
               <div className="flex flex-col items-start gap-3">
-                <p role="status">
-                  {search
-                    ? 'No position has this title.'
-                    : 'Your organisation has no positions yet. Add a new one instead.'}
-                </p>
+                <p role="status">{search ? 'No opening that is ready has this title.' : 'No opening is ready yet.'}</p>
                 {search && (
                   <Button type="button" variant="outline" onClick={() => setSearch('')}>
                     Clear search
@@ -136,12 +114,82 @@ export function SavedPositionPicker({ usedIds, onAdd }: SavedPositionPickerProps
             )
           }
         </AsyncContent>
+        <div className="flex flex-wrap items-center gap-x-2">
+          <p>Not in the list? Only openings that are finalised are shown.</p>
+          <OpeningsLink />
+        </div>
+      </div>
+      <ModalFooter>
+        <ModalCancel />
+        <Button type="button" disabled={!chosen} onClick={() => setIsChecking(true)}>
+          Continue
+        </Button>
+      </ModalFooter>
+    </>
+  );
+}
+
+/** Tells keyboard and screen reader users that the content changed. */
+const focusOnMount = (node: HTMLElement | null) => node?.focus();
+
+type ChosenOpeningProps = {
+  opening: SavedPosition;
+  onBack: () => void;
+  onAdd: SavedPositionPickerProps['onAdd'];
+};
+
+function ChosenOpening({ opening, onBack, onAdd }: ChosenOpeningProps) {
+  const { data, error: loadError, refetch } = useSavedPosition(opening.id);
+  const [isAdding, setIsAdding] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  const add = async () => {
+    setIsAdding(true);
+    setError(null);
+    try {
+      await onAdd(opening);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure : new Error('Something went wrong. Please try again.'));
+    }
+    setIsAdding(false);
+  };
+
+  return (
+    <>
+      <div className="flex flex-col gap-4 pb-5">
+        <h3 ref={focusOnMount} tabIndex={-1} className="wrap-anywhere outline-none">
+          {getTitle(data ?? opening)}
+        </h3>
+        <AsyncContent
+          data={data}
+          error={loadError}
+          onRetry={() => void refetch()}
+          loadingLabel="Loading the opening…"
+          skeleton={<Skeleton className="h-64 rounded-lg" />}
+        >
+          {(details) => (
+            <>
+              <OpeningDetails opening={details} />
+              {details.skills.length > 0 && (
+                <p className="wrap-anywhere">
+                  <strong>Skills:</strong> {joinWords(details.skills.map(({ name }) => name))}
+                </p>
+              )}
+              <p className="text-muted-foreground">
+                The campaign gets a copy of its skills, rounds and questions. To change them, edit the opening first.
+              </p>
+              <EditOpeningLink id={details.id} title={getTitle(details)} />
+            </>
+          )}
+        </AsyncContent>
         {error && <ProblemNotice>{getErrorText(error)}</ProblemNotice>}
       </div>
       <ModalFooter isBusy={isAdding}>
-        <ModalCancel />
-        <Button type="button" disabled={!chosen || isAdding} aria-busy={isAdding} onClick={() => void add()}>
-          {isAdding ? 'Adding…' : 'Add position'}
+        <Button type="button" variant="outline" disabled={isAdding} onClick={onBack}>
+          Choose another
+        </Button>
+        <Button type="button" disabled={!data || isAdding} aria-busy={isAdding} onClick={() => void add()}>
+          {isAdding ? 'Adding…' : 'Add to campaign'}
         </Button>
       </ModalFooter>
     </>

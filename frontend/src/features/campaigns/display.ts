@@ -8,11 +8,13 @@ import type {
   CampaignStatus,
   CandidateSource,
   EmploymentType,
+  FileType,
   HiringStep,
   Interviewer,
   PositionStatus,
   Proof,
   StepKind,
+  SubmitWay,
 } from './types';
 
 export const STATUS_DISPLAY: Record<
@@ -33,23 +35,35 @@ export const POSITION_STATUS: Record<PositionStatus, { label: string; badge: 'se
 export const STEP_LABELS: Record<StepKind, string> = {
   test: 'Online test',
   interview: 'AI interview',
-  roleplay: 'Roleplay',
   work_task: 'Work task',
-  external: 'External round',
+  group_discussion: 'Group discussion',
 };
 export const STEP_ABOUT: Partial<Record<StepKind, string>> = {
   test: 'Questions that people answer on their own, in the browser.',
   interview: 'A talk with an AI interviewer. It uses 1 credit when it starts.',
+  work_task: 'People make something: a text, a file, a link or code.',
 };
 /** Candidates cannot take the other kinds yet. For a saved round, the API says it with `can_run`. */
-export const RUNNABLE_KINDS: readonly StepKind[] = ['test', 'interview'];
+export const RUNNABLE_KINDS: readonly StepKind[] = ['test', 'interview', 'work_task'];
 export const PROOF_LABELS: Record<Proof, string> = {
   know: 'Knows it (online test)',
   explain: 'Explains it (AI interview)',
-  handle_person: 'Handles a person (roleplay)',
   make: 'Makes something (work task)',
-  do_physically: 'Does it by hand (external round)',
 };
+export const SUBMIT_DISPLAY: Record<SubmitWay, { label: string; about: string }> = {
+  text: { label: 'Text', about: 'People write in the browser. AI suggests the marks.' },
+  file: { label: 'File', about: 'People upload one or more files.' },
+  link: { label: 'Link', about: 'Such as a design. A person gives the marks, because AI cannot open links.' },
+  code: { label: 'Code', about: 'People write and run code in the browser.' },
+  project: { label: 'Project', about: 'Several files, with tests and a live preview.' },
+};
+export const FILE_TYPE_LABELS: Record<FileType, string> = {
+  pdf: 'PDF',
+  image: 'Pictures',
+  document: 'Word',
+  sheet: 'Excel and CSV',
+};
+export const KIT_LABELS: Record<string, string> = { frontend: 'Frontend', node: 'Node.js', python: 'Python' };
 export const ROLE_LABELS: Record<Interviewer['role'], string> = {
   hr: 'HR',
   technical: 'Technical expert',
@@ -79,7 +93,7 @@ export const SOURCE_LABELS: Record<CandidateSource, string> = {
 export const count = (value: number, one: string, many = `${one}s`) => `${value} ${value === 1 ? one : many}`;
 
 export const getName = ({ name }: { name: string }) => name || 'Campaign without a name';
-export const getTitle = ({ title }: { title: string }) => title || 'New position';
+export const getTitle = ({ title }: { title: string }) => title || 'Opening without a title';
 
 /** A day without a time, "2027-01-15", as "15 Jan 2027". It must not move to another timezone. */
 export const formatDate = (day: string) => format(parseISO(day), 'd MMM yyyy');
@@ -117,14 +131,16 @@ export function describeExperience(min: number | null, max: number | null): stri
   return max !== null ? `Up to ${max} years` : '';
 }
 
-/** The API says "job" where the screens say "position". A "job description" stays what it is. */
-export const toPositionWords = (text: string) =>
-  text.replace(/\b(j)ob(s?)\b(?! description)/gi, (_match, first: string, plural: string) =>
-    first === 'J' ? `Position${plural}` : `position${plural}`,
-  );
+/** The API says "job" where the screens say "opening". A "job description" stays what it is. */
+export const toOpeningWords = (text: string) =>
+  text
+    .replace(/\b(a) (?=jobs?\b(?! description))/gi, '$1n ')
+    .replace(/\b(j)ob(s?)\b(?! description)/gi, (_match, first: string, plural: string) =>
+      first === 'J' ? `Opening${plural}` : `opening${plural}`,
+    );
 
 /** The most exact message of an error, for a place without form fields. */
 export const getErrorText = (error: Error): string => {
   const { fieldErrors = {} } = error as Partial<ApiError>;
-  return toPositionWords(Object.values(fieldErrors)[0] ?? error.message);
+  return toOpeningWords(Object.values(fieldErrors)[0] ?? error.message);
 };

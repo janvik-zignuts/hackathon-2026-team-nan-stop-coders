@@ -6,6 +6,7 @@ import { FormProvider } from 'react-hook-form';
 import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
 import { TextField } from '@/components/form/textField';
+import { TagsField } from '@/components/form/tagsField';
 import { Note } from '@/components/note';
 
 import { useApprovePart } from '../../api/hooks/useApprovePart';
@@ -15,7 +16,6 @@ import type { EditableCampaign } from '../../types';
 import { showSaveProblem } from './saveProblem';
 import { useSetupNavigation } from './setupContext';
 import { OutdatedNotice, ReadyBadge, StepFooter, StepIntro } from './setupParts';
-import { TagsField } from './tagsField';
 import { useSectionForm } from './useSectionForm';
 
 const resolver = zodResolver(rulesSchema);

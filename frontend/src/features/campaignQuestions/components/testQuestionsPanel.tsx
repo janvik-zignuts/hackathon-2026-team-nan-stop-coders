@@ -35,11 +35,9 @@ type TestQuestionsPanelProps = {
   /** The test they belong to. Undefined for questions whose round was removed. */
   round: QuestionRound | undefined;
   title: string;
-  /** Questions of the position in all its tests together, which is what the limit counts. */
+  /** Questions of the opening in all its tests together, which is what the limit counts. */
   total: number;
   canChange: boolean;
-  /** AI can replace a question until the position is live. */
-  canAskAi: boolean;
 };
 
 /** 404 and 409: it changed elsewhere, so asking again cannot work. */
@@ -55,7 +53,6 @@ export function TestQuestionsPanel({
   title,
   total,
   canChange,
-  canAskAi,
 }: TestQuestionsPanelProps) {
   const approve = useApproveTestQuestion(campaignId);
   const approveAll = useApproveTestQuestions(campaignId, jobId);
@@ -154,7 +151,7 @@ export function TestQuestionsPanel({
         <Note>You approved this round. If you change its questions, it may need your approval again.</Note>
       )}
       {canChange && isFull && (
-        <Note>A position can have up to {MAX_QUESTIONS} test questions. Remove one before you add another.</Note>
+        <Note>An opening can have up to {MAX_QUESTIONS} test questions. Remove one before you add another.</Note>
       )}
 
       {drafts.length > 0 && (
@@ -182,7 +179,7 @@ export function TestQuestionsPanel({
                   isApproving={approve.isPending && approve.variables === question.id}
                   onApprove={() => approveOne(question.id)}
                   onEdit={() => setEditing(question)}
-                  onReplace={canAskAi && round ? () => setReplacing(question) : undefined}
+                  onReplace={canChange && round ? () => setReplacing(question) : undefined}
                   onDiscard={() => setRemoving(question)}
                 />
               </li>
@@ -213,7 +210,7 @@ export function TestQuestionsPanel({
                       onError: (error) => notify.danger(error.message),
                     })
                   }
-                  onReplace={canAskAi && round ? () => setReplacing(question) : undefined}
+                  onReplace={canChange && round ? () => setReplacing(question) : undefined}
                   onRemove={() => setRemoving(question)}
                 />
               </li>
@@ -231,7 +228,7 @@ export function TestQuestionsPanel({
               ? 'Nobody has added any for this position.'
               : skills.length
                 ? 'Write the first one, or add questions you saved before.'
-                : 'Choose the skills of this position first. Every question checks one of them.'
+                : 'Choose the skills of this opening first. Every question checks one of them.'
           }
           actions={
             canAdd && (

@@ -30,11 +30,9 @@ type InterviewQuestionsPanelProps = {
   /** The interview they belong to. Undefined for questions whose round was removed. */
   round: QuestionRound | undefined;
   title: string;
-  /** Questions of the position in all its interviews together, which is what the limit counts. */
+  /** Questions of the opening in all its interviews together, which is what the limit counts. */
   total: number;
   canChange: boolean;
-  /** AI can replace a question until the position is live. */
-  canAskAi: boolean;
 };
 
 export function InterviewQuestionsPanel({
@@ -46,7 +44,6 @@ export function InterviewQuestionsPanel({
   title,
   total,
   canChange,
-  canAskAi,
 }: InterviewQuestionsPanelProps) {
   const remove = useRemoveInterviewQuestion(campaignId);
   /** `'new'` while a question is being written. */
@@ -91,7 +88,7 @@ export function InterviewQuestionsPanel({
         </Note>
       )}
       {canChange && isFull && (
-        <Note>A position can have up to {MAX_QUESTIONS} interview questions. Remove one before you add another.</Note>
+        <Note>An opening can have up to {MAX_QUESTIONS} interview questions. Remove one before you add another.</Note>
       )}
 
       {groups.map(({ role, items }) => (
@@ -126,7 +123,7 @@ export function InterviewQuestionsPanel({
                         <PencilIcon aria-hidden />
                         Edit<span className="sr-only">: {question.body}</span>
                       </Button>
-                      {canAskAi && round && (
+                      {canChange && round && (
                         <Button type="button" variant="outline" onClick={() => setReplacing(question)}>
                           <SparklesIcon aria-hidden />
                           Another question from AI<span className="sr-only">, instead of: {question.body}</span>
@@ -154,7 +151,7 @@ export function InterviewQuestionsPanel({
               ? 'Nobody has added any for this position.'
               : skills.length
                 ? 'Write the first one.'
-                : 'Choose the skills of this position first. Every question checks one of them.'
+                : 'Choose the skills of this opening first. Every question checks one of them.'
           }
           actions={addButton}
         />

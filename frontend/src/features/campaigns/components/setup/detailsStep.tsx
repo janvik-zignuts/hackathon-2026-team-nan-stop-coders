@@ -57,7 +57,9 @@ export function DetailsStep({ campaign }: { campaign: EditableCampaign }) {
 
   return (
     <>
-      <StepIntro title="Details and positions">Name the campaign, choose the dates and add who you hire for.</StepIntro>
+      <StepIntro title="Details and positions">
+        Name the campaign, choose the dates and the openings you hire for.
+      </StepIntro>
       {isOutdated && <OutdatedNotice onLoadLatest={loadLatest} />}
       <FormProvider {...form}>
         <form

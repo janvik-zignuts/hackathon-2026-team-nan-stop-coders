@@ -54,9 +54,16 @@ export function TagsField<T extends FieldValues>({
         <ul aria-label={label} className="flex flex-wrap gap-2">
           {values.map((value) => (
             <li key={value} className="max-w-full">
-              <Chip removeLabel={`Remove ${value}`} onRemove={() => onChange(values.filter((item) => item !== value))}>
-                <span className="min-w-0 wrap-anywhere">{value}</span>
-              </Chip>
+              {disabled ? (
+                <Chip className="min-w-0 wrap-anywhere">{value}</Chip>
+              ) : (
+                <Chip
+                  removeLabel={`Remove ${value}`}
+                  onRemove={() => onChange(values.filter((item) => item !== value))}
+                >
+                  <span className="min-w-0 wrap-anywhere">{value}</span>
+                </Chip>
+              )}
             </li>
           ))}
         </ul>

@@ -93,7 +93,7 @@ export function AskAi({ campaignId, title, children, label, ask, isAgain, loses,
       {!request.error && job?.status === 'failed' && (
         <ProblemNotice>
           {job.error_code === 'setup_changed'
-            ? 'Someone changed this position while AI was working, so nothing was replaced. Please try again.'
+            ? 'Someone changed this opening while AI was working, so nothing was replaced. Please try again.'
             : 'AI could not finish last time. Nothing was changed. Try again, or fill it in yourself.'}
         </ProblemNotice>
       )}

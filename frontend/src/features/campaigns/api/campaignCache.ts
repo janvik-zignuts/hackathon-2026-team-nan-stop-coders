@@ -3,12 +3,12 @@ import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-q
 import { ApiError } from '@/lib/api/errors';
 import { CAMPAIGN_KEYS } from '@/lib/campaigns/keys';
 
-import { toPositionWords } from '../display';
+import { toOpeningWords } from '../display';
 import type { AddedPosition, Campaign, PositionRounds } from '../types';
 import { campaignQueries } from './campaignsQueries';
 
 const CHANGED =
-  'Someone else changed this campaign. We loaded the latest version and kept what you entered. Check it, then save again.';
+  'Someone else changed this. We loaded the latest version and kept what you entered. Check it, then save again.';
 
 /** Every change of a campaign returns the whole campaign. Keeps it, and refreshes what is worked out from it. */
 export async function storeCampaign(client: QueryClient, campaign: Campaign) {
@@ -25,11 +25,11 @@ export async function storeCampaign(client: QueryClient, campaign: Campaign) {
   void client.invalidateQueries({ queryKey: ['jobs'] });
 }
 
-const withPositionWords = (error: ApiError) =>
+const withOpeningWords = (error: ApiError) =>
   new ApiError(
     error.status,
-    toPositionWords(error.message),
-    Object.fromEntries(Object.entries(error.fieldErrors).map(([field, text]) => [field, toPositionWords(text)])),
+    toOpeningWords(error.message),
+    Object.fromEntries(Object.entries(error.fieldErrors).map(([field, text]) => [field, toOpeningWords(text)])),
     error.requestId,
     error.data,
   );
@@ -45,6 +45,8 @@ async function storeRounds(client: QueryClient, id: string, rounds: PositionRoun
   void client.invalidateQueries({ queryKey, exact: true });
   void client.invalidateQueries({ queryKey: campaignQueries.missing(id).queryKey });
   void client.invalidateQueries({ queryKey: CAMPAIGN_KEYS.questions(id) });
+  // Finalising makes an opening ready.
+  void client.invalidateQueries({ queryKey: ['jobs'] });
 }
 
 /**
@@ -62,7 +64,7 @@ function useSetupMutation<V, R>(
     mutationFn: async (variables: V) => {
       const query = campaignQueries.detail(id);
       const updatedAt = client.getQueryData(query.queryKey)?.setup?.updated_at;
-      if (!updatedAt) throw new Error('Load the campaign first, then try again.');
+      if (!updatedAt) throw new Error('This page is not loaded yet. Please try again.');
       try {
         return await send(variables, updatedAt);
       } catch (error) {
@@ -75,7 +77,7 @@ function useSetupMutation<V, R>(
             throw new ApiError(409, CHANGED, {}, error.requestId, error.data);
           }
         }
-        throw withPositionWords(error);
+        throw withOpeningWords(error);
       }
     },
     onSuccess: (answer) => store(client, answer),
@@ -102,7 +104,7 @@ export function useAskAi(id: string, ask: (replaceEdits: boolean) => Promise<unk
       try {
         return await ask(replaceEdits);
       } catch (error) {
-        throw error instanceof ApiError ? withPositionWords(error) : error;
+        throw error instanceof ApiError ? withOpeningWords(error) : error;
       }
     },
     onSuccess: () => client.invalidateQueries({ queryKey: CAMPAIGN_KEYS.detail(id) }),

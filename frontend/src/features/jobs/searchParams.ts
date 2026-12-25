@@ -8,6 +8,3 @@ export const jobSearchParams = {
 };
 
 export type JobFilters = inferParserType<typeof jobSearchParams>;
-
-/** On the job form: the opening to edit. */
-export const jobFormSearchParams = { id: parseAsString };

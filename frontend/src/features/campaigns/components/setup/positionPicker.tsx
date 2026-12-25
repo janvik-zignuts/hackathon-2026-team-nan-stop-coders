@@ -8,7 +8,7 @@ import type { Position } from '../../types';
 
 type PositionPickerProps = { positions: readonly Position[]; value: string; onSelect: (positionId: string) => void };
 
-/** Which position is being prepared. Nothing to choose with only one. */
+/** Which position is shown. Nothing to choose with only one. */
 export function PositionPicker({ positions, value, onSelect }: PositionPickerProps) {
   const options = positions.map((position) => ({
     value: position.job_id,

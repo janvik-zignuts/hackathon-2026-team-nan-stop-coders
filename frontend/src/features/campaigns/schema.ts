@@ -1,6 +1,6 @@
 import * as z from 'zod';
 
-import { EMPLOYMENT_TYPES, INTERVIEWER_ROLES, PROOFS, SKILL_NEEDS, STEP_KINDS } from './types';
+import { FILE_TYPES, INTERVIEWER_ROLES, PROOFS, SKILL_NEEDS, STEP_KINDS, SUBMIT_WAYS } from './types';
 import type {
   Campaign,
   CampaignChanges,
@@ -9,13 +9,12 @@ import type {
   Interviewer,
   InterviewSetup,
   Position,
-  PositionDetails,
   RoundInput,
   Rules,
   Skill,
   SkillInput,
+  WorkTaskContent,
 } from './types';
-import { findDescriptionProblem } from '@/lib/jobDescription';
 
 // The limits are those of the backend: `campaigns/schemas.py` and `jobs/schemas.py`. A draft accepts an empty
 // name there, but publishing does not, so it is asked for at once.
@@ -102,68 +101,6 @@ const textList = (most: number, length: number) =>
   z
     .array(z.string().trim().min(1).max(length, `Use ${length} characters or fewer.`))
     .max(most, `Keep ${most} or fewer.`);
-
-// One position
-
-const positionObject = z.object({
-  title: z.string().trim().min(2, 'Use at least 2 characters.').max(255, 'Use 255 characters or fewer.'),
-  description: z
-    .string()
-    .max(20_000, 'Use 20,000 characters or fewer.')
-    .superRefine((value, context) => {
-      const problem = findDescriptionProblem(value);
-      if (problem) context.addIssue({ code: 'custom', message: problem });
-    }),
-  industry: z.string().trim().max(200, 'Use 200 characters or fewer.'),
-  requirements: textList(20, 300),
-  department: z.string().trim().max(100, 'Use 100 characters or fewer.'),
-  employment_type: z.enum([...EMPLOYMENT_TYPES, '']).transform((value) => (value === '' ? null : value)),
-  experience_min: optionalNumber(0, 60, 1),
-  experience_max: optionalNumber(0, 60, 1),
-  openings: wholeNumber(1, 100_000),
-});
-export const positionSchema = positionObject.refine(
-  ({ experience_min: min, experience_max: max }) => min === null || max === null || max >= min,
-  { path: ['experience_max'], message: 'Use the lowest experience or more.' },
-);
-/** For a position whose details are fixed: an old value must not block a change of the title or the openings. */
-export const fixedPositionSchema = z.object({ ...positionObject.shape, description: z.string() });
-export type PositionFormInput = z.input<typeof positionSchema>;
-export type PositionFormOutput = z.output<typeof positionSchema>;
-export const positionFields = positionObject.keyof().options;
-
-export const toPositionInput = (position: Position | null): PositionFormInput => ({
-  title: position?.title ?? '',
-  description: position?.description ?? '',
-  industry: position?.industry ?? '',
-  requirements: position?.requirements ?? [],
-  department: position?.department ?? '',
-  employment_type: position?.employment_type ?? '',
-  experience_min: toText(position?.experience_min ?? null),
-  experience_max: toText(position?.experience_max ?? null),
-  openings: String(position?.openings ?? 1),
-});
-
-const DETAIL_NAMES = [
-  'title',
-  'description',
-  'industry',
-  'requirements',
-  'department',
-  'employment_type',
-  'experience_min',
-  'experience_max',
-] as const satisfies readonly (keyof PositionDetails)[];
-
-/** The details that are different. The API refuses any change of them once they are fixed. */
-export function getPositionChanges(position: Position, values: PositionFormOutput): Partial<PositionDetails> {
-  const names = DETAIL_NAMES.filter((name) => position.can_edit || (name === 'title' && position.can_edit_title));
-  return Object.fromEntries(
-    names
-      .filter((name) => JSON.stringify(values[name]) !== JSON.stringify(position[name]))
-      .map((name) => [name, values[name]]),
-  );
-}
 
 // Who can apply
 
@@ -271,28 +208,23 @@ export const sumShares = (shares: readonly string[]) => shares.reduce((sum, shar
 
 // Rounds
 
-export const MAX_ROUNDS = 4;
+export const MAX_ROUNDS = 10;
 
 export const roundsSchema = z.object({
   rounds: z
     .array(
-      z
-        .object({
-          /** Empty for a new round. */
-          round_id: z.string(),
-          kind: z.enum(STEP_KINDS),
-          name: z.string().trim().min(1, 'Name the round.').max(120, 'Use 120 characters or fewer.'),
-          reason: z.string(),
-          skill_ids: z.array(z.string()),
-          topics: textList(10, 200),
-          minutes: wholeNumber(5, 480),
-          weight: wholeNumber(0, 100),
-          pass_mark: wholeNumber(0, 100),
-        })
-        .refine(({ kind, minutes }) => kind === 'external' || minutes <= 90, {
-          path: ['minutes'],
-          message: 'This round can take 90 minutes at most.',
-        }),
+      z.object({
+        /** Empty for a new round. */
+        round_id: z.string(),
+        kind: z.enum(STEP_KINDS),
+        name: z.string().trim().min(1, 'Name the round.').max(120, 'Use 120 characters or fewer.'),
+        reason: z.string(),
+        skill_ids: z.array(z.string()),
+        topics: textList(10, 200),
+        minutes: wholeNumber(5, 90),
+        weight: wholeNumber(0, 100),
+        pass_mark: wholeNumber(0, 100),
+      }),
     )
     .min(1, 'Add at least one round.')
     .max(MAX_ROUNDS),
@@ -377,12 +309,90 @@ export function toInterviewersPayload(values: InterviewersInput, saved: Intervie
     values.interviewers.length === saved.interviewers.length &&
     values.interviewers.every(({ saved_role }) => saved_role);
   return {
+    ...saved,
     resume_percent: values.resume_percent,
     interviewers: values.interviewers.map(({ saved_role, role, section }) => {
       const before = saved.interviewers.find((lead) => lead.role === saved_role) ?? NEW_INTERVIEWER;
       // The weights must total 100, which they no longer do for another group. Null: the skills decide.
       return { ...before, role, section, weight: isSameGroup ? before.weight : null };
     }),
+  };
+}
+
+// Work task
+
+export const MAX_BRIEF = 5000;
+export const MAX_CRITERIA = 10;
+export const MAX_TASK_FILES = 5;
+
+export const workTaskSchema = z.object({
+  brief: z.string().trim().min(1, 'Write what people have to do.').max(MAX_BRIEF, 'Use 5,000 characters or fewer.'),
+  attachments: z
+    .array(z.object({ id: z.string(), filename: z.string(), mime_type: z.string(), size: z.number() }))
+    .max(MAX_TASK_FILES),
+  submit_as: z.array(z.enum(SUBMIT_WAYS)).min(1, 'Choose at least one way.'),
+  file_types: z.array(z.enum(FILE_TYPES)),
+  code_tasks: z.array(
+    z.object({
+      title: z.string().trim().max(200, 'Use 200 characters or fewer.'),
+      description: z.string().trim().max(5000, 'Use 5,000 characters or fewer.'),
+    }),
+  ),
+  criteria: z
+    .array(
+      z.object({
+        skill_id: z.string().min(1, 'Choose a skill.'),
+        text: z.string().trim().min(1, 'Write what to look for.').max(500, 'Use 500 characters or fewer.'),
+        marks: wholeNumber(1, 100),
+        by_tests: z.boolean(),
+        problem: z.number().nullable(),
+      }),
+    )
+    .max(MAX_CRITERIA),
+});
+export type WorkTaskInput = z.input<typeof workTaskSchema>;
+export type WorkTaskOutput = z.output<typeof workTaskSchema>;
+
+/** Null: nothing is written yet. A skill that was removed in the meantime has to be chosen again. */
+export const toWorkTaskInput = (content: WorkTaskContent | null, skills: readonly Skill[]): WorkTaskInput => ({
+  brief: content?.brief ?? '',
+  attachments: (content?.attachments ?? []).map(({ id, filename, mime_type, size }) => ({
+    id,
+    filename,
+    mime_type,
+    size,
+  })),
+  // In the order of the screen, so that an unchanged choice compares as equal.
+  submit_as: SUBMIT_WAYS.filter((way) => (content?.submit_as ?? ['text']).includes(way)),
+  file_types: FILE_TYPES.filter((type) => content?.file_types.includes(type)),
+  code_tasks: (content?.code_tasks ?? []).map(({ title, description }) => ({ title, description })),
+  criteria: (content?.criteria ?? []).map(({ skill_id, text, marks, by_tests, problem }) => ({
+    skill_id: skills.some(({ id }) => id === skill_id) ? skill_id : '',
+    text,
+    marks: String(marks),
+    by_tests,
+    problem,
+  })),
+});
+
+/** Saving replaces everything, so the code and project files that the screen only counts are sent back as they were. */
+export function toWorkTaskContent(values: WorkTaskOutput, saved: WorkTaskContent | null): WorkTaskContent {
+  const { submit_as, file_types, code_tasks, criteria } = values;
+  const problems = submit_as.includes('code') ? (saved?.code_tasks ?? []) : [];
+  const project = submit_as.includes('project') ? (saved?.project ?? null) : null;
+  const hasTests = problems.length > 0 || !!project;
+  return {
+    ...values,
+    kind: 'work_task',
+    file_types: submit_as.includes('file') ? file_types : [],
+    code_tasks: problems.map((problem, index) => ({ ...problem, ...code_tasks[index] })),
+    project,
+    // Without hidden tests, nothing but AI and people can give the marks.
+    criteria: criteria.map(({ by_tests, problem, ...line }) => ({
+      ...line,
+      by_tests: hasTests && by_tests,
+      problem: problems.length && by_tests ? problem : null,
+    })),
   };
 }
 

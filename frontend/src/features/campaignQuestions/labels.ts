@@ -13,6 +13,7 @@ export const LANGUAGE_LABELS: Record<CodeLanguage, string> = {
   python: 'Python',
   javascript: 'JavaScript',
   java: 'Java',
+  cpp: 'C++',
 };
 
 export const ROLE_LABELS: Record<InterviewerRole, string> = {

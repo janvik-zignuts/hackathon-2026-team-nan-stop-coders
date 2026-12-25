@@ -1,5 +1,4 @@
 import { XIcon } from 'lucide-react';
-import Link from 'next/link';
 
 import { KeyValueList } from '@/components/keyValueList';
 import { LineList } from '@/components/lineList';
@@ -50,11 +49,6 @@ export function ChosenProblems({ problems, onRemove }: ChosenProblemsProps) {
           ]}
         />
       </div>
-      {problems.length > 0 && (
-        <Button className="w-full" nativeButton={false} render={<Link href="/templates/coding/test" />}>
-          Set up the test
-        </Button>
-      )}
     </Panel>
   );
 }

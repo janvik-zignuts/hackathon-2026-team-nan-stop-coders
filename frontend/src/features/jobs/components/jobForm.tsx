@@ -1,7 +1,8 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { FormProvider, useForm } from 'react-hook-form';
+import { useEffect } from 'react';
+import { FormProvider, useForm, useFormState } from 'react-hook-form';
 
 import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
@@ -9,15 +10,15 @@ import { FormProblems } from '@/components/form/formProblems';
 import { JobDescriptionField } from '@/components/form/jobDescriptionField';
 import { SelectField } from '@/components/form/selectField';
 import { SubmitButton } from '@/components/form/submitButton';
+import { TagsField } from '@/components/form/tagsField';
 import { TextField } from '@/components/form/textField';
 import { Panel } from '@/components/panel';
-import { SplitLayout } from '@/components/splitLayout';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 import { notify } from '@/lib/notify';
 
 import { EMPLOYMENT_TYPE_OPTIONS, JOB_STATUS_LABELS } from '../display';
 import { editableJobSchema, jobInputFields, jobSchema, type JobInput, type JobOutput } from '../schema';
-import { JobSkillsField } from './jobSkillsField';
+import { DomainField } from './domainField';
 
 const CREATE_STATUS_OPTIONS = [
   { value: 'draft', label: JOB_STATUS_LABELS.draft },
@@ -27,37 +28,53 @@ const EDIT_STATUS_OPTIONS = [...CREATE_STATUS_OPTIONS, { value: 'closed', label:
 
 const FIELD_LABELS: Record<keyof JobInput, string> = {
   title: 'Opening title',
-  description: 'Description',
+  description: 'Job description',
+  industry: 'Domain',
+  requirements: 'Must have',
   department: 'Department',
   employment_type: 'Employment type',
   experience_min: 'Minimum experience',
   experience_max: 'Maximum experience',
   openings: 'Openings',
   status: 'Status',
-  skills: 'Skills',
 };
-/** From a path such as `skills.0.name`. */
+/** From a path such as `requirements.0`. */
 const fieldLabel = (path: string) => FIELD_LABELS[path.split('.')[0] as keyof JobInput] ?? path;
 
 type JobFormProps = {
   defaultValues: JobInput;
-  /** False disables title, description, department, employment type and experience. */
+  /** False disables everything but the title, the status and the number of openings. */
   canEditDetails: boolean;
   /** True offers "Closed" as a status and changes the submit label. */
   isEditing: boolean;
-  onSubmit: (values: JobOutput) => Promise<unknown>;
+  onSubmit: (values: JobOutput, isDirty: boolean) => Promise<unknown>;
+  /** Must be stable. */
+  onDirtyChange: (isDirty: boolean) => void;
 };
 
-export function JobForm({ defaultValues, canEditDetails, isEditing, onSubmit }: JobFormProps) {
+export function JobForm({ defaultValues, canEditDetails, isEditing, onSubmit, onDirtyChange }: JobFormProps) {
   const form = useForm<JobInput, unknown, JobOutput>({
     resolver: zodResolver(canEditDetails ? editableJobSchema : jobSchema),
     defaultValues,
     mode: 'all',
   });
 
+  const { isDirty } = useFormState({ control: form.control });
+
+  useEffect(() => {
+    onDirtyChange(isDirty);
+    if (!isDirty) return;
+    const askBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', askBeforeLeaving);
+    return () => {
+      window.removeEventListener('beforeunload', askBeforeLeaving);
+      onDirtyChange(false);
+    };
+  }, [isDirty, onDirtyChange]);
+
   const save = async (values: JobOutput) => {
     try {
-      await onSubmit(values);
+      await onSubmit(values, isDirty);
     } catch (error) {
       applyServerErrors(error, jobInputFields, form.setError);
     }
@@ -73,23 +90,40 @@ export function JobForm({ defaultValues, canEditDetails, isEditing, onSubmit }: 
         )}
       >
         <FormFields>
-          <SplitLayout>
-            <div className="flex flex-col gap-4">
-              {!canEditDetails && (
-                <Panel tone="sun" role="status">
-                  <p>
-                    A campaign uses this opening, or someone has already applied. Title, description, department,
-                    employment type and experience can no longer change here. Status, openings and skills still can.
-                  </p>
-                </Panel>
-              )}
+          <div className="flex flex-col gap-4">
+            {!canEditDetails && (
+              <Panel tone="sun" role="status">
+                <p>
+                  Someone has already applied or was invited. Only the title, the status and the number of openings can
+                  still change.
+                </p>
+              </Panel>
+            )}
+            <DomainField disabled={!canEditDetails} />
+            <div className="grid items-start gap-4 sm:grid-cols-[minmax(0,1fr)_9rem]">
               <TextField<JobInput>
                 name="title"
                 label="Opening title"
+                placeholder="Backend developer"
                 autoComplete="off"
                 required
-                disabled={!canEditDetails}
               />
+              <TextField<JobInput> name="openings" label="Openings" type="number" min={1} max={100_000} required />
+            </div>
+            <JobDescriptionField<JobInput>
+              name="description"
+              label="Job description"
+              rows={6}
+              disabled={!canEditDetails}
+            />
+            <TagsField<JobInput>
+              name="requirements"
+              label="Must have (optional)"
+              placeholder="Two years with Python"
+              description="What a person must have. AI makes these must-have skills. Press Enter after each one."
+              disabled={!canEditDetails}
+            />
+            <div className="grid items-start gap-4 sm:grid-cols-2">
               <TextField<JobInput>
                 name="department"
                 label="Department (optional)"
@@ -102,47 +136,34 @@ export function JobForm({ defaultValues, canEditDetails, isEditing, onSubmit }: 
                 options={EMPLOYMENT_TYPE_OPTIONS}
                 disabled={!canEditDetails}
               />
-              <div className="flex flex-wrap gap-4">
-                <TextField<JobInput>
-                  name="experience_min"
-                  label="Minimum experience, years (optional)"
-                  type="number"
-                  min={0}
-                  max={60}
-                  disabled={!canEditDetails}
-                  containerClassName="min-w-48 flex-1"
-                />
-                <TextField<JobInput>
-                  name="experience_max"
-                  label="Maximum experience, years (optional)"
-                  type="number"
-                  min={0}
-                  max={60}
-                  disabled={!canEditDetails}
-                  containerClassName="min-w-48 flex-1"
-                />
-              </div>
-              <JobDescriptionField<JobInput>
-                name="description"
-                label="Description"
-                rows={6}
+              <TextField<JobInput>
+                name="experience_min"
+                label="Minimum experience, years (optional)"
+                type="number"
+                min={0}
+                max={60}
+                disabled={!canEditDetails}
+              />
+              <TextField<JobInput>
+                name="experience_max"
+                label="Maximum experience, years (optional)"
+                type="number"
+                min={0}
+                max={60}
                 disabled={!canEditDetails}
               />
             </div>
-
-            <aside aria-label="Status, openings and skills" className="flex min-w-0 flex-col gap-4">
-              <SelectField<JobInput>
-                name="status"
-                label="Status"
-                options={isEditing ? EDIT_STATUS_OPTIONS : CREATE_STATUS_OPTIONS}
-              />
-              <TextField<JobInput> name="openings" label="Openings" type="number" min={1} max={100_000} required />
-              <JobSkillsField />
-              <FormProblems getLabel={fieldLabel} />
-              <FormError />
-              <SubmitButton pendingLabel="Saving…">{isEditing ? 'Save changes' : 'Create opening'}</SubmitButton>
-            </aside>
-          </SplitLayout>
+            <SelectField<JobInput>
+              name="status"
+              label="Status"
+              options={isEditing ? EDIT_STATUS_OPTIONS : CREATE_STATUS_OPTIONS}
+            />
+            <FormProblems getLabel={fieldLabel} />
+            <FormError />
+            <SubmitButton pendingLabel="Saving…">
+              {isEditing ? (isDirty ? 'Save and continue' : 'Continue') : 'Create and continue'}
+            </SubmitButton>
+          </div>
         </FormFields>
       </form>
     </FormProvider>

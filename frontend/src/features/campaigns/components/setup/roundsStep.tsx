@@ -10,6 +10,7 @@ import { EmptyState } from '@/components/emptyState';
 import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
 import { TextField } from '@/components/form/textField';
+import { TagsField } from '@/components/form/tagsField';
 import { OptionCard } from '@/components/optionCard';
 import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
@@ -19,7 +20,7 @@ import { FieldError, FieldLegend, FieldSet } from '@/components/ui/field';
 import { campaignsService } from '../../api/campaignsService';
 import { useApprovePart } from '../../api/hooks/useApprovePart';
 import { useSaveSteps } from '../../api/hooks/useSaveSteps';
-import { joinWords, RUNNABLE_KINDS, STEP_ABOUT, STEP_LABELS, toPositionWords } from '../../display';
+import { joinWords, RUNNABLE_KINDS, STEP_ABOUT, STEP_LABELS, toOpeningWords } from '../../display';
 import {
   FULL_SHARE,
   MAX_ROUNDS,
@@ -30,7 +31,6 @@ import {
   type RoundsInput,
   type RoundsOutput,
 } from '../../schema';
-import { canAskAi } from '../../setupSteps';
 import type { PositionRounds, Skill, StepKind } from '../../types';
 import { AiGate, AskAi } from './askAi';
 import { WithRounds, type PositionStepParts } from './positionParts';
@@ -38,10 +38,14 @@ import { showSaveProblem } from './saveProblem';
 import { useSetupNavigation } from './setupContext';
 import { OutdatedNotice, ReadyBadge, StepFooter, StepIntro } from './setupParts';
 import { ShareTotal } from './shareTotal';
-import { TagsField } from './tagsField';
 import { useSectionForm } from './useSectionForm';
 
 const resolver = zodResolver(roundsSchema);
+const ADD_LABELS: Partial<Record<StepKind, string>> = {
+  test: 'Add an online test',
+  interview: 'Add an AI interview',
+  work_task: 'Add a work task',
+};
 
 export function RoundsStep(parts: PositionStepParts) {
   return (
@@ -79,7 +83,6 @@ function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionSte
   );
   const approval = setup.approvals.find(({ part }) => part === 'steps');
   const isReady = isReadOnly || (!!approval && !isDirty);
-  const canSuggest = canAskAi(campaign, position, setup);
   const hasRounds = position.steps.length > 0;
   const hints = [...(approval ? [] : plan.plan_problems), ...plan.publish_problems];
 
@@ -122,10 +125,10 @@ function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionSte
   return (
     <>
       <StepIntro title="Rounds" badge={<ReadyBadge approval={isDirty ? null : approval} />}>
-        What people do for this position, in this order. Use 1 to {MAX_ROUNDS} rounds.
+        What people do for this opening, in this order. Use 1 to {MAX_ROUNDS} rounds.
       </StepIntro>
       {!isDirty &&
-        canSuggest &&
+        !isReadOnly &&
         (plan.skills_approved ? (
           <AskAi
             campaignId={campaign.id}
@@ -182,7 +185,7 @@ export function Hints({ items }: { items: readonly string[] }) {
   return (
     <ul className="list-disc space-y-1 rounded-lg bg-warning py-3 pr-4 pl-9 text-warning-foreground">
       {items.map((item) => (
-        <li key={item}>{toPositionWords(item)}</li>
+        <li key={item}>{toOpeningWords(item)}</li>
       ))}
     </ul>
   );
@@ -191,8 +194,8 @@ export function Hints({ items }: { items: readonly string[] }) {
 export function NotYetNote() {
   return (
     <p className="rounded-lg bg-warning px-3.5 py-2.5 text-warning-foreground">
-      Candidates cannot take this kind of round yet, so the campaign cannot be published with it. Remove the round to
-      publish.
+      Candidates cannot take this kind of round yet, so the opening cannot be finalised with it. Remove the round to go
+      on.
     </p>
   );
 }
@@ -326,7 +329,7 @@ function RoundRows({ skills, isReadOnly }: { skills: Skill[]; isReadOnly: boolea
           {RUNNABLE_KINDS.map((kind) => (
             <Button key={kind} type="button" variant="outline" title={STEP_ABOUT[kind]} onClick={() => addRound(kind)}>
               <PlusIcon aria-hidden />
-              {kind === 'test' ? 'Add an online test' : 'Add an AI interview'}
+              {ADD_LABELS[kind]}
             </Button>
           ))}
         </div>

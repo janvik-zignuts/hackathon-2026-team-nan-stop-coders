@@ -12,6 +12,7 @@ import { useNotice } from '../../api/hooks/useNotice';
 import { useSetMonitoring } from '../../api/hooks/useSetMonitoring';
 import { getErrorText, getTitle, STEP_LABELS } from '../../display';
 import type { EditableCampaign, Monitoring, Notice, Position } from '../../types';
+import { PositionPicker } from './positionPicker';
 import { useSetupNavigation } from './setupContext';
 import { ProblemNotice, StepFooter, StepIntro } from './setupParts';
 
@@ -48,11 +49,11 @@ export function ChecksStep({ campaign, position }: ChecksStepProps) {
       </StepIntro>
       {!monitoring || !position ? (
         <EmptyState
-          title="Add rounds first"
-          description="The checks belong to the rounds of a position."
+          title="Choose an opening first"
+          description="The checks belong to the rounds of the openings in this campaign."
           actions={
-            <Button type="button" variant="outline" onClick={() => goTo(position ? 'rounds' : 'details')}>
-              {position ? 'Go to rounds' : 'Add a position'}
+            <Button type="button" variant="outline" onClick={() => goTo('details')}>
+              Go to positions
             </Button>
           }
         />
@@ -75,6 +76,13 @@ export function ChecksStep({ campaign, position }: ChecksStepProps) {
             ))}
           </fieldset>
           {setMonitoring.error && <ProblemNotice>{getErrorText(setMonitoring.error)}</ProblemNotice>}
+          {campaign.jobs.length > 1 && (
+            <PositionPicker
+              positions={campaign.jobs}
+              value={position.job_id}
+              onSelect={(positionId) => goTo('checks', positionId)}
+            />
+          )}
           <NoticePreview campaignId={campaign.id} position={position} />
         </>
       )}

@@ -26,7 +26,7 @@ type CampaignQuestionsSectionProps = {
 
 const TITLES: Record<string, string> = { test: 'Test questions', interview: 'Interview questions' };
 
-/** The questions of one position in a campaign: one step of the campaign's setup. */
+/** The questions of an opening, or read only the copy that a campaign has of them. */
 export function CampaignQuestionsSection(props: CampaignQuestionsSectionProps) {
   const { can } = usePermissions();
   // The list holds the correct answers, so the API gives it only to people who may change the campaign.
@@ -52,10 +52,10 @@ function Questions({ campaignId, jobId, stepId, isLocked, canEdit }: CampaignQue
       loadingLabel="Loading questions…"
       skeleton={<CampaignQuestionsSkeleton />}
     >
-      {({ test_questions, interview_questions, locked, skills, rounds, isLive, isFinalised, isPrepared }) => {
+      {({ test_questions, interview_questions, locked, skills, rounds, isFinalised, isPrepared }) => {
         const isReadOnly = isLocked || locked;
-        const canChange = canEdit && !isReadOnly && (!isFinalised || isLive);
-        const shared = { campaignId, skills, isPrepared, canChange, canAskAi: canChange && !isLive };
+        const canChange = canEdit && !isReadOnly && !isFinalised;
+        const shared = { campaignId, skills, isPrepared, canChange };
         const shown = stepId ? rounds.filter(({ id }) => id === stepId) : rounds;
         const known = new Set(rounds.map(({ id }) => id));
         const isLeftOver = ({ step_id }: { step_id: string | null }) => !stepId && (!step_id || !known.has(step_id));
@@ -88,13 +88,11 @@ function Questions({ campaignId, jobId, stepId, isLocked, canEdit }: CampaignQue
 
         return (
           <div className="flex flex-col gap-6">
-            {isReadOnly ? (
+            {isReadOnly && canEdit && (
               <Note>
                 These questions can no longer change, because someone has applied or was invited, or the campaign is
                 closed. Everyone gets the same ones.
               </Note>
-            ) : (
-              isFinalised && !isLive && <Note>This position is finalised. Reopen it to change its questions.</Note>
             )}
             {shown.map((round) =>
               round.kind === 'test'

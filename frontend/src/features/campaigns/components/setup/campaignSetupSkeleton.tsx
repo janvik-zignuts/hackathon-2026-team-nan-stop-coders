@@ -1,10 +1,10 @@
 import { FormSkeleton, LoadingRegion } from '@/components/skeletons';
 import { Skeleton } from '@/components/ui/skeleton';
 
-/** The loading placeholder of the setup: the title, the steps and one form. */
-export function CampaignSetupSkeleton() {
+/** The loading placeholder of the setup of a campaign or an opening: the title, the steps and one form. */
+export function CampaignSetupSkeleton({ label = 'Loading the campaign setup…' }: { label?: string }) {
   return (
-    <LoadingRegion label="Loading the campaign setup…">
+    <LoadingRegion label={label}>
       <div className="flex flex-col gap-3">
         <Skeleton className="h-4 w-36" />
         <Skeleton className="h-10 w-72 max-w-full" />
@@ -16,7 +16,7 @@ export function CampaignSetupSkeleton() {
             <Skeleton className="h-4 w-32" />
             <Skeleton className="h-3.5 rounded-full" />
             <Skeleton className="h-12 rounded-lg @4xl/setup:hidden" />
-            {Array.from({ length: 8 }, (_, index) => (
+            {Array.from({ length: 5 }, (_, index) => (
               <Skeleton key={index} className="hidden h-12 rounded-full @4xl/setup:block" />
             ))}
           </div>

@@ -5,13 +5,13 @@ import Link from 'next/link';
 import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { getOpeningPath } from '@/lib/openingPath';
 
 import { useCampaignProgress } from '../../api/hooks/useCampaignProgress';
 import { count, describeSteps, getTitle, joinWords, POSITION_STATUS } from '../../display';
-import { getSetupPath } from '../../searchParams';
 import type { Campaign } from '../../types';
 
-/** The positions of the campaign. Skills and the link to change them need `campaigns.update`. */
+/** The positions of the campaign. Skills and the link to the opening need `campaigns.update`. */
 export function CampaignPositions({ campaign }: { campaign: Campaign }) {
   const { data: progress } = useCampaignProgress(campaign.id);
   const { jobs: positions, setup, status } = campaign;
@@ -52,9 +52,9 @@ export function CampaignPositions({ campaign }: { campaign: Campaign }) {
                     variant="outline"
                     className="mt-auto self-start"
                     nativeButton={false}
-                    render={<Link href={getSetupPath(campaign.id, 'rounds', id)} />}
+                    render={<Link href={getOpeningPath(id)} />}
                   >
-                    Rounds and questions<span className="sr-only"> of {getTitle(position)}</span>
+                    See the opening<span className="sr-only"> {getTitle(position)}</span>
                   </Button>
                 )}
               </Panel>

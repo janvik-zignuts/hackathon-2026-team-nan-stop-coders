@@ -24,12 +24,6 @@ export const campaignQueries = {
       placeholderData: keepPreviousData,
     }),
 
-  templates: () =>
-    queryOptions({
-      queryKey: [...campaignQueries.all(), 'templates'],
-      queryFn: ({ signal }) => campaignsService.templates({ signal }),
-    }),
-
   detail: (id: string) =>
     queryOptions({
       queryKey: [...campaignQueries.all(), 'detail', id],

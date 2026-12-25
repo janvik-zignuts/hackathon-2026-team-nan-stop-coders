@@ -38,9 +38,8 @@ export const stepLabels: Record<StepKind, string> = { test: 'Test', interview: '
 
 export const roundLabels: Record<RoundKind, string> = {
   ...stepLabels,
-  roleplay: 'Roleplay',
   work_task: 'Work task',
-  external: 'External round',
+  group_discussion: 'Group discussion',
 };
 
 export const questionTypeLabels: Record<QuestionType, string> = {

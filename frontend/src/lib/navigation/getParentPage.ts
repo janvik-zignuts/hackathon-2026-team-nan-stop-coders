@@ -13,9 +13,6 @@ const PARENTS: readonly [pattern: RegExp, href: string, label: string][] = [
   [/^\/candidates\/([^/]+)\/(?:edit|computers)$/, '/candidates/$1', 'Back to the profile'],
   [/^\/reports\/([^/]+)$/, '/candidates', 'Back to candidates'],
   [/^\/reports\/([^/]+)\/(?:transcript|code)$/, '/reports/$1', 'Back to the report'],
-  [/^\/templates\/coding$/, '/templates', 'Back to the template'],
-  [/^\/templates\/questions\/[^/]+$/, '/templates', 'Back to the template'],
-  [/^\/templates\/coding\/(?:test|problems\/[^/]+)$/, '/templates/coding', 'Back to coding problems'],
   [/^\/billing\/(?:buy|pay|paid)$/, '/billing', 'Back to payments'],
 ];
 

@@ -17,6 +17,11 @@ export const urls = {
     CREATE: '/jobs',
     DETAIL: (id: string) => `/jobs/${encodeURIComponent(id)}`,
     UPDATE: (id: string) => `/jobs/${encodeURIComponent(id)}`,
+    /** The opening's own skills, rounds and questions, kept in a campaign that no list shows. */
+    SETUP: (id: string) => `/jobs/${encodeURIComponent(id)}/setup`,
+  },
+  FILES: {
+    UPLOAD: '/files',
   },
   /** Shown to users as "Candidates". Covers both direct ("NORMAL") and campaign candidates. */
   CANDIDATES: {
@@ -164,7 +169,6 @@ export const urls = {
   },
   CAMPAIGNS: {
     LIST: '/campaigns',
-    TEMPLATES: '/campaigns/templates',
     ONE: (id: string) => `/campaigns/${encodeURIComponent(id)}`,
     /** Parts of one campaign, such as `skills`, `publish` or `applications`. */
     PART: (id: string, part: string) => `/campaigns/${encodeURIComponent(id)}/${part}`,
@@ -183,9 +187,13 @@ export const urls = {
       `/campaigns/${encodeURIComponent(id)}/approvals/${encodeURIComponent(part)}`,
     ROUNDS: (id: string) => `/campaigns/${encodeURIComponent(id)}/rounds`,
     SUGGEST_ROUNDS: (id: string) => `/campaigns/${encodeURIComponent(id)}/rounds/suggestions`,
+    SUGGEST_CONTENT: (id: string) => `/campaigns/${encodeURIComponent(id)}/rounds/content/suggestions`,
     FINALISATION: (id: string) => `/campaigns/${encodeURIComponent(id)}/finalisation`,
-    DUPLICATE_JOB: (id: string, jobId: string) =>
-      `/campaigns/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobId)}/duplicate`,
+    /** Adds an opening that is ready, with a copy of its skills, rounds and questions. */
+    ADD_FROM_OPENING: (id: string) => `/campaigns/${encodeURIComponent(id)}/jobs/from-opening`,
+    /** Replaces that copy with what the opening has now. */
+    SYNC_JOB: (id: string, jobId: string) =>
+      `/campaigns/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobId)}/sync`,
     COMPARE: (id: string, jobId: string) =>
       `/campaigns/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobId)}/compare`,
     MONITORING: (id: string) => `/campaigns/${encodeURIComponent(id)}/monitoring`,
@@ -260,6 +268,9 @@ export const urls = {
   },
   ROUNDS: {
     APPROVAL: (stepId: string) => `/rounds/${encodeURIComponent(stepId)}/approval`,
+    /** The task of a round without questions. */
+    CONTENT: (stepId: string) => `/rounds/${encodeURIComponent(stepId)}/content`,
+    CHECK_PROJECT: (stepId: string) => `/rounds/${encodeURIComponent(stepId)}/project/check`,
     INTERVIEW_SETUP: (stepId: string) => `/rounds/${encodeURIComponent(stepId)}/interview-setup`,
     SUGGESTIONS: (stepId: string) => `/rounds/${encodeURIComponent(stepId)}/suggestions`,
     ANOTHER_QUESTION: (stepId: string, questionId: string) =>

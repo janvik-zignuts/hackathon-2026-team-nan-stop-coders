@@ -12,15 +12,20 @@ import type {
   CampaignNotice,
   CampaignProgress,
   MissingItem,
-  Interviewer,
+  InterviewSetup,
   Monitoring,
+  OpeningSetup,
   Page,
   PositionRounds,
   ReviewerOption,
   RoundInput,
   Rules,
   SavedPosition,
+  SavedPositionDetail,
+  SavedPositionQuery,
   SkillInput,
+  TaskFile,
+  WorkTaskContent,
 } from '../types';
 
 type RequestOptions = { signal?: AbortSignal };
@@ -47,22 +52,38 @@ export const campaignsService = {
   copy: (id: string) => api.post<Campaign>(urls.CAMPAIGNS.COPY(id)),
   update: (id: string, body: CampaignChanges & Version) => api.patch<Campaign>(urls.CAMPAIGNS.DETAIL(id), body),
 
-  duplicatePosition: (id: string, jobId: string, body: Version) =>
-    api.post<AddedPosition>(urls.CAMPAIGNS.DUPLICATE_JOB(id, jobId), body),
+  /** Only an opening that is ready. The campaign gets a copy of its setup, which stays read only. */
+  addFromOpening: (id: string, body: { job_id: string } & Version) =>
+    api.post<AddedPosition>(urls.CAMPAIGNS.ADD_FROM_OPENING(id), body),
+  /** Replaces the copy with what the opening has now. Only in a draft. */
+  syncPosition: (id: string, jobId: string, body: Version) =>
+    api.post<Campaign>(urls.CAMPAIGNS.SYNC_JOB(id, jobId), body),
 
   // AI. Each starts a background job. `replace_edits`: the person agreed to lose their own changes.
   suggestSkills: (id: string, jobId: string, replace_edits: boolean) =>
     api.post(`${urls.CAMPAIGNS.SUGGESTIONS(id)}${toQuery({ job_id: jobId, replace_edits })}`),
   suggestRounds: (id: string, jobId: string, replace_edits: boolean) =>
     api.post(`${urls.CAMPAIGNS.SUGGEST_ROUNDS(id)}${toQuery({ job_id: jobId, replace_edits })}`),
+  /** For every round without content. The others stay as they are. */
+  suggestAllContent: (id: string, jobId: string) =>
+    api.post(`${urls.CAMPAIGNS.SUGGEST_CONTENT(id)}${forPosition(jobId)}`),
   suggestContent: (stepId: string, replace_edits: boolean) =>
     api.post(`${urls.ROUNDS.SUGGESTIONS(stepId)}${toQuery({ replace_edits })}`),
 
   // Rounds
   rounds: (id: string, jobId: string, options?: RequestOptions) =>
     api.get<PositionRounds>(`${urls.CAMPAIGNS.ROUNDS(id)}${forPosition(jobId)}`, options),
+  saveContent: (stepId: string, body: { content: WorkTaskContent } & Version) =>
+    api.put<PositionRounds>(urls.ROUNDS.CONTENT(stepId), body),
+  checkProject: (stepId: string) => api.post(urls.ROUNDS.CHECK_PROJECT(stepId)),
+  uploadTaskFile: (file: File) => {
+    const body = new FormData();
+    body.set('kind', 'task_file');
+    body.set('file', file);
+    return api.post<TaskFile>(urls.FILES.UPLOAD, body);
+  },
   /** Replaces everything: a setting that is left out goes back to its default. */
-  saveInterviewers: (stepId: string, body: { interviewers: Interviewer[]; resume_percent: number } & Version) =>
+  saveInterviewers: (stepId: string, body: InterviewSetup & Version) =>
     api.put<PositionRounds>(urls.ROUNDS.INTERVIEW_SETUP(stepId), body),
   approveRound: (stepId: string, body: Version) => api.post<PositionRounds>(urls.ROUNDS.APPROVAL(stepId), body),
   reopenRound: (stepId: string) => api.delete<PositionRounds>(urls.ROUNDS.APPROVAL(stepId)),
@@ -86,7 +107,11 @@ export const campaignsService = {
   setStatus: (id: string, status: 'published' | 'paused' | 'closed') =>
     api.post<Campaign>(urls.CAMPAIGNS.STATUS(id), { status }),
 
-  /** Positions of the whole organisation, to add one that already exists. */
-  savedPositions: (query: { search: string; page: number; page_size: number }, options?: RequestOptions) =>
+  /** Openings of the whole organisation, to choose one for a campaign. */
+  savedPositions: (query: SavedPositionQuery, options?: RequestOptions) =>
     api.get<Page<SavedPosition>>(`${urls.JOBS.LIST}${toQuery(query)}`, options),
+  savedPosition: (id: string, options?: RequestOptions) => api.get<SavedPositionDetail>(urls.JOBS.DETAIL(id), options),
+  openingSetup: (id: string, options?: RequestOptions) => api.get<OpeningSetup>(urls.JOBS.SETUP(id), options),
+  /** Makes the place for the skills, rounds and questions of an opening. Safe to repeat. */
+  startOpeningSetup: (id: string) => api.post<Campaign>(urls.JOBS.SETUP(id)),
 };

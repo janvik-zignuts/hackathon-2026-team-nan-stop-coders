@@ -5,6 +5,8 @@
 export const CAMPAIGN_KEYS = {
   /** Every campaign list. */
   lists: ['campaigns', 'list'],
+  /** Every campaign with its setup, for a change that can touch several. */
+  details: ['campaigns', 'detail'],
   /** One campaign with its setup and `updated_at`, which every setup save must send back. */
   detail: (id: string) => ['campaigns', 'detail', id] as const,
   questions: (id: string) => ['campaign-questions', id] as const,

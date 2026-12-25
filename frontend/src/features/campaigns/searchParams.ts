@@ -1,5 +1,7 @@
 import { parseAsString, parseAsStringLiteral, type inferParserType } from 'nuqs/server';
 
+import { OPENING_STEPS, type OpeningStep } from '@/lib/openingPath';
+
 import { CAMPAIGN_STATUSES } from './types';
 
 export const STATUS_FILTERS = ['all', ...CAMPAIGN_STATUSES] as const;
@@ -10,24 +12,23 @@ export const campaignListSearchParams = {
 };
 export type CampaignFilters = inferParserType<typeof campaignListSearchParams>;
 
-export const SETUP_STEPS = [
-  'details',
-  'skills',
-  'rounds',
-  'questions',
-  'review',
-  'rules',
-  'checks',
-  'reviewers',
-  'publish',
-] as const;
-export type SetupStep = (typeof SETUP_STEPS)[number];
+export const CAMPAIGN_STEPS = ['details', 'rules', 'checks', 'reviewers', 'publish'] as const;
+export type CampaignStep = (typeof CAMPAIGN_STEPS)[number];
+/** A step of a campaign or of an opening. */
+export type SetupStep = CampaignStep | OpeningStep;
 
 /** `step` has no default: without one, the setup opens where it was left. */
 export const setupSearchParams = {
-  step: parseAsStringLiteral(SETUP_STEPS),
+  step: parseAsStringLiteral(CAMPAIGN_STEPS),
+  /** On "Fair-play checks": whose notice is shown. */
   position: parseAsString,
-  /** On "Questions": the round that is open. */
+};
+
+/** For preparing an opening. Without an `id` it is a new one. */
+export const openingSearchParams = {
+  id: parseAsString,
+  step: parseAsStringLiteral(OPENING_STEPS).withDefault('details'),
+  /** On "Questions and tasks": the round that is open. */
   round: parseAsString,
 };
 
@@ -38,7 +39,6 @@ export const campaignTabSearchParams = {
 };
 
 /** The address of one part of the setup. */
-export function getSetupPath(campaignId: string, step?: SetupStep, positionId?: string | null): string {
-  const query = new URLSearchParams({ ...(step && { step }), ...(positionId && { position: positionId }) }).toString();
-  return `/campaigns/${encodeURIComponent(campaignId)}/setup${query ? `?${query}` : ''}`;
+export function getSetupPath(campaignId: string, step?: CampaignStep): string {
+  return `/campaigns/${encodeURIComponent(campaignId)}/setup${step ? `?${new URLSearchParams({ step })}` : ''}`;
 }

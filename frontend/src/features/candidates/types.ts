@@ -38,9 +38,6 @@ export type InviteSetup = {
   link: string;
   /** ISO time */
   worksUntil: string;
-  templates: { id: string; label: string }[];
-  /** The template made for this candidate's job. */
-  suggestedTemplateId: string;
   creditsLeft: number;
 };
 

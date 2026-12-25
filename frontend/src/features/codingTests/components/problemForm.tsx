@@ -2,7 +2,6 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { PlayIcon, PlusIcon } from 'lucide-react';
-import Link from 'next/link';
 import { useState } from 'react';
 import { FormProvider, useFieldArray, useForm, useWatch } from 'react-hook-form';
 
@@ -211,9 +210,6 @@ export function ProblemForm({
             <div className="flex flex-wrap items-center gap-3">
               <Button type="submit" disabled={!isReady || isRunning || isSubmitting} aria-busy={isSubmitting}>
                 Save problem
-              </Button>
-              <Button variant="outline" nativeButton={false} render={<Link href="/templates/coding" />}>
-                Cancel
               </Button>
               <p role="status">{isSaved && !isDirty && 'Problem saved.'}</p>
             </div>
