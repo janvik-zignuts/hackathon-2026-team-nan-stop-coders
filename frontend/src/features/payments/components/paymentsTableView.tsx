@@ -72,7 +72,7 @@ const getColumns = (actions: PaymentActions): DataTableColumn<Payment>[] => [
         <RowMenuItem icon={<EyeIcon />} onClick={() => actions.onView(payment)}>
           View details
         </RowMenuItem>
-        {payment.status === 'received' && (
+        {payment.status === 'received' && payment.refund_minor === 0 && (
           <RowMenuItem icon={<Undo2Icon />} isDanger onClick={() => actions.onRefund(payment)}>
             Refund
           </RowMenuItem>
@@ -107,7 +107,7 @@ export function PaymentsTableView({ payments, isFiltered, onView, onRefund, ...t
           <EmptyState
             icon={<IndianRupeeIcon />}
             title="No payments yet"
-            description="Payments show here once money is received."
+            description="Successful and failed payments show here."
           />
         )
       }

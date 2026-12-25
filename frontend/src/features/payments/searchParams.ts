@@ -7,7 +7,7 @@ export type Section = (typeof SECTIONS)[number];
 
 /** `status` belongs to the open section: order and payment statuses share the key, as in the API. */
 export const paymentsSearchParams = {
-  tab: parseAsStringLiteral(SECTIONS).withDefault('orders'),
+  tab: parseAsStringLiteral(SECTIONS).withDefault('payments'),
   search: parseAsString.withDefault(''),
   status: parseAsStringLiteral([...ORDER_STATUSES, ...PAYMENT_STATUSES]),
   payment_reported: parseAsBoolean.withDefault(false),

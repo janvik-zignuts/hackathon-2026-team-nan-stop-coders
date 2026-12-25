@@ -3,7 +3,7 @@ import type { PaymentMethod } from '@/lib/platform/types';
 export const ORDER_STATUSES = ['awaiting_payment', 'paid', 'cancelled', 'refunded', 'overdue'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
-export const PAYMENT_STATUSES = ['received', 'refunded'] as const;
+export const PAYMENT_STATUSES = ['received', 'failed'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
 export type OrderTerms = 'customer_pays' | 'already_paid' | 'pay_later' | 'complimentary';
@@ -52,7 +52,9 @@ export type Payment = {
   reference: string;
   paid_on: string;
   note: string;
+  /** Stays `received` after a refund: then `refund_minor` is above 0. */
   status: PaymentStatus;
+  failure_reason: string | null;
   refund_minor: number;
   refund_reference: string | null;
   refund_reason: string | null;

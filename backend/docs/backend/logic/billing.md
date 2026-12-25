@@ -34,6 +34,14 @@
 - Changing a plan never changes orders or packs that exist.
 - A registration cannot be replaced after its payment was made or reported.
 
+## The payment list of the platform admin
+
+`GET /platform/payments` has only two results: `received` and `failed`.
+
+- **Received:** a row of `payment`. It stays `received` after a refund, and `refund_minor` shows what was paid back.
+- **Failed:** a row of `failed_payment`, saved when Razorpay sends `payment.failed`. One order can have several. The order stays open, so the customer can try again. If the bank confirms the same payment later, only the received one is shown.
+- Waiting, overdue and cancelled are states of an order, not of a payment. They are in `GET /platform/orders`.
+
 ## Refunds
 
 A payment is refunded once, fully or partly. Unused credits are removed, and a credit note is created.
@@ -62,7 +70,7 @@ A payment is refunded once, fully or partly. Unused credits are removed, and a c
 | Where | What |
 |---|---|
 | Environment | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` |
-| Razorpay dashboard, Webhooks | Address `<backend>/api/v1/billing/webhooks/razorpay`, the same secret, events `payment.captured` and `refund.processed` |
+| Razorpay dashboard, Webhooks | Address `<backend>/api/v1/billing/webhooks/razorpay`, the same secret, events `payment.captured`, `payment.failed` and `refund.processed` |
 
 - Without both keys, `can_pay_online` is false and only a transfer is offered.
 - Razorpay repeats a failed webhook for 24 hours and then switches it off. Switch it on again in the dashboard.

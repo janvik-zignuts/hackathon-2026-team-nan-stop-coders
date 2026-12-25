@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Path, Query, status
 
 from src.auth.dependencies import DbSession, Owner, PlatformAdmin
 from src.billing import service
-from src.billing.constants import BillingMessage, OrderStatus, PaymentStatus
+from src.billing.constants import BillingMessage, OrderStatus, PaymentResult
 from src.billing.schemas import (
     AdminOrder,
     AdminPlan,
@@ -517,7 +517,10 @@ async def cancel_order(
     "/payments",
     operation_id="list_payments",
     summary="List payments of all organisations",
-    description=f"{ADMIN} Latest payment day first.",
+    description=(
+        f"{ADMIN} Only payments that worked (`received`) or did not (`failed`), latest "
+        "day first. Open, cancelled and overdue ones are orders."
+    ),
     responses=error_responses(ADMIN_ERRORS),
 )
 async def list_payments(
@@ -526,7 +529,7 @@ async def list_payments(
     page: Page,
     organisation_id: OnlyOrganisation = None,
     payment_status: Annotated[
-        PaymentStatus | None,
+        PaymentResult | None,
         Query(alias="status", description="Only payments with this status"),
     ] = None,
     search: Search = None,
