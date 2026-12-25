@@ -37,20 +37,39 @@ class AuditedBase(Base):
     __abstract__ = True
 
     id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), primary_key=True, default=generate_id
+        String(ID_LENGTH), primary_key=True, default=generate_id, doc="UUID as text"
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
+        DateTime(timezone=True),
+        server_default=func.now(),
+        doc="When the row was created",
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        doc="When the row last changed",
     )
-    created_by: Mapped[str | None] = mapped_column(String(ID_LENGTH), nullable=True)
-    updated_by: Mapped[str | None] = mapped_column(String(ID_LENGTH), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        nullable=True,
+        doc="ID of the user who created it; null for the system",
+    )
+    updated_by: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        nullable=True,
+        doc="ID of the user who last changed it; null for the system",
+    )
     deleted_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
+        DateTime(timezone=True),
+        nullable=True,
+        doc="When it was soft-deleted; null while active",
     )
-    deleted_by: Mapped[str | None] = mapped_column(String(ID_LENGTH), nullable=True)
+    deleted_by: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        nullable=True,
+        doc="ID of the user who deleted it; null while active or for the system",
+    )
     is_deleted: Mapped[bool] = mapped_column(
         Boolean,
         Computed("deleted_at IS NOT NULL", persisted=True),

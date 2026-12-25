@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 
 from src.auth.dependencies import DbSession, PlatformAdmin
 from src.exceptions import raise_api_error
@@ -30,6 +30,11 @@ UNKNOWN_MODULE = "Unknown module"
 INVALID = "Validation failed"
 
 
+OrganisationId = Annotated[
+    IdStr, Path(description="Organisation ID from the organisation list")
+]
+
+
 @router.get(
     "/organisations",
     operation_id="list_organisations",
@@ -42,7 +47,8 @@ async def list_organisations(
     session: DbSession,
     page: Annotated[PaginationParams, Depends(pagination_params)],
     organisation_status: Annotated[
-        OrganisationStatus | None, Query(alias="status")
+        OrganisationStatus | None,
+        Query(alias="status", description="Only organisations with this status"),
     ] = None,
     search: Annotated[
         str | None,
@@ -75,7 +81,7 @@ async def list_organisations(
     ),
 )
 async def get_organisation(
-    organisation_id: IdStr, _: PlatformAdmin, session: DbSession
+    organisation_id: OrganisationId, _: PlatformAdmin, session: DbSession
 ) -> ApiResponse[OrganisationDetail]:
     try:
         organisation = await service.get_organisation(session, organisation_id)
@@ -148,7 +154,7 @@ async def invite_organisation(
     ),
 )
 async def approve_organisation(
-    organisation_id: IdStr,
+    organisation_id: OrganisationId,
     data: ModulesUpdate,
     admin: PlatformAdmin,
     session: DbSession,
@@ -180,7 +186,7 @@ async def approve_organisation(
     ),
 )
 async def reject_organisation(
-    organisation_id: IdStr,
+    organisation_id: OrganisationId,
     data: RejectRequest,
     admin: PlatformAdmin,
     session: DbSession,
@@ -210,7 +216,7 @@ async def reject_organisation(
     ),
 )
 async def activate_organisation(
-    organisation_id: IdStr, admin: PlatformAdmin, session: DbSession
+    organisation_id: OrganisationId, admin: PlatformAdmin, session: DbSession
 ) -> ApiResponse[OrganisationDetail]:
     try:
         organisation = await service.activate(session, admin.user, organisation_id)
@@ -237,7 +243,7 @@ async def activate_organisation(
     ),
 )
 async def deactivate_organisation(
-    organisation_id: IdStr,
+    organisation_id: OrganisationId,
     data: DeactivateRequest,
     admin: PlatformAdmin,
     session: DbSession,
@@ -270,7 +276,7 @@ async def deactivate_organisation(
     ),
 )
 async def renew_owner_invite(
-    organisation_id: IdStr, admin: PlatformAdmin, session: DbSession
+    organisation_id: OrganisationId, admin: PlatformAdmin, session: DbSession
 ) -> ApiResponse[InviteLink]:
     try:
         link = await service.renew_owner_invite(session, admin.user, organisation_id)
@@ -303,7 +309,7 @@ async def renew_owner_invite(
     ),
 )
 async def transfer_organisation_ownership(
-    organisation_id: IdStr,
+    organisation_id: OrganisationId,
     data: TransferOwnershipRequest,
     admin: PlatformAdmin,
     session: DbSession,
@@ -337,7 +343,7 @@ async def transfer_organisation_ownership(
     ),
 )
 async def set_organisation_modules(
-    organisation_id: IdStr,
+    organisation_id: OrganisationId,
     data: ModulesUpdate,
     admin: PlatformAdmin,
     session: DbSession,
@@ -371,7 +377,7 @@ async def set_organisation_modules(
     ),
 )
 async def remove_organisation(
-    organisation_id: IdStr, admin: PlatformAdmin, session: DbSession
+    organisation_id: OrganisationId, admin: PlatformAdmin, session: DbSession
 ) -> ApiResponse[EmptyData]:
     try:
         await service.remove(session, admin.user, organisation_id)

@@ -1,16 +1,16 @@
 import uuid
 from typing import Any, Generic, TypeVar
 
-from pydantic import BaseModel, GetCoreSchemaHandler
+from pydantic import BaseModel, Field, GetCoreSchemaHandler
 from pydantic_core import core_schema
 
 T = TypeVar("T")
 
 
 class ApiResponse(BaseModel, Generic[T]):
-    status_code: int
-    message: str
-    data: T
+    status_code: int = Field(description="Same as the HTTP status")
+    message: str = Field(description="Clear text that can be shown to the user")
+    data: T = Field(description="The result; an empty object when there is none")
 
 
 class EmptyData(BaseModel):
