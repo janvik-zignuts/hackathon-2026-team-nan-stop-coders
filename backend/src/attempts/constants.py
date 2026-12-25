@@ -194,6 +194,7 @@ class StartProblem(StrEnum):
     INTERVIEW_NOT_OPEN = "interview_not_open"
     INTERVIEW_LIMIT_REACHED = "interview_limit_reached"
     ALREADY_FINISHED = "already_finished"
+    HELD_IN_PERSON = "held_in_person"
 
 
 START_PROBLEM_MESSAGES = {
@@ -208,6 +209,9 @@ START_PROBLEM_MESSAGES = {
         "This interview cannot start right now. Please contact the company."
     ),
     StartProblem.ALREADY_FINISHED: "You have already finished this step.",
+    StartProblem.HELD_IN_PERSON: (
+        "This interview takes place at the company. Please go there at your time."
+    ),
 }
 
 

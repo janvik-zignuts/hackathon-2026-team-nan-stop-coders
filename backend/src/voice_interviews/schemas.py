@@ -25,13 +25,16 @@ from src.questions.constants import InterviewerRole
 from src.schemas import IdStr
 from src.voice_interviews.constants import (
     DEFAULT_MINUTES,
+    MAX_ADDRESS_LENGTH,
     MAX_EVENTS_PER_REQUEST,
     MAX_MINUTES,
     MAX_OWN_QUESTIONS,
+    MAX_ROOM_NAME_LENGTH,
     MIN_MINUTES,
     BrowserEvent,
     DiscussionChoice,
     EvaluationStatus,
+    InterviewPlace,
     InvitationState,
     LinkUnavailableReason,
     RecordingMode,
@@ -88,7 +91,21 @@ class InvitationDiscussion(BaseModel):
         return self
 
 
-class InvitationCreate(BaseModel):
+class InvitationDetails(BaseModel):
+    place: InterviewPlace = Field(
+        default=InterviewPlace.VIRTUAL,
+        description="`virtual`: on the candidate's own computer, with a link and a "
+        "code. `in_person`: at the company, on one computer for each interviewer. Then "
+        "only the hiring team uses the code",
+    )
+    address: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=MAX_ADDRESS_LENGTH),
+    ] = Field(default="", description="Required for `in_person`, and only for it")
+    room_name: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=MAX_ROOM_NAME_LENGTH),
+    ] = Field(default="", description="Such as `Room 2`. Only for `in_person`")
     starts_at: AwareDatetime | None = Field(
         default=None,
         description="Only without a campaign. In a campaign the interview time is used",
@@ -132,10 +149,35 @@ class InvitationCreate(BaseModel):
             raise ValueError("Send both starts_at and ends_at, or neither.")
         return self
 
+    @model_validator(mode="after")
+    def _place_fits(self) -> Self:
+        if self.place is InterviewPlace.IN_PERSON:
+            if not self.address:
+                raise ValueError("Send the address for an in-person interview.")
+        elif self.address or self.room_name:
+            raise ValueError("Send address and room_name only for in_person.")
+        return self
+
+
+class InvitationCreate(InvitationDetails):
+    send_email: bool = Field(
+        default=False,
+        description="Email the candidate now. In person: time and place, never the "
+        "code. Virtual: time, link and code",
+    )
+
 
 class InvitationRead(BaseModel):
     id: str
     state: InvitationState
+    place: InterviewPlace
+    address: str = Field(description="Empty for `virtual`")
+    room_name: str
+    code: str | None = Field(
+        description="Only for `in_person`, and only for people with "
+        "`candidates.update`: type it on each computer. Never give it to the candidate. "
+        "Null when it cannot be shown again"
+    )
     starts_at: datetime
     ends_at: datetime
     time_zone: str
@@ -160,10 +202,19 @@ class InvitationResult(BaseModel):
 class InvitationCreated(BaseModel):
     invitation: InvitationRead
     url: str = Field(
-        description="Read it again with `GET /applications/{id}/voice-invitation/link`"
+        description="Read it again with `GET /applications/{id}/voice-invitation/link`. "
+        "Empty for `in_person`"
     )
     code: str = Field(
-        description="6 letters and digits. Read it again in the same way as `url`"
+        description="6 letters and digits. Read it again in the same way as `url`; in "
+        "person it is `invitation.code`"
+    )
+    email_queued: bool = Field(description="An email to the candidate is on its way")
+
+
+class InvitationEmailResult(BaseModel):
+    email_queued: bool = Field(
+        description="False when the same email was already sent in this minute"
     )
 
 
@@ -179,7 +230,9 @@ class InvitationLinkResult(BaseModel):
     unavailable_reason: LinkUnavailableReason | None = Field(
         description="`none`: no active invitation. `closed`: the interview has ended or "
         "stopped, or its time has passed. `not_recoverable`: an older invitation that "
-        "still works, but whose link cannot be shown again. Null: `link` is set"
+        "still works, but whose link cannot be shown again. `in_person`: there is no "
+        "link; the code is in `GET /applications/{id}/voice-invitation`. Null: `link` "
+        "is set"
     )
 
 

@@ -17,4 +17,4 @@ EMAIL_BODY = """\
 
 # For messages to candidates, which are plain text
 CANDIDATE_BODY = "<p>{body}</p>\n"
-CANDIDATE_BUTTON = '<p><a href="{link}">Open your page</a></p>\n'
+CANDIDATE_BUTTON = '<p><a href="{link}">{button}</a></p>\n'

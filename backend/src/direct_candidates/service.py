@@ -1,6 +1,7 @@
 """People added for a job without a campaign: by HR, from resumes or from a list.
 
-Nothing here sends a message. The invite is sent later, from the person's profile.
+Only adding one person can send an email, when HR asks for it. Everyone else is invited
+later, from the profile.
 """
 
 import logging
@@ -62,6 +63,7 @@ from src.direct_candidates.schemas import (
     BulkCreate,
     BulkItemResult,
     BulkResult,
+    CandidateAdded,
     CandidateCreate,
     CandidateFields,
     CandidateListItem,
@@ -87,12 +89,14 @@ from src.direct_candidates.utils import (
     read_notice,
     read_skill_list,
 )
-from src.exceptions import AppError, NotFoundError
+from src.exceptions import AppError, NotFoundError, PermissionDeniedError
 from src.files import constants as file_constants
 from src.files import utils as file_utils
 from src.files.models import FileAsset
 from src.jobs.constants import JobStatus
 from src.jobs.models import Job
+from src.messages import service as message_service
+from src.messages.constants import MessageTemplate
 from src.models import generate_id
 from src.organisations import service as organisation_service
 from src.pagination import PaginationParams
@@ -100,6 +104,7 @@ from src.storage import client as storage_client
 from src.storage import constants as storage_constants
 from src.storage.exceptions import StorageError
 from src.templates import service as template_service
+from src.voice_interviews import service as voice_service
 from src.voice_interviews.models import InterviewInvitation
 
 logger = logging.getLogger(__name__)
@@ -564,14 +569,40 @@ def _audit_added(
 
 async def add_candidate(
     session: AsyncSession, context: AuthContext, data: CandidateCreate
-) -> CandidateRead:
+) -> CandidateAdded:
+    """Add one person, and in the same transaction their interview and the email."""
+    if data.interview is not None and "candidates.update" not in context.permissions:
+        raise PermissionDeniedError
     job = await _load_open_job(
         session, context.organisation_id, data.job_id, "body.job_id"
     )
     application = await _add_person(session, context, job, NewPerson.from_form(data))
     _audit_added(session, context, job, AuditAction.ADDED, [application.id])
+    invitation, email_queued = None, False
+    if data.interview is not None:
+        await session.flush()
+        invitation = await voice_service.add_invitation(
+            session,
+            context,
+            application,
+            data.interview,
+            sends_email=data.send_email,
+        )
+        email_queued = invitation.email_queued
+    elif data.send_email:
+        message = await message_service.queue_message(
+            session,
+            application=application,
+            template=MessageTemplate.ADDED_DIRECT,
+            dedupe_key=f"added_direct:{application.id}",
+            actor_id=context.user.id,
+        )
+        email_queued = message is not None
     await session.commit()
-    return await get_candidate(session, context, application.id)
+    candidate = await get_candidate(session, context, application.id)
+    return CandidateAdded(
+        **candidate.model_dump(), email_queued=email_queued, invitation=invitation
+    )
 
 
 async def add_bulk(

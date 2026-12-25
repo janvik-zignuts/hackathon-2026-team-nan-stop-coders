@@ -18,6 +18,8 @@ class PlanRequest:
     interview_id: str
     minutes: int
     recording: str
+    # virtual / in_person
+    place: str = "virtual"
     questions: list[OwnQuestion] = field(default_factory=list)
     # Held first in the same call, and part of the minutes. Its topic is chosen already
     discussion: DiscussionSetup | None = None
