@@ -1,13 +1,15 @@
+import { BriefcaseIcon, CircleCheckBigIcon, GaugeIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { BarList } from '@/components/barList';
 import { HeroBand } from '@/components/heroBand';
 import { Panel } from '@/components/panel';
-import { SplitLayout } from '@/components/splitLayout';
+import { ProgressBar } from '@/components/progressBar';
 import { StatPanel } from '@/components/statPanel';
 import { TextLink } from '@/components/textLink';
 import { Button } from '@/components/ui/button';
 import { candidateStatusDisplay } from '@/lib/candidateStatus';
+import { REVEAL_GROUP } from '@/lib/motion/useRevealOnScroll';
 import { Can } from '@/lib/rbac/can';
 
 import type { DashboardSummary } from '../types';
@@ -18,6 +20,7 @@ export function DashboardView({ summary }: { summary: DashboardSummary }) {
   const waiting = statusCounts.find(({ status }) => status === 'completed')?.count ?? 0;
   const total = statusCounts.reduce((sum, { count }) => sum + count, 0);
   const largest = Math.max(1, ...statusCounts.map(({ count }) => count));
+  const completionRate = invitedCount ? Math.round((finishedCount / invitedCount) * 100) : 0;
 
   return (
     <>
@@ -53,48 +56,59 @@ export function DashboardView({ summary }: { summary: DashboardSummary }) {
         picture={<img src="/brand/interviewers.svg" alt="" width={400} height={230} className="h-auto w-full" />}
       />
 
-      <SplitLayout>
-        <Panel aria-labelledby="status-title">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 id="status-title">Candidates by status</h2>
-            <span className="text-muted-foreground tabular-nums">{total} in total</span>
+      {/* Follows the room beside the sidebar, not the screen. Both halves are always equally tall. */}
+      <div className="@container">
+        <div {...REVEAL_GROUP} className="grid gap-4 @4xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+          <Panel aria-labelledby="status-title">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id="status-title">Candidates by status</h2>
+              <span className="text-muted-foreground tabular-nums">{total} in total</span>
+            </div>
+            <BarList
+              className="grow justify-between panel:[&>li]:grid-cols-[7.5rem_minmax(0,1fr)_2rem]"
+              items={statusCounts.map(({ status, count }) => {
+                const { label } = candidateStatusDisplay[status];
+                return {
+                  key: status,
+                  label,
+                  percent: (count / largest) * 100,
+                  value: count,
+                  barLabel: `${label}: ${count} ${count === 1 ? 'candidate' : 'candidates'}`,
+                };
+              })}
+            />
+          </Panel>
+          <div className="grid gap-4 @md:grid-cols-2">
+            <StatPanel
+              tone="mint"
+              icon={<BriefcaseIcon />}
+              title="Open positions"
+              value={openJobs}
+              description={
+                draftJobs > 0 ? `${draftJobs} more ${draftJobs === 1 ? 'is' : 'are'} saved as a draft.` : null
+              }
+            />
+            <StatPanel
+              tone="sun"
+              icon={<GaugeIcon />}
+              title="Average score"
+              value={averageScore}
+              unit="of 100"
+              description={`Across ${finishedCount} finished assessments.`}
+            />
+            <StatPanel
+              tone="coral"
+              icon={<CircleCheckBigIcon />}
+              title="Completion rate"
+              value={`${completionRate}%`}
+              description={`${finishedCount} of ${invitedCount} invited candidates finished.`}
+              className="@md:col-span-2"
+            >
+              <ProgressBar value={completionRate} label="Completion rate" className="my-2" />
+            </StatPanel>
           </div>
-          <BarList
-            className="panel:[&>li]:grid-cols-[7.5rem_minmax(0,1fr)_2rem]"
-            items={statusCounts.map(({ status, count }) => {
-              const { label } = candidateStatusDisplay[status];
-              return {
-                key: status,
-                label,
-                percent: (count / largest) * 100,
-                value: count,
-                barLabel: `${label}: ${count} ${count === 1 ? 'candidate' : 'candidates'}`,
-              };
-            })}
-          />
-        </Panel>
-        <div className="flex flex-col gap-4">
-          <StatPanel
-            tone="mint"
-            title="Open positions"
-            value={openJobs}
-            description={draftJobs > 0 ? `${draftJobs} more ${draftJobs === 1 ? 'is' : 'are'} saved as a draft.` : null}
-          />
-          <StatPanel
-            tone="sun"
-            title="Average score"
-            value={averageScore}
-            unit="of 100"
-            description={`Across ${finishedCount} finished assessments.`}
-          />
-          <StatPanel
-            tone="coral"
-            title="Completion rate"
-            value={`${invitedCount ? Math.round((finishedCount / invitedCount) * 100) : 0}%`}
-            description={`${finishedCount} of ${invitedCount} invited candidates finished.`}
-          />
         </div>
-      </SplitLayout>
+      </div>
 
       <section aria-labelledby="recent-title" className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-x-3">
