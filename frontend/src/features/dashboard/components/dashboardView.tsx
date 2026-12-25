@@ -45,9 +45,9 @@ export function DashboardView({ summary }: { summary: DashboardSummary }) {
                 variant="outline"
                 className="text-foreground"
                 nativeButton={false}
-                render={<Link href="/positions/new" />}
+                render={<Link href="/openings/new" />}
               >
-                Create a position
+                Create an opening
               </Button>
             </Can>
           </>
@@ -82,7 +82,7 @@ export function DashboardView({ summary }: { summary: DashboardSummary }) {
             <StatPanel
               tone="mint"
               icon={<BriefcaseIcon />}
-              title="Open positions"
+              title="Active openings"
               value={openJobs}
               description={
                 draftJobs > 0 ? `${draftJobs} more ${draftJobs === 1 ? 'is' : 'are'} saved as a draft.` : null

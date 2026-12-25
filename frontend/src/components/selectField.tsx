@@ -76,7 +76,8 @@ export function SelectField<V extends string>(props: SelectFieldProps<V>) {
           }}
         </SelectValue>
       </SelectTrigger>
-      <SelectContent>
+      {/* A fixed height, about seven rows, and then it scrolls. Less where the screen has less room. */}
+      <SelectContent className="max-h-[min(20rem,var(--available-height))] [scrollbar-width:thin] [scrollbar-color:var(--muted-foreground)_transparent] overscroll-contain">
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
             {option.label}

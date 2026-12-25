@@ -41,6 +41,8 @@ type ModalProps = Pick<ComponentProps<typeof Dialog>, 'open' | 'onOpenChange'> &
   showCloseButton?: boolean;
   /** Off by default: a stray click must not throw away what was typed, or a link that is shown only once. */
   closeOnOutsideClick?: boolean;
+  /** Closes by itself after this time, shown as a ring emptying around the close button. Hovering pauses it. */
+  closeAfterMs?: number;
   /** The content, ending in a `ModalFooter` when it has actions. */
   children: ReactNode;
 };
@@ -58,9 +60,11 @@ export function Modal({
   size = 'md',
   showCloseButton = true,
   closeOnOutsideClick = false,
+  closeAfterMs,
   children,
 }: ModalProps) {
   const [isBusy, setIsBusy] = useState(false);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
 
   // A ref, because the content stops rendering while the pop-up closes, so it cannot see new state.
   const isClosing = useRef(false);
@@ -89,7 +93,7 @@ export function Modal({
         <DialogContent
           showCloseButton={false}
           onBlurCapture={skipValidationOnDismiss}
-          className={cn('flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0', SIZES[size])}
+          className={cn('group/modal flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0', SIZES[size])}
         >
           <BusyContext value={{ isBusy, setIsBusy }}>
             <div className={cn('flex items-start gap-3 px-6 pt-6 pb-3', showCloseButton && 'pr-18')}>
@@ -114,12 +118,35 @@ export function Modal({
             {showCloseButton && (
               <DialogClose
                 {...DISMISS}
+                ref={closeButtonRef}
                 disabled={isBusy}
                 render={<Button variant="outline" size="icon" className="absolute top-4 right-4" />}
               >
                 <XIcon aria-hidden />
                 <span className="sr-only">Close</span>
               </DialogClose>
+            )}
+            {closeAfterMs && (
+              <svg
+                aria-hidden
+                viewBox="0 0 44 44"
+                className="pointer-events-none absolute top-4 right-4 size-11 -rotate-90 text-primary"
+              >
+                <circle
+                  cx="22"
+                  cy="22"
+                  r="20.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  pathLength="100"
+                  strokeDasharray="100"
+                  className="animate-countdown group-hover/modal:[animation-play-state:paused]"
+                  style={{ animationDuration: `${closeAfterMs}ms` }}
+                  onAnimationEnd={() => closeButtonRef.current?.click()}
+                />
+              </svg>
             )}
           </BusyContext>
         </DialogContent>

@@ -2,14 +2,14 @@
 
 import { useQueryStates } from 'nuqs';
 
-import { clampPage, clampPageSize, paginationSearchParams } from '@/lib/pagination';
+import { clampPage, clampPageSize, getPaginationSearchParams } from '@/lib/pagination';
 
 /**
  * Page and page size, kept in the URL. A component that calls this needs a Suspense boundary above it,
  * or the production build fails.
  */
-export function usePagination() {
-  const [{ page, page_size: pageSize }, setParams] = useQueryStates(paginationSearchParams);
+export function usePagination(defaultPageSize?: number) {
+  const [{ page, page_size: pageSize }, setParams] = useQueryStates(getPaginationSearchParams(defaultPageSize));
 
   return {
     page,

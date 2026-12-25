@@ -6,7 +6,7 @@
  */
 export const MODULES = {
   dashboard: ['read'],
-  /** Shown to users as "Positions". */
+  /** Shown to users as "Openings". */
   campaigns: ['read', 'create', 'update', 'delete'],
   candidates: ['read', 'create', 'update', 'delete', 'invite'],
   templates: ['read', 'create', 'update', 'delete', 'approve'],

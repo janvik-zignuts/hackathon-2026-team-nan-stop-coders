@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers';
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
 import { AuthLayout } from '@/features/auth/components/authLayout';
 import { ResetPasswordSection } from '@/features/auth/components/resetPasswordSection';
@@ -13,14 +14,21 @@ export const metadata: Metadata = {
 };
 
 // Not in the (auth) group: its GuestGuard would send a signed-in person away from a link they just opened.
-export default async function ResetPasswordPage() {
-  const hasSessionCookie = (await cookies()).has(SESSION_COOKIE);
+export default function ResetPasswordPage() {
   return (
     <AuthLayout
       headline="Back to your candidates in a minute"
       text="We send a link to your work email. Nobody at Verviq AI can see your password."
     >
-      <ResetPasswordSection hasSessionCookie={hasSessionCookie} />
+      {/* The cookie is known only at request time. */}
+      <Suspense>
+        <ResetPasswordEntry />
+      </Suspense>
     </AuthLayout>
   );
+}
+
+async function ResetPasswordEntry() {
+  const hasSessionCookie = (await cookies()).has(SESSION_COOKIE);
+  return <ResetPasswordSection hasSessionCookie={hasSessionCookie} />;
 }

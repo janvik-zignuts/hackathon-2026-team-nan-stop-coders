@@ -1,14 +1,13 @@
-import { SearchXIcon } from 'lucide-react';
+import { SearchIcon, SearchXIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useId } from 'react';
 
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
 import { RowActions } from '@/components/rowActions';
+import { TextInput } from '@/components/textInput';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
 
 import { levelDisplay } from '../problemLevels';
 import type { ProblemFilters } from '../searchParams';
@@ -37,7 +36,6 @@ export function ProblemLibrary({
   chosenIds,
   onToggle,
 }: ProblemLibraryProps) {
-  const searchId = useId();
   const search = filters.q.trim().toLowerCase();
   const visible = problems.filter(
     ({ name, topic, level }) =>
@@ -97,15 +95,15 @@ export function ProblemLibrary({
 
   return (
     <section aria-label="Problem library" className="flex min-w-0 flex-col gap-5">
-      <div className="flex max-w-105 flex-col gap-1.5">
-        <Label htmlFor={searchId}>Search by name or topic</Label>
-        <Input
-          id={searchId}
-          type="search"
-          value={filters.q}
-          onChange={(event) => onFiltersChange({ q: event.target.value })}
-        />
-      </div>
+      <TextInput
+        type="search"
+        label="Search by name or topic"
+        placeholder="Search problems"
+        startIcon={<SearchIcon />}
+        value={filters.q}
+        onValueChange={(q) => onFiltersChange({ q })}
+        containerClassName="min-w-0 max-w-105"
+      />
       <FilterPills
         label="Level"
         options={levelOptions}
@@ -131,6 +129,56 @@ export function ProblemLibrary({
             }
           />
         }
+      />
+    </section>
+  );
+}
+
+const SKELETON_COLUMNS: DataTableColumn<ProblemSummary>[] = [
+  {
+    id: 'problem',
+    header: 'Problem',
+    isRowHeader: true,
+    cell: () => null,
+    skeleton: (
+      <div className="flex min-h-11 items-center gap-3.5">
+        <Skeleton className="size-6 shrink-0 rounded" />
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-3 w-24" />
+        </div>
+      </div>
+    ),
+  },
+  { id: 'level', header: 'Level', cell: () => null, skeleton: <Skeleton className="h-6 w-20 rounded-full" /> },
+  { id: 'time', header: 'Time', cell: () => null, skeleton: <Skeleton className="h-4 w-12" /> },
+  { id: 'checks', header: 'Checks', align: 'end', cell: () => null, skeleton: <Skeleton className="h-4 w-8" /> },
+  {
+    id: 'actions',
+    header: 'Actions',
+    align: 'end',
+    cell: () => null,
+    skeleton: <Skeleton className="h-9 w-16 rounded-full" />,
+  },
+];
+
+/** The loading placeholder, shaped like the real search bar, filters and table. */
+export function ProblemLibrarySkeleton() {
+  return (
+    <section aria-label="Problem library" className="flex min-w-0 flex-col gap-5">
+      <Skeleton className="h-12 w-full max-w-105 rounded-xl" />
+      <div className="flex flex-wrap gap-2">
+        {Array.from({ length: 4 }, (_, index) => (
+          <Skeleton key={index} className="h-9 w-24 rounded-full" />
+        ))}
+      </div>
+      <DataTable
+        caption="Coding problems"
+        columns={SKELETON_COLUMNS}
+        data={undefined}
+        getRowId={({ id }) => id}
+        emptyState={null}
+        isPending
       />
     </section>
   );

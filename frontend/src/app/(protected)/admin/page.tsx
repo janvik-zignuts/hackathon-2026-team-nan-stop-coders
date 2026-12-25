@@ -1,15 +1,15 @@
 import type { Metadata } from 'next';
 
 import { PageHeader } from '@/components/pageHeader';
-import { AccessSummary } from '@/features/auth/components/accessSummary';
+import { OverviewSection } from '@/features/platformOverview/components/overviewSection';
 
-export const metadata: Metadata = { title: 'Platform overview' };
+export const metadata: Metadata = { title: 'Dashboard' };
 
 export default function AdminPage() {
   return (
     <>
-      <PageHeader title="Platform overview" description="Manage Verviq AI itself." />
-      <AccessSummary />
+      <PageHeader title="Dashboard" description="What needs you, and how Verviq AI is doing." />
+      <OverviewSection />
     </>
   );
 }

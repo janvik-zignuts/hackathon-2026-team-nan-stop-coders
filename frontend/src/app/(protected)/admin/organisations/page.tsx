@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
+import { FiltersSkeleton } from '@/components/skeletons';
+import { Skeleton } from '@/components/ui/skeleton';
 import { OrganisationsHeader } from '@/features/organisations/components/organisationsHeader';
 import { OrganisationsSection } from '@/features/organisations/components/organisationsSection';
 import { OrganisationsTableSkeleton } from '@/features/organisations/components/organisationsTableView';
@@ -14,7 +16,12 @@ export default function AdminOrganisationsPage() {
       fallback={
         <>
           <OrganisationsHeader />
-          <OrganisationsTableSkeleton />
+          {/* The invite banner. */}
+          <Skeleton className="h-28 rounded-xl" />
+          <div className="flex flex-col gap-4">
+            <FiltersSkeleton />
+            <OrganisationsTableSkeleton />
+          </div>
         </>
       }
     >

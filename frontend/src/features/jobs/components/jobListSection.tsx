@@ -1,25 +1,59 @@
 'use client';
 
 import { AsyncContent } from '@/components/asyncContent';
+import { PageControls } from '@/components/pageControls';
+import { useClampPage } from '@/lib/hooks/useClampPage';
+import { usePagination } from '@/lib/hooks/usePagination';
 
-import { useJobFields } from '../api/hooks/useJobFields';
 import { useJobs } from '../api/hooks/useJobs';
 import { useJobFilters } from '../useJobFilters';
-import { JobListView } from './jobListView';
+import { JobListSkeleton, JobListView } from './jobListView';
 
 export function JobListSection() {
-  const jobs = useJobs();
-  const fields = useJobFields();
-  const { filters, setField } = useJobFilters();
+  const { filters, setFilters, reset } = useJobFilters();
+  const { page, pageSize, setPage, setPageSize, resetPage } = usePagination();
+  // The search field only commits its value after it stops changing, so this needs no debounce of its own.
+  const jobs = useJobs({
+    search: filters.search,
+    status: filters.status === 'all' ? undefined : filters.status,
+    page,
+    page_size: pageSize,
+  });
+  useClampPage(jobs.isPlaceholderData ? undefined : jobs.data?.total);
 
   return (
     <AsyncContent
-      data={jobs.data && fields.data && { jobs: jobs.data, fields: fields.data }}
-      error={jobs.error ?? fields.error}
-      onRetry={() => void Promise.all([jobs.refetch(), fields.refetch()])}
-      loadingLabel="Loading positions…"
+      data={jobs.data}
+      error={jobs.error}
+      onRetry={() => void jobs.refetch()}
+      loadingLabel="Loading openings…"
+      skeleton={<JobListSkeleton />}
     >
-      {(data) => <JobListView {...data} field={filters.field} onFieldChange={(field) => void setField(field)} />}
+      {(list) => (
+        <>
+          <JobListView
+            jobs={list.items}
+            total={list.total}
+            isRefreshing={jobs.isPlaceholderData}
+            filters={filters}
+            onFiltersChange={(patch) => {
+              void setFilters(patch);
+              resetPage();
+            }}
+            onReset={() => {
+              void reset();
+              resetPage();
+            }}
+          />
+          <PageControls
+            page={page}
+            pageSize={pageSize}
+            total={list.total}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
+        </>
+      )}
     </AsyncContent>
   );
 }

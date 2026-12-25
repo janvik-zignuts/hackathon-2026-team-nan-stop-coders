@@ -1,44 +1,32 @@
-import { SearchXIcon } from 'lucide-react';
+import { SearchIcon, SearchXIcon, UsersIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useId } from 'react';
 
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
-import { RowActions } from '@/components/rowActions';
+import { RowActions, RowActionsSkeleton } from '@/components/rowActions';
+import type { SelectOption } from '@/components/selectBox';
+import { TextInput } from '@/components/textInput';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { CANDIDATE_STATUSES, candidateStatusDisplay } from '@/lib/candidateStatus';
+import { Skeleton } from '@/components/ui/skeleton';
 
-import type { CandidateFilters } from '../searchParams';
-import type { Candidate, CandidateList } from '../types';
-import { CandidateStatusBadge } from './candidateStatusBadge';
+import { candidateStageDisplay, SOURCE_LABELS } from '../display';
+import { CANDIDATE_STAGE_FILTERS, type CandidateFilters } from '../searchParams';
+import type { CandidateListItem } from '../types';
+import { CandidateFilterBar } from './candidateFilterBar';
 
-const STATUS_OPTIONS = [
-  { value: 'all', label: 'All' },
-  ...CANDIDATE_STATUSES.map((status) => ({ value: status, label: candidateStatusDisplay[status].label })),
-] as const;
-
-type CandidateListViewProps = {
-  list: CandidateList;
-  isRefreshing: boolean;
-  filters: CandidateFilters;
-  onFiltersChange: (patch: Partial<CandidateFilters>) => void;
-  onReset: () => void;
-  canOpenReports: boolean;
+const STAGE_LABELS: Record<(typeof CANDIDATE_STAGE_FILTERS)[number], string> = {
+  all: 'All',
+  interview: 'Interview',
+  selected: 'Shortlisted',
+  rejected: 'Rejected',
 };
 
-export function CandidateListView({
-  list,
-  isRefreshing,
-  filters,
-  onFiltersChange,
-  onReset,
-  canOpenReports,
-}: CandidateListViewProps) {
-  const id = useId();
-  const columns: DataTableColumn<Candidate>[] = [
+const STAGE_OPTIONS = CANDIDATE_STAGE_FILTERS.map((stage) => ({ value: stage, label: STAGE_LABELS[stage] }));
+
+function getColumns(): DataTableColumn<CandidateListItem>[] {
+  return [
     {
       id: 'candidate',
       header: 'Candidate',
@@ -46,7 +34,13 @@ export function CandidateListView({
       cell: ({ name, job }) => (
         <>
           {name}
-          <span className="block font-normal text-muted-foreground">{job}</span>
+          <span className="block font-normal text-muted-foreground">{job?.name ?? 'No job'}</span>
+        </>
+      ),
+      skeleton: (
+        <>
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-3 w-28" />
         </>
       ),
     },
@@ -54,77 +48,114 @@ export function CandidateListView({
       id: 'match',
       header: 'Match with role',
       align: 'end',
-      cell: ({ matchPercent }) => <span className="tabular-nums">{matchPercent}%</span>,
+      cell: ({ match_score }) => <span className="tabular-nums">{match_score === null ? '—' : `${match_score}%`}</span>,
+      skeleton: <Skeleton className="ml-auto h-4 w-10" />,
     },
     {
-      id: 'score',
-      header: 'Score',
-      align: 'end',
-      cell: ({ score }) => (
-        <span className="tabular-nums">{score === null ? 'Not scored yet' : `${score} of 100`}</span>
-      ),
+      id: 'source',
+      header: 'Source',
+      cell: ({ source }) => SOURCE_LABELS[source],
+      skeleton: <Skeleton className="h-4 w-20" />,
     },
-    { id: 'status', header: 'Status', cell: ({ status }) => <CandidateStatusBadge status={status} /> },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: (candidate) => {
+        const { label, variant } = candidateStageDisplay(candidate);
+        return <Badge variant={variant}>{label}</Badge>;
+      },
+      skeleton: <Skeleton className="h-6 w-24 rounded-full" />,
+    },
     {
       id: 'actions',
       header: 'Actions',
       align: 'end',
-      cell: (candidate) => {
-        const hasReport = canOpenReports && candidate.score !== null;
-        return (
-          <RowActions>
-            <Button
-              variant="outline"
-              size="sm"
-              nativeButton={false}
-              render={<Link href={`${hasReport ? '/reports' : '/candidates'}/${candidate.id}`} />}
-            >
-              {hasReport ? 'Open report' : 'Open profile'}
-              <span className="sr-only"> of {candidate.name}</span>
-            </Button>
-          </RowActions>
-        );
-      },
+      cell: ({ application_id, name }) => (
+        <RowActions>
+          <Button
+            variant="outline"
+            size="sm"
+            nativeButton={false}
+            render={<Link href={`/candidates/${application_id}`} />}
+          >
+            Open profile
+            <span className="sr-only"> of {name}</span>
+          </Button>
+        </RowActions>
+      ),
+      skeleton: <RowActionsSkeleton />,
     },
   ];
+}
+
+export type CandidateListViewProps = {
+  candidates: CandidateListItem[] | undefined;
+  total: number | undefined;
+  isPending: boolean;
+  isRefreshing?: boolean;
+  error?: { message: string } | null;
+  onRetry?: () => void;
+  filters: CandidateFilters;
+  positions: readonly SelectOption[];
+  onFiltersChange: (patch: Partial<CandidateFilters>) => void;
+  onReset: () => void;
+};
+
+export function CandidateListView({
+  candidates,
+  total,
+  filters,
+  positions,
+  onFiltersChange,
+  onReset,
+  ...tableProps
+}: CandidateListViewProps) {
+  const isFiltered = !!filters.q || filters.stage !== 'all' || !!filters.job_id || filters.type !== 'all';
 
   return (
     <section aria-label="Candidates" className="flex flex-col gap-4">
-      <div className="flex max-w-105 flex-col gap-1.5">
-        <Label htmlFor={id}>Search by name or position</Label>
-        <Input
-          id={id}
-          type="search"
-          autoComplete="off"
-          value={filters.q}
-          onChange={(event) => onFiltersChange({ q: event.target.value })}
-        />
-      </div>
+      <TextInput
+        type="search"
+        label="Search by name or email"
+        placeholder="Search candidates"
+        startIcon={<SearchIcon />}
+        maxLength={200}
+        value={filters.q}
+        debounceMs={300}
+        onValueChange={(q) => onFiltersChange({ q })}
+        containerClassName="min-w-0 max-w-105"
+      />
       <FilterPills
         label="Filter by status"
-        options={STATUS_OPTIONS}
-        value={filters.status}
-        onValueChange={(status) => onFiltersChange({ status })}
+        options={STAGE_OPTIONS}
+        value={filters.stage}
+        onValueChange={(stage) => onFiltersChange({ stage })}
       />
-      <p role="status" className="text-muted-foreground">
-        Showing {list.items.length} of the {list.recentCount} most recent
+      <CandidateFilterBar positions={positions} filters={filters} onFiltersChange={onFiltersChange} />
+      <p role="status" className="sr-only">
+        {total !== undefined && `${total} ${total === 1 ? 'candidate' : 'candidates'}.`}
       </p>
       <DataTable
+        {...tableProps}
         caption="Candidates"
-        columns={columns}
-        data={list.items}
-        getRowId={(candidate) => candidate.id}
-        isRefreshing={isRefreshing}
+        columns={getColumns()}
+        data={candidates}
+        getRowId={(candidate) => candidate.application_id}
         emptyState={
-          <EmptyState
-            icon={<SearchXIcon />}
-            title="No candidates match"
-            actions={
-              <Button type="button" variant="outline" onClick={onReset}>
-                Show everyone
-              </Button>
-            }
-          />
+          isFiltered ? (
+            <EmptyState
+              icon={<SearchXIcon />}
+              title="No candidates match"
+              description="Try another search, status or position."
+              actions={
+                <Button type="button" variant="outline" onClick={onReset}>
+                  Show everyone
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState icon={<UsersIcon />} title="No candidates yet" description="Add one to get started." />
+          )
         }
       />
     </section>
