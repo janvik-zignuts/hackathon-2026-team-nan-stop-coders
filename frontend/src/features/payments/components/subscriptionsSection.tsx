@@ -13,27 +13,29 @@ import { formatMoney } from '@/lib/platform/money';
 
 import { useOrder } from '../api/hooks/useOrder';
 import { useOrders } from '../api/hooks/useOrders';
-import { ORDER_STATUSES, type AdminOrder, type PaymentRecorded } from '../types';
+import type { AdminOrder, PaymentRecorded } from '../types';
 import { usePaymentsParams } from '../usePaymentsParams';
+import { SubscriptionsHeader } from './billingHeaders';
 import { CancelOrderForm } from './cancelOrderForm';
 import { OrderDetails } from './orderDetails';
-import { OrdersTableView } from './ordersTableView';
+import { OrganisationFilter } from './organisationFilter';
 import { PaymentRecordedView } from './paymentRecordedView';
 import { RecordPaymentForm } from './recordPaymentForm';
+import { SubscriptionFilters } from './subscriptionFilters';
+import { SubscriptionsTableView } from './subscriptionsTableView';
 
 /** The order is kept as it was when the pop-up opened, so a refetch does not change it under the user. */
 type Action = { type: 'record' | 'cancel'; order: AdminOrder };
 
-export function OrdersSection() {
+/** A subscription is an order of a plan in the API. */
+export function SubscriptionsSection() {
   const { params, page, pageSize, setPage, setPageSize, openOrder, closeOrder } = usePaymentsParams();
-  // A payment status left in the URL is not an order status.
-  const status = ORDER_STATUSES.find((value) => value === params.status) ?? null;
   const { data, error, isPending, isPlaceholderData, refetch } = useOrders({
     page,
     page_size: pageSize,
     organisation_id: params.organisation_id,
     search: params.search.trim().slice(0, 200),
-    status,
+    status: params.status,
     payment_reported: params.payment_reported || null,
   });
   useClampPage(isPlaceholderData ? undefined : data?.total, DEFAULT_ROWS);
@@ -43,7 +45,6 @@ export function OrdersSection() {
   const [recorded, setRecorded] = useState<PaymentRecorded | null>(null);
 
   const startAction = (type: Action['type'], order: AdminOrder) => {
-    closeOrder();
     setRecorded(null);
     setAction({ type, order });
   };
@@ -64,27 +65,32 @@ export function OrdersSection() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <OrdersTableView
-        orders={data?.items}
-        isPending={isPending || isPlaceholderData}
-        isFiltered={!!params.search || !!status || params.payment_reported || !!params.organisation_id}
-        error={error}
-        onRetry={() => void refetch()}
-        onView={(order) => openOrder(order.id)}
-        onRecordPayment={(order) => startAction('record', order)}
-        onCancelOrder={(order) => startAction('cancel', order)}
-      />
+    <>
+      <SubscriptionsHeader />
+      <OrganisationFilter />
+      <SubscriptionFilters />
+      <div className="flex flex-col gap-4">
+        <SubscriptionsTableView
+          orders={data?.items}
+          isPending={isPending || isPlaceholderData}
+          isFiltered={!!params.search || !!params.status || params.payment_reported || !!params.organisation_id}
+          error={error}
+          onRetry={() => void refetch()}
+          onView={(order) => openOrder(order.id)}
+          onRecordPayment={(order) => startAction('record', order)}
+          onCancelOrder={(order) => startAction('cancel', order)}
+        />
 
-      <PageControls
-        page={page}
-        onPageChange={setPage}
-        total={data?.total}
-        pageSize={pageSize}
-        onPageSizeChange={setPageSize}
-      />
+        <PageControls
+          page={page}
+          onPageChange={setPage}
+          total={data?.total}
+          pageSize={pageSize}
+          onPageSizeChange={setPageSize}
+        />
+      </div>
 
-      <Modal open={!!params.order} onOpenChange={(open) => !open && closeOrder()} title="Order details">
+      <Modal open={!!params.order} onOpenChange={(open) => !open && closeOrder()} title="Subscription details">
         <AsyncContent
           data={details.data}
           error={details.error}
@@ -92,13 +98,7 @@ export function OrdersSection() {
           loadingLabel="Loading the order…"
           skeleton={<DetailsSkeleton rows={8} />}
         >
-          {(order) => (
-            <OrderDetails
-              order={order}
-              onRecordPayment={() => startAction('record', order)}
-              onCancelOrder={() => startAction('cancel', order)}
-            />
-          )}
+          {(order) => <OrderDetails order={order} />}
         </AsyncContent>
       </Modal>
 
@@ -124,6 +124,6 @@ export function OrdersSection() {
             <RecordPaymentForm order={action.order} onRecorded={setRecorded} />
           ))}
       </Modal>
-    </div>
+    </>
   );
 }

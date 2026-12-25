@@ -3,8 +3,8 @@ import type { PaymentMethod } from '@/lib/platform/types';
 export const ORDER_STATUSES = ['awaiting_payment', 'paid', 'cancelled', 'refunded', 'overdue'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
-export const PAYMENT_STATUSES = ['received', 'refunded'] as const;
-export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+/** The backend saves only money that arrived, so it does not send `failed` yet. */
+export type PaymentStatus = 'received' | 'refunded' | 'failed';
 
 export type OrderTerms = 'customer_pays' | 'already_paid' | 'pay_later' | 'complimentary';
 
@@ -59,8 +59,6 @@ export type Payment = {
   refunded_at: string | null;
   created_at: string;
 };
-
-export type RefundCreate = { amount_minor?: number; reference?: string; reason: string };
 
 export type InvoiceItem = {
   id: string;

@@ -34,7 +34,9 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/admin/organisations', accountType: 'super_admin' },
   { path: '/admin/users', accountType: 'super_admin' },
   { path: '/admin/plans', accountType: 'super_admin' },
-  { path: '/admin/payments', accountType: 'super_admin' },
+  { path: '/admin/subscriptions', accountType: 'super_admin' },
+  { path: '/admin/invoices', accountType: 'super_admin' },
+  { path: '/admin/transactions', accountType: 'super_admin' },
   { path: '/admin/interviewers', accountType: 'super_admin' },
   { path: '/admin/topics', accountType: 'super_admin' },
   { path: '/admin/activity', accountType: 'super_admin' },
@@ -72,10 +74,12 @@ export const ROUTE_RULES: readonly RouteRule[] = [
 /** Shown in this order, after removing the ones the user cannot open. */
 const NAV_ITEMS = [
   { href: '/admin', label: 'Dashboard' },
-  { href: '/admin/organisations', label: 'Organisations' },
+  { href: '/admin/organisations', label: 'Organisations', group: 'Organisation management' },
+  { href: '/admin/subscriptions', label: 'Subscriptions', group: 'Organisation management' },
+  { href: '/admin/invoices', label: 'Invoices', group: 'Organisation management' },
+  { href: '/admin/transactions', label: 'Transaction history', group: 'Organisation management' },
   { href: '/admin/users', label: 'Users' },
-  { href: '/admin/plans', label: 'Plans' },
-  { href: '/admin/payments', label: 'Payments' },
+  { href: '/admin/plans', label: 'Pricing and plans' },
   { href: '/admin/interviewers', label: 'Interviewers' },
   { href: '/admin/topics', label: 'Topics' },
   { href: '/admin/activity', label: 'Activity' },
@@ -89,9 +93,13 @@ const NAV_ITEMS = [
   { href: '/organisation', label: 'Organisation' },
 ] as const satisfies readonly NavItem[];
 
+export type NavGroup = 'Organisation management';
+
 type NavItem = {
   href: string;
   label: string;
+  /** Entries of one group follow each other, and show together under its name. */
+  group?: NavGroup;
   /** Pages without a menu entry of their own that belong under this one. */
   alsoCovers?: readonly string[];
 };

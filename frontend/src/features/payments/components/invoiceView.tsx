@@ -4,7 +4,7 @@ import { Logo } from '@/components/logo';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatMoney } from '@/lib/platform/money';
 
-import { formatDate, INVOICE_KINDS } from '../display';
+import { formatDate, getPartyLines, getTaxLines, INVOICE_KINDS } from '../display';
 import type { Invoice, InvoiceParty } from '../types';
 
 /**
@@ -15,24 +15,22 @@ const PRINT_STYLES = `
 @page { size: A4; margin: 0; }
 @media print {
   html { scrollbar-gutter: auto; }
-  #main-content { max-width: none; padding: 0; gap: 0; }
+  #main-content { padding: 0; gap: 0; }
 }
 `;
 
 const LABEL = 'text-xs font-bold tracking-wide text-muted-foreground uppercase';
 
 function Party({ heading, party }: { heading: string; party: InvoiceParty }) {
-  const state = party.state_name
-    ? `${party.state_name}${party.state_code ? ` (${party.state_code})` : ''}`
-    : party.state_code;
-
   return (
     <div className="min-w-0 space-y-1 wrap-break-word">
       <h2 className={LABEL}>{heading}</h2>
       <p className="text-base font-extrabold">{party.name}</p>
-      {party.address && <p className="whitespace-pre-line text-muted-foreground">{party.address}</p>}
-      {state && <p className="text-muted-foreground">State: {state}</p>}
-      {party.gst_number && <p className="text-muted-foreground">GSTIN: {party.gst_number}</p>}
+      {getPartyLines(party).map((line) => (
+        <p key={line} className="whitespace-pre-line text-muted-foreground">
+          {line}
+        </p>
+      ))}
     </div>
   );
 }
@@ -50,13 +48,6 @@ function Detail({ label, value }: { label: string; value: string }) {
 export function InvoiceView({ invoice, headingRef }: { invoice: Invoice; headingRef?: Ref<HTMLHeadingElement> }) {
   const money = (minor: number) => formatMoney(minor, invoice.currency);
   const isCreditNote = invoice.kind === 'credit_note';
-  const taxes = [
-    { label: 'CGST', minor: invoice.cgst_minor },
-    { label: 'SGST', minor: invoice.sgst_minor },
-    { label: 'IGST', minor: invoice.igst_minor },
-  ].filter(({ minor }) => minor !== 0);
-  // CGST and SGST each take half of the rate; IGST takes all of it.
-  const rateOf = (label: string) => (label === 'IGST' ? invoice.tax_percent : invoice.tax_percent / 2);
 
   return (
     <article className="mx-auto w-full max-w-3xl overflow-hidden rounded-xl border bg-card text-sm [print-color-adjust:exact] print:max-w-none print:rounded-none print:border-0">
@@ -114,11 +105,9 @@ export function InvoiceView({ invoice, headingRef }: { invoice: Invoice; heading
             <dt className="text-muted-foreground">Price before GST</dt>
             <dd className="font-bold">{money(invoice.price_minor)}</dd>
           </div>
-          {taxes.map(({ label, minor }) => (
+          {getTaxLines(invoice).map(({ label, minor }) => (
             <div key={label} className="flex justify-between gap-4">
-              <dt className="text-muted-foreground">
-                {label} ({rateOf(label)}%)
-              </dt>
+              <dt className="text-muted-foreground">{label}</dt>
               <dd className="font-bold">{money(minor)}</dd>
             </div>
           ))}

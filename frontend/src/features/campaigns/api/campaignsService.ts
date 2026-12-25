@@ -1,3 +1,4 @@
+import type { AnalyticsFilters } from '@/lib/analyticsFilters';
 import { api } from '@/lib/api/client';
 import { toQuery } from '@/lib/api/toQuery';
 import { urls } from '@/lib/api/urls';
@@ -16,6 +17,7 @@ import type {
   CampaignExport,
   CampaignListItem,
   CampaignNotice,
+  CampaignResults,
   CampaignStatus,
   CampaignTemplate,
   CampaignUpdate,
@@ -128,6 +130,8 @@ export const campaignsService = {
   // A published campaign
   qr: (id: string, options?: Options) => api.get<{ svg: string }>(CAMPAIGNS.PART(id, 'qr'), options),
   progress: (id: string, options?: Options) => api.get<Progress>(CAMPAIGNS.PART(id, 'progress'), options),
+  results: (id: string, filters: AnalyticsFilters, options?: Options) =>
+    api.get<CampaignResults>(`${urls.ANALYTICS.CAMPAIGN(id)}${toQuery(filters)}`, options),
   applications: (id: string, params: ApplicationListParams, options?: Options) =>
     api.get<Paged<ApplicationItem>>(`${CAMPAIGNS.PART(id, 'applications')}${toQuery(params)}`, options),
   addPerson: (id: string, jobId: string, row: PersonRow) =>

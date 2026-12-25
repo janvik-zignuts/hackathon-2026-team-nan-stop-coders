@@ -1,7 +1,5 @@
-import { SearchIcon } from 'lucide-react';
-
 import { FilterPills } from '@/components/filterPills';
-import { TextInput } from '@/components/textInput';
+import { SearchInput } from '@/components/searchInput';
 
 import type { UserStatus } from '../types';
 
@@ -21,16 +19,12 @@ type UserFiltersProps = {
 export function UserFilters({ search, status, onSearchChange, onStatusChange }: UserFiltersProps) {
   return (
     <div role="search" className="flex flex-wrap items-end gap-4">
-      <TextInput
-        type="search"
+      <SearchInput
         label="Search by name, email or organisation"
         placeholder="Search users"
-        startIcon={<SearchIcon />}
-        maxLength={200}
         value={search}
-        debounceMs={300}
         onValueChange={onSearchChange}
-        containerClassName="min-w-0 flex-1 basis-64 sm:max-w-md"
+        containerClassName="flex-1 basis-64"
       />
       <FilterPills
         label="Filter by status"

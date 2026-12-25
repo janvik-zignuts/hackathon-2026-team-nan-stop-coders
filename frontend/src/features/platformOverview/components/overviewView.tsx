@@ -44,7 +44,7 @@ const getTasks = (overview: PlatformOverview): Task[] => [
     tone: 'sun',
     description: 'Customers who say they have paid.',
     done: 'No reported payments are waiting.',
-    href: '/admin/payments?payment_reported=true',
+    href: '/admin/subscriptions?payment_reported=true',
     action: 'Check payments',
     icon: <ReceiptTextIcon />,
   },
@@ -54,7 +54,7 @@ const getTasks = (overview: PlatformOverview): Task[] => [
     tone: 'coral',
     description: 'Pay later orders past their due date.',
     done: 'No order is overdue.',
-    href: '/admin/payments?status=overdue',
+    href: '/admin/subscriptions?status=overdue',
     action: 'View orders',
     icon: <AlarmClockIcon />,
   },
@@ -74,7 +74,7 @@ const getTasks = (overview: PlatformOverview): Task[] => [
     tone: 'mint',
     description: 'Open orders that are not overdue.',
     done: 'No order is waiting for money.',
-    href: '/admin/payments?status=awaiting_payment',
+    href: '/admin/subscriptions?status=awaiting_payment',
     action: 'View orders',
     icon: <BanknoteIcon />,
   },
@@ -93,7 +93,6 @@ const FROM_TOP = 'justify-start';
 
 export function OverviewView({ overview }: { overview: PlatformOverview }) {
   const { organisations, currency } = overview;
-  const organisationTotal = ORGANISATION_STATUSES.reduce((sum, { status }) => sum + (organisations[status] ?? 0), 0);
 
   return (
     <div className="@container flex flex-col gap-8">
@@ -164,18 +163,15 @@ export function OverviewView({ overview }: { overview: PlatformOverview }) {
         <Panel aria-labelledby="overview-organisations">
           <h2 id="overview-organisations">Organisations</h2>
           <KeyValueList
-            items={[
-              ...ORGANISATION_STATUSES.map(({ status, label }) => ({
-                label,
-                value: (
-                  <TextLink href={`/admin/organisations?status=${status}`} className="min-w-11 py-1">
-                    {count.format(organisations[status] ?? 0)}
-                    <span className="sr-only"> {label.toLowerCase()} organisations</span>
-                  </TextLink>
-                ),
-              })),
-              { label: 'Total', value: count.format(organisationTotal) },
-            ]}
+            items={ORGANISATION_STATUSES.map(({ status, label }) => ({
+              label,
+              value: (
+                <TextLink href={`/admin/organisations?status=${status}`} className="min-w-11 py-1">
+                  {count.format(organisations[status] ?? 0)}
+                  <span className="sr-only"> {label.toLowerCase()} organisations</span>
+                </TextLink>
+              ),
+            }))}
           />
           <TextLink href="/admin/organisations" className="self-start">
             All organisations
