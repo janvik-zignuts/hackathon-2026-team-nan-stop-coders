@@ -30,13 +30,14 @@ WRONG_ORIGIN = "The request did not come from the frontend"
     description=(
         "Public. Sets two HttpOnly cookies: an access token (15 minutes by default) and a "
         "refresh token. The login ends after 7 days by default. Returns the same data as "
-        "`GET /auth/me`. Five wrong passwords in a row lock the account for 15 minutes."
+        "`GET /auth/me`. Five wrong passwords in a row lock the account for 15 minutes. "
+        "Send `portal` to accept only the accounts that belong to that login page."
     ),
     responses=error_responses(
         {
             401: "Incorrect email or password",
-            403: "The account or organisation is not active, or is waiting for approval; "
-            "or the request did not come from the frontend",
+            403: "The account belongs to the other login page, the account or "
+            "organisation is not active, or the request did not come from the frontend",
             422: "Validation failed",
             423: "Locked after too many wrong passwords",
         }
@@ -47,7 +48,7 @@ async def login(
 ) -> ApiResponse[CurrentUserRead]:
     try:
         context, tokens = await service.login(
-            session, data.email, data.password.get_secret_value()
+            session, data.email, data.password.get_secret_value(), data.portal
         )
         set_session_cookies(response, tokens)
         return success(AuthMessage.LOGGED_IN, CurrentUserRead.model_validate(context))

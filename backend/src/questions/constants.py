@@ -1,0 +1,68 @@
+from enum import StrEnum
+
+
+class QuestionType(StrEnum):
+    CHOICE = "choice"
+    WRITTEN = "written"
+    CASE = "case"
+    CODE = "code"
+
+
+class QuestionSource(StrEnum):
+    AI = "ai"
+    PERSON = "person"
+    BANK = "bank"
+
+
+class InterviewerRole(StrEnum):
+    HR = "hr"
+    DOMAIN = "domain"
+    MANAGER = "manager"
+
+
+class CodeLanguage(StrEnum):
+    PYTHON = "python"
+    JAVASCRIPT = "javascript"
+    JAVA = "java"
+
+
+MAX_TEST_QUESTIONS = 50
+MAX_INTERVIEW_QUESTIONS = 50
+MIN_OPTIONS = 2
+MAX_OPTIONS = 6
+MAX_EXPECTED_POINTS = 10
+MAX_SAMPLE_TESTS = 5
+MAX_HIDDEN_TESTS = 20
+DEFAULT_FOLLOW_UP = "Can you give one example?"
+
+
+class AuditAction(StrEnum):
+    TEST_QUESTION_ADDED = "test_question.added"
+    TEST_QUESTION_UPDATED = "test_question.updated"
+    TEST_QUESTION_APPROVED = "test_question.approved"
+    TEST_QUESTION_REMOVED = "test_question.removed"
+    INTERVIEW_QUESTION_ADDED = "interview_question.added"
+    INTERVIEW_QUESTION_UPDATED = "interview_question.updated"
+    INTERVIEW_QUESTION_REMOVED = "interview_question.removed"
+    SUGGESTIONS_SAVED = "campaign.suggestions_saved"
+
+
+class QuestionMessage:
+    FETCHED = "Questions fetched successfully."
+    ADDED = "Question added successfully."
+    UPDATED = "Question saved successfully."
+    APPROVED = "Question approved successfully."
+    APPROVED_ALL = "Questions approved successfully."
+    REMOVED = "Question removed successfully."
+    ORDERED = "Order saved successfully."
+    SAVED_FETCHED = "Saved questions fetched successfully."
+    SAVED = "Question saved for later."
+    SAVED_REMOVED = "Saved question removed successfully."
+    SAVED_ADDED = "Saved questions added successfully."
+
+    LIST_CHANGED = "The questions have changed. Load them again and try once more."
+    LIMIT = "This campaign has too many questions. Remove some first."
+    LAST_QUESTION = (
+        "A published campaign needs at least one question in each step. Add another "
+        "question first."
+    )

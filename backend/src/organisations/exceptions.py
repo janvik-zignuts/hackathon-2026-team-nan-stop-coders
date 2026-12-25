@@ -37,6 +37,10 @@ class AlreadyInvitedError(ConflictError):
     message = OrganisationMessage.ALREADY_INVITED
 
 
+class OwnerAlreadyInvitedError(ConflictError):
+    message = OrganisationMessage.OWNER_ALREADY_INVITED
+
+
 class NameRequiredError(AppError):
     message = OrganisationMessage.NAME_REQUIRED
 

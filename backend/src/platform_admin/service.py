@@ -4,6 +4,7 @@ from sqlalchemy.orm import aliased
 
 from src.auth import service as auth_service
 from src.auth.models import AppUser
+from src.billing import service as billing_service
 from src.exceptions import NotFoundError
 from src.organisations import service as organisation_service
 from src.organisations.constants import (
@@ -19,7 +20,7 @@ from src.organisations.models import (
     OrganisationStatusEvent,
     TeamInvite,
 )
-from src.organisations.schemas import InviteLink
+from src.organisations.schemas import InviteLink, OrganisationDetailsUpdate
 from src.pagination import MAX_PAGE_SIZE, PaginationParams
 from src.platform_admin.schemas import (
     OrganisationDetail,
@@ -59,7 +60,11 @@ def _list_item(
         industry=organisation.industry,
         status=OrganisationStatus(organisation.status),
         join_method=JoinMethod(organisation.join_method),
-        owner=OwnerRead(name=owner.name, email=owner.email) if owner else None,
+        owner=(
+            OwnerRead(name=owner.name, email=owner.email, phone=owner.phone)
+            if owner
+            else None
+        ),
         created_at=organisation.created_at,
     )
 
@@ -94,10 +99,10 @@ async def get_organisation(
     if row is None:
         raise NotFoundError
     organisation, owner = row
-    invited_email = None
+    invite = None
     if organisation.status == OrganisationStatus.INVITED:
-        invited_email = await session.scalar(
-            select(TeamInvite.email).where(
+        invite = await session.scalar(
+            select(TeamInvite).where(
                 TeamInvite.organisation_id == organisation_id,
                 TeamInvite.status == InviteStatus.PENDING,
                 TeamInvite.deleted_at.is_(None),
@@ -121,7 +126,11 @@ async def get_organisation(
         **_list_item(organisation, owner).model_dump(),
         website=organisation.website,
         phone=organisation.phone,
-        invited_email=invited_email,
+        email=organisation.email,
+        plan=await billing_service.get_plan(session, organisation_id),
+        invited_email=invite.email if invite else None,
+        invited_name=invite.name if invite else None,
+        invited_phone=invite.phone if invite else None,
         members=members,
         modules=[
             OrganisationModuleRead(
@@ -193,14 +202,10 @@ async def invite_organisation(
 ) -> tuple[str, InviteLink]:
     organisation, admin_role = await organisation_service.create_organisation(
         session,
-        details=data,
-        status=OrganisationStatus.INVITED,
+        details=data.organisation,
         join_method=JoinMethod.PLATFORM_INVITE,
         module_codes=data.modules,
         actor_id=actor.id,
-    )
-    organisation_service.record_status(
-        session, organisation, from_status=None, actor_id=actor.id
     )
     organisation_service.record_change(
         session,
@@ -214,13 +219,15 @@ async def invite_organisation(
         session,
         actor=actor,
         organisation_id=organisation.id,
-        email=data.owner_email,
+        email=data.admin.email,
+        name=data.admin.name,
+        phone=data.admin.phone,
         role=admin_role,
     )
     await session.commit()
     link = await organisation_service.email_invite(
         link,
-        to=data.owner_email,
+        to=data.admin.email,
         organisation_name=organisation.name,
         is_owner=True,
     )
@@ -260,33 +267,31 @@ async def renew_owner_invite(
     )
 
 
-async def approve(
-    session: AsyncSession, actor: AppUser, organisation_id: str, modules: list[str]
+async def update_organisation(
+    session: AsyncSession,
+    actor: AppUser,
+    organisation_id: str,
+    data: OrganisationDetailsUpdate,
 ) -> OrganisationDetail:
     organisation = await _lock_organisation(
-        session,
-        organisation_id,
-        OrganisationStatus.PENDING,
-        OrganisationStatus.REJECTED,
+        session, organisation_id, *OrganisationStatus
     )
-    await _change_modules(session, organisation, modules, actor)
-    organisation_service.change_status(
-        session, organisation, OrganisationStatus.ACTIVE, actor=actor
-    )
-    await session.commit()
-    return await get_organisation(session, organisation_id)
-
-
-async def reject(
-    session: AsyncSession, actor: AppUser, organisation_id: str, reason: str
-) -> OrganisationDetail:
-    organisation = await _lock_organisation(
-        session, organisation_id, OrganisationStatus.PENDING
-    )
-    organisation_service.change_status(
-        session, organisation, OrganisationStatus.REJECTED, actor=actor, reason=reason
-    )
-    await session.commit()
+    changes = data.model_dump(exclude_unset=True)
+    if changes:
+        before = {name: getattr(organisation, name) for name in changes}
+        for name, value in changes.items():
+            setattr(organisation, name, value)
+        organisation.mark_updated(actor.id)
+        organisation_service.record_change(
+            session,
+            actor=actor,
+            organisation_id=organisation.id,
+            action=AuditAction.ORGANISATION_UPDATED,
+            entity=organisation,
+            before=before,
+            after=changes,
+        )
+        await session.commit()
     return await get_organisation(session, organisation_id)
 
 
@@ -322,13 +327,8 @@ async def deactivate(
 async def update_modules(
     session: AsyncSession, actor: AppUser, organisation_id: str, modules: list[str]
 ) -> OrganisationDetail:
-    # A pending or rejected organisation gets its modules when it is approved
     organisation = await _lock_organisation(
-        session,
-        organisation_id,
-        OrganisationStatus.ACTIVE,
-        OrganisationStatus.INACTIVE,
-        OrganisationStatus.INVITED,
+        session, organisation_id, *OrganisationStatus
     )
     await _change_modules(session, organisation, modules, actor)
     await session.commit()
@@ -351,9 +351,9 @@ async def transfer_ownership(
 
 
 async def remove(session: AsyncSession, actor: AppUser, organisation_id: str) -> None:
-    """Remove a company that never became active, and free its email.
+    """Delete an organisation in any status and log everyone out.
 
-    Its roles, settings and modules stay: they can only be reached through it.
+    People keep their account, so the same email can register or be invited again.
     """
     # Invites first, in the same order as when an invite is accepted
     invites = await session.scalars(
@@ -363,45 +363,30 @@ async def remove(session: AsyncSession, actor: AppUser, organisation_id: str) ->
             TeamInvite.organisation_id == organisation_id,
             TeamInvite.status == InviteStatus.PENDING,
             TeamInvite.deleted_at.is_(None),
-            Organisation.status == OrganisationStatus.INVITED,
         )
+        .order_by(TeamInvite.id)
         .with_for_update(of=[TeamInvite.id, Organisation.id], key_share=True)
     )
     open_invites = list(invites)
     organisation = await _lock_organisation(
-        session,
-        organisation_id,
-        OrganisationStatus.PENDING,
-        OrganisationStatus.REJECTED,
-        OrganisationStatus.INVITED,
+        session, organisation_id, *OrganisationStatus
     )
-    for invite in open_invites:
-        invite.status = InviteStatus.CANCELLED
-        invite.mark_updated(actor.id)
-
-    # Only the person who sent the request: nobody else can join before approval.
-    # Registering always creates a new account, so it has no other organisation
-    rows = await session.execute(
-        select(Membership, AppUser)
-        .join(AppUser, AppUser.id == Membership.user_id)
+    # Before the memberships go, because they tell who has to be logged out
+    await auth_service.revoke_organisation_sessions(
+        session, organisation_id, actor_id=actor.id
+    )
+    memberships = await session.scalars(
+        select(Membership)
         .where(
             Membership.organisation_id == organisation_id,
             Membership.deleted_at.is_(None),
-            AppUser.deleted_at.is_(None),
         )
+        .order_by(Membership.id)
         .with_for_update()
     )
-    for membership, user in rows.all():
+    for membership in memberships:
         membership.mark_deleted(actor.id)
-        user.mark_deleted(actor.id)
-        await auth_service.revoke_sessions(session, user.id, actor_id=actor.id)
-    organisation.mark_deleted(actor.id)
-    organisation_service.record_change(
-        session,
-        actor=actor,
-        organisation_id=organisation.id,
-        action=AuditAction.ORGANISATION_REMOVED,
-        entity=organisation,
-        before={"name": organisation.name, "status": organisation.status},
+    organisation_service.remove_organisation(
+        session, organisation, open_invites, actor=actor
     )
     await session.commit()
