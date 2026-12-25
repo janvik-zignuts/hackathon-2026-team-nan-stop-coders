@@ -1,8 +1,9 @@
-import { PlusIcon } from 'lucide-react';
+import { PlusIcon, Trash2Icon } from 'lucide-react';
 
 import { LineList } from '@/components/lineList';
 import { Panel } from '@/components/panel';
 import { PercentStepper } from '@/components/percentStepper';
+import { RowAction } from '@/components/rowActions';
 import { TextLink } from '@/components/textLink';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -65,9 +66,9 @@ export function RoundsPanel({ rounds, canEdit, isSaving, onWeightChange, onRemov
             {canEdit ? (
               <div className="flex flex-wrap items-center gap-2">
                 {round.isCustom && (
-                  <Button type="button" variant="ghost-destructive" className="px-3" onClick={() => onRemove(round.id)}>
-                    Remove<span className="sr-only"> {round.name}</span>
-                  </Button>
+                  <RowAction icon={<Trash2Icon />} isDanger onClick={() => onRemove(round.id)}>
+                    Remove <span className="sr-only">{round.name}</span>
+                  </RowAction>
                 )}
                 <PercentStepper
                   label={`${round.name} weight`}

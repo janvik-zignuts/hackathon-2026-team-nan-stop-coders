@@ -1,41 +1,19 @@
 'use client';
 
-import {
-  BriefcaseIcon,
-  Building2Icon,
-  HouseIcon,
-  LayersIcon,
-  MessageCircleIcon,
-  ScaleIcon,
-  UsersIcon,
-  type LucideIcon,
-} from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 
 import { AppShell } from '@/components/layout/appShell';
 import { useAuth } from '@/lib/auth/useAuth';
-import { getAccountType } from '@/lib/rbac/roles';
-import { getNavItems, type NavHref } from '@/lib/rbac/routes';
+import { getAccountType, getRoleLabel } from '@/lib/rbac/roles';
+import { getNavItems } from '@/lib/rbac/routes';
 
-import { useLogoutAction } from '../useLogoutAction';
-
-const NAV_ICONS: Record<NavHref, LucideIcon> = {
-  '/admin': HouseIcon,
-  '/admin/organisations': Building2Icon,
-  '/admin/users': UsersIcon,
-  '/dashboard': HouseIcon,
-  '/positions': BriefcaseIcon,
-  '/candidates': UsersIcon,
-  '/templates': LayersIcon,
-  '/discussions': MessageCircleIcon,
-  '/compare': ScaleIcon,
-  '/organisation': Building2Icon,
-};
+import { NAV_ICONS } from './navIcons';
+import { SidebarAccount } from './sidebarAccount';
 
 type AuthenticatedShellProps = {
   children: ReactNode;
-  /** Organisation accounts only: shown at the bottom of the side menu. */
+  /** Organisation accounts only: shown above the account in the sidebar. */
   organisationStatus?: ReactNode;
   /** Organisation accounts only: a short version for the phone's top bar. */
   organisationBadge?: ReactNode;
@@ -45,29 +23,40 @@ type AuthenticatedShellProps = {
 export function AuthenticatedShell({ children, organisationStatus, organisationBadge }: AuthenticatedShellProps) {
   const pathname = usePathname();
   const { session } = useAuth();
-  const accountType = session ? getAccountType(session) : 'organisation';
-  const { logOut, isLoggingOut } = useLogoutAction(accountType);
   if (!session) return null;
 
-  const navItems = getNavItems(session).map((item) => ({ ...item, icon: NAV_ICONS[item.href] }));
+  const navItems = getNavItems(session);
   // The deepest menu entry above this page, so /positions/new marks Positions.
   const currentHref = navItems
     .filter(({ href, alsoCovers }) =>
       [href, ...(alsoCovers ?? [])].some((path) => pathname === path || pathname.startsWith(`${path}/`)),
     )
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
+
+  // A platform admin has no organisation, and the role then stands in its place.
+  const role = getRoleLabel(session);
+  const context = session.organisation?.name ?? role;
+  const accountType = getAccountType(session);
   const isOrganisation = accountType === 'organisation';
 
   return (
     <AppShell
-      context={session.organisation?.name ?? 'Platform administration'}
-      navItems={navItems}
+      context={context}
+      navItems={navItems.map((item) => ({ ...item, icon: NAV_ICONS[item.href] }))}
       currentHref={currentHref}
-      tone={isOrganisation ? 'default' : 'primary'}
-      sideStatus={isOrganisation && organisationStatus}
+      account={
+        <>
+          {isOrganisation && organisationStatus && (
+            <div className="px-1 pb-2 group-data-[collapsible=icon]:sr-only">{organisationStatus}</div>
+          )}
+          <SidebarAccount
+            name={session.user.name}
+            role={role === context ? undefined : role}
+            accountType={accountType}
+          />
+        </>
+      }
       topStatus={isOrganisation && organisationBadge}
-      onLogout={logOut}
-      isLoggingOut={isLoggingOut}
     >
       {children}
     </AppShell>

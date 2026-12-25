@@ -1,8 +1,8 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
+import Link from 'next/link';
 import { FormProvider, useForm } from 'react-hook-form';
-import { toast } from 'sonner';
 
 import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
@@ -14,19 +14,22 @@ import { FieldGroup } from '@/components/ui/field';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 
 import { useLogin } from '../api/hooks/useLogin';
+import { getForgotPasswordPath } from '../paths';
 import { loginFields, loginSchema, type LoginInput } from '../schema';
+import type { LoginPortal } from '../types';
 
 /** Does not redirect: GuestGuard does, as soon as `useLogin` stores the session. */
-export function LoginForm() {
+export function LoginForm({ portal }: { portal: LoginPortal }) {
   const login = useLogin();
   const form = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
+    mode: 'all',
     defaultValues: { email: '', password: '' },
   });
 
   const onSubmit = async (values: LoginInput) => {
     try {
-      await login.mutateAsync(values);
+      await login.mutateAsync({ ...values, portal });
     } catch (error) {
       applyServerErrors(error, loginFields, form.setError);
     }
@@ -37,6 +40,7 @@ export function LoginForm() {
       <form method="post" noValidate onSubmit={form.handleSubmit(onSubmit)}>
         <FormFields>
           <FieldGroup>
+            <FormError />
             <TextField<LoginInput>
               name="email"
               type="email"
@@ -52,18 +56,16 @@ export function LoginForm() {
               autoComplete="current-password"
               required
               labelAction={
-                // Placeholder: becomes a link when the reset pages are built.
                 <Button
-                  type="button"
                   variant="link"
                   className="px-0 font-bold"
-                  onClick={() => toast.info("Password reset isn't available yet.")}
+                  nativeButton={false}
+                  render={<Link href={getForgotPasswordPath(portal)} />}
                 >
                   Forgot password?
                 </Button>
               }
             />
-            <FormError />
             <SubmitButton pendingLabel="Logging in…">Log in</SubmitButton>
           </FieldGroup>
         </FormFields>

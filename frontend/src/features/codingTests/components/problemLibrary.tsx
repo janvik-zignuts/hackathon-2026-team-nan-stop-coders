@@ -1,9 +1,11 @@
+import { SearchXIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useId } from 'react';
 
-import { DataTable, NameCell, type DataTableColumn } from '@/components/dataTable';
+import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
+import { RowActions } from '@/components/rowActions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -44,9 +46,9 @@ export function ProblemLibrary({
 
   const columns: DataTableColumn<ProblemSummary>[] = [
     {
-      key: 'problem',
+      id: 'problem',
       header: 'Problem',
-      width: '40%',
+      isRowHeader: true,
       cell: ({ id, name, topic }) => (
         <label className="flex min-h-11 cursor-pointer items-center gap-3.5">
           <input
@@ -55,32 +57,40 @@ export function ProblemLibrary({
             checked={chosenIds.includes(id)}
             onChange={() => onToggle(id)}
           />
-          <NameCell name={name} detail={topic} />
+          <span>
+            {name}
+            <span className="block font-normal text-muted-foreground">{topic}</span>
+          </span>
         </label>
       ),
     },
-    { key: 'level', header: 'Level', width: '17%', cell: ({ level }) => <ProblemLevelLabel level={level} /> },
+    { id: 'level', header: 'Level', cell: ({ level }) => <ProblemLevelLabel level={level} /> },
     {
-      key: 'time',
+      id: 'time',
       header: 'Time',
-      width: '13%',
       cell: ({ minutes }) => <span className="tabular-nums">{minutes} min</span>,
     },
-    { key: 'checks', header: 'Checks', width: '12%', align: 'right', cell: ({ checkCount }) => checkCount },
     {
-      key: 'actions',
+      id: 'checks',
+      header: 'Checks',
+      align: 'end',
+      cell: ({ checkCount }) => <span className="tabular-nums">{checkCount}</span>,
+    },
+    {
+      id: 'actions',
       header: 'Actions',
-      hideHeader: true,
-      width: '18%',
+      align: 'end',
       cell: ({ id, name }) => (
-        <Button
-          variant="ghost"
-          className="px-3"
-          nativeButton={false}
-          render={<Link href={`/templates/coding/problems/${encodeURIComponent(id)}`} />}
-        >
-          Open<span className="sr-only"> {name}</span>
-        </Button>
+        <RowActions>
+          <Button
+            variant="outline"
+            size="sm"
+            nativeButton={false}
+            render={<Link href={`/templates/coding/problems/${encodeURIComponent(id)}`} />}
+          >
+            Open<span className="sr-only"> {name}</span>
+          </Button>
+        </RowActions>
       ),
     },
   ];
@@ -105,18 +115,23 @@ export function ProblemLibrary({
       <p role="status" className="text-muted-foreground">
         Showing {visible.length} of {problems.length} problems
       </p>
-      {visible.length ? (
-        <DataTable label="Coding problems" columns={columns} rows={visible} getKey={({ id }) => id} />
-      ) : (
-        <EmptyState
-          title="No problems match"
-          actions={
-            <Button type="button" variant="outline" onClick={onReset}>
-              Show everything
-            </Button>
-          }
-        />
-      )}
+      <DataTable
+        caption="Coding problems"
+        columns={columns}
+        data={visible}
+        getRowId={({ id }) => id}
+        emptyState={
+          <EmptyState
+            icon={<SearchXIcon />}
+            title="No problems match"
+            actions={
+              <Button type="button" variant="outline" onClick={onReset}>
+                Show everything
+              </Button>
+            }
+          />
+        }
+      />
     </section>
   );
 }

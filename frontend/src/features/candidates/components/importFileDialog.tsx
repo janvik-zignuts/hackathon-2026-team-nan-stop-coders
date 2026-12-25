@@ -55,36 +55,38 @@ export function ImportFileDialog({ open, onClose, onRead }: ImportFileDialogProp
       onOpenChange={(isOpen) => !isOpen && close()}
       title="Import candidates"
       description="Use one row for each candidate. You check everything in a table before it is saved."
-      className="sm:max-w-150"
+      size="lg"
     >
-      <FileDrop
-        title={readFile.isPending ? readFile.variables.name : 'Upload a CSV or Excel file'}
-        description={readFile.isPending ? 'Reading the file…' : 'CSV or XLSX, up to 10 MB.'}
-        accept=".csv,.xlsx"
-        buttonLabel="Choose file"
-        isBusy={readFile.isPending}
-        onFile={read}
-      />
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-col gap-2">
-        <h3>New to this? Start with the sample file</h3>
-        <p>
-          <strong>Needed columns:</strong> name, email and position. <strong>Optional:</strong> phone, city, experience,
-          current role, current company, can start in, skills.
-        </p>
-        <Button
-          variant="outline"
-          className="self-start"
-          nativeButton={false}
-          render={<a href={sampleHref} download="candidates-sample.csv" />}
-        >
-          <DownloadIcon aria-hidden />
-          Download sample file
-        </Button>
+      <div className="flex flex-col gap-4">
+        <FileDrop
+          title={readFile.isPending ? readFile.variables.name : 'Upload a CSV or Excel file'}
+          description={readFile.isPending ? 'Reading the file…' : 'CSV or XLSX, up to 10 MB.'}
+          accept=".csv,.xlsx"
+          buttonLabel="Choose file"
+          isBusy={readFile.isPending}
+          onFile={read}
+        />
+        {error && (
+          <p role="alert" className="text-destructive">
+            {error}
+          </p>
+        )}
+        <div className="flex flex-col gap-2">
+          <h3>New to this? Start with the sample file</h3>
+          <p>
+            <strong>Needed columns:</strong> name, email and position. <strong>Optional:</strong> phone, city,
+            experience, current role, current company, can start in, skills.
+          </p>
+          <Button
+            variant="outline"
+            className="self-start"
+            nativeButton={false}
+            render={<a href={sampleHref} download="candidates-sample.csv" />}
+          >
+            <DownloadIcon aria-hidden />
+            Download sample file
+          </Button>
+        </div>
       </div>
     </Modal>
   );

@@ -1,31 +1,45 @@
 'use client';
 
-import Link from 'next/link';
 import { useState } from 'react';
 
 import { TextLink } from '@/components/textLink';
 import { Button } from '@/components/ui/button';
 import { LOGIN_PATHS } from '@/lib/rbac/routes';
 
-import type { RegisterInput } from '../schema';
+import type { OrganisationRegistered } from '../types';
 import { AuthHeader } from './authHeader';
 import { RegisterForm } from './registerForm';
 
-/** The registration form, and the confirmation that takes its place. */
-export function RegisterSection() {
-  const [sent, setSent] = useState<Pick<RegisterInput, 'organisation_name' | 'email'> | null>(null);
+/**
+ * The link opens on this site, whatever address the API was configured with. The token stays after the `#`.
+ */
+const toLocalPath = (link: string) => {
+  const { pathname, hash } = new URL(link, window.location.origin);
+  return pathname + hash;
+};
 
-  if (sent) {
+/** The registration form. Once it is accepted, the person goes straight on to set a password. */
+export function RegisterSection() {
+  const [passwordPath, setPasswordPath] = useState<string | null>(null);
+
+  const openPasswordPage = ({ set_password_link }: OrganisationRegistered) => {
+    const path = toLocalPath(set_password_link);
+    setPasswordPath(path);
+    // A full navigation: the join page reads its token from the address when it loads.
+    window.location.assign(path);
+  };
+
+  if (passwordPath) {
     return (
       <>
         <AuthHeader
           hasFocus
-          badge="Waiting for approval"
-          title="Your request was sent"
-          description={`We will review ${sent.organisation_name}. After approval, log in with ${sent.email} and the password you chose.`}
+          title="Your organisation is registered"
+          description="Opening the page where you set your password…"
         />
-        <Button variant="outline" nativeButton={false} render={<Link href={LOGIN_PATHS.organisation} />}>
-          Back to log in
+        {/* A plain link, in case the page does not open by itself. */}
+        <Button nativeButton={false} render={<a href={passwordPath} />}>
+          Set your password
         </Button>
       </>
     );
@@ -35,9 +49,9 @@ export function RegisterSection() {
     <>
       <AuthHeader
         title="Register your organisation"
-        description="We review every request before the first log in. It takes about a minute to send one."
+        description="Tell us about your company and its admin. You set your password in the next step."
       />
-      <RegisterForm onSuccess={({ organisation_name, email }) => setSent({ organisation_name, email })} />
+      <RegisterForm onSuccess={openPasswordPage} />
       <p className="text-muted-foreground">
         Already have an account? <TextLink href={LOGIN_PATHS.organisation}>Log in</TextLink>
       </p>

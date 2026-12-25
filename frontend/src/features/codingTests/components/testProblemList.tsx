@@ -1,8 +1,9 @@
-import { PlusIcon } from 'lucide-react';
+import { ArrowUpIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import Link from 'next/link';
 
 import { Initials } from '@/components/initials';
 import { LineList } from '@/components/lineList';
+import { RowAction } from '@/components/rowActions';
 import { Button } from '@/components/ui/button';
 
 import type { ProblemSummary } from '../types';
@@ -37,25 +38,18 @@ export function TestProblemList({ problems, onChange }: TestProblemListProps) {
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap gap-1">
-              <Button
-                type="button"
-                variant="ghost"
-                className="px-3"
-                disabled={index === 0}
-                onClick={() => moveUp(index)}
-              >
-                Move up<span className="sr-only"> {name}</span>
-              </Button>
-              <Button
-                type="button"
-                variant="ghost-destructive"
-                className="px-3"
+            <div className="flex flex-wrap gap-2">
+              <RowAction icon={<ArrowUpIcon />} disabled={index === 0} onClick={() => moveUp(index)}>
+                Move up <span className="sr-only">{name}</span>
+              </RowAction>
+              <RowAction
+                icon={<Trash2Icon />}
+                isDanger
                 disabled={problems.length === 1}
                 onClick={() => onChange(ids.filter((item) => item !== id))}
               >
-                Remove<span className="sr-only"> {name}</span>
-              </Button>
+                Remove <span className="sr-only">{name}</span>
+              </RowAction>
             </div>
           </li>
         ))}

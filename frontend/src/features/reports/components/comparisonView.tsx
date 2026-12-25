@@ -27,20 +27,19 @@ export function ComparisonView({ comparison: { jobTitle, people, points } }: { c
 
   const columns: DataTableColumn<Point>[] = [
     {
-      key: 'point',
+      id: 'point',
       header: 'Scoring point',
-      width: '22%',
+      isRowHeader: true,
       cell: ({ name, weight }) => (weight ? `${name}, ${weight}% weight` : name),
     },
     ...ranked.map(({ candidateId, name }) => ({
-      key: candidateId,
+      id: candidateId,
       header: name,
-      width: `${57 / ranked.length}%`,
       cell: (point: Point) => {
         const score = point.scores[candidateId];
         if (score === undefined) return 'Not scored';
         return (
-          <div className="flex w-full flex-col gap-2 max-panel:max-w-44">
+          <div className="flex w-44 flex-col gap-2">
             <span className="tabular-nums">
               <strong className="text-lg">{score}</strong> of {point.outOf}{' '}
               {isOnlyHighest(point, candidateId) && <Badge variant="success">Highest</Badge>}
@@ -51,10 +50,9 @@ export function ComparisonView({ comparison: { jobTitle, people, points } }: { c
       },
     })),
     {
-      key: 'reason',
+      id: 'reason',
       header: 'Why they differ',
-      width: '21%',
-      cell: ({ reason }) => <span className="max-panel:text-right">{reason}</span>,
+      cell: ({ reason }) => <span className="block min-w-60 whitespace-normal">{reason}</span>,
     },
   ];
 
@@ -102,11 +100,11 @@ export function ComparisonView({ comparison: { jobTitle, people, points } }: { c
           <section aria-labelledby="side-title" className="flex flex-col gap-4">
             <h2 id="side-title">Side by side</h2>
             <DataTable
-              label="Scores side by side"
+              caption="Scores side by side"
               columns={columns}
-              rows={points}
-              getKey={({ name }) => name}
-              minWidthClassName="panel:min-w-[60rem]"
+              data={points}
+              getRowId={({ name }) => name}
+              emptyState={<EmptyState title="No scoring points yet" />}
             />
           </section>
           <Panel as="div" tone="muted">

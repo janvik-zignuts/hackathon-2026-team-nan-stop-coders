@@ -2,13 +2,16 @@
 
 import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
-import { toast } from 'sonner';
 
 import { ConfirmDialog } from '@/components/confirmDialog';
+import { InviteLinkView } from '@/components/inviteLinkView';
 import { Modal } from '@/components/modal';
+import { PageControls } from '@/components/pageControls';
 import { Button } from '@/components/ui/button';
+import { copyLink } from '@/lib/copyLink';
 import { useClampPage } from '@/lib/hooks/useClampPage';
 import { usePagination } from '@/lib/hooks/usePagination';
+import { notify } from '@/lib/notify';
 import { getPageCount } from '@/lib/pagination';
 import { useAuth } from '@/lib/auth/useAuth';
 import { Can } from '@/lib/rbac/can';
@@ -18,14 +21,13 @@ import { useMembers } from '../api/hooks/useMembers';
 import { useRemoveMember } from '../api/hooks/useRemoveMember';
 import { useSetMemberStatus } from '../api/hooks/useSetMemberStatus';
 import type { InviteLink, Member } from '../types';
-import { InviteLinkView } from './inviteLinkView';
 import { InviteMemberForm } from './inviteMemberForm';
 import { UsersTableView } from './usersTableView';
 
 // The only file here that knows about both the data and the view.
 export function UsersSection() {
   const { page, pageSize, setPage } = usePagination();
-  const { data, error, isPlaceholderData, refetch } = useMembers({ page, page_size: pageSize });
+  const { data, error, isPending, isPlaceholderData, refetch } = useMembers({ page, page_size: pageSize });
   useClampPage(isPlaceholderData ? undefined : data?.total);
   const setStatus = useSetMemberStatus();
   const removeMember = useRemoveMember();
@@ -43,15 +45,6 @@ export function UsersSection() {
     setInvite(null);
   };
 
-  const copyLink = async (link: string) => {
-    try {
-      await navigator.clipboard.writeText(link);
-      toast.success('Link copied.');
-    } catch {
-      toast.error('Could not copy. Select the link and copy it.');
-    }
-  };
-
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -66,6 +59,7 @@ export function UsersSection() {
 
       <UsersTableView
         members={data?.items}
+        isPending={isPending}
         isRefreshing={isPlaceholderData}
         error={error}
         onRetry={() => void refetch()}
@@ -80,8 +74,8 @@ export function UsersSection() {
                   setStatus.mutate(
                     { id: member.id, status },
                     {
-                      onSuccess: () => toast.success(status === 'active' ? 'User activated.' : 'User deactivated.'),
-                      onError: (mutationError) => toast.error(mutationError.message),
+                      onSuccess: () => notify.success(status === 'active' ? 'User activated.' : 'User deactivated.'),
+                      onError: (mutationError) => notify.danger(mutationError.message),
                     },
                   );
                 },
@@ -90,24 +84,7 @@ export function UsersSection() {
         }
       />
 
-      {pageCount > 1 && (
-        <nav aria-label="Pages" className="flex items-center justify-end gap-3">
-          <Button type="button" variant="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>
-            Previous
-          </Button>
-          <span>
-            Page {page} of {pageCount}
-          </span>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={page >= pageCount}
-            onClick={() => setPage((value) => value + 1)}
-          >
-            Next
-          </Button>
-        </nav>
-      )}
+      <PageControls page={page} pageCount={pageCount} onPageChange={setPage} />
 
       <Modal
         open={isInviting}
@@ -145,10 +122,10 @@ export function UsersSection() {
           if (!removing) return;
           removeMember.mutate(removing.id, {
             onSuccess: () => {
-              toast.success('User removed.');
+              notify.success('User removed.');
               setRemoving(null);
             },
-            onError: (mutationError) => toast.error(mutationError.message),
+            onError: (mutationError) => notify.danger(mutationError.message),
           });
         }}
       />

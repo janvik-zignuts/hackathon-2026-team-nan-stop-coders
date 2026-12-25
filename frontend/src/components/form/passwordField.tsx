@@ -10,7 +10,7 @@ import { TextField, type TextFieldProps } from './textField';
 
 /** A password with an eye button that shows it. Set `autoComplete` so password managers can help. */
 export function PasswordField<T extends FieldValues>(
-  props: Omit<TextFieldProps<T>, 'type' | 'autoComplete' | 'inputAction'> & {
+  props: Omit<TextFieldProps<T>, 'type' | 'autoComplete' | 'endAction'> & {
     autoComplete: 'current-password' | 'new-password';
   },
 ) {
@@ -22,7 +22,7 @@ export function PasswordField<T extends FieldValues>(
       type={isVisible ? 'text' : 'password'}
       autoCapitalize="none"
       spellCheck={false}
-      inputAction={
+      endAction={
         // The name stays the same: aria-pressed tells screen readers whether the password is shown.
         <Button
           type="button"

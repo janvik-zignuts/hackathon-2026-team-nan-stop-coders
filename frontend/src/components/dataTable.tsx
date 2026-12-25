@@ -1,116 +1,134 @@
-import type { Key, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
+import { LinearProgress } from '@/components/linearProgress';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 
-export type DataTableColumn<T> = {
-  key: string;
+export type DataTableColumn<Row> = {
+  /** Unique within the table. */
+  id: string;
   header: string;
-  cell: (row: T, index: number) => ReactNode;
-  /** The header is only for screen readers, such as "Actions". */
-  hideHeader?: boolean;
-  align?: 'left' | 'right';
-  /** Any CSS width, such as "28%". */
-  width?: string;
+  cell: (row: Row) => ReactNode;
+  /** The column that names the row. Set it on one column. */
+  isRowHeader?: boolean;
+  align?: 'start' | 'end';
+  /** The loading placeholder. Give it the shape of the cell, so nothing moves when the data arrives. */
+  skeleton?: ReactNode;
 };
 
-type DataTableProps<T> = {
-  /** Names the table for screen readers. */
-  label: string;
-  /** The first column names the row. */
-  columns: readonly DataTableColumn<T>[];
-  rows: readonly T[];
-  getKey: (row: T, index: number) => Key;
+type DataTableProps<Row> = {
+  /** Names the table for screen readers, such as "Users". */
+  caption: string;
+  columns: readonly DataTableColumn<Row>[];
+  data: readonly Row[] | undefined;
+  getRowId: (row: Row) => string;
+  /** Shows the shimmer rows. */
+  isPending?: boolean;
+  /** Shows a progress bar and dims the current rows while the next ones load. */
   isRefreshing?: boolean;
-  /** Smallest width before the table scrolls sideways. */
-  minWidthClassName?: string;
+  error?: { message: string } | null;
+  onRetry?: () => void;
+  /** Shown instead of the table when there are no rows. */
+  emptyState: ReactNode;
+  skeletonRows?: number;
 };
 
-/**
- * A table that turns each row into a card on small screens, with the header beside every value.
- * The roles are written out because `display: block` removes them in some browsers.
- */
-export function DataTable<T>({
-  label,
-  columns,
-  rows,
-  getKey,
-  isRefreshing = false,
-  minWidthClassName = 'panel:min-w-[38.75rem]',
-}: DataTableProps<T>) {
-  return (
-    <div role="region" aria-label={label} tabIndex={0} className="relative overflow-x-auto">
-      <table
-        role="table"
-        aria-label={label}
-        aria-busy={isRefreshing}
-        className={cn('w-full border-separate border-spacing-0 text-left max-panel:block', minWidthClassName)}
-      >
-        <thead role="rowgroup" className="max-panel:sr-only">
-          <tr role="row">
-            {columns.map(({ key, header, hideHeader, align, width }) => (
-              <th
-                key={key}
-                role="columnheader"
-                scope="col"
-                style={{ width }}
-                className={cn(
-                  'border-b px-3 py-2.5 text-sm font-bold text-muted-foreground',
-                  align === 'right' && 'text-right',
-                )}
-              >
-                {hideHeader ? <span className="sr-only">{header}</span> : header}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody role="rowgroup" className="max-panel:flex max-panel:flex-col max-panel:gap-3">
-          {rows.map((row, index) => (
-            <tr
-              key={getKey(row, index)}
-              role="row"
-              // Only a row that was not there before fades in, such as after a filter.
-              className="animate-in duration-300 fade-in motion-reduce:animate-none max-panel:flex max-panel:flex-col max-panel:gap-2.5 max-panel:rounded-xl max-panel:border max-panel:px-5 max-panel:py-4.5 panel:hover:bg-muted/50"
-            >
-              {columns.map(({ key, header, cell, hideHeader, align }, columnIndex) => {
-                const isRowHeader = columnIndex === 0;
-                const Cell = isRowHeader ? 'th' : 'td';
-                return (
-                  <Cell
-                    key={key}
-                    role={isRowHeader ? 'rowheader' : 'cell'}
-                    scope={isRowHeader ? 'row' : undefined}
-                    className={cn(
-                      'align-middle panel:border-b panel:px-3 panel:py-3.5',
-                      isRowHeader && 'font-bold',
-                      align === 'right' && 'tabular-nums panel:text-right panel:whitespace-nowrap',
-                      !isRowHeader &&
-                        !hideHeader &&
-                        'max-panel:flex max-panel:items-center max-panel:justify-between max-panel:gap-4',
-                    )}
-                  >
-                    {!isRowHeader && !hideHeader && (
-                      <span aria-hidden className="text-muted-foreground panel:hidden">
-                        {header}
-                      </span>
-                    )}
-                    {cell(row, index)}
-                  </Cell>
-                );
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
+const alignClass = (align: DataTableColumn<unknown>['align']) => (align === 'end' ? 'text-right' : undefined);
 
-/** A name with a quiet line under it, for the first column. */
-export function NameCell({ name, detail }: { name: ReactNode; detail?: ReactNode }) {
+/** The one data table of the app, with its loading, error and empty states. Paging sits beside it, not inside. */
+export function DataTable<Row>({
+  caption,
+  columns,
+  data,
+  getRowId,
+  isPending = false,
+  isRefreshing = false,
+  error,
+  onRetry,
+  emptyState,
+  skeletonRows = 6,
+}: DataTableProps<Row>) {
+  if (!isPending && error) {
+    return (
+      <div role="alert" className="flex flex-col items-start gap-2">
+        <p>{error.message}</p>
+        {onRetry && (
+          <Button type="button" variant="outline" onClick={onRetry}>
+            Try again
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  const progress = isRefreshing && <LinearProgress label={`Updating ${caption.toLowerCase()}…`} />;
+
+  // The last answer can be an empty one, so the wait for the next shows here too.
+  if (!isPending && !data?.length) {
+    return (
+      <div className="relative overflow-hidden rounded-xl">
+        {progress}
+        {emptyState}
+      </div>
+    );
+  }
+
   return (
-    <span className="flex min-w-0 flex-col">
-      <span className="break-words">{name}</span>
-      {detail && <span className="text-sm font-normal break-words text-muted-foreground">{detail}</span>}
-    </span>
+    <>
+      {isPending && (
+        <p role="status" className="sr-only">
+          Loading {caption.toLowerCase()}…
+        </p>
+      )}
+      <div aria-hidden={isPending || undefined} className="relative overflow-hidden rounded-xl border bg-card">
+        {progress}
+        <Table
+          aria-busy={isRefreshing}
+          className="transition-opacity aria-busy:opacity-60 [&_td]:px-5 [&_td]:py-3 [&_th]:px-5"
+        >
+          <TableCaption className="sr-only">{caption}</TableCaption>
+          <TableHeader className="bg-muted">
+            <TableRow>
+              {columns.map(({ id, header, align }) => (
+                <TableHead key={id} className={cn('h-12', alignClass(align))}>
+                  {header}
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isPending
+              ? Array.from({ length: skeletonRows }, (_, index) => (
+                  <TableRow key={index} className="h-17">
+                    {columns.map(({ id, align, skeleton }) => (
+                      <TableCell key={id}>
+                        <div className={cn('flex flex-col gap-2', align === 'end' && 'items-end')}>
+                          {skeleton ?? <Skeleton className="h-4 w-24" />}
+                        </div>
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              : data?.map((row) => (
+                  <TableRow key={getRowId(row)}>
+                    {columns.map(({ id, cell, align, isRowHeader }) =>
+                      isRowHeader ? (
+                        <TableHead key={id} scope="row" className={cn('py-3 whitespace-normal', alignClass(align))}>
+                          {cell(row)}
+                        </TableHead>
+                      ) : (
+                        <TableCell key={id} className={alignClass(align)}>
+                          {cell(row)}
+                        </TableCell>
+                      ),
+                    )}
+                  </TableRow>
+                ))}
+          </TableBody>
+        </Table>
+      </div>
+    </>
   );
 }

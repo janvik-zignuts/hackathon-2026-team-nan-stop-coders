@@ -1,90 +1,90 @@
-import { AsyncContent } from '@/components/asyncContent';
-import { DataTable, NameCell, type DataTableColumn } from '@/components/dataTable';
+import { BanIcon, CheckIcon, Trash2Icon, UsersIcon } from 'lucide-react';
+
+import { DataTable, type DataTableColumn } from '@/components/dataTable';
+import { EmptyState } from '@/components/emptyState';
+import { RowAction, RowActions, RowActionsSkeleton } from '@/components/rowActions';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 
 import type { Member } from '../types';
 
+type Actions = {
+  /** False for the owner and for yourself. */
+  isAllowed: (member: Member) => boolean;
+  onToggleStatus: (member: Member) => void;
+  onRemove: (member: Member) => void;
+  isBusy: boolean;
+};
+
+function getColumns(actions?: Actions): DataTableColumn<Member>[] {
+  const columns: DataTableColumn<Member>[] = [
+    {
+      id: 'name',
+      header: 'Name',
+      isRowHeader: true,
+      cell: (member) => member.name,
+      skeleton: <Skeleton className="h-4 w-36" />,
+    },
+    { id: 'email', header: 'Email', cell: (member) => member.email, skeleton: <Skeleton className="h-4 w-48" /> },
+    { id: 'role', header: 'Role', cell: (member) => member.roles.map(({ name }) => name).join(', ') },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: ({ status }) => (
+        <Badge variant={status === 'active' ? 'success' : 'secondary'}>
+          {status === 'active' ? 'Active' : 'Inactive'}
+        </Badge>
+      ),
+      skeleton: <Skeleton className="h-6 w-20 rounded-full" />,
+    },
+  ];
+  if (!actions) return columns;
+
+  return [
+    ...columns,
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'end',
+      cell: (member) =>
+        actions.isAllowed(member) && (
+          <RowActions>
+            <RowAction
+              icon={member.status === 'active' ? <BanIcon /> : <CheckIcon />}
+              disabled={actions.isBusy}
+              onClick={() => actions.onToggleStatus(member)}
+            >
+              {member.status === 'active' ? 'Deactivate' : 'Activate'} <span className="sr-only">{member.name}</span>
+            </RowAction>
+            <RowAction icon={<Trash2Icon />} isDanger onClick={() => actions.onRemove(member)}>
+              Remove <span className="sr-only">{member.name}</span>
+            </RowAction>
+          </RowActions>
+        ),
+      skeleton: <RowActionsSkeleton />,
+    },
+  ];
+}
+
 export type UsersTableViewProps = {
   members: Member[] | undefined;
+  isPending: boolean;
   isRefreshing?: boolean;
   error?: { message: string } | null;
   onRetry?: () => void;
   /** Omit to hide the actions. */
-  actions?: {
-    /** False for the owner and for yourself. */
-    isAllowed: (member: Member) => boolean;
-    onToggleStatus: (member: Member) => void;
-    onRemove: (member: Member) => void;
-    isBusy: boolean;
-  };
+  actions?: Actions;
 };
 
-const COLUMNS: DataTableColumn<Member>[] = [
-  { key: 'name', header: 'Name', cell: ({ name, email }) => <NameCell name={name} detail={email} /> },
-  { key: 'role', header: 'Role', cell: ({ roles }) => roles.map(({ name }) => name).join(', ') },
-  {
-    key: 'status',
-    header: 'Status',
-    cell: ({ status }) => (
-      <Badge variant={status === 'active' ? 'success' : 'secondary'}>
-        {status === 'active' ? 'Active' : 'Inactive'}
-      </Badge>
-    ),
-  },
-];
-
-export function UsersTableView({ members, isRefreshing = false, error, onRetry, actions }: UsersTableViewProps) {
-  const columns: DataTableColumn<Member>[] = actions
-    ? [
-        ...COLUMNS,
-        {
-          key: 'actions',
-          header: 'Actions',
-          hideHeader: true,
-          cell: (member) =>
-            actions.isAllowed(member) && (
-              <span className="flex flex-wrap panel:justify-end">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="px-3"
-                  disabled={actions.isBusy}
-                  onClick={() => actions.onToggleStatus(member)}
-                >
-                  {member.status === 'active' ? 'Deactivate' : 'Activate'}
-                  <span className="sr-only"> {member.name}</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost-destructive"
-                  className="px-3"
-                  onClick={() => actions.onRemove(member)}
-                >
-                  Remove
-                  <span className="sr-only"> {member.name}</span>
-                </Button>
-              </span>
-            ),
-        },
-      ]
-    : COLUMNS;
-
+export function UsersTableView({ members, actions, ...tableProps }: UsersTableViewProps) {
   return (
-    <AsyncContent data={members} error={error} onRetry={onRetry} loadingLabel="Loading your team…">
-      {(rows) =>
-        rows.length ? (
-          <DataTable
-            label="Your team"
-            columns={columns}
-            rows={rows}
-            getKey={({ id }) => id}
-            isRefreshing={isRefreshing}
-          />
-        ) : (
-          <p>No one here yet.</p>
-        )
-      }
-    </AsyncContent>
+    <DataTable
+      {...tableProps}
+      caption="Users"
+      columns={getColumns(actions)}
+      data={members}
+      getRowId={(member) => member.id}
+      emptyState={<EmptyState icon={<UsersIcon />} title="No users yet" />}
+    />
   );
 }

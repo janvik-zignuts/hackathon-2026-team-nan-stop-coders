@@ -89,7 +89,15 @@ function FieldContent({ className, ...props }: React.ComponentProps<'div'>) {
   );
 }
 
-function FieldLabel({ className, ...props }: React.ComponentProps<typeof Label>) {
+function FieldLabel({
+  className,
+  required,
+  children,
+  ...props
+}: React.ComponentProps<typeof Label> & {
+  /** Shows a star. Set `required` on the control too: that is what screen readers announce. */
+  required?: boolean;
+}) {
   return (
     <Label
       data-slot="field-label"
@@ -99,7 +107,18 @@ function FieldLabel({ className, ...props }: React.ComponentProps<typeof Label>)
         className,
       )}
       {...props}
-    />
+    >
+      {required ? (
+        <span>
+          {children}
+          <span aria-hidden className="ml-1 text-destructive">
+            *
+          </span>
+        </span>
+      ) : (
+        children
+      )}
+    </Label>
   );
 }
 

@@ -1,7 +1,9 @@
+import { PencilIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react';
 import Link from 'next/link';
 
 import { EmptyState } from '@/components/emptyState';
 import { Illustration } from '@/components/illustration';
+import { RowAction } from '@/components/rowActions';
 import { Button } from '@/components/ui/button';
 
 import { interviewerDisplay } from '../interviewers';
@@ -41,33 +43,27 @@ export function QuestionList({ questions, actions }: QuestionListProps) {
               </p>
             </div>
             {actions && (
-              <div className="flex flex-wrap gap-1">
+              <div className="flex flex-wrap gap-2">
                 <Button
-                  variant="ghost"
-                  className="px-3"
+                  variant="outline"
+                  size="sm"
                   nativeButton={false}
                   render={<Link href={`/templates/questions/${encodeURIComponent(question.id)}`} />}
                 >
+                  <PencilIcon aria-hidden />
                   Edit{hidden}
                 </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="px-3"
+                <RowAction
+                  icon={<RefreshCwIcon />}
                   disabled={!!actions.regeneratingId}
                   aria-busy={actions.regeneratingId === question.id}
                   onClick={() => actions.onRegenerate(question)}
                 >
                   Regenerate{hidden}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost-destructive"
-                  className="px-3"
-                  onClick={() => actions.onRemove(question)}
-                >
+                </RowAction>
+                <RowAction icon={<Trash2Icon />} isDanger onClick={() => actions.onRemove(question)}>
                   Remove{hidden}
-                </Button>
+                </RowAction>
               </div>
             )}
           </li>

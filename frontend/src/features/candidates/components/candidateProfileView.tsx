@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 import { Chip } from '@/components/chip';
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
+import { EmptyState } from '@/components/emptyState';
 import { PageHeader } from '@/components/pageHeader';
 import { Panel } from '@/components/panel';
 import { ScoreRing } from '@/components/scoreRing';
@@ -24,14 +25,17 @@ type CandidateProfileViewProps = {
 };
 
 const COLUMNS: DataTableColumn<SkillMatch>[] = [
-  { key: 'skill', header: 'Skill for the position', width: '24%', cell: ({ skill }) => skill },
+  { id: 'skill', header: 'Skill for the position', isRowHeader: true, cell: ({ skill }) => skill },
   {
-    key: 'match',
+    id: 'match',
     header: 'Match',
-    width: '20%',
     cell: ({ isFound }) => <Badge variant={isFound ? 'success' : 'warning'}>{isFound ? 'Found' : 'Gap'}</Badge>,
   },
-  { key: 'evidence', header: 'What the resume says', width: '56%', cell: ({ evidence }) => evidence },
+  {
+    id: 'evidence',
+    header: 'What the resume says',
+    cell: ({ evidence }) => <span className="block min-w-64 whitespace-normal">{evidence}</span>,
+  },
 ];
 
 const NUMBER_WORDS = ['no', 'one', 'two', 'three', 'four', 'five'];
@@ -130,10 +134,11 @@ export function CandidateProfileView({ candidate, canEdit, onOpenResume, aside }
           <section aria-labelledby="why-title" className="flex flex-col gap-4">
             <h2 id="why-title">Why we say this</h2>
             <DataTable
-              label="Match with the position, skill by skill"
+              caption="Match with the position, skill by skill"
               columns={COLUMNS}
-              rows={skillMatches}
-              getKey={({ skill }) => skill}
+              data={skillMatches}
+              getRowId={({ skill }) => skill}
+              emptyState={<EmptyState title="No skills to compare" />}
             />
           </section>
 

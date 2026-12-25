@@ -1,9 +1,11 @@
+import { SearchXIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useId } from 'react';
 
-import { DataTable, NameCell, type DataTableColumn } from '@/components/dataTable';
+import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
+import { RowActions } from '@/components/rowActions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -38,43 +40,49 @@ export function CandidateListView({
   const id = useId();
   const columns: DataTableColumn<Candidate>[] = [
     {
-      key: 'candidate',
+      id: 'candidate',
       header: 'Candidate',
-      width: '28%',
-      cell: ({ name, job }) => <NameCell name={name} detail={job} />,
+      isRowHeader: true,
+      cell: ({ name, job }) => (
+        <>
+          {name}
+          <span className="block font-normal text-muted-foreground">{job}</span>
+        </>
+      ),
     },
     {
-      key: 'match',
+      id: 'match',
       header: 'Match with role',
-      width: '16%',
-      align: 'right',
-      cell: ({ matchPercent }) => `${matchPercent}%`,
+      align: 'end',
+      cell: ({ matchPercent }) => <span className="tabular-nums">{matchPercent}%</span>,
     },
     {
-      key: 'score',
+      id: 'score',
       header: 'Score',
-      width: '16%',
-      align: 'right',
-      cell: ({ score }) => (score === null ? 'Not scored yet' : `${score} of 100`),
+      align: 'end',
+      cell: ({ score }) => (
+        <span className="tabular-nums">{score === null ? 'Not scored yet' : `${score} of 100`}</span>
+      ),
     },
-    { key: 'status', header: 'Status', width: '20%', cell: ({ status }) => <CandidateStatusBadge status={status} /> },
+    { id: 'status', header: 'Status', cell: ({ status }) => <CandidateStatusBadge status={status} /> },
     {
-      key: 'actions',
+      id: 'actions',
       header: 'Actions',
-      hideHeader: true,
-      width: '20%',
+      align: 'end',
       cell: (candidate) => {
         const hasReport = canOpenReports && candidate.score !== null;
         return (
-          <Button
-            variant="ghost"
-            className="px-3 max-panel:-ml-3"
-            nativeButton={false}
-            render={<Link href={`${hasReport ? '/reports' : '/candidates'}/${candidate.id}`} />}
-          >
-            {hasReport ? 'Open report' : 'Open profile'}
-            <span className="sr-only"> of {candidate.name}</span>
-          </Button>
+          <RowActions>
+            <Button
+              variant="outline"
+              size="sm"
+              nativeButton={false}
+              render={<Link href={`${hasReport ? '/reports' : '/candidates'}/${candidate.id}`} />}
+            >
+              {hasReport ? 'Open report' : 'Open profile'}
+              <span className="sr-only"> of {candidate.name}</span>
+            </Button>
+          </RowActions>
         );
       },
     },
@@ -101,24 +109,24 @@ export function CandidateListView({
       <p role="status" className="text-muted-foreground">
         Showing {list.items.length} of the {list.recentCount} most recent
       </p>
-      {list.items.length ? (
-        <DataTable
-          label="Candidates"
-          columns={columns}
-          rows={list.items}
-          getKey={(candidate) => candidate.id}
-          isRefreshing={isRefreshing}
-        />
-      ) : (
-        <EmptyState
-          title="No candidates match"
-          actions={
-            <Button type="button" variant="outline" onClick={onReset}>
-              Show everyone
-            </Button>
-          }
-        />
-      )}
+      <DataTable
+        caption="Candidates"
+        columns={columns}
+        data={list.items}
+        getRowId={(candidate) => candidate.id}
+        isRefreshing={isRefreshing}
+        emptyState={
+          <EmptyState
+            icon={<SearchXIcon />}
+            title="No candidates match"
+            actions={
+              <Button type="button" variant="outline" onClick={onReset}>
+                Show everyone
+              </Button>
+            }
+          />
+        }
+      />
     </section>
   );
 }

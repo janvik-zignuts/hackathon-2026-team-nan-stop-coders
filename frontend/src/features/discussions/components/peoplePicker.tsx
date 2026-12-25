@@ -6,7 +6,7 @@ import { useController, useFormContext } from 'react-hook-form';
 
 import { Initials } from '@/components/initials';
 import { LineList } from '@/components/lineList';
-import { Modal } from '@/components/modal';
+import { Modal, ModalFooter } from '@/components/modal';
 import { ProgressBar } from '@/components/progressBar';
 import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field';
@@ -81,31 +81,35 @@ export function PeoplePicker({ people }: { people: DiscussionPerson[] }) {
         title="Add a person"
         description={`${chosenIds.length} of ${MAX_PEOPLE} places are filled.`}
       >
-        {available.length ? (
-          <LineList>
-            {available.map(({ candidateId, name, jobTitle }) => (
-              <li key={candidateId} className="flex items-center justify-between gap-3">
-                <span className="flex min-w-0 flex-col">
-                  <strong className="break-words">{name}</strong>
-                  <span className="text-sm text-muted-foreground">{jobTitle}</span>
-                </span>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={isFull}
-                  onClick={() => onChange([...chosenIds, candidateId])}
-                >
-                  Add<span className="sr-only"> {name}</span>
-                </Button>
-              </li>
-            ))}
-          </LineList>
-        ) : (
-          <p>Everyone is already in this discussion.</p>
-        )}
-        <Button type="button" className="justify-self-end" onClick={() => setIsAdding(false)}>
-          Done
-        </Button>
+        <div className="flex flex-col gap-4">
+          {available.length ? (
+            <LineList>
+              {available.map(({ candidateId, name, jobTitle }) => (
+                <li key={candidateId} className="flex items-center justify-between gap-3">
+                  <span className="flex min-w-0 flex-col">
+                    <strong className="break-words">{name}</strong>
+                    <span className="text-sm text-muted-foreground">{jobTitle}</span>
+                  </span>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={isFull}
+                    onClick={() => onChange([...chosenIds, candidateId])}
+                  >
+                    Add<span className="sr-only"> {name}</span>
+                  </Button>
+                </li>
+              ))}
+            </LineList>
+          ) : (
+            <p>Everyone is already in this discussion.</p>
+          )}
+          <ModalFooter>
+            <Button type="button" onClick={() => setIsAdding(false)}>
+              Done
+            </Button>
+          </ModalFooter>
+        </div>
       </Modal>
     </section>
   );

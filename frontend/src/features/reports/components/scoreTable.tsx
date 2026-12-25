@@ -1,4 +1,5 @@
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
+import { cn } from '@/lib/utils';
 
 import { getOverallPoints } from '../score';
 import { roundNames, type Report } from '../types';
@@ -7,39 +8,34 @@ type Row = { key: string; name: string; score: number; weight: number; points: n
 
 const COLUMNS: DataTableColumn<Row>[] = [
   {
-    key: 'round',
+    id: 'round',
     header: 'Round',
-    width: '34%',
+    isRowHeader: true,
     cell: ({ name, isTotal }) => (isTotal ? <span className="font-extrabold">{name}</span> : name),
   },
   {
-    key: 'score',
+    id: 'score',
     header: 'Score',
-    width: '22%',
-    align: 'right',
-    // On wide screens the points beside it already give the total.
-    cell: ({ score, isTotal }) => <span className={isTotal ? 'panel:sr-only' : undefined}>{score} of 100</span>,
+    align: 'end',
+    // The points beside it already show the total.
+    cell: ({ score, isTotal }) => <span className={isTotal ? 'sr-only' : 'tabular-nums'}>{score} of 100</span>,
   },
   {
-    key: 'weight',
+    id: 'weight',
     header: 'Weight',
-    width: '22%',
-    align: 'right',
-    cell: ({ weight, isTotal }) => <span className={isTotal ? 'font-extrabold' : undefined}>{weight}%</span>,
+    align: 'end',
+    cell: ({ weight, isTotal }) => <span className={cn('tabular-nums', isTotal && 'font-extrabold')}>{weight}%</span>,
   },
   {
-    key: 'points',
+    id: 'points',
     header: 'Points',
-    width: '22%',
-    align: 'right',
-    cell: ({ points, score, isTotal }) =>
-      isTotal ? (
-        <span className="font-extrabold">
-          {points.toFixed(1)}, shown as {score}
-        </span>
-      ) : (
-        points.toFixed(1)
-      ),
+    align: 'end',
+    cell: ({ points, score, isTotal }) => (
+      <span className={cn('tabular-nums', isTotal && 'font-extrabold')}>
+        {points.toFixed(1)}
+        {isTotal && `, shown as ${score}`}
+      </span>
+    ),
   },
 ];
 
@@ -63,5 +59,13 @@ export function ScoreTable({ rounds }: Pick<Report, 'rounds'>) {
       isTotal: true,
     },
   ];
-  return <DataTable label="How the score adds up" columns={COLUMNS} rows={rows} getKey={({ key }) => key} />;
+  return (
+    <DataTable
+      caption="How the score adds up"
+      columns={COLUMNS}
+      data={rows}
+      getRowId={({ key }) => key}
+      emptyState={null}
+    />
+  );
 }

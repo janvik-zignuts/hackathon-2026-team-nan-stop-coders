@@ -4,10 +4,8 @@ import { sessionQueries } from './sessionQueries';
 
 type UseAuthOptions = {
   /**
-   * False for GuestGuard: the login pages must not check the session on their own.
-   * They still see it the moment something else populates it (a login, or RouteGuard
-   * having already checked it this session), because a query keeps reading the cache
-   * while disabled; it only skips fetching on its own.
+   * False when there is nothing to check, such as a login page without a session cookie.
+   * The query still reads the cache, so a login is seen at once.
    */
   enabled?: boolean;
 };

@@ -101,8 +101,7 @@ export function CandidateForm({
                     <TextField<CandidateInput>
                       name="phone"
                       type="tel"
-                      label="Phone"
-                      isOptional
+                      label="Phone (optional)"
                       autoComplete="off"
                       placeholder="+91"
                       labelAction={<FromResumeBadge name="phone" />}
@@ -110,8 +109,7 @@ export function CandidateForm({
                   </div>
                   <TextField<CandidateInput>
                     name="city"
-                    label="City"
-                    isOptional
+                    label="City (optional)"
                     autoComplete="off"
                     labelAction={<FromResumeBadge name="city" />}
                   />
@@ -135,15 +133,13 @@ export function CandidateForm({
                   <div className={pairClass}>
                     <TextField<CandidateInput>
                       name="role"
-                      label="Current role"
-                      isOptional
+                      label="Current role (optional)"
                       autoComplete="off"
                       labelAction={<FromResumeBadge name="role" />}
                     />
                     <TextField<CandidateInput>
                       name="company"
-                      label="Current company"
-                      isOptional
+                      label="Current company (optional)"
                       autoComplete="off"
                       labelAction={<FromResumeBadge name="company" />}
                     />

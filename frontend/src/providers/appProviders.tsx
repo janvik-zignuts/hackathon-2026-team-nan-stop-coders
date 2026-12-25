@@ -15,7 +15,6 @@ export function AppProviders({ children }: { children: ReactNode }) {
     <NuqsAdapter>
       <SmoothScroll />
       <QueryClientProvider client={getQueryClient()}>
-        <SmoothScroll />
         <TooltipProvider>{children}</TooltipProvider>
         <Toaster />
       </QueryClientProvider>

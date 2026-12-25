@@ -15,6 +15,11 @@ export const LOGIN_PATHS: Record<AccountType, string> = {
   organisation: '/login',
 };
 
+export const ACCOUNT_PATHS: Record<AccountType, string> = {
+  super_admin: '/admin/account',
+  organisation: '/account',
+};
+
 export const NOT_AUTHORIZED_PATH = '/not-authorized';
 
 /**
@@ -27,7 +32,10 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/admin', accountType: 'super_admin' },
   { path: '/admin/organisations', accountType: 'super_admin' },
   { path: '/admin/users', accountType: 'super_admin' },
+  // The account pages are reached from the name in the sidebar, so they are not in the menu.
+  { path: '/admin/account', accountType: 'super_admin' },
 
+  { path: '/account', accountType: 'organisation' },
   { path: '/dashboard', accountType: 'organisation', module: 'dashboard' },
   { path: '/positions', accountType: 'organisation', module: 'campaigns' },
   { path: '/positions/new', accountType: 'organisation', permissions: ['campaigns.create'] },
@@ -46,7 +54,7 @@ const NAV_ITEMS = [
   { href: '/admin', label: 'Overview' },
   { href: '/admin/organisations', label: 'Organisations' },
   { href: '/admin/users', label: 'Users' },
-  { href: '/dashboard', label: 'Dashboard', shortLabel: 'Home' },
+  { href: '/dashboard', label: 'Dashboard' },
   { href: '/positions', label: 'Positions' },
   { href: '/candidates', label: 'Candidates', alsoCovers: ['/reports'] },
   { href: '/templates', label: 'Templates' },
@@ -58,8 +66,6 @@ const NAV_ITEMS = [
 type NavItem = {
   href: string;
   label: string;
-  /** For the phone's bottom bar. */
-  shortLabel?: string;
   /** Pages without a menu entry of their own that belong under this one. */
   alsoCovers?: readonly string[];
 };

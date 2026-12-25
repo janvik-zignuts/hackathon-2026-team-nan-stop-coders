@@ -1,6 +1,8 @@
 import Link from 'next/link';
 
-import { DataTable, NameCell, type DataTableColumn } from '@/components/dataTable';
+import { DataTable, type DataTableColumn } from '@/components/dataTable';
+import { EmptyState } from '@/components/emptyState';
+import { RowActions } from '@/components/rowActions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { candidateStatusDisplay } from '@/lib/candidateStatus';
@@ -10,35 +12,51 @@ import type { RecentInterview } from '../types';
 
 const COLUMNS: DataTableColumn<RecentInterview>[] = [
   {
-    key: 'candidate',
+    id: 'candidate',
     header: 'Candidate',
-    width: '28%',
-    cell: ({ name, jobTitle }) => <NameCell name={name} detail={jobTitle} />,
+    isRowHeader: true,
+    cell: ({ name, jobTitle }) => (
+      <>
+        {name}
+        <span className="block font-normal text-muted-foreground">{jobTitle}</span>
+      </>
+    ),
   },
-  { key: 'finished', header: 'Finished', width: '20%', cell: ({ finishedAt }) => formatRecent(finishedAt) },
-  { key: 'score', header: 'Score', width: '16%', align: 'right', cell: ({ score }) => `${score} of 100` },
+  { id: 'finished', header: 'Finished', cell: ({ finishedAt }) => formatRecent(finishedAt) },
   {
-    key: 'status',
+    id: 'score',
+    header: 'Score',
+    align: 'end',
+    cell: ({ score }) => <span className="tabular-nums">{score} of 100</span>,
+  },
+  {
+    id: 'status',
     header: 'Status',
-    width: '20%',
     cell: ({ status }) => {
       const { label, variant } = candidateStatusDisplay[status];
       return <Badge variant={variant}>{label}</Badge>;
     },
   },
   {
-    key: 'actions',
+    id: 'actions',
     header: 'Actions',
-    hideHeader: true,
-    width: '16%',
+    align: 'end',
     cell: ({ candidateId, name }) => (
-      <Button variant="ghost" className="px-3" nativeButton={false} render={<Link href={`/reports/${candidateId}`} />}>
-        Open report<span className="sr-only"> of {name}</span>
-      </Button>
+      <RowActions>
+        <Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/reports/${candidateId}`} />}>
+          Open report<span className="sr-only"> of {name}</span>
+        </Button>
+      </RowActions>
     ),
   },
 ];
 
 export const RecentInterviewsTable = ({ interviews }: { interviews: RecentInterview[] }) => (
-  <DataTable label="Recent interviews" columns={COLUMNS} rows={interviews} getKey={({ candidateId }) => candidateId} />
+  <DataTable
+    caption="Recent interviews"
+    columns={COLUMNS}
+    data={interviews}
+    getRowId={({ candidateId }) => candidateId}
+    emptyState={<EmptyState title="No interviews yet" />}
+  />
 );

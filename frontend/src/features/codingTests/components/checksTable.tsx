@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import type { ProblemInput } from '../schema';
 
 type CheckRow = UseFieldArrayReturn<ProblemInput, 'checks'>['fields'][number];
+type IndexedRow = CheckRow & { index: number };
 
 export type RunState =
   | { status: 'notRun' }
@@ -37,25 +38,19 @@ type ChecksTableProps = {
 export function ChecksTable({ rows, inputName, run, onEdit, onRemove }: ChecksTableProps) {
   const { control, register } = useFormContext<ProblemInput>();
 
-  const columns: DataTableColumn<CheckRow>[] = [
+  const columns: DataTableColumn<IndexedRow>[] = [
     {
-      key: 'number',
+      id: 'number',
       header: 'No.',
-      width: '6%',
-      cell: (_row, index) => (
-        <>
-          <span className="panel:hidden">Check </span>
-          {index + 1}
-        </>
-      ),
+      isRowHeader: true,
+      cell: ({ index }) => index + 1,
     },
     {
-      key: 'input',
+      id: 'input',
       header: inputName,
-      width: '36%',
-      cell: (_row, index) => (
+      cell: ({ index }) => (
         <Input
-          className="font-mono text-[0.9375rem]"
+          className="min-w-64 font-mono text-[0.9375rem]"
           autoComplete="off"
           spellCheck={false}
           aria-label={`${inputName} for check ${index + 1}`}
@@ -64,12 +59,11 @@ export function ChecksTable({ rows, inputName, run, onEdit, onRemove }: ChecksTa
       ),
     },
     {
-      key: 'expected',
+      id: 'expected',
       header: 'Answer',
-      width: '14%',
-      cell: (_row, index) => (
+      cell: ({ index }) => (
         <Input
-          className="font-mono text-[0.9375rem]"
+          className="min-w-28 font-mono text-[0.9375rem]"
           autoComplete="off"
           spellCheck={false}
           aria-label={`Answer for check ${index + 1}`}
@@ -78,10 +72,9 @@ export function ChecksTable({ rows, inputName, run, onEdit, onRemove }: ChecksTa
       ),
     },
     {
-      key: 'visibility',
+      id: 'visibility',
       header: 'Candidate sees',
-      width: '18%',
-      cell: (_row, index) => (
+      cell: ({ index }) => (
         <Controller
           control={control}
           name={`checks.${index}.isVisible`}
@@ -92,7 +85,7 @@ export function ChecksTable({ rows, inputName, run, onEdit, onRemove }: ChecksTa
               value={field.value ? 'shown' : 'hidden'}
               onValueChange={(value) => field.onChange(value === 'shown')}
               onBlur={field.onBlur}
-              className="max-panel:w-36"
+              className="min-w-32"
               aria-label={`Who sees check ${index + 1}`}
             />
           )}
@@ -100,14 +93,13 @@ export function ChecksTable({ rows, inputName, run, onEdit, onRemove }: ChecksTa
       ),
     },
     {
-      key: 'result',
+      id: 'result',
       header: 'Model answer',
-      width: '18%',
       cell: ({ id }) => {
         if (run.status === 'notRun') return <Badge variant="secondary">Not run</Badge>;
         const failure = run.failures[id];
         return failure ? (
-          <Badge variant="destructive" className="shrink break-all whitespace-normal">
+          <Badge variant="destructive" className="max-w-60 shrink break-all whitespace-normal">
             {failure}
           </Badge>
         ) : (
@@ -116,11 +108,10 @@ export function ChecksTable({ rows, inputName, run, onEdit, onRemove }: ChecksTa
       },
     },
     {
-      key: 'remove',
-      header: 'Remove',
-      hideHeader: true,
-      width: '8%',
-      cell: (_row, index) => (
+      id: 'actions',
+      header: 'Actions',
+      align: 'end',
+      cell: ({ index }) => (
         <Button
           type="button"
           variant="ghost"
@@ -137,11 +128,11 @@ export function ChecksTable({ rows, inputName, run, onEdit, onRemove }: ChecksTa
 
   return (
     <DataTable
-      label="Checks"
+      caption="Checks"
       columns={columns}
-      rows={rows}
-      getKey={({ id }) => id}
-      minWidthClassName="panel:min-w-[53rem]"
+      data={rows.map((row, index) => ({ ...row, index }))}
+      getRowId={({ id }) => id}
+      emptyState={null}
     />
   );
 }

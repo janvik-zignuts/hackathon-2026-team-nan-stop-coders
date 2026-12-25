@@ -98,8 +98,7 @@ export function ResumeFields({ jobTitles, isReading, onReadResume }: ResumeField
           !isReading && (
             <Button
               type="button"
-              variant="ghost-destructive"
-              className="px-3"
+              variant="outline-destructive"
               onClick={() => setValue('resumeFile', null, { shouldDirty: true, shouldValidate: isSubmitted })}
             >
               Remove file
@@ -112,16 +111,14 @@ export function ResumeFields({ jobTitles, isReading, onReadResume }: ResumeField
         <TextField<CandidateInput>
           name="linkedin"
           type="url"
-          label="LinkedIn profile"
-          isOptional
+          label="LinkedIn profile (optional)"
           autoComplete="off"
           placeholder="linkedin.com/in/name"
         />
         <TextField<CandidateInput>
           name="site"
           type="url"
-          label="Portfolio or other link"
-          isOptional
+          label="Portfolio or other link (optional)"
           autoComplete="off"
           placeholder="github.com/name"
         />
