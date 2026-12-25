@@ -62,7 +62,7 @@
   --sidebar-accent-foreground: #10302d;
   --sidebar-border: #cde3df;
   --sidebar-ring: #0b6b63;
-  /* Skin, hair and mouths of the three AI interviewers. Only for features/landing/components/interviewer.tsx. */
+  /* Skin, hair and mouths of the three AI interviewers. Only for components/interviewer.tsx. */
   --art-anaya-hair: #3a231c;
   --art-anaya-skin: #cc8f68;
   --art-anaya-neck: #b0714e;
@@ -232,6 +232,52 @@
   --animate-arc-lift: arc-lift 6s linear infinite;
   --animate-blink-step: blink-step 2.4s ease-in-out infinite;
   --animate-highlight: highlight 4s ease-in-out infinite;
+
+  /* The interview room of the candidate. */
+  --animate-room-rise: room-rise 0.8s cubic-bezier(0.3, 1.2, 0.5, 1) backwards;
+  --animate-room-pop: room-pop 0.3s ease-out backwards;
+  --animate-room-panel-in: room-panel-in 0.25s ease-out;
+  --animate-room-panel-out: room-panel-out 0.25s ease-in forwards;
+  --animate-room-strip: room-strip 0.25s ease-out;
+  --animate-room-bar: room-bar 0.25s ease-out;
+
+  @keyframes room-rise {
+    from {
+      transform: translateY(105%);
+    }
+  }
+
+  @keyframes room-pop {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.9);
+    }
+  }
+
+  @keyframes room-panel-in {
+    from {
+      transform: translateX(100%);
+    }
+  }
+
+  /* Its own name: reversing the first one would not start it again. */
+  @keyframes room-panel-out {
+    to {
+      transform: translateX(100%);
+    }
+  }
+
+  @keyframes room-strip {
+    from {
+      transform: translateY(100%);
+    }
+  }
+
+  @keyframes room-bar {
+    from {
+      transform: translateY(-100%);
+    }
+  }
 
   @keyframes arc-lift {
 

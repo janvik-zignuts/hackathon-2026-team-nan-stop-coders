@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import type { InterviewerId } from '../content';
+export type InterviewerId = 'anaya' | 'kabir' | 'ritu';
 
 const EYES = (
   <g className="fill-foreground">

@@ -7,6 +7,8 @@ const TIMEOUT_MS = 15_000;
 
 // A 401 from these is the answer itself, not an expired session.
 const NEVER_REFRESH: readonly string[] = [urls.AUTH.LOGIN, urls.AUTH.REFRESH];
+// Candidates and visitors are not team users: the team's session is none of their business.
+const NOT_TEAM = /^\/(candidate|public)\//;
 
 async function sendJson(method: string, path: string, { body, signal }: Options = {}): Promise<Response> {
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
@@ -51,7 +53,8 @@ function refreshSession(): Promise<boolean> {
 
 async function request<T>(method: string, path: string, options?: Options): Promise<T> {
   let response = await sendJson(method, path, options);
-  if (response.status === 401 && !NEVER_REFRESH.includes(path) && (await refreshSession())) {
+  const canRefresh = !NEVER_REFRESH.includes(path) && !NOT_TEAM.test(path);
+  if (response.status === 401 && canRefresh && (await refreshSession())) {
     response = await sendJson(method, path, options);
   }
 

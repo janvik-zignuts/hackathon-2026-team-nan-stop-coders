@@ -2,7 +2,7 @@
 
 import { LoaderCircleIcon, TriangleAlertIcon } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Steps } from '@/components/steps';
 import { Button } from '@/components/ui/button';
@@ -11,12 +11,15 @@ import { ApiError } from '@/lib/api/errors';
 import { useInterview } from '../api/hooks/useInterview';
 import { useInterviewSession } from '../api/hooks/useInterviewSession';
 import { useJoinInterview } from '../api/hooks/useJoinInterview';
-import type { Devices, InterviewInfo, JoinDetails, SavedChatMessage } from '../types';
+import { createMediaStore } from '../media/mediaStore';
+import { isFinalRefusal } from '../refusals';
+import type { InterviewInfo, JoinDetails, SavedChatMessage } from '../types';
 import { ComputerStep } from './computerStep';
 import { ConsentStep } from './consentStep';
 import { InterviewShell } from './interviewShell';
 import { JoinForm } from './joinForm';
 import { MessageScreen } from './messageScreen';
+import { RefusalScreen } from './refusalScreen';
 import { ResultScreen } from './resultScreen';
 import { WaitingStep } from './waitingStep';
 
@@ -79,23 +82,42 @@ export function InterviewSection() {
 type InterviewFlowProps = { info: InterviewInfo; clockOffsetMs: number; onRefresh: () => unknown };
 type Call = { details: JoinDetails; history: SavedChatMessage[] };
 
+// Lockdown Mode of an iPhone and some company rules turn calls off. Joining would start the interview and use a credit.
+const canCall = () => typeof RTCPeerConnection !== 'undefined';
+
+/** No answer from the server, or it is busy. Trying again can help, so the room stays. */
+const isPassing = (error: unknown) =>
+  !(error instanceof ApiError) || error.status === 0 || error.status === 429 || error.status >= 500;
+
 function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
   const join = useJoinInterview();
   const session = useInterviewSession();
-  const [devices, setDevices] = useState<Devices | null>(null);
+  // Owned here, above the test and the room, so the browser asks for the microphone once.
+  const [media] = useState(createMediaStore);
+  const [isTested, setIsTested] = useState(false);
   const [call, setCall] = useState<Call | null>(null);
   const [hasEnded, setHasEnded] = useState(false);
 
+  // Also when the page is hidden by a client-side navigation: nobody is recorded without seeing it.
+  useEffect(() => () => media.close(), [media]);
+
   const enter = async () => {
+    if (join.isPending) return;
     try {
       const details = await join.mutateAsync();
       // The chat so far. Without it the call still works, so a failure is no reason to stop.
       const { data } = await session.refetch();
       setCall({ details, history: data?.chat ?? [] });
-    } catch {
+    } catch (error) {
       // `join.error` shows the reason. When the call cannot go on, the steps show what to do.
-      setCall(null);
+      if (!isPassing(error)) setCall(null);
     }
+  };
+
+  const end = () => {
+    media.close();
+    setHasEnded(true);
+    onRefresh();
   };
 
   const isOver = hasEnded || info.state === 'finished' || info.state === 'stopped';
@@ -104,19 +126,18 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
       <RoomSection
         info={info}
         details={call.details}
+        media={media}
         history={call.history}
-        devices={devices ?? {}}
         isRejoining={join.isPending}
+        rejoinError={join.error?.message ?? null}
         onRejoin={() => void enter()}
-        onEnded={() => {
-          setHasEnded(true);
-          onRefresh();
-        }}
+        onEnded={end}
       />
     );
   }
 
-  const step = info.consent.is_needed ? 0 : devices ? 2 : 1;
+  const refusal = join.error instanceof ApiError ? join.error : null;
+  const step = info.consent.is_needed ? 0 : isTested ? 2 : 1;
   return (
     <InterviewShell
       aside={
@@ -127,24 +148,46 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
     >
       {isOver ? (
         <ResultScreen info={info} />
+      ) : refusal && isFinalRefusal(refusal) ? (
+        <RefusalScreen
+          refusal={refusal}
+          company={info.company}
+          onRetry={() => {
+            join.reset();
+            onRefresh();
+          }}
+        />
       ) : (
         <>
           <Steps steps={STEPS} current={step} />
           {step === 0 && <ConsentStep info={info} />}
           {step === 1 && (
             <ComputerStep
+              media={media}
               needsCamera={info.recording_mode === 'video'}
               canSkip={info.state === 'running'}
-              onDone={setDevices}
+              onDone={() => setIsTested(true)}
             />
           )}
-          {step === 2 && (
+          {step === 2 && !canCall() && (
+            <MessageScreen
+              role="alert"
+              icon={<TriangleAlertIcon />}
+              title="This browser cannot make calls"
+              text="Your interview has not started. Turn off Lockdown Mode for this website, or open the same link in Chrome, Edge or Safari on another device."
+            />
+          )}
+          {step === 2 && canCall() && (
             <WaitingStep
               info={info}
               clockOffsetMs={clockOffsetMs}
               isJoining={join.isPending}
-              error={join.error?.message ?? null}
-              onEnter={() => void enter()}
+              refusal={refusal}
+              onEnter={() => {
+                // Does nothing for what is on. After a visit to another page they are off, and Safari needs a click.
+                void media.open({ camera: info.recording_mode === 'video' });
+                void enter();
+              }}
               onTimeReached={onRefresh}
             />
           )}

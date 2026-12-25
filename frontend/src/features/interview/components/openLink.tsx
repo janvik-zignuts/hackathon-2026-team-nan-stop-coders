@@ -9,14 +9,9 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { ApiError } from '@/lib/api/errors';
 
 import { useOpenedInvitation } from '../api/hooks/useOpenedInvitation';
+import { getInvitationTitle } from '../refusals';
 import { InterviewShell } from './interviewShell';
 import { MessageScreen } from './messageScreen';
-
-const TITLES: Record<string, string> = {
-  expired: 'This link has expired',
-  revoked: 'This invitation was withdrawn',
-  not_found: 'This link is not valid',
-};
 
 /** Exchanges the link for a cookie, then leaves the address that holds the secret. */
 export function OpenLink({ token }: { token: string }) {
@@ -34,7 +29,7 @@ export function OpenLink({ token }: { token: string }) {
         <MessageScreen
           role="alert"
           icon={<LinkIcon />}
-          title={(reason && TITLES[reason]) || "We couldn't open your link"}
+          title={getInvitationTitle(reason, 'link') ?? "We couldn't open your link"}
           text={error.message}
         >
           <div className="flex flex-wrap justify-center gap-3">

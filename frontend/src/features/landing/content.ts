@@ -12,7 +12,7 @@ export const INTERVIEWERS = [
   { id: 'ritu', name: 'Ritu', role: 'Management', intro: 'Ritu, management,' },
 ] as const;
 
-export type InterviewerId = (typeof INTERVIEWERS)[number]['id'];
+type InterviewerId = (typeof INTERVIEWERS)[number]['id'];
 
 export const FIELDS = [
   {

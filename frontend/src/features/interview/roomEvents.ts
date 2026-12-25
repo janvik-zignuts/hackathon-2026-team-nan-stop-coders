@@ -17,8 +17,13 @@ const envelope = <T extends string, P extends z.ZodType>(type: T, payload: P) =>
   z.object({ v: z.literal(1), id: z.string(), type: z.literal(type), at: z.string(), seq: z.number(), payload });
 
 const agentEvent = z.discriminatedUnion('type', [
-  envelope('interview.state_changed', z.object({ phase: z.string(), question: question.nullable(), ...time })),
+  envelope(
+    'interview.state_changed',
+    z.object({ phase: z.string(), question: question.nullable(), is_recording: z.boolean(), ...time }),
+  ),
   envelope('interview.question_started', question),
+  envelope('interview.question_completed', z.object({ question_id: z.string(), status: z.string() })),
+  envelope('interview.agent_changed', z.object({ display_name: z.string() })),
   envelope(
     'interview.chat_message',
     z.object({
@@ -30,8 +35,10 @@ const agentEvent = z.discriminatedUnion('type', [
   ),
   envelope('interview.chat_received', z.object({ message_id: z.string() })),
   envelope('interview.timer_sync', z.object(time)),
+  envelope('interview.recording_changed', z.object({ state: z.string() })),
   envelope('interview.paused', z.object({ reason: z.string(), left_s: z.number() })),
   envelope('interview.resumed', z.object({ left_s: z.number() })),
+  envelope('interview.completed', z.object({ reason: z.string() })),
   envelope('interview.error', z.object({ message: z.string() })),
   envelope('interview.warning', z.object({ code: z.string(), message_id: z.string().optional() })),
 ]);
@@ -56,6 +63,14 @@ export type PageEvent =
   | { type: 'candidate.pause_requested'; payload: Record<string, never> }
   | { type: 'candidate.resume_requested'; payload: Record<string, never> }
   | { type: 'candidate.end_requested'; payload: Record<string, never> };
+
+// The agent drops everything above 16 kB, and a LiveKit packet holds a little less.
+const MAX_BYTES = 14_000;
+const MAX_CHAT_LENGTH = 10_000;
+
+/** Whether a chat message goes through in one piece, with everything around it. */
+export const fitsInRoom = (text: string, data: Uint8Array) =>
+  text.length <= MAX_CHAT_LENGTH && data.length <= MAX_BYTES;
 
 export function writePageEvent(event: PageEvent, details: { id: string; sessionId: string; sender: string }) {
   const { id, sessionId, sender } = details;
