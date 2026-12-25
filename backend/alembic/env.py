@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_engine_from_config
 from src.audit import models as audit_models  # noqa: F401
 from src.auth import models as auth_models  # noqa: F401
 from src.config import settings
+from src.interviews import models as interviews_models  # noqa: F401
 from src.models import Base
 from src.organisations import models as organisations_models  # noqa: F401
 

@@ -20,6 +20,8 @@ from src.exceptions import (
     unhandled_exception_handler,
     validation_exception_handler,
 )
+from src.interviews.router import dev_router, internal_router
+from src.livekit import client as livekit_client
 from src.organisations.router import router as organisations_router
 from src.platform_admin.router import router as platform_admin_router
 from src.schemas import ApiResponse
@@ -31,6 +33,7 @@ logging.basicConfig(level=logging.INFO)
 async def lifespan(app: FastAPI):
     yield
     await email_client.close()
+    await livekit_client.close()
     await engine.dispose()
 
 
@@ -74,4 +77,9 @@ api_v1 = APIRouter(prefix=settings.API_V1_PREFIX, dependencies=[Depends(verify_o
 api_v1.include_router(auth_router)
 api_v1.include_router(organisations_router)
 api_v1.include_router(platform_admin_router)
+if settings.DEBUG:
+    api_v1.include_router(dev_router)
 app.include_router(api_v1)
+
+# Called by our own services, which send a service token instead of cookies and an Origin
+app.include_router(internal_router, prefix="/internal")

@@ -9,3 +9,4 @@ python-dotenv==1.0.1
 PyJWT==2.15.1
 argon2-cffi==25.1.0
 httpx==0.29.0
+livekit-api==2.1.0
