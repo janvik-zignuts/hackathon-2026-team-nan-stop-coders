@@ -10,8 +10,6 @@ from src.database import async_session_factory
 from src.email import service as email_service
 from src.email.config import email_settings
 from src.messages.constants import (
-    INTERVIEW_CODE_PLACEHOLDER,
-    INTERVIEW_LINK_PLACEHOLDER,
     LINK_PLACEHOLDER,
     MessageErrorCode,
     MessageStatus,
@@ -19,11 +17,6 @@ from src.messages.constants import (
 )
 from src.messages.models import Message
 from src.messages.service import create_personal_link
-from src.voice_interviews import service as voice_service
-from src.voice_interviews.models import InterviewInvitation
-
-PERSONAL_BUTTON = "Open your page"
-INTERVIEW_BUTTON = "Open your interview"
 
 
 async def send_message(job: BackgroundJob) -> None:
@@ -41,7 +34,7 @@ async def send_message(job: BackgroundJob) -> None:
             await session.execute(
                 select(Message, Campaign)
                 .join(Application, Application.id == Message.application_id)
-                .outerjoin(Campaign, Campaign.id == Application.campaign_id)
+                .join(Campaign, Campaign.id == Application.campaign_id)
                 .where(
                     Message.id == job.subject_id,
                     Message.organisation_id == job.organisation_id,
@@ -56,18 +49,6 @@ async def send_message(job: BackgroundJob) -> None:
         # Already handled, or the person's data was deleted in the meantime
         if message.status != MessageStatus.QUEUED or not message.to_email:
             return
-        invitation = None
-        if message.invitation_id is not None:
-            invitation = await session.get(InterviewInvitation, message.invitation_id)
-            if (
-                invitation is None
-                or invitation.revoked_at is not None
-                or invitation.deleted_at is not None
-            ):
-                # It would send them to an interview that does not take place
-                _finish(message, MessageStatus.FAILED)
-                await session.commit()
-                raise JobFailedError(MessageErrorCode.INVITATION_WITHDRAWN)
         if not (
             email_settings.EMAIL_API_KEY.get_secret_value()
             and email_settings.EMAIL_SENDER_ADDRESS
@@ -76,18 +57,7 @@ async def send_message(job: BackgroundJob) -> None:
             await session.commit()
             return
         to, subject, body, link = message.to_email, message.subject, message.body, None
-        button = PERSONAL_BUTTON
-        if INTERVIEW_LINK_PLACEHOLDER in body or INTERVIEW_CODE_PLACEHOLDER in body:
-            details = voice_service.recover_link(invitation) if invitation else None
-            if details is None:
-                _finish(message, MessageStatus.FAILED)
-                await session.commit()
-                raise JobFailedError(MessageErrorCode.INTERVIEW_LINK_MISSING)
-            link, button = details.url, INTERVIEW_BUTTON
-            body = body.replace(INTERVIEW_LINK_PLACEHOLDER, details.url).replace(
-                INTERVIEW_CODE_PLACEHOLDER, details.code
-            )
-        if LINK_PLACEHOLDER in body and campaign is not None:
+        if LINK_PLACEHOLDER in body:
             link, _ = await create_personal_link(
                 session,
                 application_id=message.application_id,
@@ -99,7 +69,7 @@ async def send_message(job: BackgroundJob) -> None:
         await session.commit()
 
     sent = await email_service.send_candidate_message(
-        to=to, subject=subject, body=body, link=link, button=button
+        to=to, subject=subject, body=body, link=link
     )
 
     async with async_session_factory() as session:

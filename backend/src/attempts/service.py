@@ -82,7 +82,6 @@ from src.questions.constants import QuestionType
 from src.questions.models import TestQuestion
 from src.reviews.models import StepLeftOut
 from src.rounds.constants import RUNNABLE_KINDS
-from src.voice_interviews.constants import InterviewPlace
 from src.voice_interviews.models import InterviewInvitation, VoiceSession
 from src.work_tasks.models import WorkFile, WorkSubmission
 
@@ -423,27 +422,19 @@ async def _has_accepted_notice(
     return row is not None
 
 
-async def _find_invitation(
-    session: AsyncSession, application_id: str
-) -> InterviewInvitation | None:
-    """The current invitation of this person to a voice interview."""
-    return await session.scalar(
+async def _has_camera_checks(session: AsyncSession, application: Application) -> bool:
+    """Whether the current invitation of this person asks about camera checks."""
+    invitation = await session.scalar(
         select(InterviewInvitation).where(
-            InterviewInvitation.application_id == application_id,
+            InterviewInvitation.application_id == application.id,
             InterviewInvitation.revoked_at.is_(None),
             InterviewInvitation.deleted_at.is_(None),
         )
     )
-
-
-def _is_held_in_person(
-    invitation: InterviewInvitation | None, step: CampaignStep
-) -> bool:
-    return (
-        invitation is not None
-        and invitation.place == InterviewPlace.IN_PERSON
-        and invitation.step_id == step.id
-    )
+    if invitation is None:
+        return False
+    checks = proctoring_utils.find_setup(invitation, application)
+    return checks is not None and checks.can_ask
 
 
 async def _build_notice(
@@ -454,11 +445,9 @@ async def _build_notice(
     accepted: bool,
 ) -> StepNotice:
     monitoring = get_monitoring(candidate.application, step)
-    invitation = checks = None
-    if step.kind == StepKind.INTERVIEW:
-        invitation = await _find_invitation(session, candidate.application.id)
-    if invitation is not None:
-        checks = proctoring_utils.find_setup(invitation, candidate.application)
+    has_camera_checks = step.kind == StepKind.INTERVIEW and await _has_camera_checks(
+        session, candidate.application
+    )
     return StepNotice(
         step_id=step.id,
         kind=StepKind(step.kind),
@@ -468,8 +457,7 @@ async def _build_notice(
             kind=StepKind(step.kind),
             monitoring=monitoring,
             version=step.notice_version,
-            has_camera_checks=checks is not None and checks.can_ask,
-            is_in_person=_is_held_in_person(invitation, step),
+            has_camera_checks=has_camera_checks,
         ),
         accepted=accepted,
     )
@@ -511,16 +499,9 @@ async def accept_notice(
 
 
 async def start_attempt(
-    session: AsyncSession,
-    candidate: CandidateContext,
-    step_id: str,
-    mode: AttemptMode,
-    *,
-    is_at_company: bool = False,
+    session: AsyncSession, candidate: CandidateContext, step_id: str, mode: AttemptMode
 ) -> tuple[Attempt, CampaignStep, bool]:
     """Start a step, or return the attempt that is already running.
-
-    `is_at_company` is only for the hiring team's Start of an in-person interview.
 
     The last value tells if the attempt is new. Does not commit, so the first question
     of an interview can be saved in the same transaction.
@@ -537,10 +518,6 @@ async def start_attempt(
     # Hold is private, so the answer is the same as for any step that is not open
     if application.on_hold:
         raise StepNotStartedError(StartProblem.STEP_NOT_AVAILABLE)
-    if step.kind == StepKind.INTERVIEW and not is_at_company:
-        invitation = await _find_invitation(session, application.id)
-        if _is_held_in_person(invitation, step):
-            raise StepNotStartedError(StartProblem.HELD_IN_PERSON)
 
     second_try = await session.scalar(
         select(SecondTry)

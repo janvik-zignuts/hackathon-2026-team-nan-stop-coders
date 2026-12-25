@@ -38,9 +38,6 @@ from src.files.router import router as files_router
 from src.gd_evaluations.router import router as gd_evaluations_router
 from src.group_discussions.router import router as group_discussions_router
 from src.interview_agent.router import router as interview_agent_router
-from src.interview_stations.router import public_router as stations_public_router
-from src.interview_stations.router import station_router
-from src.interview_stations.router import team_router as stations_team_router
 from src.interviews.router import router as interviews_router
 from src.jobs.router import router as jobs_router
 from src.live_view.router import router as live_view_router
@@ -165,9 +162,6 @@ api_v1.include_router(voice_public_router)
 api_v1.include_router(voice_candidate_router)
 api_v1.include_router(voice_team_router)
 api_v1.include_router(voice_platform_router)
-api_v1.include_router(stations_team_router)
-api_v1.include_router(stations_public_router)
-api_v1.include_router(station_router)
 api_v1.include_router(recordings_router)
 api_v1.include_router(proctoring_router)
 api_v1.include_router(live_view_router)

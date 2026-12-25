@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from weakref import WeakValueDictionary
@@ -18,15 +18,12 @@ from src.livekit.constants import (
     CAMERA,
     DEPARTURE_TIMEOUT_SECONDS,
     EMPTY_TIMEOUT_SECONDS,
-    IN_PERSON_DEPARTURE_TIMEOUT_SECONDS,
-    MAX_IN_PERSON_PARTICIPANTS,
     MAX_PARTICIPANTS,
     MICROPHONE,
     NOT_FOUND,
     SCREEN_SHARE,
     SCREEN_SHARE_AUDIO,
     START_TIMEOUT_SECONDS,
-    STATION_TOKEN_LIFETIME,
     TOKEN_LIFETIME,
     TOO_MANY_REQUESTS,
     VIEWER_TOKEN_LIFETIME,
@@ -104,21 +101,15 @@ async def _calling() -> AsyncIterator[None]:
         raise LiveKitUnavailableError from exc
 
 
-async def _create_room(
-    livekit: api.LiveKitAPI, room: str, *, is_in_person: bool = False
-) -> None:
-    places = MAX_IN_PERSON_PARTICIPANTS if is_in_person else MAX_PARTICIPANTS
+async def _create_room(livekit: api.LiveKitAPI, room: str) -> None:
     # LiveKit returns the existing room when the name is already in use
     await livekit.room.create_room(
         api.CreateRoomRequest(
             name=room,
             empty_timeout=EMPTY_TIMEOUT_SECONDS,
-            departure_timeout=(
-                IN_PERSON_DEPARTURE_TIMEOUT_SECONDS
-                if is_in_person
-                else DEPARTURE_TIMEOUT_SECONDS
-            ),
-            max_participants=places + live_view_settings.LIVE_VIEW_MAX_VIEWERS,
+            departure_timeout=DEPARTURE_TIMEOUT_SECONDS,
+            max_participants=MAX_PARTICIPANTS
+            + live_view_settings.LIVE_VIEW_MAX_VIEWERS,
         )
     )
 
@@ -130,14 +121,12 @@ async def open_room(room: str) -> None:
         await _create_room(livekit, room)
 
 
-async def open_room_with_agent(
-    room: str, metadata: str, *, is_in_person: bool = False
-) -> None:
+async def open_room_with_agent(room: str, metadata: str) -> None:
     """Create the room, or reuse it, and make sure that exactly one agent is sent to it."""
     livekit = _get_api()
     lock = _room_locks.setdefault(room, asyncio.Lock())
     async with lock, _calling():
-        await _create_room(livekit, room, is_in_person=is_in_person)
+        await _create_room(livekit, room)
         dispatches = await livekit.agent_dispatch.list_dispatch(room)
         if any(_is_active(dispatch) for dispatch in dispatches):
             return
@@ -313,65 +302,6 @@ def create_join_token(room: str, identity: str) -> str:
         )
         .to_jwt()
     )
-
-
-def create_station_token(
-    room: str, identity: str, *, attributes: Mapping[str, str], has_microphone: bool
-) -> str:
-    """Let one computer of an in-person interview join. Only one of them may speak."""
-    check_configured()
-    return (
-        api.AccessToken(
-            livekit_settings.LIVEKIT_API_KEY,
-            livekit_settings.LIVEKIT_API_SECRET.get_secret_value(),
-        )
-        .with_identity(identity)
-        .with_ttl(STATION_TOKEN_LIFETIME)
-        .with_attributes(dict(attributes))
-        .with_grants(
-            api.VideoGrants(
-                room_join=True,
-                room=room,
-                can_publish=has_microphone,
-                can_publish_sources=[MICROPHONE] if has_microphone else [],
-                can_subscribe=True,
-                can_publish_data=True,
-                can_update_own_metadata=False,
-            )
-        )
-        .to_jwt()
-    )
-
-
-async def set_station(
-    room: str, identity: str, *, attributes: Mapping[str, str], has_microphone: bool
-) -> None:
-    """Change what one computer may do during the call.
-
-    One that is not in the room is no problem: its next token has the same values.
-    """
-    livekit = _get_api()
-    async with _calling():
-        try:
-            await livekit.room.update_participant(
-                api.UpdateParticipantRequest(
-                    room=room,
-                    identity=identity,
-                    permission=api.ParticipantPermission(
-                        can_subscribe=True,
-                        can_publish=has_microphone,
-                        can_publish_sources=(
-                            [api.TrackSource.MICROPHONE] if has_microphone else []
-                        ),
-                        can_publish_data=True,
-                        can_update_metadata=False,
-                    ),
-                    attributes=dict(attributes),
-                )
-            )
-        except api.ServerError as exc:
-            if exc.code != NOT_FOUND:
-                raise
 
 
 def get_candidate_identity(session_id: str) -> str:

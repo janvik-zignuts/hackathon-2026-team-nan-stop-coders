@@ -196,7 +196,6 @@ def build_monitoring_notice(
     monitoring: Monitoring,
     version: int,
     has_camera_checks: bool = False,
-    is_in_person: bool = False,
 ) -> Notice:
     """What is checked during one step. Read before anything is checked.
 
@@ -231,21 +230,6 @@ def build_monitoring_notice(
             not_saved.insert(0, "The camera picture never leaves your computer.")
     if kind == StepKind.INTERVIEW:
         not_saved.append("Without a recording, only the text of what you say is saved.")
-    if is_in_person:
-        # Held on the computers of the company, so nothing of the candidate is checked
-        checked = [
-            (
-                "Pauses, a muted microphone and lost connections of the computers in "
-                "the room."
-            ),
-        ]
-        not_saved = [
-            (
-                "No sound, unless you agree to a recording right before the interview. "
-                "Never pictures or video."
-            ),
-            not_saved[-1],
-        ]
     return Notice(
         title=f"What is checked during your {step}",
         version=version,

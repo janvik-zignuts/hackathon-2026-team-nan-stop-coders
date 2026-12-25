@@ -33,12 +33,6 @@ class Message(AuditedBase):
     application_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("application.id"), index=True, comment="About"
     )
-    invitation_id: Mapped[str | None] = mapped_column(
-        String(ID_LENGTH),
-        ForeignKey("interview_invitation.id"),
-        index=True,
-        comment="Voice interview it is about. Not sent after that is withdrawn",
-    )
     template: Mapped[str] = mapped_column(String(40), comment="Kind of message")
     to_email: Mapped[str] = mapped_column(String(200), comment="Recipient")
     subject: Mapped[str] = mapped_column(String(300), comment="Subject")

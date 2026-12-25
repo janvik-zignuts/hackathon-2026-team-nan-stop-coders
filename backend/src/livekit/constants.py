@@ -20,12 +20,6 @@ VIEWER_TOKEN_LIFETIME = timedelta(minutes=2)
 # The candidate, the agent, the recorder, the proctor, and one spare place while someone
 # reconnects. People who watch come on top. Unseen ones count too
 MAX_PARTICIPANTS = 5
-# In person: three computers, the agent, the recorder and three spare places
-MAX_IN_PERSON_PARTICIPANTS = 8
-# In person, the agent waits 10 minutes for a lost computer
-IN_PERSON_DEPARTURE_TIMEOUT_SECONDS = 660
-# Short, because a computer that the team removed could use its last token again
-STATION_TOKEN_LIFETIME = timedelta(minutes=2)
 
 # Error code of LiveKit when a limit of the plan is reached
 TOO_MANY_REQUESTS = "resource_exhausted"

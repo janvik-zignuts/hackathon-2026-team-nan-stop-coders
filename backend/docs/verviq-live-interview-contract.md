@@ -21,7 +21,6 @@ The agent never touches the database. It never receives expected answers, scorin
 | `POST …/claim` `{worker_id}` | Take the interview | `{epoch, lease_s, plan, checkpoint, recording}`; 409 when another agent has it or it is over |
 | `POST …/heartbeat` `{epoch, candidate_present}` | Keep it, three times per lease (30 s) | `{is_owner, recording}` |
 | `POST …/recording` | Start the recording, when consent and settings allow it | The recording state |
-| `POST …/microphone` `{epoch, present[], failed[], wanted}` | Only in person: move the microphone. `present` and `failed` are role types, `wanted` one or null | `{is_owner, role}`; `role` is null when no microphone is left |
 | `POST …/records` `{epoch, records[]}` | Save up to 50 records | One outcome for each record |
 
 **Ownership.** Every claim raises `epoch`. Records and heartbeats with an older epoch get `stale` or `is_owner: false`. That agent leaves at once, without closing the room.
@@ -77,12 +76,6 @@ Outcomes: `saved` (also when it was there before), `retry` (something it needs i
 | `may_interrupt_candidate`, `interrupt_candidate_after_s` | A polite way in after a long speech |
 
 Refused: a second discussion, one that is not first, equal names or voices, no participant for or none against (unless `allow_one_sided`), and a discussion in a version 3 plan.
-
-### In person
-
-`place` is `virtual` (also when it is missing) or `in_person`. Then each role type occurs once, and a group discussion is refused. The version stays 4, but an older agent refuses the unknown field, so deploy the agent first.
-
-The agent waits for people before it reads the plan. So the job metadata holds `{"interview_id", "stations": ["hr", "domain_expert", "manager"]}` for an interview in person.
 
 ## 3. In the room
 
@@ -148,23 +141,6 @@ The agent waits for people before it reads the plan. So the job metadata holds `
 During a discussion, `interview.state_changed` has `phase: "discussion"` and `question: null`. `time_left_s` in it and in `interview.timer_sync` is that of the whole call; `discussion_time_left_s` is that of the discussion.
 
 The agent accepts page messages only from the participant `candidate-{interview_id}`, checks each payload and drops repeated IDs. They are wishes: the agent decides.
-
-### In person: the computers
-
-Identity: `station-{interview_id}-{role_type}`. Only the server sets these attributes of a computer:
-
-| Attribute | Value |
-|---|---|
-| `verviq.station_role` | Its role type |
-| `verviq.plays` | Role types whose sound it plays, with commas. Empty while another computer speaks for it |
-| `verviq.microphone` | `on` for the one live microphone, else `off` |
-| `verviq.microphone_wanted` | `on` while the team waits for the microphone to move here |
-
-- The agent listens only to the computer with `verviq.microphone: on`, and to nobody while an interviewer speaks and for 0.4 s after that.
-- It accepts `candidate.ready`, chat and typing from every computer; pause, resume and end only from the one with the microphone. It ignores hidden pages.
-- When a computer or the microphone track is missing, it stops at once, also in a sentence, and the clock stops. This uses no pause time. When all is back, it asks the open question again. After 10 minutes it ends with `error`.
-- When the microphone track is missing for 10 s, it asks the API for the next one. A muted track is only a reminder.
-- New event records: `station_disconnected`, `station_back` (`system`), `microphone_moved` (`control`).
 
 ### Differences from the names first proposed
 

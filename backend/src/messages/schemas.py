@@ -31,16 +31,13 @@ TimeZoneName = Annotated[
 class MessageRead(BaseModel):
     id: str
     application_id: str
-    campaign_id: str | None = Field(
-        description="Null for a person who was added without a campaign"
-    )
+    campaign_id: str
     candidate_name: str
     template: MessageTemplate
     to_email: str = Field(description="Empty after the person's data was deleted")
     subject: str
     body: str = Field(
-        description="Plain text. `[personal link]`, `[interview link]` and "
-        "`[interview code]` stand where the email had the real ones"
+        description="Plain text. `[personal link]` stands where the email had the link"
     )
     status: MessageStatus = Field(
         description="`queued` waits for the worker. `simulated` means that email is not "
@@ -79,8 +76,6 @@ class MessagePreviewRequest(BaseModel):
 class MessagePreview(BaseModel):
     subject: str
     body: str = Field(
-        description="Can be edited and sent back. While an in-person invitation is "
-        "active, `interview_invite` and `new_time` show the text with the time and "
-        "place, because that is what is sent. Keep `[personal link]`; if it is "
+        description="Can be edited and sent back. Keep `[personal link]`; if it is "
         "removed from a message that needs the link, the link is added at the end"
     )

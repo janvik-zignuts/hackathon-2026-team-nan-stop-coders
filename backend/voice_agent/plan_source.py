@@ -18,8 +18,6 @@ from voice_agent.contract import (
     Heartbeat,
     HeartbeatResult,
     LivePlan,
-    MicrophoneRequest,
-    MicrophoneResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -54,12 +52,6 @@ class PlanSource(Protocol):
 
     async def start_recording(self, interview_id: str) -> str | None: ...
 
-    async def choose_microphone(
-        self, interview_id: str, request: MicrophoneRequest
-    ) -> MicrophoneResult | None:
-        """In person. None when the backend did not answer."""
-        ...
-
 
 class FixturePlanSource:
     """The sample interview. It exists only here, so nothing is claimed or recorded."""
@@ -83,12 +75,6 @@ class FixturePlanSource:
 
     async def start_recording(self, interview_id: str) -> str | None:
         return "off"
-
-    async def choose_microphone(
-        self, interview_id: str, request: MicrophoneRequest
-    ) -> MicrophoneResult | None:
-        # The sample interviews are virtual
-        return None
 
 
 class HttpPlanSource:
@@ -132,16 +118,6 @@ class HttpPlanSource:
         if response is None or response.status_code != httpx.codes.OK:
             return None
         return str(response.json()["data"]["recording"])
-
-    async def choose_microphone(
-        self, interview_id: str, request: MicrophoneRequest
-    ) -> MicrophoneResult | None:
-        body = request.model_dump(mode="json")
-        # Asked again a moment later, with what is true then
-        response = await self._post(interview_id, "microphone", body, delays=())
-        if response is None or response.status_code != httpx.codes.OK:
-            return None
-        return MicrophoneResult.model_validate(response.json()["data"])
 
     async def _post(
         self,

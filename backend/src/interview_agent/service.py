@@ -15,7 +15,6 @@ from src.candidates.models import Application
 from src.exceptions import NotFoundError
 from src.interview_agent.constants import AgentMessage, RefusedReason
 from src.interview_agent.exceptions import ClaimRefusedError
-from src.interview_stations import service as station_service
 from src.interviews.constants import TurnKind
 from src.interviews.models import CandidateQuestion, InterviewTurn
 from src.models import AuditedBase
@@ -113,13 +112,6 @@ async def note_heartbeat(
     recording = await recording_service.read_state(session, voice.id)
     await session.commit()
     return live_contract.HeartbeatResult(is_owner=is_owner, recording=recording)
-
-
-async def move_microphone(
-    session: AsyncSession, session_id: str, data: live_contract.MicrophoneRequest
-) -> live_contract.MicrophoneResult:
-    """In person: which computer listens to the candidate from now on."""
-    return await station_service.move_microphone(session, session_id, data)
 
 
 async def start_recording(session: AsyncSession, session_id: str) -> str:

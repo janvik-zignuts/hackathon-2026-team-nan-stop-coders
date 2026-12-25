@@ -86,16 +86,10 @@ def hash_code(code: str) -> str:
 
 
 def build_consent_notice(
-    mode: str,
-    *,
-    has_discussion: bool = False,
-    can_be_watched: bool = False,
-    is_in_person: bool = False,
+    mode: str, *, has_discussion: bool = False, can_be_watched: bool = False
 ) -> Notice:
     """What a candidate agrees to right before the interview."""
     saved = ["What you and the interviewers say, as text.", "Your chat messages."]
-    if is_in_person:
-        saved[1] = "What you type on the computers in the room."
     if mode == RecordingMode.AUDIO:
         saved.insert(0, "A sound recording of the whole interview.")
     if mode == RecordingMode.VIDEO:
@@ -118,34 +112,11 @@ def build_consent_notice(
                 "reasons and can change it."
             ),
         ]
-    if is_in_person:
-        people.append(
-            "Each interviewer speaks through a computer in the room. One microphone "
-            "listens to you while the interviewers are not speaking."
-        )
     if can_be_watched:
         people.append(
             "Members of the hiring team may observe your interview live. They can't "
             "speak or interact."
         )
-    noticed = [
-        (
-            "Leaving the interview page, muting, pasting, sharing your screen and lost "
-            "connections are noted, but never the text you paste. They never change a "
-            "mark."
-        ),
-        (
-            "If you share your screen, the interviewers may read what is on it to ask "
-            "about your work. Close anything private first."
-        ),
-    ]
-    if is_in_person:
-        noticed = [
-            (
-                "Pauses, a muted microphone and lost connections of the computers are "
-                "noted. They never change a mark."
-            ),
-        ]
     return Notice(
         title="Before you start",
         version=CONSENT_VERSION,
@@ -158,7 +129,16 @@ def build_consent_notice(
                 ],
             ),
             NoticeSection(heading="What is saved", items=saved),
-            NoticeSection(heading="What is noticed", items=noticed),
+            NoticeSection(
+                heading="What is noticed",
+                items=[
+                    ("Leaving the interview page, muting, pasting, sharing your screen "
+                    "and lost connections are noted, but never the text you paste. They "
+                    "never change a mark."),
+                    ("If you share your screen, the interviewers may read what is on it "
+                    "to ask about your work. Close anything private first."),
+                ],
+            ),
         ],
     )
 
@@ -177,9 +157,6 @@ _EVENT_TEXTS = {
     "resumed": "The interview goes on",
     "candidate_disconnected": "{candidate} has lost the connection",
     "candidate_rejoined": "{candidate} is back",
-    "station_disconnected": "A computer in the room has lost the connection: {detail}",
-    "station_back": "All computers in the room are connected again",
-    "microphone_moved": "Another microphone is used: {detail}",
 }
 
 

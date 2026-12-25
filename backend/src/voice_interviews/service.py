@@ -27,10 +27,8 @@ from src.attempts.constants import (
     STEP_SUBMITTED_ACTION,
     AttemptMode,
     AttemptState,
-    StartProblem,
     SubmittedBy,
 )
-from src.attempts.exceptions import StepNotStartedError
 from src.attempts.models import Attempt, SecondTry
 from src.audit.service import SYSTEM_ACTOR, record_event
 from src.auth import utils as auth_utils
@@ -64,8 +62,6 @@ from src.live_view import service as live_view_service
 from src.live_view.config import live_view_settings
 from src.livekit import client as livekit_client
 from src.livekit.config import livekit_settings
-from src.messages import service as message_service
-from src.messages.constants import MessageTemplate
 from src.messages.utils import first_name
 from src.models import generate_id
 from src.organisations.constants import OrganisationStatus
@@ -75,7 +71,6 @@ from src.proctoring import utils as proctoring_utils
 from src.proctoring.constants import OPEN_STATES
 from src.proctoring.schemas import ProctoringSetup, ScanCheck, ScanTask
 from src.proctoring.utils import build_camera_notice
-from src.questions.constants import InterviewerRole
 from src.recordings import service as recording_service
 from src.recordings import utils as recording_utils
 from src.recordings.models import InterviewRecording
@@ -90,20 +85,17 @@ from src.voice_interviews.constants import (
     INTEGRITY_EVENTS,
     INVITATION_PATH,
     MAX_EVENTS_PER_SESSION,
-    MAX_STATIONS,
     MAX_WINDOW,
     REPEAT_AFTER,
     REPEATED_EVENTS,
     RUNNING_STATUSES,
     SCAN_CHECK_SECONDS,
     SESSION_SUBJECT,
-    TEAM_START_PROBLEMS,
     AuditAction,
     BrowserEvent,
     DiscussionChoice,
     EvaluationStatus,
     ExportFormat,
-    InterviewPlace,
     InvitationState,
     LinkUnavailableReason,
     RecordingMode,
@@ -144,9 +136,7 @@ from src.voice_interviews.schemas import (
     InterviewInfo,
     InvitationCreate,
     InvitationCreated,
-    InvitationDetails,
     InvitationDiscussion,
-    InvitationEmailResult,
     InvitationLink,
     InvitationLinkResult,
     InvitationQuestion,
@@ -332,32 +322,17 @@ async def _active_invitation(
 # Invitations, for the hiring team
 
 
-def _is_in_person(invitation: InterviewInvitation) -> bool:
-    return invitation.place == InterviewPlace.IN_PERSON
-
-
 async def _read_invitation(
-    session: AsyncSession,
-    context: AuthContext,
-    application: Application,
-    invitation: InterviewInvitation,
+    session: AsyncSession, application: Application, invitation: InterviewInvitation
 ) -> InvitationRead:
     step = await _get_step(session, application, invitation)
     window = await interview_service.get_window(session, application.id)
     times = _get_times(invitation, application, step, window)
     latest = await _find_current(session, invitation)
     state = _find_state(times, latest, datetime.now(UTC))
-    code = None
-    if _is_in_person(invitation) and "candidates.update" in context.permissions:
-        link = recover_link(invitation)
-        code = link.code if link else None
     return InvitationRead(
         id=invitation.id,
         state=state or InvitationState.FINISHED,
-        place=InterviewPlace(invitation.place),
-        address=invitation.address,
-        room_name=invitation.room_name,
-        code=code,
         starts_at=times.starts_at,
         ends_at=times.ends_at,
         time_zone=times.time_zone,
@@ -373,7 +348,7 @@ async def _read_invitation(
 
 
 async def _choose_times(
-    session: AsyncSession, application: Application, data: InvitationDetails
+    session: AsyncSession, application: Application, data: InvitationCreate
 ) -> tuple[CampaignStep | None, _Times]:
     now = datetime.now(UTC)
     if application.campaign_job_id is not None:
@@ -405,7 +380,7 @@ async def _choose_times(
 
 
 async def _check_questions(
-    session: AsyncSession, application: Application, data: InvitationDetails
+    session: AsyncSession, application: Application, data: InvitationCreate
 ) -> None:
     """A skill has to be one of the job. Without one, the general skill is used."""
     if application.campaign_job_id is not None:
@@ -496,27 +471,6 @@ def _choose_proctoring(
     )
 
 
-async def _check_in_person(
-    session: AsyncSession,
-    step: CampaignStep | None,
-    discussion: DiscussionSetup | None,
-    data: InvitationDetails,
-) -> None:
-    """What cannot work on the computers of the company."""
-    if len(await plan_service.load_personas(session, step)) > MAX_STATIONS:
-        raise VoiceConflictError(
-            VoiceMessage.TOO_MANY_INTERVIEWERS, "too_many_interviewers"
-        )
-    if discussion is not None:
-        raise VoiceConflictError(
-            VoiceMessage.NO_DISCUSSION_IN_PERSON, "discussion_not_possible"
-        )
-    if data.proctoring is not None and data.proctoring.is_enabled:
-        raise VoiceConflictError(
-            VoiceMessage.NO_PROCTORING_IN_PERSON, "proctoring_not_possible"
-        )
-
-
 async def create_invitation(
     session: AsyncSession,
     context: AuthContext,
@@ -527,22 +481,6 @@ async def create_invitation(
     application = await candidate_service.get_application(
         session, context, application_id, for_update=True
     )
-    result = await add_invitation(
-        session, context, application, data, sends_email=data.send_email
-    )
-    await session.commit()
-    return result
-
-
-async def add_invitation(
-    session: AsyncSession,
-    context: AuthContext,
-    application: Application,
-    data: InvitationDetails,
-    *,
-    sends_email: bool,
-) -> InvitationCreated:
-    """The same for other modules, for a locked application. The caller commits."""
     if application.withdrawn_at is not None or application.stage in FINAL_STAGES:
         raise VoiceConflictError(VoiceMessage.CLOSED, "closed")
     if application.text_only:
@@ -555,15 +493,7 @@ async def add_invitation(
     discussion = await _choose_discussion(
         session, application, step, data.group_discussion, times.minutes
     )
-    recording_mode = data.recording_mode
-    if data.place is InterviewPlace.IN_PERSON:
-        await _check_in_person(session, step, discussion, data)
-        # The box of the round is meant for the candidate's own camera
-        proctoring = ProctoringSetup(is_enabled=False)
-        if recording_mode is RecordingMode.VIDEO:
-            recording_mode = RecordingMode.AUDIO
-    else:
-        proctoring = _choose_proctoring(step, data.proctoring)
+    proctoring = _choose_proctoring(step, data.proctoring)
 
     now = datetime.now(UTC)
     actor_id = context.user.id
@@ -589,10 +519,7 @@ async def add_invitation(
         ends_at=times.ends_at,
         time_zone=times.time_zone,
         minutes=times.minutes,
-        place=data.place,
-        address=data.address,
-        room_name=data.room_name,
-        recording_mode=recording_mode,
+        recording_mode=data.recording_mode,
         questions=[question.model_dump(mode="json") for question in data.questions],
         group_discussion=discussion.model_dump(mode="json") if discussion else None,
         proctoring=proctoring.model_dump(mode="json"),
@@ -609,74 +536,19 @@ async def add_invitation(
         actor_label=context.user.name,
         after={
             "invitation_id": invitation.id,
-            "place": data.place,
-            "recording": recording_mode,
+            "recording": data.recording_mode,
             "has_group_discussion": discussion is not None,
             "has_proctoring": proctoring.is_enabled,
         },
     )
-    has_email = sends_email and await _queue_email(
-        session, application, invitation, f"{invitation.id}:created", actor_id
-    )
-    return InvitationCreated(
-        invitation=await _read_invitation(session, context, application, invitation),
-        url=(
-            ""
-            if _is_in_person(invitation)
-            else auth_utils.build_link(INVITATION_PATH, token)
-        ),
+    url = auth_utils.build_link(INVITATION_PATH, token)
+    result = InvitationCreated(
+        invitation=await _read_invitation(session, application, invitation),
+        url=url,
         code=code,
-        email_queued=has_email,
-    )
-
-
-async def _queue_email(
-    session: AsyncSession,
-    application: Application,
-    invitation: InterviewInvitation,
-    key: str,
-    actor_id: str,
-) -> bool:
-    """False when the same email was added before."""
-    message = await message_service.queue_message(
-        session,
-        application=application,
-        template=(
-            MessageTemplate.VOICE_INTERVIEW_IN_PERSON
-            if _is_in_person(invitation)
-            else MessageTemplate.VOICE_INTERVIEW_VIRTUAL
-        ),
-        dedupe_key=f"voice_invitation:{key}",
-        actor_id=actor_id,
-    )
-    return message is not None
-
-
-async def send_invitation_email(
-    session: AsyncSession, context: AuthContext, application_id: str
-) -> InvitationEmailResult:
-    """Email the current invitation, for the first time or again."""
-    application = await candidate_service.get_application(
-        session, context, application_id, for_update=True
-    )
-    invitation = await _active_invitation(session, application.id)
-    if invitation is None or application.withdrawn_at is not None:
-        raise VoiceConflictError(VoiceMessage.NO_INVITATION_TO_SEND, "no_invitation")
-    now = datetime.now(UTC)
-    if await _find_open_state(session, application, invitation, now) is None:
-        raise VoiceConflictError(VoiceMessage.TIME_PASSED, "time_passed")
-    if not _is_in_person(invitation) and recover_link(invitation) is None:
-        raise VoiceConflictError(VoiceMessage.LINK_NOT_RECOVERABLE, "not_recoverable")
-    # A double click sends one email, and a later click sends it again
-    is_queued = await _queue_email(
-        session,
-        application,
-        invitation,
-        f"{invitation.id}:{now:%Y%m%d%H%M}",
-        context.user.id,
     )
     await session.commit()
-    return InvitationEmailResult(email_queued=is_queued)
+    return result
 
 
 async def _save_with_code(
@@ -705,7 +577,7 @@ async def read_invitation(
     invitation = await _active_invitation(session, application.id)
     return InvitationResult(
         invitation=(
-            await _read_invitation(session, context, application, invitation)
+            await _read_invitation(session, application, invitation)
             if invitation
             else None
         )
@@ -722,39 +594,27 @@ async def read_invitation_link(
     invitation = await _active_invitation(session, application.id)
     if invitation is None:
         return _no_link(LinkUnavailableReason.NONE)
-    now = datetime.now(UTC)
-    if await _find_open_state(session, application, invitation, now) is None:
-        return _no_link(LinkUnavailableReason.CLOSED)
-    if _is_in_person(invitation):
-        return _no_link(LinkUnavailableReason.IN_PERSON)
-    link = recover_link(invitation)
-    if link is None:
-        return _no_link(LinkUnavailableReason.NOT_RECOVERABLE)
-    return InvitationLinkResult(link=link, unavailable_reason=None)
-
-
-async def _find_open_state(
-    session: AsyncSession,
-    application: Application,
-    invitation: InterviewInvitation,
-    now: datetime,
-) -> InvitationState | None:
-    """None when the interview is over, stopped or missed."""
     step = await _get_step(session, application, invitation)
     window = await interview_service.get_window(session, application.id)
     times = _get_times(invitation, application, step, window)
     latest = await _find_current(session, invitation)
-    state = _find_state(times, latest, now)
-    if state in (InvitationState.STOPPED, InvitationState.FINISHED):
-        return None
-    return state
+    if _find_state(times, latest, datetime.now(UTC)) not in (
+        InvitationState.UPCOMING,
+        InvitationState.OPEN,
+        InvitationState.RUNNING,
+    ):
+        return _no_link(LinkUnavailableReason.CLOSED)
+    link = _recover_link(invitation)
+    if link is None:
+        return _no_link(LinkUnavailableReason.NOT_RECOVERABLE)
+    return InvitationLinkResult(link=link, unavailable_reason=None)
 
 
 def _no_link(reason: LinkUnavailableReason) -> InvitationLinkResult:
     return InvitationLinkResult(link=None, unavailable_reason=reason)
 
 
-def recover_link(invitation: InterviewInvitation) -> InvitationLink | None:
+def _recover_link(invitation: InterviewInvitation) -> InvitationLink | None:
     """None for an older invitation, or after SECRET_KEY has changed."""
     token = derive_link_token(invitation.id)
     if not hmac.compare_digest(auth_utils.hash_token(token), invitation.token_hash):
@@ -801,16 +661,6 @@ async def open_invitation(
     session: AsyncSession, *, token: str | None, code: str | None
 ) -> str:
     """Return the ID of the invitation that belongs to a valid link or code."""
-    candidate = await _find_invited(session, token=token, code=code)
-    if _is_in_person(candidate.invitation):
-        # Or it could start on one screen by mistake
-        raise InvitationNotValidError(VoiceMessage.AT_COMPANY, "in_person")
-    return candidate.invitation.id
-
-
-async def _find_invited(
-    session: AsyncSession, *, token: str | None, code: str | None
-) -> VoiceCandidate:
     if token is not None:
         match = InterviewInvitation.token_hash == auth_utils.hash_token(token)
     else:
@@ -835,7 +685,7 @@ async def _find_invited(
     latest = await _find_current(session, invitation)
     if _find_state(times, latest, datetime.now(UTC)) is None:
         raise InvitationNotValidError(VoiceMessage.EXPIRED, "expired")
-    return candidate
+    return invitation.id
 
 
 async def load_candidate(session: AsyncSession, invitation_id: str) -> VoiceCandidate:
@@ -983,7 +833,6 @@ async def _read_consent(
             mode,
             has_discussion=has_discussion,
             can_be_watched=live_view_settings.LIVE_VIEW_MAX_VIEWERS > 0,
-            is_in_person=_is_in_person(candidate.invitation),
         ),
         data_notice=data_notice,
         monitoring_notice=monitoring_notice,
@@ -1053,29 +902,15 @@ async def accept_consent(
 # Joining
 
 
-async def send_agent(session_id: str, room: str, plan: dict[str, Any]) -> None:
-    """Send the interviewers to the room, unless they are there already."""
-    metadata: dict[str, Any] = {"interview_id": session_id}
-    is_in_person = plan.get("place") == live_contract.Place.IN_PERSON
-    if is_in_person:
-        # The agent waits for these computers before it reads the plan
-        metadata["stations"] = [agent["role_type"] for agent in plan["agents"]]
-    await livekit_client.open_room_with_agent(
-        room, json.dumps(metadata), is_in_person=is_in_person
-    )
-
-
 async def join(session: AsyncSession, candidate: VoiceCandidate) -> JoinDetails:
     """Create the session on the first join, and give back the same one after that."""
-    if _is_in_person(candidate.invitation):
-        raise VoiceConflictError(VoiceMessage.AT_COMPANY, "in_person")
     if candidate.invitation.consent_version != CONSENT_VERSION:
         raise VoiceConflictError(VoiceMessage.CONSENT_NEEDED, "consent_needed")
     # First, because the first join uses a credit
     livekit_client.check_configured()
     voice, is_new = await _find_or_create(session, candidate)
     now = datetime.now(UTC)
-    session_id, room, plan = voice.id, voice.room, voice.plan
+    session_id, room = voice.id, voice.room
     needs_agent = voice.lease_expires_at is None or voice.lease_expires_at < now
     checks = await proctoring_service.prepare_join(
         session, voice, candidate.invitation, candidate.application
@@ -1088,7 +923,9 @@ async def join(session: AsyncSession, candidate: VoiceCandidate) -> JoinDetails:
         # The interviewer comes after the look around the room
         await livekit_client.open_room(room)
     elif needs_agent:
-        await send_agent(session_id, room, plan)
+        await livekit_client.open_room_with_agent(
+            room, json.dumps({"interview_id": session_id})
+        )
     if checks is not None:
         await proctoring_service.request_proctor(session_id)
     return JoinDetails(
@@ -1104,125 +941,6 @@ async def join(session: AsyncSession, candidate: VoiceCandidate) -> JoinDetails:
             else None
         ),
     )
-
-
-# In person. The computers themselves are in src/interview_stations
-
-
-@dataclass(frozen=True)
-class InPersonState:
-    """One in-person interview, for the page of the team and for each computer."""
-
-    first_name: str
-    job_title: str
-    starts_at: datetime
-    ends_at: datetime
-    time_zone: str
-    # The names of the interviewers by role, in their order
-    names: dict[InterviewerRole, str]
-    # None before Start
-    voice: VoiceSession | None
-    is_over: bool
-
-
-async def open_in_person(session: AsyncSession, code: str) -> VoiceCandidate:
-    """The interview of a room code, once its computers may be set up."""
-    candidate = await _find_invited(session, token=None, code=code)
-    if not _is_in_person(candidate.invitation):
-        raise VoiceConflictError(VoiceMessage.NOT_IN_PERSON, "not_in_person")
-    state = await read_in_person(session, candidate)
-    if state.is_over:
-        raise VoiceConflictError(VoiceMessage.FINISHED, "finished")
-    if state.voice is None and datetime.now(UTC) < state.starts_at - EARLY_ARRIVAL:
-        raise VoiceConflictError(VoiceMessage.STATIONS_TOO_EARLY, "too_early")
-    return candidate
-
-
-async def load_in_person(
-    session: AsyncSession, context: AuthContext, application_id: str
-) -> VoiceCandidate:
-    """The current in-person interview of a candidate, for the hiring team."""
-    application = await candidate_service.get_application(
-        session, context, application_id
-    )
-    invitation = await _active_invitation(session, application.id)
-    if invitation is None:
-        raise VoiceConflictError(VoiceMessage.NO_INVITATION_TO_SEND, "no_invitation")
-    if not _is_in_person(invitation):
-        raise VoiceConflictError(VoiceMessage.NOT_IN_PERSON, "not_in_person")
-    try:
-        return await load_candidate(session, invitation.id)
-    except NoInvitationError as exc:
-        # A 401 would log the team out
-        raise VoiceConflictError(
-            VoiceMessage.NO_INVITATION_TO_SEND, "no_invitation"
-        ) from exc
-
-
-async def read_in_person(
-    session: AsyncSession, candidate: VoiceCandidate
-) -> InPersonState:
-    application = candidate.application
-    window = await interview_service.get_window(session, application.id)
-    times = _get_times(candidate.invitation, application, candidate.step, window)
-    latest = await _find_current(session, candidate.invitation)
-    state = _find_state(times, latest, datetime.now(UTC))
-    voice = None
-    if latest is not None and latest[0].status in RUNNING_STATUSES:
-        voice = latest[0]
-    if voice is not None:
-        # The round can change, but not an interview that has started
-        roles = {kind: role for role, kind in plan_service.ROLE_TYPES.items()}
-        names = {
-            roles[live_contract.RoleType(agent["role_type"])]: agent["display_name"]
-            for agent in voice.plan["agents"]
-        }
-    else:
-        personas = await plan_service.load_personas(session, candidate.step)
-        names = {persona.role: persona.name for persona in personas}
-        if len(personas) > MAX_STATIONS:
-            raise VoiceConflictError(
-                VoiceMessage.TOO_MANY_INTERVIEWERS, "too_many_interviewers"
-            )
-    title = await session.scalar(select(Job.title).where(Job.id == application.job_id))
-    return InPersonState(
-        first_name=first_name(application.name),
-        job_title=title or "",
-        starts_at=times.starts_at,
-        ends_at=times.ends_at,
-        time_zone=times.time_zone,
-        names=names,
-        voice=voice,
-        is_over=state in (None, InvitationState.STOPPED, InvitationState.FINISHED),
-    )
-
-
-async def read_consent(session: AsyncSession, candidate: VoiceCandidate) -> ConsentRead:
-    mode = _get_recording_mode(candidate.invitation, candidate.application)
-    return await _read_consent(session, candidate, mode, has_discussion=False)
-
-
-async def start_in_person(
-    session: AsyncSession, candidate: VoiceCandidate
-) -> VoiceSession:
-    """Create the session, which uses a credit. The caller commits and sends the agent."""
-    if (await read_consent(session, candidate)).is_needed:
-        raise VoiceConflictError(
-            VoiceMessage.CANDIDATE_CONSENT_NEEDED, "consent_needed"
-        )
-    livekit_client.check_configured()
-    try:
-        voice, _ = await _find_or_create(session, candidate)
-    except (VoiceConflictError, StepNotStartedError) as exc:
-        # Those texts speak to the candidate, but here the team reads them
-        reason = str((exc.data or {}).get("reason"))
-        if reason == StartProblem.INTERVIEW_LIMIT_REACHED:
-            reason = "no_credits"
-        text = TEAM_START_PROBLEMS.get(reason)
-        if text is None:
-            raise
-        raise VoiceConflictError(text, reason) from exc
-    return voice
 
 
 async def check_scan(session: AsyncSession, candidate: VoiceCandidate) -> ScanCheck:
@@ -1260,11 +978,7 @@ async def _find_or_create(
     context = _campaign_context(candidate)
     if context is not None and candidate.step is not None:
         attempt, _, is_new = await attempt_service.start_attempt(
-            session,
-            context,
-            candidate.step.id,
-            AttemptMode.VOICE,
-            is_at_company=_is_in_person(candidate.invitation),
+            session, context, candidate.step.id, AttemptMode.VOICE
         )
         if not is_new:
             return await _get_running(session, attempt), False
@@ -1398,7 +1112,6 @@ async def _create_session(
             interview_id=session_id,
             minutes=times.minutes,
             recording=mode,
-            place=candidate.invitation.place,
             questions=[
                 OwnQuestion(
                     text=question["text"],

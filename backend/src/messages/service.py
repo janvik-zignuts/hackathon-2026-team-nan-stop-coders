@@ -21,10 +21,7 @@ from src.exceptions import NotFoundError
 from src.interviews.models import InterviewWindow
 from src.jobs.models import Job
 from src.messages.constants import (
-    ADDRESS_NOT_SET,
-    APPOINTMENT_PARAGRAPH,
-    INTERVIEW_PARAGRAPH,
-    INVITATION_TEMPLATES,
+    LINK_LABEL,
     LINK_MIN_LIFETIME,
     LINK_PARAGRAPH,
     LINK_PLACEHOLDER,
@@ -32,7 +29,6 @@ from src.messages.constants import (
     MEETING_PARAGRAPH,
     MINUTES_NOT_SET,
     RESENDABLE_STATUSES,
-    ROOM_LINE,
     SEND_MESSAGE_JOB,
     SUBJECT_MAX_LENGTH,
     TEMPLATES,
@@ -56,18 +52,11 @@ from src.messages.schemas import (
     MessageRead,
     PersonalLink,
 )
-from src.messages.utils import (
-    first_name,
-    format_time_value,
-    hide_placeholders,
-    restore_placeholders,
-)
+from src.messages.utils import first_name, format_time_value
 from src.models import generate_id
 from src.organisations.models import Organisation
 from src.pagination import PaginatedData, PaginationParams
 from src.rounds.utils import choose_interview_step
-from src.voice_interviews.constants import InterviewPlace
-from src.voice_interviews.models import InterviewInvitation
 
 # For other modules. The caller commits
 
@@ -85,21 +74,15 @@ async def queue_message(
     """Add an email to the caller's transaction. The worker sends it after the commit.
 
     `body` replaces the text when a person edited it. Returns None when the same
-    message was added before, or when the person's data was deleted. Someone who is
-    invited to come in person is never asked to join online: they get time and place.
+    message was added before, or when the person's data was deleted.
     """
     if application.withdrawn_at is not None:
         return None
-    template, invitation = await _choose_template(session, application, template)
-    subject, text = await _render(
-        session, application, template, values or {}, invitation
-    )
+    subject, text = await _render(session, application, template, values or {})
     if body and body.strip():
-        text = restore_placeholders(body.strip())
+        text = body.strip().replace(LINK_LABEL, LINK_PLACEHOLDER)
         if template in LINK_TEMPLATES and LINK_PLACEHOLDER not in text:
             text += LINK_PARAGRAPH.format(link=LINK_PLACEHOLDER)
-        if application.campaign_id is None and LINK_PLACEHOLDER in text:
-            raise NoCampaignError
     to_email = await session.scalar(
         select(Candidate.email).where(Candidate.id == application.candidate_id)
     )
@@ -109,7 +92,6 @@ async def queue_message(
         id=generate_id(),
         organisation_id=application.organisation_id,
         application_id=application.id,
-        invitation_id=invitation.id if invitation else None,
         template=template,
         to_email=to_email,
         subject=subject,
@@ -140,11 +122,8 @@ async def preview_message(
     values: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     """Return the subject and body that the candidate would read. Saves nothing."""
-    template, invitation = await _choose_template(session, application, template)
-    subject, body = await _render(
-        session, application, template, values or {}, invitation
-    )
-    return subject, hide_placeholders(body)
+    subject, body = await _render(session, application, template, values or {})
+    return subject, body.replace(LINK_PLACEHOLDER, LINK_LABEL)
 
 
 async def create_personal_link(
@@ -185,50 +164,25 @@ async def _add_send_job(
     )
 
 
-async def _choose_template(
-    session: AsyncSession, application: Application, template: MessageTemplate
-) -> tuple[MessageTemplate, InterviewInvitation | None]:
-    """The message to use, with the voice interview it is about, if there is one."""
-    if template not in TIME_TEMPLATES:
-        return template, None
-    invitation = await session.scalar(
-        select(InterviewInvitation).where(
-            InterviewInvitation.application_id == application.id,
-            InterviewInvitation.revoked_at.is_(None),
-            InterviewInvitation.deleted_at.is_(None),
-        )
-    )
-    if invitation is None or template in INVITATION_TEMPLATES:
-        return template, invitation
-    if invitation.place == InterviewPlace.IN_PERSON:
-        step = await _find_interview_step(session, application)
-        # Not the invitation of an earlier interview round
-        if step is None or invitation.step_id == step.id:
-            return MessageTemplate.VOICE_INTERVIEW_IN_PERSON, invitation
-    return template, None
-
-
 async def _render(
     session: AsyncSession,
     application: Application,
     template: MessageTemplate,
     values: dict[str, str],
-    invitation: InterviewInvitation | None = None,
 ) -> tuple[str, str]:
-    if application.campaign_id is None and template in LINK_TEMPLATES:
+    if application.campaign_id is None:
         raise NoCampaignError
     campaign_name, organisation_name, job_title = (
         await session.execute(
             select(Campaign.name, Organisation.name, Job.title)
-            .select_from(Job)
-            .join(Organisation, Organisation.id == Job.organisation_id)
-            .outerjoin(Campaign, Campaign.id == application.campaign_id)
-            .where(Job.id == application.job_id)
+            .join(Organisation, Organisation.id == Campaign.organisation_id)
+            .join(Job, Job.id == application.job_id)
+            .where(Campaign.id == application.campaign_id)
         )
     ).one()
     if template in TIME_TEMPLATES:
-        values = await _add_interview_values(session, application, values, invitation)
-    times = meeting = appointment = ""
+        values = await _add_interview_values(session, application, values)
+    times = meeting = ""
     if template in TIME_TEMPLATES or "starts_at" in values:
         time_zone = values.get("time_zone", "UTC")
         times = TIMES_PARAGRAPH.format(
@@ -237,47 +191,31 @@ async def _render(
             ),
             ends_at=format_time_value(values.get("ends_at", TIME_NOT_SET), time_zone),
         )
-        appointment = APPOINTMENT_PARAGRAPH.format(
-            starts_at=format_time_value(
-                values.get("starts_at", TIME_NOT_SET), time_zone
-            ),
-            address=values.get("address", ADDRESS_NOT_SET),
-        )
-        if values.get("room_name"):
-            appointment += ROOM_LINE.format(room_name=values["room_name"])
     if values.get("meeting_url"):
         meeting = MEETING_PARAGRAPH.format(meeting_url=values["meeting_url"])
     parts = {
         "first_name": first_name(application.name),
         # The job title tells the person which position of the campaign they applied for
-        "campaign": _describe_position(job_title, campaign_name),
+        "campaign": campaign_name
+        if job_title in ("", campaign_name)
+        else f"{job_title} ({campaign_name})",
         "organisation": organisation_name,
         "link": LINK_PARAGRAPH.format(link=LINK_PLACEHOLDER),
         "times": times,
         "minutes": values.get("minutes", MINUTES_NOT_SET),
         "reply": values.get("reply", ""),
         "meeting": meeting,
-        "appointment": appointment,
-        "interview": INTERVIEW_PARAGRAPH,
     }
     subject, body = TEMPLATES[template]
     # format() inserts the parts as they are, so braces in a name change nothing
     return subject.format(**parts)[:SUBJECT_MAX_LENGTH], body.format(**parts)
 
 
-def _describe_position(job_title: str, campaign_name: str | None) -> str:
-    if campaign_name is None:
-        return job_title or "our open position"
-    if job_title in ("", campaign_name):
-        return campaign_name
-    return f"{job_title} ({campaign_name})"
-
-
-async def _find_interview_step(
-    session: AsyncSession, application: Application
-) -> CampaignStep | None:
-    if application.campaign_job_id is None:
-        return None
+async def _add_interview_values(
+    session: AsyncSession, application: Application, values: dict[str, str]
+) -> dict[str, str]:
+    """Fill in the saved interview time and minutes that the caller left out."""
+    found: dict[str, str] = {}
     steps = list(
         await session.scalars(
             select(CampaignStep)
@@ -288,28 +226,7 @@ async def _find_interview_step(
             .order_by(CampaignStep.position)
         )
     )
-    return choose_interview_step(steps, application.current_step_id)
-
-
-async def _add_interview_values(
-    session: AsyncSession,
-    application: Application,
-    values: dict[str, str],
-    invitation: InterviewInvitation | None = None,
-) -> dict[str, str]:
-    """Fill in the saved interview time, place and minutes that the caller left out."""
-    found: dict[str, str] = {}
-    has_own_time = not values.keys().isdisjoint({"starts_at", "ends_at"})
-    if invitation is not None:
-        factor = EXTRA_TIME_FACTOR if application.extra_time else 1
-        found["minutes"] = str(math.ceil(invitation.minutes * factor))
-        found["address"] = invitation.address or ADDRESS_NOT_SET
-        found["room_name"] = invitation.room_name
-        found["time_zone"] = invitation.time_zone
-        if not has_own_time:
-            found["starts_at"] = invitation.starts_at.isoformat()
-            found["ends_at"] = invitation.ends_at.isoformat()
-    step = await _find_interview_step(session, application)
+    step = choose_interview_step(steps, application.current_step_id)
     if step is not None:
         factor = EXTRA_TIME_FACTOR if application.extra_time else 1
         found["minutes"] = str(math.ceil(step.minutes * factor))
@@ -322,7 +239,7 @@ async def _add_interview_values(
     if window is not None and (step is None or window.step_id in (None, step.id)):
         found["time_zone"] = window.time_zone
         # A new start is never mixed with the end of the old time
-        if not has_own_time:
+        if values.keys().isdisjoint({"starts_at", "ends_at"}):
             found["starts_at"] = window.starts_at.isoformat()
             found["ends_at"] = window.ends_at.isoformat()
     return found | values
@@ -374,7 +291,7 @@ async def list_messages(
                 template=MessageTemplate(message.template),
                 to_email=message.to_email,
                 subject=message.subject,
-                body=hide_placeholders(message.body),
+                body=message.body.replace(LINK_PLACEHOLDER, LINK_LABEL),
                 status=MessageStatus(message.status),
                 created_at=message.created_at,
                 sent_at=message.sent_at,

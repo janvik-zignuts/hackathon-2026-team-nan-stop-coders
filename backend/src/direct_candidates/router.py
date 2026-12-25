@@ -15,7 +15,6 @@ from src.direct_candidates.constants import (
 from src.direct_candidates.schemas import (
     BulkCreate,
     BulkResult,
-    CandidateAdded,
     CandidateCreate,
     CandidateListItem,
     CandidateRead,
@@ -166,27 +165,22 @@ async def get_resume_reading(
     description=(
         "Requires `candidates.create`. Needs a resume (`resume_reading_id`) or a "
         "LinkedIn or portfolio link, at least one skill and `consent: true`. A person "
-        "has one application in progress in the organisation, from any channel. "
-        "`interview` schedules the voice interview in the same step and also requires "
-        "`candidates.update`. `send_email` sends one email: that they were added or, "
-        "with `interview`, when and where the interview is. Without both, nothing is "
-        "sent. When the interview is refused, the person is not added either."
+        "has one application in progress in the organisation, from any channel."
+        + NO_MESSAGE
     ),
     responses=error_responses(
         {
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
             404: "The resume reading was not found",
-            409: f"{IN_PROGRESS}; or the resume is still being read, or already used; "
-            "or the interview is not possible: `data.reason` as in "
-            "`POST /applications/{id}/voice-invitation`",
+            409: f"{IN_PROGRESS}; or the resume is still being read, or already used",
             422: f"{INVALID}. Also when the job is missing or closed",
         }
     ),
 )
 async def add_direct_candidate(
     data: CandidateCreate, context: CanCreate, session: DbSession
-) -> ApiResponse[CandidateAdded]:
+) -> ApiResponse[CandidateRead]:
     try:
         candidate = await service.add_candidate(session, context, data)
         return success(DirectMessage.ADDED, candidate, status.HTTP_201_CREATED)

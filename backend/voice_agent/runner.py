@@ -108,10 +108,6 @@ TIMER_EVERY_S = 10.0
 CHAT_PER_MINUTE = 20
 # How often one process goes on after an unexpected error
 MAX_RECOVERIES = 3
-# In person. The computer of the next interviewer needs a moment to start playing
-SPEAKER_DELAY_S = 0.2
-# In person, the microphone still hears the other computers for a moment after a sentence
-ECHO_TAIL_S = 0.4
 HINT_WISH = "Yes, please give me a hint."
 
 
@@ -196,10 +192,6 @@ class _CandidateLeftError(Exception):
     pass
 
 
-class _StationLostError(Exception):
-    """In person, a computer did not come back. The candidate cannot help it."""
-
-
 class _PauseLimitError(Exception):
     pass
 
@@ -226,10 +218,8 @@ class InterviewRunner:
         timeline: Timeline | None = None,
         unclear_speech_s: float = 0,
         saved: dict[str, Any] | None = None,
-        is_in_person: bool = False,
     ) -> None:
         self._plan = plan
-        self._is_in_person = is_in_person
         self._approved_info = describe_approved_info(plan)
         self._flow = flow
         self._clock = clock
@@ -265,9 +255,6 @@ class InterviewRunner:
         self._present = asyncio.Event()
         self._present.set()
         self._rejoined = False
-        # In person: what the interview waits for
-        self._missing: list[str] = []
-        self._listen_again: asyncio.TimerHandle | None = None
         self._completed = False
         self._is_recovery = saved is not None
         self._checkpoints = 0
@@ -511,13 +498,6 @@ class InterviewRunner:
             self._new_words_at = self._last_words_at
 
     def on_candidate_sound(self, is_audible: bool) -> None:
-        if (
-            is_audible
-            and self._is_in_person
-            and (self._speech is not None or self._listen_again is not None)
-        ):
-            # Our own voice from the other computers
-            return
         self._sound_since = time.monotonic() if is_audible else None
 
     def on_turn_started(self) -> None:
@@ -580,51 +560,6 @@ class InterviewRunner:
             self._rejoined = True
             self._record_event(EventType.SYSTEM, "candidate_rejoined", "")
 
-    def on_stations(self, missing: Sequence[str]) -> None:
-        """In person: wait while a computer or the microphone is missing.
-
-        This is not the candidate's pause, so it takes nothing from their pause time.
-        """
-        if self._completed:
-            return
-        before, self._missing = self._missing, list(missing)
-        # A lost microphone alone has its own event, when another one takes over
-        were_lost = [name for name in before if name != "microphone"]
-        are_lost = [name for name in missing if name != "microphone"]
-        if new := [name for name in are_lost if name not in were_lost]:
-            self._record_event(EventType.SYSTEM, "station_disconnected", ", ".join(new))
-        elif were_lost and not are_lost:
-            self._record_event(EventType.SYSTEM, "station_back")
-        if missing and self._present.is_set():
-            self._present.clear()
-            self._clock.pause("away")
-            self._latency.cancel()
-            if self._speech is not None:
-                self._speech.interrupt(force=True)
-        elif not missing and not self._present.is_set():
-            self._present.set()
-            self._clock.resume("away")
-            self._rejoined = True
-
-    def on_microphone_moved(self, role: str) -> None:
-        # The new computer publishes its microphone a moment later. That ends the wait
-        # of `on_stations`, and the open question is asked again
-        self._sound_since = None
-        self._is_turn_open = False
-        self._drop_early_call("microphone_moved")
-        self._record_event(EventType.CONTROL, "microphone_moved", role)
-
-    @property
-    def is_quiet(self) -> bool:
-        """Nobody speaks, and no answer is waiting for a reaction."""
-        return (
-            self._speech is None
-            and not self._is_executing
-            and self._undecided is None
-            and self._turns.empty()
-            and not self._is_candidate_talking()
-        )
-
     def on_end_requested(self) -> None:
         """The candidate pressed End. Stops the current speech at once."""
         # When the last words are already being said, they can finish
@@ -643,7 +578,7 @@ class InterviewRunner:
         """Run to the end. The interview is always completed, even after an error."""
         problems = 0
         try:
-            await self._show_speaker(self._flow.current_agent)
+            await self._publisher.speaker(self._flow.current_agent)
             self._run_in_background(self._keep_voices_open())
             commands = (
                 self._flow.on_recovered() if self._is_recovery else self._flow.start()
@@ -654,7 +589,7 @@ class InterviewRunner:
                 try:
                     await self._talk(commands)
                     return
-                except (_CandidateLeftError, _StationLostError, _PauseLimitError):
+                except (_CandidateLeftError, _PauseLimitError):
                     raise
                 except Exception as exc:
                     problems += 1
@@ -668,9 +603,6 @@ class InterviewRunner:
                     commands = await self._recover()
         except _CandidateLeftError:
             await self.stop(EndReason.CANDIDATE_LEFT)
-        except _StationLostError as exc:
-            self.on_error(exc, "room", "station", is_recovered=False)
-            await self.stop(EndReason.ERROR)
         except _PauseLimitError:
             await self.stop(EndReason.PAUSE_LIMIT)
         except Exception as exc:
@@ -747,7 +679,7 @@ class InterviewRunner:
         if event is _Signal.REJOINED or event is _Signal.RESUMED:
             # Both say the whole question again
             self._unheard = None
-            if event is _Signal.REJOINED and not self._is_in_person:
+            if event is _Signal.REJOINED:
                 return self._flow.on_rejoin()
             return self._flow.on_resumed()
         if event is _Signal.MUTED:
@@ -1243,12 +1175,7 @@ class InterviewRunner:
             await agent.entered.wait()
         self._agent = agent
         self._timeline.mark("handoff_done", to=agent.persona.display_name)
-        await self._show_speaker(agent.persona)
-
-    async def _show_speaker(self, agent: PlanAgent) -> None:
-        await self._publisher.speaker(agent)
-        if self._is_in_person:
-            await asyncio.sleep(SPEAKER_DELAY_S)
+        await self._publisher.speaker(agent.persona)
 
     async def _complete(self, end: End) -> None:
         if self._completed:
@@ -1365,15 +1292,11 @@ class InterviewRunner:
         self._speech = handle
         await handle
         self._speech = None
-        if self._is_in_person:
-            self._ignore_echo()
         assert self._agent is not None
         self._agent.voice_was_used()
         if not handle.interrupted:
             # Whatever we said, it was said after they came back
             self._was_resumed = False
-            if self._is_in_person:
-                self._rejoined = False
         texts: list[str] = []
         for item in handle.chat_items:
             if not isinstance(item, llm.ChatMessage) or item.role != "assistant":
@@ -1392,21 +1315,6 @@ class InterviewRunner:
             )
         return _Spoken(" ".join(texts), handle.interrupted)
 
-    def _ignore_echo(self) -> None:
-        """During a sentence LiveKit gives silence to Flux. This adds a short tail."""
-        assert self._session is not None
-        audio = self._session.input
-        if self._listen_again is not None:
-            self._listen_again.cancel()
-
-        def listen_again() -> None:
-            self._listen_again = None
-            audio.set_audio_enabled(True)
-
-        audio.set_audio_enabled(False)
-        loop = asyncio.get_running_loop()
-        self._listen_again = loop.call_later(ECHO_TAIL_S, listen_again)
-
     async def _hear_interjection(self, spoken: _Spoken) -> None:
         """The candidate spoke over a line that is not the end of what we say."""
         turn = await self._rest_of_the_answer()
@@ -1421,24 +1329,10 @@ class InterviewRunner:
     async def _wait_until_present(self) -> None:
         if self._present.is_set():
             return
-        if self._is_in_person:
-            await self._wait_for_stations()
-            return
         try:
             await asyncio.wait_for(self._present.wait(), self._rejoin_timeout_s)
         except TimeoutError:
             raise _CandidateLeftError from None
-
-    async def _wait_for_stations(self) -> None:
-        """The candidate is still in the room, so they can end the interview meanwhile."""
-        deadline = time.monotonic() + self._rejoin_timeout_s
-        while not self._present.is_set() and not self._end_requested.is_set():
-            if time.monotonic() > deadline:
-                raise _StationLostError(", ".join(self._missing))
-            try:
-                await asyncio.wait_for(self._present.wait(), POLL_S)
-            except TimeoutError:
-                continue
 
     async def _wait_until_running(self) -> None:
         await self._wait_until_present()
