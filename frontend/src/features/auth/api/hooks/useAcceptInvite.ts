@@ -22,9 +22,13 @@ export type JoinResult = {
  */
 async function join({ token, invite, values }: Variables): Promise<JoinResult> {
   const { password } = values;
-  await authService.acceptInvite({ token, password, name: invite.has_account ? undefined : values.name });
+  await authService.acceptInvite({
+    token,
+    password,
+    name: invite.has_account || invite.name ? undefined : values.name,
+  });
 
-  const session = await authService.login({ email: invite.email, password }).catch(() => null);
+  const session = await authService.login({ email: invite.email, password, portal: 'organisation' }).catch(() => null);
   const name = values.organisation_name;
   if (!session?.organisation || !invite.is_owner || name === invite.organisation_name) {
     return { session, isRenameFailed: false };

@@ -24,6 +24,13 @@ Never work from memory, from an earlier session or from a copy of these. If you 
 3. Sync the frontend: `src/lib/api/urls.ts`, the feature's service, types, schema and hooks, and `src/lib/rbac/` for permissions.
 4. If the design is missing something the API needs, follow step 3 of the UI task.
 
+**Any form**
+
+1. Use React Hook Form with a Zod schema (`features/<name>/schema.ts`, shared rules in `src/lib/forms/`), and set `mode: 'all'` in every `useForm`, so fields validate on change, on blur and on submit. This replaces the `onTouched` example in the skill's `forms.md`.
+2. Take the validation rules from the backend, not from guesses: the endpoint in the API artifact the developer provides (by default the one above), and its Pydantic schema in `../backend/src/` (`<module>/schemas.py`). The backend folder is read-only here.
+3. Mirror what the backend checks: required or optional, minimum and maximum length, pattern, and clean-up it does first (trimming, adding `https://`). Do not add a rule the backend does not have unless the developer asks.
+4. If the artifact, the backend folder and Swagger disagree, say so in your summary and build to the artifact.
+
 # Working rules for Claude (mandatory)
 
 These rules apply to every frontend task and take priority over any other instruction file, skill or agent that says otherwise, including ones that ask for tests, builds or screenshots. Only an explicit request from the developer in the current chat overrides them, and only for that request.

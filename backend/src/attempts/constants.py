@@ -108,6 +108,7 @@ class StartProblem(StrEnum):
     DATA_NOTICE_NEEDED = "data_notice_needed"
     MONITORING_NOTICE_NEEDED = "monitoring_notice_needed"
     INTERVIEW_NOT_OPEN = "interview_not_open"
+    INTERVIEW_LIMIT_REACHED = "interview_limit_reached"
     ALREADY_FINISHED = "already_finished"
 
 
@@ -119,6 +120,9 @@ START_PROBLEM_MESSAGES = {
         "Please read and accept the notice of this step first."
     ),
     StartProblem.INTERVIEW_NOT_OPEN: "Your interview time is not open right now.",
+    StartProblem.INTERVIEW_LIMIT_REACHED: (
+        "This interview cannot start right now. Please contact the company."
+    ),
     StartProblem.ALREADY_FINISHED: "You have already finished this step.",
 }
 

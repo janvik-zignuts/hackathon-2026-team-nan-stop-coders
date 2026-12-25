@@ -43,6 +43,7 @@
 
 - The server owns the clock. The worker submits tests that ran out of time.
 - An interview pauses after 20 seconds without contact. After 10 minutes the state is `needs_team`, and a person chooses: continue (24 hours to come back), end, or a second try.
+- The plan of the organisation can limit interviews: the free plan allows 2 candidates in total. The next candidate gets `interview_limit_reached` when starting. Another try of the same candidate is free.
 - A person on hold cannot start a step, but can finish one that is already running. The API answers `step_not_available`, so the hold stays hidden.
 - Approved extra time is 1.5 times the minutes, for steps that start later.
 

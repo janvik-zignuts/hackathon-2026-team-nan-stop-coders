@@ -24,7 +24,7 @@ class Organisation(AuditedBase):
     __tablename__ = "organisation"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending', 'invited', 'active', 'inactive', 'rejected')",
+            "status IN ('invited', 'active', 'inactive')",
             name="ck_organisation_status_allowed",
         ),
         CheckConstraint(
@@ -52,10 +52,13 @@ class Organisation(AuditedBase):
     phone: Mapped[str | None] = mapped_column(
         String(40), comment="Company phone number"
     )
+    email: Mapped[str | None] = mapped_column(
+        String(200), comment="Company contact email; never used to log in"
+    )
     status: Mapped[str] = mapped_column(
         String(20),
-        server_default=text("'pending'"),
-        comment="pending / invited / active / inactive / rejected",
+        server_default=text("'invited'"),
+        comment="invited (the owner has no password yet) / active / inactive",
     )
     join_method: Mapped[str] = mapped_column(
         String(20),
@@ -147,6 +150,7 @@ class OrganisationSettings(AuditedBase):
 class OrganisationStatusEvent(AuditedBase):
     __tablename__ = "organisation_status_event"
     __table_args__ = (
+        # pending and rejected are no longer used, but older history still has them
         CheckConstraint(
             "from_status IN ('pending', 'invited', 'active', 'inactive', 'rejected')",
             name="ck_organisation_status_event_from_status_allowed",
@@ -212,6 +216,12 @@ class TeamInvite(AuditedBase):
         comment="Owner organisation",
     )
     email: Mapped[str] = mapped_column(String(200), comment="Who is invited")
+    name: Mapped[str | None] = mapped_column(
+        String(200), comment="Full name, given when an owner is invited"
+    )
+    phone: Mapped[str | None] = mapped_column(
+        String(40), comment="Contact number, given when an owner is invited"
+    )
     role_id: Mapped[str] = mapped_column(
         String(ID_LENGTH),
         ForeignKey("organisation_role.id"),

@@ -18,11 +18,12 @@ import type { InvitePreview } from '../types';
 
 type JoinFormProps = { token: string; invite: InvitePreview; onJoined: (result: JoinResult) => void };
 
-/** Asks only for what this invite needs: an existing account already has a name and a password. */
+/** Asks only for what this invite needs: an existing account, or a name already given, is not asked again. */
 export function JoinForm({ token, invite, onJoined }: JoinFormProps) {
   const acceptInvite = useAcceptInvite();
   const form = useForm<JoinInput>({
     resolver: zodResolver(createJoinSchema(invite)),
+    mode: 'all',
     defaultValues: { organisation_name: invite.organisation_name, name: '', password: '' },
   });
 
@@ -49,6 +50,7 @@ export function JoinForm({ token, invite, onJoined }: JoinFormProps) {
             <TextField<JoinInput>
               name="organisation_name"
               label="Organisation name"
+              placeholder="Acme Inc."
               autoComplete="organization"
               required
             />
@@ -57,15 +59,25 @@ export function JoinForm({ token, invite, onJoined }: JoinFormProps) {
             <PasswordField<JoinInput>
               name="password"
               label="Your current password"
+              placeholder="Enter your password"
               autoComplete="current-password"
               required
             />
           ) : (
             <>
-              <TextField<JoinInput> name="name" label="Your full name" autoComplete="name" required />
+              {!invite.name && (
+                <TextField<JoinInput>
+                  name="name"
+                  label="Your full name"
+                  placeholder="Jane Doe"
+                  autoComplete="name"
+                  required
+                />
+              )}
               <PasswordField<JoinInput>
                 name="password"
                 label="Password"
+                placeholder="Create a password"
                 autoComplete="new-password"
                 required
                 description={<PasswordLengthHint<JoinInput> name="password" minLength={NEW_PASSWORD_MIN_LENGTH} />}
@@ -73,11 +85,14 @@ export function JoinForm({ token, invite, onJoined }: JoinFormProps) {
             </>
           )}
           <FormError />
-          <SubmitButton pendingLabel="Setting up your account…">
-            {invite.has_account ? 'Accept invite' : 'Create account'}
-          </SubmitButton>
+          <SubmitButton pendingLabel="Setting up your account…">{getSubmitLabel(invite)}</SubmitButton>
         </FieldGroup>
       </form>
     </FormProvider>
   );
+}
+
+function getSubmitLabel({ has_account, is_owner }: InvitePreview) {
+  if (has_account) return 'Accept invite';
+  return is_owner ? 'Set password' : 'Create account';
 }

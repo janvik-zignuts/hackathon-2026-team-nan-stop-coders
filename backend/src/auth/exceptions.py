@@ -15,6 +15,14 @@ class InvalidCredentialsError(UnauthorizedError):
     message = AuthMessage.INVALID_CREDENTIALS
 
 
+class AdminLoginNeededError(PermissionDeniedError):
+    message = AuthMessage.USE_ADMIN_LOGIN
+
+
+class OrganisationLoginNeededError(PermissionDeniedError):
+    message = AuthMessage.USE_ORGANISATION_LOGIN
+
+
 class WrongCurrentPasswordError(AppError):
     # Not 401: the frontend would refresh the session and send the password again
     message = AuthMessage.WRONG_CURRENT_PASSWORD

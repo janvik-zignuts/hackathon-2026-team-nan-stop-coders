@@ -18,6 +18,7 @@ from src.auth.schemas import (
     PersonName,
     RoleSummary,
 )
+from src.billing.schemas import PlanRead
 from src.organisations.constants import InviteStatus, MembershipStatus
 from src.schemas import IdStr
 
@@ -52,6 +53,12 @@ Phone = Annotated[
     | None,
     BeforeValidator(_clean_optional),
 ]
+RequiredPhone = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, max_length=40, pattern=r"^\+?[0-9 ().-]{5,}$"
+    ),
+]
 RoleName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
 ]
@@ -77,24 +84,52 @@ def reject_null(value: object) -> object:
 
 
 class OrganisationDetails(BaseModel):
-    """What is known about a company when it joins."""
+    """The company, separate from the person who manages it."""
 
-    organisation_name: OrganisationName = Field(description="Company name")
+    name: OrganisationName = Field(description="Company name")
+    email: EmailAddress = Field(
+        description="Company contact email. No link is sent here, and nobody logs in "
+        "with it",
+        examples=["contact@example.com"],
+    )
+    phone: RequiredPhone = Field(
+        description="Company phone number", examples=["+91 98765 43210"]
+    )
     industry: Industry = Field(default="", description="Type of business; may be empty")
     website: Website = Field(
         description="Company website; https:// is added when it is missing",
         default=None,
         examples=["https://example.com"],
     )
-    phone: Phone = Field(
-        description="Company phone number", default=None, examples=["+91 98765 43210"]
+
+
+class AdminDetails(BaseModel):
+    """The first admin of a company, who becomes its owner."""
+
+    name: PersonName = Field(description="Full name", examples=["Asha Example"])
+    email: EmailAddress = Field(
+        description="Login email. The link to set the password is sent here",
+        examples=["asha@example.com"],
+    )
+    phone: RequiredPhone = Field(
+        description="The admin's own contact number", examples=["+91 98765 43211"]
     )
 
 
-class RegisterRequest(OrganisationDetails):
-    name: PersonName = Field(description="The person who becomes the owner")
-    email: EmailAddress = Field(description="Login email of the owner")
-    password: NewPassword = Field(description="Password for the owner's new account")
+class RegisterRequest(BaseModel):
+    organisation: OrganisationDetails = Field(description="The company")
+    admin: AdminDetails = Field(description="The person who becomes the owner")
+
+
+class OrganisationRegistered(BaseModel):
+    set_password_link: str = Field(
+        description="Open this next. It is the same link as in the email, is shown only "
+        "in this answer, and works once"
+    )
+    expires_at: datetime = Field(description="When the link stops working")
+    email_sent: bool = Field(
+        description="False: the email was not sent, so this link is the only way on"
+    )
 
 
 class InvitePreviewRequest(BaseModel):
@@ -104,13 +139,16 @@ class InvitePreviewRequest(BaseModel):
 class InvitePreview(BaseModel):
     organisation_name: str = Field(description="Organisation the person is invited to")
     email: str = Field(description="Email the invite is for")
+    name: str | None = Field(
+        description="Name given for the owner; null for a team invite"
+    )
     role_name: str = Field(description="Role the person gets when they accept")
     is_owner: bool = Field(
         description="True when this person will own the organisation"
     )
     has_account: bool = Field(
-        description="True: ask for the existing password. False: ask for a name and a "
-        "new password"
+        description="True: ask for the existing password. False: ask for a new password, "
+        "and for a name if `name` is null"
     )
     expires_at: datetime = Field(description="When the link stops working")
 
@@ -118,7 +156,9 @@ class InvitePreview(BaseModel):
 class InviteAcceptRequest(BaseModel):
     token: LinkToken = Field(description="Token from the invite link")
     name: PersonName | None = Field(
-        default=None, description="Required for a new account, otherwise ignored"
+        default=None,
+        description="Needed for a new account when the preview has no `name`. Replaces "
+        "that name if sent; ignored for an existing account",
     )
     password: NewPassword = Field(
         description="New password, or the existing one if the email has an account"
@@ -281,6 +321,8 @@ class OrganisationRead(BaseModel):
     industry: str = Field(description="Type of business; may be empty")
     website: str | None = Field(description="Company website; null if not set")
     phone: str | None = Field(description="Company phone number; null if not set")
+    email: str | None = Field(description="Company contact email; null if not set")
+    plan: PlanRead | None = Field(description="Current plan; null if it has none")
     brand_colour: str = Field(
         description="Hex colour of their workspace; empty if not set"
     )
@@ -288,8 +330,8 @@ class OrganisationRead(BaseModel):
     locale: str = Field(description="Language and format, such as `en-IN`")
 
 
-class OrganisationUpdate(BaseModel):
-    """Every field is optional. Only `website` and `phone` may be null, to clear them."""
+class OrganisationDetailsUpdate(BaseModel):
+    """Every field is optional. `website`, `email` and `phone` may be null, to clear them."""
 
     name: OrganisationName | None = Field(default=None, description="Organisation name")
     industry: Industry | None = Field(
@@ -302,6 +344,16 @@ class OrganisationUpdate(BaseModel):
     phone: Phone = Field(
         default=None, description="Company phone number; null clears it"
     )
+    email: EmailAddress | None = Field(
+        default=None, description="Company contact email; null clears it"
+    )
+
+    _details_not_null = field_validator("name", "industry", mode="before")(reject_null)
+
+
+class OrganisationUpdate(OrganisationDetailsUpdate):
+    """Also the workspace settings, which cannot be null."""
+
     brand_colour: (
         Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
         | Literal[""]
@@ -322,9 +374,9 @@ class OrganisationUpdate(BaseModel):
         examples=["en-IN"],
     )
 
-    _not_null = field_validator(
-        "name", "industry", "brand_colour", "timezone", "locale", mode="before"
-    )(reject_null)
+    _not_null = field_validator("brand_colour", "timezone", "locale", mode="before")(
+        reject_null
+    )
 
     @field_validator("timezone")
     @classmethod

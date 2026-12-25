@@ -1,9 +1,9 @@
 'use client';
 
 import type { ComponentProps } from 'react';
-import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
+import { notify } from '@/lib/notify';
 import type { AccountType } from '@/lib/rbac/roles';
 import { LOGIN_PATHS } from '@/lib/rbac/routes';
 
@@ -25,7 +25,7 @@ export function LogoutButton({ accountType, children = 'Log out', ...props }: Lo
       onClick={() =>
         logout.mutate(undefined, {
           onSuccess: () => window.location.assign(LOGIN_PATHS[accountType]),
-          onError: (error) => toast.error(error.message),
+          onError: (error) => notify.danger(error.message),
         })
       }
     >

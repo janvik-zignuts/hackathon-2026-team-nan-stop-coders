@@ -1,17 +1,20 @@
 import * as z from 'zod';
 
+import { emailField } from '@/lib/forms/emailField';
+import { organisationAndAdminShape, organisationName, requiredText } from '@/lib/forms/organisationFields';
+
 import type { InvitePreview } from './types';
 
 // The API's limits for a new password (`PASSWORD_MIN_LENGTH` and `PASSWORD_MAX_LENGTH` in the backend).
 export const NEW_PASSWORD_MIN_LENGTH = 8;
 const NEW_PASSWORD_MAX_LENGTH = 128;
 
-const requiredText = (message: string) => z.string().trim().min(1, message).max(200, 'Use 200 characters or fewer.');
-
-const organisationName = requiredText('Enter the organisation name.');
 const personName = requiredText('Enter your full name.');
-const email = z.email('Enter a valid email, such as name@company.com.');
-const existingPassword = z.string().min(1, 'Enter your password.');
+const email = emailField('Enter your email.');
+const existingPassword = z
+  .string()
+  .min(1, 'Enter your password.')
+  .max(NEW_PASSWORD_MAX_LENGTH, `Use ${NEW_PASSWORD_MAX_LENGTH} characters or fewer.`);
 const newPassword = z
   .string()
   .min(NEW_PASSWORD_MIN_LENGTH, `Use at least ${NEW_PASSWORD_MIN_LENGTH} characters.`)
@@ -22,35 +25,62 @@ export const loginSchema = z.object({ email, password: existingPassword });
 export type LoginInput = z.infer<typeof loginSchema>;
 export const loginFields = loginSchema.keyof().options;
 
-// The API adds https:// to a website without it, and reads an empty optional value as "not given".
-export const registerSchema = z.object({
-  organisation_name: organisationName,
-  name: personName,
-  email,
-  password: newPassword,
-  industry: z.string().trim().max(200, 'Use 200 characters or fewer.'),
-  website: z
-    .string()
-    .trim()
-    .max(192, 'Use a shorter web address.')
-    .regex(/^$|^(?:https?:\/\/)?[^\s/:]+\.[^\s/:]+(?:[/:?#]\S*)?$/, 'Enter a web address, such as example.com.'),
-  phone: z
-    .string()
-    .trim()
-    .max(40, 'Use 40 characters or fewer.')
-    .regex(/^$|^\+?[0-9 ().-]{5,}$/, 'Enter a phone number, such as +91 98765 43210.'),
-});
+export const registerSchema = z.object(organisationAndAdminShape);
 
 export type RegisterInput = z.infer<typeof registerSchema>;
-export const registerFields = registerSchema.keyof().options;
+
+export const forgotPasswordSchema = z.object({ email });
+
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+export const forgotPasswordFields = forgotPasswordSchema.keyof().options;
+
+// The repeat is only checked here: the API takes a new password once.
+const newPasswordPair = {
+  new_password: newPassword,
+  confirm_password: z.string().min(1, 'Type the new password again.'),
+};
+const isRepeated = ({ new_password, confirm_password }: { new_password: string; confirm_password: string }) =>
+  !confirm_password || new_password === confirm_password;
+const mismatch = { path: ['confirm_password'], message: 'The passwords do not match.' };
+
+export const resetPasswordSchema = z.object(newPasswordPair).refine(isRepeated, mismatch);
+
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+export const resetPasswordFields = ['new_password'] as const satisfies readonly (keyof ResetPasswordInput)[];
+
+export const changePasswordSchema = z
+  .object({
+    current_password: z
+      .string()
+      .min(1, 'Enter your current password.')
+      .max(NEW_PASSWORD_MAX_LENGTH, `Use ${NEW_PASSWORD_MAX_LENGTH} characters or fewer.`),
+    ...newPasswordPair,
+  })
+  .refine(isRepeated, mismatch);
+
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+export const changePasswordFields = [
+  'current_password',
+  'new_password',
+] as const satisfies readonly (keyof ChangePasswordInput)[];
+
+export const profileSchema = z.object({ name: personName });
+
+export type ProfileInput = z.infer<typeof profileSchema>;
+export const profileFields = profileSchema.keyof().options;
 
 export type JoinInput = { organisation_name: string; name: string; password: string };
 export const joinFields = ['organisation_name', 'name', 'password'] as const satisfies readonly (keyof JoinInput)[];
 
 /** The invite decides which fields the form shows. The others are not checked. */
-export const createJoinSchema = ({ is_owner, has_account }: Pick<InvitePreview, 'is_owner' | 'has_account'>) =>
+export const createJoinSchema = ({
+  is_owner,
+  has_account,
+  name,
+}: Pick<InvitePreview, 'is_owner' | 'has_account' | 'name'>) =>
   z.object({
     organisation_name: is_owner ? organisationName : z.string(),
-    name: has_account ? z.string() : personName,
-    password: has_account ? existingPassword : newPassword,
+    name: has_account || name ? z.string() : personName,
+    // Accepting an invite checks the length of an existing password too, unlike logging in.
+    password: has_account ? existingPassword.pipe(newPassword) : newPassword,
   });

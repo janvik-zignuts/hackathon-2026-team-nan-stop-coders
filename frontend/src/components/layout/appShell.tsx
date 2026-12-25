@@ -1,62 +1,49 @@
-import Link from 'next/link';
-import type { ReactNode } from 'react';
+'use client';
 
+import { useState, type CSSProperties, type ReactNode } from 'react';
+
+import { AppSidebar, type SidebarItem } from '@/components/layout/appSidebar';
 import { Logo } from '@/components/logo';
-import { cn } from '@/lib/utils';
+import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 
 type AppShellProps = {
-  /** Shown beside the product name, such as the organisation. */
+  /** Shown under the product name, such as the organisation. */
   context: string;
-  navItems: readonly { href: string; label: string }[];
+  navItems: readonly SidebarItem[];
   currentHref?: string;
-  /** Right side of the header: the user and account actions. */
+  /** Bottom of the sidebar: the user and account actions. */
   account: ReactNode;
   children: ReactNode;
 };
 
-/** Header, navigation and main area for signed-in pages. */
+const SIZES = { '--sidebar-width': '18rem', '--sidebar-width-icon': '4.5rem' } as CSSProperties;
+
+// `SidebarProvider` saves this cookie but does not read it. The shell only renders in the browser, after the
+// access check, so reading it here cannot cause a hydration mismatch.
+const wasCollapsed = () => typeof document !== 'undefined' && /(^|; )sidebar_state=false(;|$)/.test(document.cookie);
+
+/** Sidebar and main area for signed-in pages. */
 export function AppShell({ context, navItems, currentHref, account, children }: AppShellProps) {
+  const [defaultOpen] = useState(() => !wasCollapsed());
+
   return (
-    <div className="flex min-h-dvh flex-col">
+    <SidebarProvider defaultOpen={defaultOpen} style={SIZES} className="flex-col md:flex-row">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-card focus:p-3 focus:underline"
       >
         Skip to content
       </a>
-      <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b bg-card px-4 py-3 md:px-6">
-        <p className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <AppSidebar items={navItems} currentHref={currentHref} subtitle={context} footer={account} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center justify-between gap-3 border-b bg-card px-4 py-2 md:hidden">
           <Logo />
-          <span className="text-sm text-muted-foreground">{context}</span>
-        </p>
-        {account}
-      </header>
-      <div className="flex flex-1 flex-col md:flex-row">
-        <nav aria-label="Main" className="border-b bg-card p-3 md:w-56 md:shrink-0 md:border-e md:border-b-0">
-          <ul className="flex flex-wrap gap-1 md:flex-col">
-            {navItems.map(({ href, label }) => {
-              const isCurrent = href === currentHref;
-              return (
-                <li key={href}>
-                  <Link
-                    href={href}
-                    aria-current={isCurrent ? 'page' : undefined}
-                    className={cn(
-                      'flex min-h-11 items-center rounded-full px-4 font-bold transition-colors',
-                      isCurrent ? 'bg-sun-soft text-sun-foreground' : 'hover:bg-muted',
-                    )}
-                  >
-                    {label}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
+          <SidebarTrigger aria-label="Open menu" />
+        </header>
         <main id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col gap-6 p-4 outline-none md:p-8">
           {children}
         </main>
       </div>
-    </div>
+    </SidebarProvider>
   );
 }

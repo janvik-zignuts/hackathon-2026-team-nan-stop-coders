@@ -1,16 +1,24 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
-import { EmptyState } from '@/components/emptyState';
-import { PageHeader } from '@/components/pageHeader';
+import { OrganisationsHeader } from '@/features/organisations/components/organisationsHeader';
+import { OrganisationsSection } from '@/features/organisations/components/organisationsSection';
+import { OrganisationsTableSkeleton } from '@/features/organisations/components/organisationsTableView';
 
 export const metadata: Metadata = { title: 'Organisations' };
 
-// Placeholder: access rules work, the module itself is not built yet.
 export default function AdminOrganisationsPage() {
   return (
-    <>
-      <PageHeader title="Organisations" description="Organisations on the platform." />
-      <EmptyState title="Not built yet" description="Organisations will be listed here." />
-    </>
+    // Filters and the page number are read from the URL.
+    <Suspense
+      fallback={
+        <>
+          <OrganisationsHeader />
+          <OrganisationsTableSkeleton />
+        </>
+      }
+    >
+      <OrganisationsSection />
+    </Suspense>
   );
 }

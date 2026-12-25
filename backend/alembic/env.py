@@ -10,6 +10,7 @@ from src.attempts import models as attempts_models  # noqa: F401
 from src.audit import models as audit_models  # noqa: F401
 from src.auth import models as auth_models  # noqa: F401
 from src.background_jobs import models as background_jobs_models  # noqa: F401
+from src.billing import models as billing_models  # noqa: F401
 from src.campaigns import models as campaigns_models  # noqa: F401
 from src.candidate_portal import models as candidate_portal_models  # noqa: F401
 from src.candidates import models as candidates_models  # noqa: F401

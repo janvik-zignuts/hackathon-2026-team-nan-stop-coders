@@ -1,4 +1,4 @@
-"""Idempotent seed script for access modules and permissions.
+"""Idempotent seed script for access modules, permissions and the free plan.
 
 Run with: python -m scripts.seed
 
@@ -8,7 +8,7 @@ that were soft-deleted are not created again. Never insert dummy data here.
 
 Roles and enabled modules belong to one organisation, so they are created when an
 organisation joins. Organisations that joined before a starter role or one of its
-permissions existed get it here.
+permissions existed get it here. Organisations without a plan get the free one.
 """
 
 import asyncio
@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # Every domain is imported so SQLAlchemy can resolve links between tables
 from src.audit import models as audit_models  # noqa: F401
 from src.auth import models as auth_models  # noqa: F401
+from src.billing.constants import FREE_PLAN_CODE, FREE_PLAN_LIMITS, PlanStatus
+from src.billing.models import OrganisationPlan, Plan
 from src.database import async_session_factory
 from src.models import AuditedBase, generate_id
 from src.organisations.constants import STARTER_ROLES, RoleCode
@@ -145,10 +147,36 @@ async def seed_starter_roles(session: AsyncSession) -> None:
                     )
 
 
+async def seed_free_plan(session: AsyncSession) -> None:
+    """Add the free plan, and put organisations on it that have no active plan."""
+    plan = await get_or_create(
+        session,
+        Plan,
+        {"code": FREE_PLAN_CODE},
+        {
+            "name": "Free",
+            "description": "The plan every organisation starts on",
+            "limits": FREE_PLAN_LIMITS,
+        },
+    )
+    with_plan = select(OrganisationPlan.organisation_id).where(
+        OrganisationPlan.status == PlanStatus.ACTIVE,
+        OrganisationPlan.deleted_at.is_(None),
+    )
+    without_plan = await session.scalars(
+        select(Organisation.id).where(
+            Organisation.deleted_at.is_(None), Organisation.id.not_in(with_plan)
+        )
+    )
+    for organisation_id in without_plan.all():
+        session.add(OrganisationPlan(organisation_id=organisation_id, plan_id=plan.id))
+
+
 async def seed() -> None:
     async with async_session_factory() as session:
         await seed_modules(session)
         await seed_starter_roles(session)
+        await seed_free_plan(session)
         await session.commit()
 
 
