@@ -321,6 +321,7 @@ function JobFields({ index, title, onRemove }: { index: number; title: string; o
         name={`jobs.${index}.description`}
         label="Job description"
         rows={5}
+        className="field-sizing-fixed resize-none"
         readOnly={!canEdit}
       />
       <div className={PAIR}>

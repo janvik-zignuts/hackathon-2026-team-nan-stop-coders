@@ -131,8 +131,15 @@ export const urls = {
   TEAM: {
     MEMBERS: '/team/members',
     MEMBER: (id: string) => `/team/members/${encodeURIComponent(id)}`,
+    MEMBER_ROLES: (id: string) => `/team/members/${encodeURIComponent(id)}/roles`,
+    MEMBER_MODULES: (id: string) => `/team/members/${encodeURIComponent(id)}/modules`,
     INVITES: '/team/invites',
+    INVITE: (id: string) => `/team/invites/${encodeURIComponent(id)}`,
+    RENEW_INVITE: (id: string) => `/team/invites/${encodeURIComponent(id)}/renew`,
     ROLES: '/team/roles',
+    ROLE: (id: string) => `/team/roles/${encodeURIComponent(id)}`,
+    ROLE_PERMISSIONS: (id: string) => `/team/roles/${encodeURIComponent(id)}/permissions`,
+    ACCESS_OPTIONS: '/team/access-options',
   },
   CAMPAIGNS: {
     LIST: '/campaigns',

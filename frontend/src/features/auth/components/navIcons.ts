@@ -19,7 +19,7 @@ export const NAV_ICONS: Record<NavHref, NavIconName> = {
   '/candidates': 'users',
   '/templates': 'layers',
   '/discussions': 'message',
-  '/organisation': 'building',
+  '/team': 'userCog',
   '/billing': 'card',
 };
 

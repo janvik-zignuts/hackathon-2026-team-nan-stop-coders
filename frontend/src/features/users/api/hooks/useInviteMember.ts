@@ -1,6 +1,6 @@
-import { useMutation } from '@tanstack/react-query';
-
+import { userQueries } from '../usersQueries';
 import { usersService } from '../usersService';
 
-// No list to refresh: an invited person is not a member until they accept.
-export const useInviteMember = () => useMutation({ mutationFn: usersService.invite });
+import { useTeamMutation } from './useTeamMutation';
+
+export const useInviteMember = () => useTeamMutation(usersService.invite, [userQueries.invites()]);

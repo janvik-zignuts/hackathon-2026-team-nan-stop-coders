@@ -40,7 +40,7 @@ const MESSAGES = {
   invalid: {
     title: 'This invite link does not work',
     description:
-      'It may be incomplete or already used. Open the full link from your email, or ask the person who invited you for a new one.',
+      'It may be incomplete or already used. If you already set up your account, log in. Otherwise ask the person who invited you for a new link.',
     icon: <UnlinkIcon />,
   },
   inactive: {

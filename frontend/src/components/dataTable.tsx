@@ -13,7 +13,9 @@ export type DataTableColumn<Row> = {
   cell: (row: Row) => ReactNode;
   /** The column that names the row. Set it on one column. */
   isRowHeader?: boolean;
-  align?: 'start' | 'end';
+  align?: 'start' | 'center' | 'end';
+  /** A width class for the column, such as `w-[20%]`, so that it does not depend on what is in the rows. */
+  width?: string;
   /** The column of row actions. In the card layout it sits beside the row's name. */
   isActions?: boolean;
   /** The loading placeholder. Give it the shape of the cell, so nothing moves when the data arrives. */
@@ -39,7 +41,8 @@ type DataTableProps<Row> = {
   stackWhenNarrow?: boolean;
 };
 
-const alignClass = (align: DataTableColumn<unknown>['align']) => (align === 'end' ? 'text-right' : undefined);
+const ALIGN_CLASSES = { start: undefined, center: 'text-center', end: 'text-right' };
+const alignClass = (align: DataTableColumn<unknown>['align']) => ALIGN_CLASSES[align ?? 'start'];
 
 /** The one data table of the app, with its loading, error and empty states. Paging sits beside it, not inside. */
 export function DataTable<Row>({
@@ -79,7 +82,7 @@ export function DataTable<Row>({
   const rowCount = data?.length || skeletonRows;
 
   const skeletonOf = ({ align, skeleton }: DataTableColumn<Row>) => (
-    <div className={cn('flex flex-col gap-2', align === 'end' && 'items-end')}>
+    <div className={cn('flex flex-col gap-2', align === 'end' && 'items-end', align === 'center' && 'items-center')}>
       {skeleton ?? <Skeleton className="h-4 w-24" />}
     </div>
   );
@@ -115,8 +118,8 @@ export function DataTable<Row>({
         <TableCaption className="sr-only">{caption}</TableCaption>
         <TableHeader className="bg-muted">
           <TableRow>
-            {columns.map(({ id, header, align }) => (
-              <TableHead key={id} className={cn('h-12', alignClass(align))}>
+            {columns.map(({ id, header, align, width }) => (
+              <TableHead key={id} className={cn('h-12', alignClass(align), width)}>
                 {header}
               </TableHead>
             ))}

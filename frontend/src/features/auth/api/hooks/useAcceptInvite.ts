@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 
+import { ApiError } from '@/lib/api/errors';
 import type { Session } from '@/lib/auth/types';
 
 import type { JoinInput } from '../../schema';
@@ -22,13 +23,23 @@ export type JoinResult = {
  */
 async function join({ token, invite, values }: Variables): Promise<JoinResult> {
   const { password } = values;
-  await authService.acceptInvite({
-    token,
-    password,
-    name: invite.has_account || invite.name ? undefined : values.name,
-  });
+  const logIn = () => authService.login({ email: invite.email, password, portal: 'organisation' }).catch(() => null);
 
-  const session = await authService.login({ email: invite.email, password, portal: 'organisation' }).catch(() => null);
+  let session: Session | null;
+  try {
+    await authService.acceptInvite({
+      token,
+      password,
+      name: invite.has_account || invite.name ? undefined : values.name,
+    });
+    session = await logIn();
+  } catch (error) {
+    // The invite may have been used by an earlier try whose answer never arrived, or in another tab.
+    // If this password opens that organisation, the account is there and the person is done.
+    const mayBeUsed = error instanceof ApiError && (error.status === 0 || error.status === 404);
+    session = mayBeUsed ? await logIn() : null;
+    if (session?.organisation?.name !== invite.organisation_name) throw error;
+  }
   const name = values.organisation_name;
   if (!session?.organisation || !invite.is_owner || name === invite.organisation_name) {
     return { session, isRenameFailed: false };
