@@ -8,3 +8,6 @@ venv/
 .mypy_cache/
 .ruff_cache/
 *.log
+
+# Built live docs page
+.live-docs/

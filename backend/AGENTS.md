@@ -8,7 +8,7 @@ Automated testing happens only when the developer explicitly asks for it. A requ
 
 - Do not run `pytest`, unit, integration, end-to-end or automated API tests, and do not trigger a test suite after a change.
 - Do not write test cases.
-- Do not start the application or send API requests just to test, without explicit permission.
+- Do not start the application or send API requests just to test, without explicit permission. Building the live docs or an OpenAPI snapshot only imports the code, so it is allowed.
 - Check work by reading the code and running static checks, such as linting and searching, which do not execute the application.
 - Never claim that tests passed, or that something was verified by running it, unless that happened.
 
@@ -22,6 +22,12 @@ Before creating, changing or reviewing any FastAPI code, load the first two skil
 Also load the third when a change affects the API or its frontend integration: endpoints, schemas, validation, errors, authentication, permissions, frontend API calls or external providers. This includes frontend-only integration work.
 
 - `verviq-api-integration-docs`: integration notes and OpenAPI descriptions, updated in the same change as the code
+
+Also load the fourth when a change touches an API, a schema, a model or a migration:
+
+- `verviq-live-docs`: the team's one shared API and database artifact, linked in `docs/live-docs.json`
+
+On a feature branch, prepare its content but never publish it. It is updated only from `develop`, after the merge. Never create another documentation artifact.
 
 If your tool cannot load skills, read the files directly: `.agents/skills/<skill-name>/SKILL.md`.
 
@@ -65,7 +71,7 @@ Run the static checks in the skills you loaded and fix problems your change intr
 - Database schema changes
 - Migration commands to run
 - New environment variables
-- Frontend integration changes
+- Frontend integration changes, and whether the live docs artifact needs an update after the merge
 - Pending dependencies, known limitations and possible conflicts
 - Testing status: Not executed as per development instructions.
 
