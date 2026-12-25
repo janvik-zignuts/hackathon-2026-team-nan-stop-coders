@@ -5,11 +5,11 @@ from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import AsyncEngine, async_engine_from_config
 
+from src.audit import models as audit_models  # noqa: F401
+from src.auth import models as auth_models  # noqa: F401
 from src.config import settings
 from src.models import Base
-
-# Import each domain's models here so Alembic sees them in Base.metadata, e.g.:
-# from src.auth import models as auth_models  # noqa: F401
+from src.organisations import models as organisations_models  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
@@ -17,6 +17,7 @@ config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
+# A new domain needs its models imported above, or Alembic cannot see its tables
 target_metadata = Base.metadata
 
 
