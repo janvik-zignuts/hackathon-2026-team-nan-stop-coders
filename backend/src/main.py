@@ -6,10 +6,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from src.attempts.router import router as attempts_router
 from src.auth.dependencies import verify_origin
 from src.auth.exceptions import SessionEndedError, session_ended_handler
 from src.auth.router import router as auth_router
 from src.background_jobs.router import router as background_jobs_router
+from src.campaigns.router import router as campaigns_router
+from src.candidate_portal.router import candidate_router, public_router, team_router
+from src.candidates.router import router as candidates_router
 from src.config import settings
 from src.constants import ResponseMessage
 from src.database import check_database_connection, engine
@@ -22,8 +26,13 @@ from src.exceptions import (
     validation_exception_handler,
 )
 from src.files.router import router as files_router
+from src.interviews.router import router as interviews_router
+from src.messages.router import router as messages_router
 from src.organisations.router import router as organisations_router
 from src.platform_admin.router import router as platform_admin_router
+from src.questions.router import router as questions_router
+from src.reports.router import router as reports_router
+from src.reviews.router import router as reviews_router
 from src.schemas import ApiResponse
 
 logging.basicConfig(level=logging.INFO)
@@ -78,4 +87,15 @@ api_v1.include_router(organisations_router)
 api_v1.include_router(platform_admin_router)
 api_v1.include_router(files_router)
 api_v1.include_router(background_jobs_router)
+api_v1.include_router(campaigns_router)
+api_v1.include_router(questions_router)
+api_v1.include_router(candidates_router)
+api_v1.include_router(reports_router)
+api_v1.include_router(reviews_router)
+api_v1.include_router(messages_router)
+api_v1.include_router(team_router)
+api_v1.include_router(public_router)
+api_v1.include_router(candidate_router)
+api_v1.include_router(attempts_router)
+api_v1.include_router(interviews_router)
 app.include_router(api_v1)

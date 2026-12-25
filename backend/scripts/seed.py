@@ -7,7 +7,8 @@ running this twice changes nothing. Existing rows are never overwritten, and row
 that were soft-deleted are not created again. Never insert dummy data here.
 
 Roles and enabled modules belong to one organisation, so they are created when an
-organisation joins, not here.
+organisation joins. Organisations that joined before a starter role or one of its
+permissions existed get it here.
 """
 
 import asyncio
@@ -20,8 +21,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import models as audit_models  # noqa: F401
 from src.auth import models as auth_models  # noqa: F401
 from src.database import async_session_factory
-from src.models import AuditedBase
-from src.organisations.models import AccessModule, Permission
+from src.models import AuditedBase, generate_id
+from src.organisations.constants import STARTER_ROLES, RoleCode
+from src.organisations.models import (
+    AccessModule,
+    Organisation,
+    OrganisationRole,
+    Permission,
+    RolePermission,
+)
 
 # (code, name, is_core, actions), in menu order
 MODULES: list[tuple[str, str, bool, tuple[str, ...]]] = [
@@ -31,7 +39,7 @@ MODULES: list[tuple[str, str, bool, tuple[str, ...]]] = [
         "candidates",
         "Candidates",
         False,
-        ("read", "create", "update", "delete", "invite"),
+        ("read", "create", "update", "delete", "invite", "review"),
     ),
     (
         "templates",
@@ -80,9 +88,67 @@ async def seed_modules(session: AsyncSession) -> None:
             )
 
 
+async def seed_starter_roles(session: AsyncSession) -> None:
+    """Add starter roles and their permissions that existing organisations lack."""
+    permissions = {
+        row.code: row.id
+        for row in await session.scalars(
+            select(Permission).where(Permission.deleted_at.is_(None))
+        )
+    }
+    organisation_ids = list(
+        await session.scalars(
+            select(Organisation.id).where(Organisation.deleted_at.is_(None))
+        )
+    )
+    # Deleted rows count too, so access that was taken away is not given again
+    granted = {
+        (role_id, permission_id)
+        for role_id, permission_id in await session.execute(
+            select(RolePermission.role_id, RolePermission.permission_id)
+        )
+    }
+    roles = list(await session.scalars(select(OrganisationRole)))
+    for organisation_id in organisation_ids:
+        own = [role for role in roles if role.organisation_id == organisation_id]
+        by_code = {role.code: role for role in own if role.code}
+        names = {role.name.lower() for role in own if role.deleted_at is None}
+        wanted = [
+            (by_code.get(RoleCode.ORGANISATION_ADMIN), frozenset(permissions)),
+        ]
+        for code, name, description, codes in STARTER_ROLES:
+            role = by_code.get(code)
+            # A custom role may already use the name
+            if role is None and name.lower() not in names:
+                role = OrganisationRole(
+                    id=generate_id(),
+                    organisation_id=organisation_id,
+                    code=code,
+                    name=name,
+                    description=description,
+                    is_system=True,
+                )
+                session.add(role)
+                await session.flush()
+            wanted.append((role, codes))
+        for role, codes in wanted:
+            if role is None or role.deleted_at is not None:
+                continue
+            for code in codes:
+                if (role.id, permissions[code]) not in granted:
+                    session.add(
+                        RolePermission(
+                            organisation_id=organisation_id,
+                            role_id=role.id,
+                            permission_id=permissions[code],
+                        )
+                    )
+
+
 async def seed() -> None:
     async with async_session_factory() as session:
         await seed_modules(session)
+        await seed_starter_roles(session)
         await session.commit()
 
 
