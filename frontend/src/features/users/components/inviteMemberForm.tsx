@@ -39,7 +39,14 @@ export function InviteMemberForm({ onInvited }: { onInvited: (invite: InviteLink
     <FormProvider {...form}>
       <form method="post" noValidate onSubmit={form.handleSubmit(onSubmit)}>
         <FieldGroup>
-          <TextField<InviteMemberInput> name="email" type="email" label="Work email" autoComplete="off" required />
+          <TextField<InviteMemberInput>
+            name="email"
+            type="email"
+            label="Work email"
+            placeholder="you@company.com"
+            autoComplete="off"
+            required
+          />
           <Controller
             control={form.control}
             name="role_id"

@@ -1,0 +1,454 @@
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Annotated, Self
+
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+
+from src.background_jobs import schemas as job_schemas
+from src.campaigns.constants import (
+    JOB_DESCRIPTION_MAX_LENGTH,
+    MAX_SKILLS,
+    NAME_MAX_LENGTH,
+    ApprovalPart,
+    CampaignStatus,
+    CampaignTemplate,
+    FirstStepAccess,
+    Monitoring,
+    SetupStep,
+    SkillNeed,
+    StepKind,
+)
+from src.schemas import IdStr
+
+
+def _remove_null_characters(value: object) -> object:
+    # PostgreSQL cannot save them, and text pasted from a PDF can hold some
+    return value.replace("\x00", "") if isinstance(value, str) else value
+
+
+SkillName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX_LENGTH),
+    BeforeValidator(_remove_null_characters),
+]
+RuleValue = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
+    BeforeValidator(_remove_null_characters),
+]
+GuideText = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=1000),
+    BeforeValidator(_remove_null_characters),
+]
+Year = Annotated[int, Field(ge=1950, le=2100)]
+Percent = Annotated[int, Field(ge=0, le=100)]
+LoadedVersion = Annotated[
+    AwareDatetime,
+    Field(
+        description="`setup.updated_at` exactly as received, without shortening it. "
+        "409 when someone else saved in the meantime"
+    ),
+]
+
+
+# Notices
+
+
+class NoticeSection(BaseModel):
+    heading: str
+    items: list[str]
+
+
+class Notice(BaseModel):
+    title: str
+    version: int = Field(
+        description="A candidate accepts a version. A higher one must be accepted again"
+    )
+    sections: list[NoticeSection]
+
+
+class StepNotice(BaseModel):
+    step_id: str
+    kind: StepKind
+    notice: Notice
+
+
+class CampaignNotice(BaseModel):
+    data_notice: Notice = Field(description="Read before applying")
+    steps: list[StepNotice] = Field(description="Read before each step starts")
+
+
+# Templates and list
+
+
+class TemplateStep(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: StepKind
+    minutes: int
+    weight: int = Field(description="Share of the overall score in percent")
+    pass_mark: int
+
+
+class TemplateRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    code: CampaignTemplate = Field(description="Send it to `POST /campaigns`")
+    title: str
+    notes: str
+    steps: list[TemplateStep]
+
+
+class TemplateList(BaseModel):
+    items: list[TemplateRead]
+
+
+class CampaignListItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str = Field(description="Can be empty while a draft")
+    template: CampaignTemplate
+    openings: int
+    opens_on: date | None = Field(description="In the organisation's timezone")
+    closes_on: date | None = Field(description="In the organisation's timezone")
+    status: CampaignStatus
+    setup_step: int = Field(description="Setup screen a draft reopens at, 0 to 3")
+    candidate_count: int = Field(
+        description="People who applied, without those whose data was deleted"
+    )
+    created_at: datetime
+
+
+# One campaign
+
+
+class StepRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    kind: StepKind
+    position: int = Field(description="0 for the first step")
+    minutes: int
+    weight: int = Field(description="Share of the overall score in percent")
+    pass_mark: int = Field(description="Only adds a label. It never moves anyone")
+    monitoring: Monitoring
+    notice_version: int = Field(description="Goes up when monitoring changes")
+
+
+class ScoreGuide(BaseModel):
+    """What each score means."""
+
+    low: GuideText = ""
+    middle: GuideText = ""
+    high: GuideText = ""
+
+
+class SkillRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    need: SkillNeed
+    weight: int = Field(description="Share in percent. All skills together make 100")
+    reason: str = Field(description="Why AI suggested it. Empty when a person added it")
+    score_guide: ScoreGuide
+    position: int
+
+
+class RuleRead(BaseModel):
+    """Null and empty lists do not matter."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    degrees: list[str] = []
+    year_from: int | None = None
+    year_to: int | None = None
+    min_marks: float | None = None
+    min_experience: float | None = None
+    locations: list[str] = []
+
+
+class PersonRead(BaseModel):
+    id: str = Field(description="User ID")
+    name: str
+
+
+class ApprovalRead(BaseModel):
+    part: ApprovalPart
+    approved_by: PersonRead
+    approved_at: datetime
+
+
+class CampaignSetup(BaseModel):
+    """Everything for the setup and settings screens."""
+
+    job_description: str = Field(description="Plain text. Never show it as HTML")
+    setup_step: int = Field(description="Setup screen to reopen, 0 to 3")
+    first_step_access: FirstStepAccess = Field(
+        description="`open`: start at once. `approval`: wait for a person"
+    )
+    skills: list[SkillRead]
+    rules: RuleRead
+    approvals: list[ApprovalRead] = Field(
+        description="Only approved parts. A part that is not here still needs approval"
+    )
+    monitoring: Monitoring | None = Field(
+        description="The choice for every step. Null when there is no step"
+    )
+    reviewers: list[PersonRead] = Field(description="Teammates who rate candidates")
+    public_slug: str | None = Field(description="Null until published")
+    public_url: str | None = Field(description="Apply page to share. Null until then")
+    copied_from_id: str | None
+    published_at: datetime | None
+    closed_at: datetime | None
+    is_locked: bool = Field(
+        description="Someone has started: skills, steps and questions are read only"
+    )
+    has_applications: bool = Field(
+        description="Someone applied: a published campaign keeps its name and job "
+        "description"
+    )
+    suggestions_simulated: bool = Field(
+        description="The last suggestions came from a prepared template, not from AI"
+    )
+    suggestion_job: job_schemas.JobRead | None = Field(
+        description="The latest request for suggestions, or null"
+    )
+    updated_at: datetime = Field(
+        description="Send it back, unchanged, with the next save"
+    )
+
+
+class CampaignRead(BaseModel):
+    id: str
+    name: str
+    template: CampaignTemplate
+    openings: int
+    opens_on: date | None
+    closes_on: date | None
+    status: CampaignStatus
+    created_at: datetime
+    steps: list[StepRead]
+    rules_in_words: list[str] = Field(
+        description="Who can apply, one line for each rule. Empty when nothing matters"
+    )
+    setup: CampaignSetup | None = Field(
+        description="Null for people without `campaigns.update`"
+    )
+
+
+# Requests
+
+
+class CampaignCreate(BaseModel):
+    template: CampaignTemplate
+
+
+class CampaignUpdate(BaseModel):
+    """Send only what changed. A draft accepts incomplete values."""
+
+    updated_at: LoadedVersion
+    name: (
+        Annotated[
+            str,
+            StringConstraints(strip_whitespace=True, max_length=NAME_MAX_LENGTH),
+            BeforeValidator(_remove_null_characters),
+        ]
+        | None
+    ) = None
+    job_description: (
+        Annotated[
+            str,
+            StringConstraints(max_length=JOB_DESCRIPTION_MAX_LENGTH),
+            BeforeValidator(_remove_null_characters),
+        ]
+        | None
+    ) = None
+    openings: Annotated[int, Field(ge=1, le=100_000)] | None = None
+    opens_on: date | None = Field(default=None, description="Null only in a draft")
+    closes_on: date | None = Field(default=None, description="Null only in a draft")
+    setup_step: Annotated[int, Field(ge=0, le=3)] | None = Field(
+        default=None, description="Can be saved in every status"
+    )
+    first_step_access: FirstStepAccess | None = None
+
+    @field_validator(
+        "name",
+        "job_description",
+        "openings",
+        "setup_step",
+        "first_step_access",
+        mode="before",
+    )
+    @classmethod
+    def _not_null(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Must not be null.")
+        return value
+
+
+class SkillInput(BaseModel):
+    id: IdStr | None = Field(default=None, description="Left out for a new skill")
+    name: SkillName
+    need: SkillNeed
+    weight: Percent
+    score_guide: ScoreGuide | None = Field(
+        default=None, description="Left out or null keeps the saved text"
+    )
+
+
+class SkillsUpdate(BaseModel):
+    updated_at: LoadedVersion
+    skills: list[SkillInput] = Field(
+        max_length=MAX_SKILLS,
+        description="The full list in order. A saved skill that is not in it is "
+        "removed, together with its questions",
+    )
+
+
+class RulesUpdate(BaseModel):
+    """The full set of rules. Left out, null and empty do not matter."""
+
+    updated_at: LoadedVersion
+    degrees: list[RuleValue] = Field(default=[], max_length=30)
+    year_from: Year | None = None
+    year_to: Year | None = None
+    min_marks: (
+        Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)] | None
+    ) = None
+    min_experience: (
+        Annotated[Decimal, Field(ge=0, le=60, max_digits=3, decimal_places=1)] | None
+    ) = None
+    locations: list[RuleValue] = Field(default=[], max_length=30)
+
+    @field_validator("degrees", "locations")
+    @classmethod
+    def _no_repeats(cls, values: list[str]) -> list[str]:
+        unique: dict[str, str] = {}
+        for value in values:
+            unique.setdefault(value.lower(), value)
+        return list(unique.values())
+
+    @field_validator("year_to")
+    @classmethod
+    def _year_order(cls, value: int | None, info: ValidationInfo) -> int | None:
+        year_from = info.data.get("year_from")
+        if value is not None and year_from is not None and value < year_from:
+            raise ValueError("Must be the same as the first year, or later.")
+        return value
+
+
+class StepInput(BaseModel):
+    kind: StepKind
+    minutes: Annotated[int, Field(ge=5, le=90)]
+    weight: Percent = Field(description="With one step this is always saved as 100")
+    pass_mark: Percent
+
+
+class StepsUpdate(BaseModel):
+    updated_at: LoadedVersion
+    steps: list[StepInput] = Field(
+        min_length=1,
+        max_length=2,
+        description="The full list. The online test always comes first",
+    )
+
+    @model_validator(mode="after")
+    def _one_of_each(self) -> Self:
+        if len({step.kind for step in self.steps}) < len(self.steps):
+            raise ValueError("Each kind of step can be used once.")
+        return self
+
+
+class ApprovalCreate(BaseModel):
+    updated_at: AwareDatetime | None = Field(
+        default=None,
+        description="`setup.updated_at` as received, so that nobody approves a change "
+        "they have not seen. Without it the saved version is approved",
+    )
+
+
+class MonitoringUpdate(BaseModel):
+    monitoring: Monitoring
+
+
+class ReviewersUpdate(BaseModel):
+    user_ids: list[IdStr] = Field(
+        max_length=200, description="The full list. An empty list removes everyone"
+    )
+
+
+class StatusUpdate(BaseModel):
+    status: CampaignStatus = Field(
+        description="`paused`, `published` (resume) or `closed`. A closed campaign "
+        "cannot open again"
+    )
+
+
+# Other answers
+
+
+class ReviewerOption(BaseModel):
+    id: str = Field(description="User ID, for `user_ids`")
+    name: str
+    roles: list[str] = Field(description="Names of the person's roles")
+
+
+class ReviewerOptions(BaseModel):
+    items: list[ReviewerOption]
+
+
+class MissingItem(BaseModel):
+    step: SetupStep = Field(description="Setup screen that fixes it")
+    text: str
+
+
+class MissingItems(BaseModel):
+    missing: list[MissingItem] = Field(description="Empty when it can be published")
+
+
+class QrCode(BaseModel):
+    svg: str = Field(description="An `<svg>` element without a fixed size")
+
+
+class StageCounts(BaseModel):
+    applied: int = 0
+    test: int = 0
+    interview: int = 0
+    selected: int = 0
+    rejected: int = 0
+
+
+class SourceCounts(BaseModel):
+    link: int = 0
+    upload: int = 0
+
+
+class CampaignProgress(BaseModel):
+    """People whose data was deleted are not counted."""
+
+    applied: int = Field(description="Everyone who applied or was uploaded")
+    tested: int | None = Field(
+        description="People who finished the online test, whatever happened later. "
+        "Null when the campaign has no test"
+    )
+    interviewed: int | None = Field(
+        description="People who finished the AI interview, whatever happened later. "
+        "Null when the campaign has no interview"
+    )
+    selected: int
+    on_hold: int = Field(description="People on hold who are not decided yet")
+    stages: StageCounts = Field(description="Where people are now")
+    sources: SourceCounts = Field(description="Where people come from")

@@ -9,7 +9,11 @@ from pydantic import (
     StringConstraints,
 )
 
-from src.auth.constants import PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH
+from src.auth.constants import (
+    PASSWORD_MAX_LENGTH,
+    PASSWORD_MIN_LENGTH,
+    LoginPortal,
+)
 
 EmailAddress = Annotated[
     str,
@@ -57,12 +61,19 @@ class LoginRequest(BaseModel):
         description="Upper and lower case are treated the same",
         examples=["asha@example.com"],
     )
-    password: ExistingPassword
+    password: ExistingPassword = Field(description="The account's current password")
+    portal: LoginPortal | None = Field(
+        default=None,
+        description="The login page. `platform`: only platform admins can log in. "
+        "`organisation`: everyone else. Left out: not checked",
+    )
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: ExistingPassword
-    new_password: NewPassword
+    current_password: ExistingPassword = Field(
+        description="Checked before the password changes"
+    )
+    new_password: NewPassword = Field(description="Replaces the current password")
 
 
 class ProfileUpdate(BaseModel):
@@ -72,12 +83,14 @@ class ProfileUpdate(BaseModel):
 
 
 class ForgotPasswordRequest(BaseModel):
-    email: EmailAddress
+    email: EmailAddress = Field(
+        description="Email of the account; upper and lower case are treated the same"
+    )
 
 
 class ResetPasswordRequest(BaseModel):
-    token: LinkToken
-    new_password: NewPassword
+    token: LinkToken = Field(description="Token from the password reset link")
+    new_password: NewPassword = Field(description="Replaces the forgotten password")
 
 
 class PlatformAdminCreate(BaseModel):
@@ -89,43 +102,43 @@ class PlatformAdminCreate(BaseModel):
 class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: str
-    name: str
-    email: str
-    is_platform_admin: bool
+    id: str = Field(description="User ID, a UUID as text")
+    name: str = Field(description="Full name")
+    email: str = Field(description="Login email, in small letters")
+    is_platform_admin: bool = Field(description="True only for the Verviq team")
 
 
 class OrganisationSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: str
-    name: str
+    id: str = Field(description="Organisation ID, a UUID as text")
+    name: str = Field(description="Organisation name")
 
 
 class RoleSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: str
+    id: str = Field(description="Role ID, a UUID as text")
     code: str | None = Field(description="Null for a custom role")
-    name: str
+    name: str = Field(description="Role name, unique in the organisation")
 
 
 class ModuleSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    code: str = Field(examples=["campaigns"])
-    name: str = Field(examples=["Jobs"])
+    code: str = Field(description="Stable module key", examples=["campaigns"])
+    name: str = Field(description="Label to show in the menu", examples=["Jobs"])
 
 
 class CurrentUserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    user: UserRead
+    user: UserRead = Field(description="The logged-in person")
     organisation: OrganisationSummary | None = Field(
         description="Null for a platform admin"
     )
-    is_owner: bool
-    roles: list[RoleSummary]
+    is_owner: bool = Field(description="True when this person owns the organisation")
+    roles: list[RoleSummary] = Field(description="Roles in this organisation")
     modules: list[ModuleSummary] = Field(
         description="Modules this person can use, in menu order"
     )

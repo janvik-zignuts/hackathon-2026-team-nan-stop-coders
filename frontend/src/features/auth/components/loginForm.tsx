@@ -38,10 +38,18 @@ export function LoginForm() {
       <form method="post" noValidate onSubmit={form.handleSubmit(onSubmit)}>
         <FormFields>
           <FieldGroup>
-            <TextField<LoginInput> name="email" type="email" label="Work email" autoComplete="email" required />
+            <TextField<LoginInput>
+              name="email"
+              type="email"
+              label="Work email"
+              placeholder="you@company.com"
+              autoComplete="email"
+              required
+            />
             <PasswordField<LoginInput>
               name="password"
               label="Password"
+              placeholder="Enter your password"
               autoComplete="current-password"
               required
               labelAction={

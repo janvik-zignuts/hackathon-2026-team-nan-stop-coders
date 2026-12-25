@@ -1,6 +1,6 @@
 import logging
 import uuid
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from fastapi import Request, status
 from fastapi.exceptions import RequestValidationError
@@ -18,10 +18,14 @@ class AppError(Exception):
     status_code = status.HTTP_400_BAD_REQUEST
     message = ResponseMessage.INTERNAL_ERROR
 
-    def __init__(self, message: str | None = None) -> None:
+    def __init__(
+        self, message: str | None = None, *, data: dict[str, Any] | None = None
+    ) -> None:
         super().__init__(message or self.message)
         if message:
             self.message = message
+        # Safe details for the frontend, returned in `data`
+        self.data = data or {}
 
 
 class NotFoundError(AppError):
@@ -39,6 +43,18 @@ class UnauthorizedError(AppError):
     message = ResponseMessage.UNAUTHORIZED
 
 
+class ExternalServiceError(AppError):
+    """A provider call failed. `code` is safe to save and show; it holds no personal data."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    message = ResponseMessage.SERVICE_UNAVAILABLE
+
+    def __init__(self, code: str, *, can_retry: bool) -> None:
+        super().__init__()
+        self.code = code
+        self.can_retry = can_retry
+
+
 def _envelope(status_code: int, message: str, data: dict | None = None) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
@@ -47,7 +63,7 @@ def _envelope(status_code: int, message: str, data: dict | None = None) -> JSONR
 
 
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
-    return _envelope(exc.status_code, exc.message)
+    return _envelope(exc.status_code, exc.message, exc.data)
 
 
 async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:

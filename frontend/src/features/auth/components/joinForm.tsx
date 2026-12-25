@@ -50,6 +50,7 @@ export function JoinForm({ token, invite, onJoined }: JoinFormProps) {
             <TextField<JoinInput>
               name="organisation_name"
               label="Organisation name"
+              placeholder="Acme Inc."
               autoComplete="organization"
               required
             />
@@ -58,15 +59,23 @@ export function JoinForm({ token, invite, onJoined }: JoinFormProps) {
             <PasswordField<JoinInput>
               name="password"
               label="Your current password"
+              placeholder="Enter your password"
               autoComplete="current-password"
               required
             />
           ) : (
             <>
-              <TextField<JoinInput> name="name" label="Your full name" autoComplete="name" required />
+              <TextField<JoinInput>
+                name="name"
+                label="Your full name"
+                placeholder="Jane Doe"
+                autoComplete="name"
+                required
+              />
               <PasswordField<JoinInput>
                 name="password"
                 label="Password"
+                placeholder="Create a password"
                 autoComplete="new-password"
                 required
                 description={<PasswordLengthHint<JoinInput> name="password" minLength={NEW_PASSWORD_MIN_LENGTH} />}
