@@ -13,6 +13,7 @@ from google.protobuf.json_format import ParseError
 from livekit import api
 from src.livekit.config import livekit_settings
 from src.livekit.constants import (
+    CALL_MAX_AGE,
     CAMERA,
     DEPARTURE_TIMEOUT_SECONDS,
     EMPTY_TIMEOUT_SECONDS,
@@ -40,7 +41,8 @@ _api: api.LiveKitAPI | None = None
 _room_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
-def _check_configured() -> None:
+def check_configured() -> None:
+    """Refuse before anything is saved, when this server has no LiveKit settings."""
     if not (
         livekit_settings.LIVEKIT_URL
         and livekit_settings.LIVEKIT_API_KEY
@@ -52,7 +54,7 @@ def _check_configured() -> None:
 def _get_api() -> api.LiveKitAPI:
     # Created on first use, because it needs a running event loop
     global _api
-    _check_configured()
+    check_configured()
     if _api is None:
         _api = api.LiveKitAPI(
             livekit_settings.LIVEKIT_URL,
@@ -69,8 +71,12 @@ def _is_active(dispatch: api.AgentDispatch) -> bool:
     ):
         return False
     jobs = dispatch.state.jobs
-    # No job yet means that the agent is still being called
-    return not jobs or any(
+    if not jobs:
+        # The agent is still being called. When none was running, no job ever comes, so
+        # after a while the next join has to call again
+        called_at = _to_time(dispatch.state.created_at)
+        return called_at is not None and datetime.now(UTC) - called_at < CALL_MAX_AGE
+    return any(
         job.state.status in (api.JobStatus.JS_PENDING, api.JobStatus.JS_RUNNING)
         for job in jobs
     )
@@ -105,6 +111,10 @@ async def open_room_with_agent(room: str, metadata: str) -> None:
         dispatches = await livekit.agent_dispatch.list_dispatch(room)
         if any(_is_active(dispatch) for dispatch in dispatches):
             return
+        for dispatch in dispatches:
+            # A call that nobody answered. Without this, a late answer sends a second agent
+            if not dispatch.state.jobs and not dispatch.state.deleted_at:
+                await livekit.agent_dispatch.delete_dispatch(dispatch.id, room)
         await livekit.agent_dispatch.create_dispatch(
             api.CreateAgentDispatchRequest(
                 agent_name=livekit_settings.LIVEKIT_AGENT_NAME,
@@ -219,7 +229,7 @@ async def close_room(room: str) -> None:
 
 def read_webhook(body: bytes, authorization: str) -> RoomWebhook:
     """Check the signature, the hash of the body and the age, then read the event."""
-    _check_configured()
+    check_configured()
     verifier = api.TokenVerifier(
         livekit_settings.LIVEKIT_API_KEY,
         livekit_settings.LIVEKIT_API_SECRET.get_secret_value(),
@@ -245,7 +255,7 @@ def read_webhook(body: bytes, authorization: str) -> RoomWebhook:
 
 def create_join_token(room: str, identity: str) -> str:
     """Let one person join this room, speak, listen, share and write."""
-    _check_configured()
+    check_configured()
     return (
         api.AccessToken(
             livekit_settings.LIVEKIT_API_KEY,
