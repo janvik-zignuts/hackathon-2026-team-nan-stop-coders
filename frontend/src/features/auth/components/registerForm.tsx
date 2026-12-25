@@ -48,14 +48,29 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
               <TextField<RegisterInput>
                 name="organisation_name"
                 label="Organisation name"
+                placeholder="Acme Inc."
                 autoComplete="organization"
                 required
               />
-              <TextField<RegisterInput> name="name" label="Your full name" autoComplete="name" required />
-              <TextField<RegisterInput> name="email" type="email" label="Work email" autoComplete="email" required />
+              <TextField<RegisterInput>
+                name="name"
+                label="Your full name"
+                placeholder="Jane Doe"
+                autoComplete="name"
+                required
+              />
+              <TextField<RegisterInput>
+                name="email"
+                type="email"
+                label="Work email"
+                placeholder="you@company.com"
+                autoComplete="email"
+                required
+              />
               <PasswordField<RegisterInput>
                 name="password"
                 label="Password"
+                placeholder="Create a password"
                 autoComplete="new-password"
                 required
                 description={<PasswordLengthHint<RegisterInput> name="password" minLength={NEW_PASSWORD_MIN_LENGTH} />}
@@ -63,7 +78,12 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
             </div>
             <div className="grid items-start gap-4 @sm/field-group:grid-cols-2 @lg/field-group:grid-cols-3">
               <div className="@sm/field-group:col-span-2 @lg/field-group:col-span-1">
-                <TextField<RegisterInput> name="industry" label="Industry (optional)" autoComplete="off" />
+                <TextField<RegisterInput>
+                  name="industry"
+                  label="Industry (optional)"
+                  placeholder="e.g. Software"
+                  autoComplete="off"
+                />
               </div>
               <TextField<RegisterInput>
                 name="website"
@@ -72,7 +92,13 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
                 placeholder="example.com"
                 autoComplete="url"
               />
-              <TextField<RegisterInput> name="phone" type="tel" label="Phone (optional)" autoComplete="tel" />
+              <TextField<RegisterInput>
+                name="phone"
+                type="tel"
+                label="Phone (optional)"
+                placeholder="+1 (555) 000-0000"
+                autoComplete="tel"
+              />
             </div>
             <FormError />
             <SubmitButton pendingLabel="Sending your request…">Send request</SubmitButton>
