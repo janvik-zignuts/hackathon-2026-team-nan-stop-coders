@@ -922,23 +922,6 @@ async def save_answer(
     return now
 
 
-async def lock_code_question(
-    session: AsyncSession,
-    candidate: CandidateContext,
-    attempt_id: str,
-    question_id: str,
-) -> tuple[Attempt, TestQuestion]:
-    """A code question of a test that is still running, with the attempt locked."""
-    attempt, step = await get_own_attempt(
-        session, candidate, attempt_id, for_update=True
-    )
-    _check_test_running(attempt, step, datetime.now(UTC))
-    question = await _get_question(session, step, question_id)
-    if question.type != QuestionType.CODE:
-        raise InvalidFieldError("body.question_id", AttemptMessage.NOT_A_CODE_QUESTION)
-    return attempt, question
-
-
 # Warnings
 
 

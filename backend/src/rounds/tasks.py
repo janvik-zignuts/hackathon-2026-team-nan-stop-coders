@@ -29,6 +29,7 @@ from src.campaigns.constants import (
     StepKind,
 )
 from src.campaigns.models import Campaign, CampaignSkill, CampaignStep
+from src.code_runs.utils import can_run as can_run_code
 from src.database import async_session_factory
 from src.e2b.config import e2b_settings
 from src.e2b.exceptions import E2BError
@@ -42,7 +43,12 @@ from src.questions import constants as question_constants
 from src.questions import schemas as question_schemas
 from src.questions import service as question_service
 from src.questions import utils as question_utils
-from src.questions.constants import InterviewerRole, QuestionSource, QuestionType
+from src.questions.constants import (
+    CodeLanguage,
+    InterviewerRole,
+    QuestionSource,
+    QuestionType,
+)
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.rounds import utils
 from src.rounds.constants import (
@@ -73,7 +79,7 @@ from src.rounds.utils import clamp, clean, clean_list, to_hundred
 logger = logging.getLogger(__name__)
 
 FEATURE = "round_setup"
-PROMPT_VERSION = "5"
+PROMPT_VERSION = "6"
 
 MIN_TEST_QUESTIONS = 3
 MAX_SUGGESTED_QUESTIONS = 12
@@ -136,17 +142,14 @@ ROUND_RULE = """\
 The user message is JSON with the job, the round and its skills. Write simple English,
 and make everything fit this job, its industry and the topics and minutes of the round.
 Use skill names exactly as they are in the list. Do not repeat what `other_rounds` check."""
-CODE_LANGUAGES = (
-    "python, javascript, java and cpp"
-    if e2b_settings.has_kits
-    else "python and javascript"
-)
+# Code of a test is only read, so every language is possible
 CODE_RULE = (
     "Add exactly one easy `code` question only when people in this job write programs. For "
     "every other job write none. The program reads standard input and prints "
     "its answer. A Java class is called `Main`. `code` has starter code for "
-    f"{CODE_LANGUAGES} that does not solve the task, 2 sample tests and 4 hidden tests with correct outputs. `code` is null "
-    "for every other question."
+    f"{', '.join(CodeLanguage)} that does not solve the task, and 2 sample tests with "
+    "correct outputs. Its `expected_points` say what right code does, also in special "
+    "cases, because the code is read and not run. `code` is null for every other question."
 )
 TEST_INSTRUCTIONS = f"""\
 You write the questions of one test of a hiring process. {ROUND_RULE}
@@ -179,6 +182,21 @@ CRITERIA_RULE = """\
 - `criteria` is the scoring guide: 3 to 6 lines. Each has one skill, one thing to look for
   that a person can see in the result, and `marks`. All marks together make 100. Every
   skill has a line."""
+RUN_LANGUAGES = [language.value for language in CodeLanguage if can_run_code(language)]
+CODE_TASK_RULE = (
+    f"""\
+- `code_task`: only when people in this job write programs, and the task is one small program
+  in one file. Then `submit_as` is only `code`. For everything else it is null.
+  The program reads standard input and prints its answer. The brief says exactly what comes in
+  and what to print, so nobody has to guess, and names the special cases.
+  - `starter`: code for {", ".join(RUN_LANGUAGES)} that does not solve the task. A Java class
+    is called `Main`.
+  - `sample_tests`: 2 examples that the candidate sees and can run.
+  - `hidden_tests`: 5 to 8 other inputs, also the special cases of the brief.
+  - Work out every `output` step by step. It is exactly what a right program prints."""
+    if RUN_LANGUAGES
+    else "- `code_task` is null."
+)
 PROJECT_RULE = (
     """\
 - `project`: only when people in this job write software that fits a kit below, and small
@@ -199,13 +217,13 @@ PROJECT_RULE = (
         f"    - `{kit}`: {about.includes}. {about.rules}."
         for kit, about in KITS.items()
     )
-    + """
+    if e2b_settings.has_kits
+    else "- `project` is null."
+)
+BY_TESTS_RULE = """\
 - `by_tests` of a line in `criteria`: true when the hidden tests show it, such as whether the
   program works. False for what a person has to read or see, such as clear code or a good
-  layout. Without a project always false. With a project at least one line is true."""
-    if e2b_settings.has_kits
-    else "- `project` is null and `by_tests` is always false."
-)
+  layout. With hidden tests at least one line is true, and without them always false."""
 WORK_TASK_INSTRUCTIONS = f"""\
 You write one work task of a hiring process. The candidate makes something and hands it
 in. {ROUND_RULE}
@@ -216,11 +234,14 @@ in. {ROUND_RULE}
 - `given_files` of the message names files that the candidate receives with the brief. The
   brief says how to use them. Without any, never mention a file that they receive: put all
   data that they need in the brief.
-- `submit_as`: the useful ones of `text`, `file`, `link` and `code`, or `project`. Work from another
-  tool, such as a design, is a `link` or a `file`.
+- `submit_as`: the useful ones of `text`, `file` and `link`, or only `code`, or only `project`.
+  Work from another tool, such as a design, is a `link` or a `file`. Other code, such as SQL,
+  is a `text`.
 - `file_types`: only with `file`: the useful ones of `pdf`, `image`, `document`, `sheet`.
+{CODE_TASK_RULE}
 {PROJECT_RULE}
 {CRITERIA_RULE}
+{BY_TESTS_RULE}
 
 {campaign_tasks.FAIRNESS_RULE}"""
 DISCUSSION_INSTRUCTIONS = f"""\
@@ -973,7 +994,7 @@ async def check_project(job: BackgroundJob) -> None:
 
 
 def _find_content_errors(answer: SuggestedWorkTask, found: RoundToWrite) -> list[str]:
-    if problems := _find_project_errors(answer):
+    if problems := _find_code_errors(answer) + _find_project_errors(answer):
         return problems
     return _find_guide_errors(answer, _check_content(answer, found.skills), found)
 
@@ -993,6 +1014,24 @@ def _find_guide_errors(
     ]
     if sum(row.marks for row in answer.criteria) != 100:
         problems.append("All marks together must make 100.")
+    return problems
+
+
+def _find_code_errors(answer: SuggestedWorkTask) -> list[str]:
+    is_wanted = SubmitAs.CODE in answer.submit_as
+    if answer.code_task is None:
+        if is_wanted and RUN_LANGUAGES:
+            return ["`submit_as` has `code`, but `code_task` is null."]
+        return []
+    if answer.submit_as != [SubmitAs.CODE]:
+        return ["Set `submit_as` to only `code`, or make `code_task` null."]
+    problems = [
+        f"`{name}` is empty."
+        for name in ("starter", "sample_tests", "hidden_tests")
+        if not getattr(answer.code_task, name)
+    ]
+    if not any(line.by_tests for line in answer.criteria):
+        problems.append("At least one line of `criteria` needs `by_tests` true.")
     return problems
 
 
@@ -1057,9 +1096,21 @@ def _check_content(
         values["file_types"] = []
     if SubmitAs.PROJECT not in values["submit_as"]:
         values["project"] = None
+    values["code_task"] = (
+        {
+            **answer.code_task.model_dump(exclude={"starter"}),
+            "starter": {row.language: row.code for row in answer.code_task.starter},
+        }
+        if answer.code_task and SubmitAs.CODE in values["submit_as"]
+        else None
+    )
     criteria = _check_criteria(answer.criteria, skills)
     if not criteria:
         return None
+    if not any(
+        (values[name] or {}).get("hidden_tests") for name in ("code_task", "project")
+    ):
+        criteria = [{**row, "by_tests": False} for row in criteria]
     try:
         content = CONTENT.validate_python(
             {**values, "kind": StepKind.WORK_TASK, "criteria": criteria}

@@ -48,9 +48,9 @@
 |---|---|---|
 | Test: choice | Each question | The correct option |
 | Test: written, case | Each question | AI |
-| Test: code | Each question | The hidden tests, in a sandbox at E2B. The mark is the share that passed |
+| Test: code | Each question | AI, which reads the code. It is not run |
 | Interview | Each main question | AI |
-| Work task | Each line of the scoring guide (`mark.criterion`) | AI, in one request for all lines. In a project, the hidden tests mark the lines with `by_tests` |
+| Work task | Each line of the scoring guide (`mark.criterion`) | AI, in one request for all lines. With hidden tests, for code or a project, they mark the lines with `by_tests` |
 
 - AI reads text, PDF, Word, CSV and Excel files (cells with their formulas), and looks at pictures. Pictures are made smaller and lose hidden data, such as the place of a photo, before they are sent. AI cannot open links or read scanned PDFs, so a person marks the lines that need them.
 - A mark that comes from a picture has a reason like `Picture 1: …` in place of a quote. When the chosen model refuses pictures, AI marks the rest and a person looks at them.
@@ -59,11 +59,14 @@
 
 ## Running code
 
+- Only the code of a work task runs (`submit_as` `code`). Its `content.code_task` has the starter code, examples and hidden tests. The candidate runs the examples or own input, and the hidden tests run once after submitting. Code in an online test is only read by AI.
+- The share of hidden tests that passed is the mark of every line with `by_tests`. AI suggests the other lines and does not know the result.
+- `code_run.question_id` is empty for a work task. Rows with a question are from tests before this change.
 - Code of candidates runs only at E2B (`src/e2b/client.py`): a new sandbox for each run, without internet, removed afterwards. It never runs on our server.
 - `src/code_runs` is the judge. It starts the program once for each test, with one input at a time and a time limit, and compares the output itself. The right outputs never go to the sandbox. Spaces at the end of a line do not count.
 - After 3 tests that are too slow, the rest count as too slow.
-- Without `E2B_API_KEY`, or when E2B does not work after 3 tries, a person marks the code. Java and C++ also need the kits.
-- AI adds a note about the quality of the code (`code_run.note`). It never changes the mark.
+- Without `E2B_API_KEY`, or when E2B does not work after 3 tries, a person marks the lines with `by_tests`. Java and C++ also need the kits.
+- Nobody runs a right solution against the hidden tests of `code_task`, so a warning asks HR to read them. A project has such a check.
 
 ## Projects
 
@@ -119,8 +122,8 @@ Flow, states and database: [candidate-report.md](candidate-report.md).
 | `match_round_request` | Finds the closest round for HR's own words |
 | `match_resume` | Reads a resume without personal details and compares it with the skills |
 | `prepare_resume_questions` | Writes the interview questions about one candidate's resume |
-| `mark_attempt` | Runs the hidden tests of code, and marks written, case and interview answers and rounds with a scoring guide |
-| `run_code` | Runs the examples of a code question while the candidate waits |
+| `mark_attempt` | Runs the hidden tests of a work task, and marks code of a test, written, case and interview answers and rounds with a scoring guide |
+| `run_code` | Runs the code of a work task while the candidate waits |
 | `run_project` | Tests or opens a project while someone waits |
 | `recommend_application` | Sums up the marked answers as a recommendation and writes the text of the report |
 | `send_message` | Creates the personal link and sends one email |

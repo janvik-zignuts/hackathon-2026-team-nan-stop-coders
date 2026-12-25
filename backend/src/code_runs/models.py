@@ -21,17 +21,26 @@ class CodeRun(AuditedBase):
             unique=True,
             postgresql_where=text("is_final AND deleted_at IS NULL"),
         ),
+        # The index above does not see an empty question as the same one
+        Index(
+            "uq_code_run_attempt_id_final_work_task",
+            "attempt_id",
+            unique=True,
+            postgresql_where=text(
+                "is_final AND question_id IS NULL AND deleted_at IS NULL"
+            ),
+        ),
         {"comment": "Runs of the code of candidates, in a sandbox at E2B"},
     )
 
     attempt_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("attempt.id"), comment="Try"
     )
-    question_id: Mapped[str] = mapped_column(
+    question_id: Mapped[str | None] = mapped_column(
         String(ID_LENGTH),
         ForeignKey("test_question.id"),
         index=True,
-        comment="Code question",
+        comment="Only for runs of a test, from before code was run in work tasks",
     )
     is_final: Mapped[bool] = mapped_column(
         server_default=text("false"),

@@ -19,23 +19,24 @@ NOT_FOUND = "Not found for this candidate"
     "/attempts/{attempt_id}/run",
     status_code=status.HTTP_202_ACCEPTED,
     operation_id="run_code",
-    summary="Run the examples of a code question",
+    summary="Run the code of a work task",
     description=(
         "Requires the candidate session. Runs the code with the examples, or with "
         "`custom_input`, in a closed sandbox without internet. Then load "
         "`GET /candidate/attempts/{attempt_id}/runs/{run_id}` every second. It does not "
-        "save the answer: use the answer API for that. One run at a time, and 200 for "
-        "one test. The hidden tests run after submitting."
+        "save the code: use `PUT /candidate/attempts/{attempt_id}/work-task` for that. One run "
+        "at a time, and 200 for one task. The hidden tests run after submitting. Code in "
+        "an online test is never run."
     ),
     responses=error_responses(
         {
             401: NO_SESSION,
             403: WRONG_ORIGIN,
             404: NOT_FOUND,
-            409: "Not a test, already submitted, the time is over, the last run is not "
+            409: "Not a work task, already submitted, the time is over, the last run is not "
             "finished, or all runs are used",
-            422: "Validation failed, not a code question, or a language it does not "
-            "offer",
+            422: "Validation failed, the task does not ask for code or does not offer the "
+            "language, or it has no examples and `custom_input` is null",
             503: "Code cannot be run right now. Show the message",
         }
     ),

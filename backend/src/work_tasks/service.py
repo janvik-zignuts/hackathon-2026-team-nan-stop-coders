@@ -20,6 +20,8 @@ from src.campaigns.constants import StepKind
 from src.campaigns.models import CampaignStep
 from src.candidate_portal.dependencies import CandidateContext
 from src.candidates import service as candidate_service
+from src.code_runs.utils import can_run as can_run_code
+from src.code_runs.utils import list_code_tests, list_languages
 from src.exceptions import NotFoundError
 from src.files import service as file_service
 from src.files.constants import MAX_FILE_SIZE, WORK_MIME_TYPES, FileKind
@@ -43,6 +45,7 @@ from src.work_tasks.exceptions import (
 )
 from src.work_tasks.models import WorkFile, WorkSubmission
 from src.work_tasks.schemas import (
+    CodeTask,
     WorkFileRead,
     WorkRead,
     WorkSave,
@@ -153,6 +156,7 @@ async def read_work_task(
         submit_as=[SubmitAs(value) for value in step.content.get("submit_as", [])],
         file_types=file_types,
         accepted_extensions=list_extensions(file_types),
+        code_task=None if is_finished else _read_code_task(step),
         project=None if is_finished else _read_project(step),
         attachments=[]
         if is_finished
@@ -182,6 +186,19 @@ async def create_attachment_link(
     file = files[file_id]
     await session.commit()
     return await _create_link(file)
+
+
+def _read_code_task(step: CampaignStep) -> CodeTask | None:
+    """Without the hidden tests."""
+    if SubmitAs.CODE not in step.content.get("submit_as", []):
+        return None
+    languages = list_languages(step.content)
+    return CodeTask(
+        languages=languages,
+        can_run=[language for language in languages if can_run_code(language)],
+        starter=(step.content.get("code_task") or {}).get("starter") or {},
+        sample_tests=list_code_tests(step.content, "sample_tests"),
+    )
 
 
 def _read_project(step: CampaignStep) -> ProjectTask | None:
@@ -218,6 +235,12 @@ async def save_work(
     ):
         if value.strip() and name not in accepted:
             raise InvalidFieldError(f"body.{name}", WorkTaskMessage.NOT_ACCEPTED)
+    if (
+        data.code.strip()
+        and step.content.get("code_task")
+        and data.language not in list_languages(step.content)
+    ):
+        raise InvalidFieldError("body.language", WorkTaskMessage.LANGUAGE_NOT_OFFERED)
     if data.project_files:
         project = step.content.get("project")
         if not project or SubmitAs.PROJECT not in accepted:

@@ -93,11 +93,13 @@ class CodeRunMessage:
     FAILED = "We could not run your code. Please try again."
 
     NOT_AVAILABLE = (
-        "Code cannot be run right now. Your answer is still saved, so please continue."
+        "Code cannot be run right now. Your work is still saved, so please continue."
     )
-    LANGUAGE_NOT_OFFERED = "This question does not offer this language."
+    LANGUAGE_NOT_OFFERED = "This task does not offer this language."
+    NO_CODE = "This task does not ask for code."
+    NO_EXAMPLES = "This task has no examples. Add your own input to run your code."
     WAIT = "Your last run is not finished yet. Please wait a moment."
-    TOO_MANY = "You have used all runs for this test. You can still change your answer."
+    TOO_MANY = "You have used all runs for this task. You can still change your code."
 
     # For the team, as the reason of a mark
     TESTS_PASSED = "{passed} of {total} hidden tests passed."
