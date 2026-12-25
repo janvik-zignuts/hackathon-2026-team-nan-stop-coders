@@ -27,6 +27,9 @@ async function sendJson(method: string, path: string, { body, signal }: Options 
 
 let refreshing: Promise<boolean> | undefined;
 
+// The backend logs a matching ID against every error it raises; not every response carries this yet.
+const requestIdOf = (response: Response) => response.headers.get('x-request-id') ?? undefined;
+
 /**
  * The access cookie lasts minutes and the session days, so a 401 often means "refresh and ask again".
  * Requests that fail together share one refresh. False means that the session is really over.
@@ -35,7 +38,9 @@ let refreshing: Promise<boolean> | undefined;
 function refreshSession(): Promise<boolean> {
   refreshing ??= sendJson('POST', urls.AUTH.REFRESH)
     .then(async (response) => {
-      if (response.status >= 500) throw toApiError(await response.json().catch(() => undefined), response.status);
+      if (response.status >= 500) {
+        throw toApiError(await response.json().catch(() => undefined), response.status, requestIdOf(response));
+      }
       return response.ok;
     })
     .finally(() => {
@@ -52,7 +57,7 @@ async function request<T>(method: string, path: string, options?: Options): Prom
 
   // The backend wraps every answer: { status_code, message, data }.
   const envelope = await response.json().catch(() => undefined);
-  if (!response.ok) throw toApiError(envelope, response.status);
+  if (!response.ok) throw toApiError(envelope, response.status, requestIdOf(response));
   return envelope?.data as T;
 }
 
