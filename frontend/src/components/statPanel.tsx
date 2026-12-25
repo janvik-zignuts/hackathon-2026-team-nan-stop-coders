@@ -25,9 +25,10 @@ export function StatPanel({ title, value, unit, description, tone, icon, childre
     <Panel tone={tone} aria-labelledby={id} className={cn('justify-between', className)}>
       <div className="flex items-center gap-3">
         {icon && (
+          // Tinted on a white card too. An unseen circle leaves the icon looking indented from the number below.
           <span
             aria-hidden
-            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-background text-foreground [&_svg]:size-5"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-primary group-data-tinted/panel:bg-background group-data-tinted/panel:text-foreground [&_svg]:size-5"
           >
             {icon}
           </span>

@@ -169,6 +169,8 @@
   --text-display--letter-spacing: -0.02em;
   --animate-progress: progress 1.1s ease-in-out infinite;
   --animate-shimmer: shimmer 1.6s linear infinite;
+  /* The ring of a pop-up that closes by itself. Set the duration where it is used. */
+  --animate-countdown: countdown 5s linear forwards;
   /* Landing page only: the main title and the section titles. */
   --text-hero-sm: 2.5rem;
   --text-hero-sm--line-height: 1.06;
@@ -200,6 +202,12 @@
     }
   }
 
+  @keyframes countdown {
+    to {
+      stroke-dashoffset: 100;
+    }
+  }
+
   @keyframes shimmer {
     from {
       background-position: 200% 0;
@@ -211,8 +219,8 @@
   }
 
   /* The header logo: the bars rise, then keep talking. */
-  --animate-logo-live: logo-bar 0.8s cubic-bezier(0.3, 1.5, 0.5, 1) backwards,
-  logo-say 0.9s ease-in-out infinite alternate;
+  --animate-logo-live:
+    logo-bar 0.8s cubic-bezier(0.3, 1.5, 0.5, 1) backwards, logo-say 0.9s ease-in-out infinite alternate;
   /* The hero: the interviewers take turns, 3 seconds each. */
   --animate-turn-bubble: turn-bubble 9s ease-in-out infinite;
   --animate-turn-speak: turn-speak 9s linear infinite;
@@ -234,7 +242,6 @@
   --animate-highlight: highlight 4s ease-in-out infinite;
 
   @keyframes arc-lift {
-
     0%,
     32% {
       stroke-width: 38px;
@@ -270,7 +277,6 @@
   }
 
   @keyframes step-glow {
-
     0%,
     32% {
       border-color: var(--primary);
@@ -350,7 +356,6 @@
   }
 
   @keyframes step {
-
     0%,
     33%,
     100% {
@@ -364,7 +369,6 @@
 
   /* Middle seat, right seat, left seat. The seats are 130 units apart. */
   @keyframes turn-bubble {
-
     0%,
     29%,
     100% {
@@ -383,7 +387,6 @@
   }
 
   @keyframes turn-speak {
-
     0%,
     32% {
       opacity: 1;
@@ -396,7 +399,6 @@
   }
 
   @keyframes turn-quiet {
-
     0%,
     32% {
       opacity: 0;
@@ -444,6 +446,11 @@
 @layer base {
   * {
     @apply border-border outline-ring;
+  }
+
+  /* Keeps the scrollbar's space, so a page does not move sideways when its height changes. */
+  html {
+    scrollbar-gutter: stable;
   }
 
   body {
