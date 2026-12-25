@@ -29,6 +29,18 @@ class RequestIdUsedError(AppError):
     message = InterviewMessage.REQUEST_ID_USED
 
 
+class QuestionsLockedError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = InterviewMessage.QUESTIONS_LOCKED
+
+
+class QuestionsNotPossibleError(AppError):
+    """The message says what is missing."""
+
+    status_code = status.HTTP_409_CONFLICT
+    message = InterviewMessage.QUESTIONS_OFF
+
+
 class WindowNotAllowedError(AppError):
     """The message says why no interview time can be offered."""
 

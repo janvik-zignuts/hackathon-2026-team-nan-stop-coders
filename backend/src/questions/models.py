@@ -46,6 +46,12 @@ class TestQuestion(AuditedBase):
     campaign_job_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), comment="Job of the campaign"
     )
+    step_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("campaign_step.id"),
+        index=True,
+        comment="Round it belongs to. Empty only for old questions without a round",
+    )
     skill_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("campaign_skill.id"), index=True, comment="Skill"
     )
@@ -86,16 +92,24 @@ class TestQuestion(AuditedBase):
 
 
 class InterviewQuestion(AuditedBase):
-    """A question of the AI interview, approved by publishing."""
+    """A question of an AI interview, approved together with its round."""
 
     __tablename__ = "interview_question"
     __table_args__ = (
         CheckConstraint(
-            "asked_by IN ('hr', 'domain', 'manager')",
+            "asked_by IN ('hr', 'domain', 'manager', 'technical', 'culture')",
             name="ck_interview_question_asked_by_allowed",
         ),
         CheckConstraint(
             "source IN ('ai', 'person')", name="ck_interview_question_source_allowed"
+        ),
+        CheckConstraint(
+            "difficulty IN ('easy', 'medium', 'hard')",
+            name="ck_interview_question_difficulty_allowed",
+        ),
+        CheckConstraint(
+            "answer_seconds BETWEEN 30 AND 300",
+            name="ck_interview_question_answer_seconds",
         ),
         link_to_campaign_job("interview_question"),
         Index(
@@ -112,10 +126,18 @@ class InterviewQuestion(AuditedBase):
     campaign_job_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), comment="Job of the campaign"
     )
+    step_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("campaign_step.id"),
+        index=True,
+        comment="Round it belongs to. Empty only for old questions without a round",
+    )
     skill_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("campaign_skill.id"), index=True, comment="Skill"
     )
-    asked_by: Mapped[str] = mapped_column(String(20), comment="hr / domain / manager")
+    asked_by: Mapped[str] = mapped_column(
+        String(20), comment="hr / domain / manager / technical / culture"
+    )
     body: Mapped[str] = mapped_column(Text, comment="The question")
     follow_up: Mapped[str] = mapped_column(
         Text,
@@ -124,6 +146,12 @@ class InterviewQuestion(AuditedBase):
     )
     expected_points: Mapped[list[str]] = mapped_column(
         JSONB, server_default=text("'[]'::jsonb"), comment="What a good answer covers"
+    )
+    difficulty: Mapped[str] = mapped_column(
+        String(20), server_default=text("'medium'"), comment="easy / medium / hard"
+    )
+    answer_seconds: Mapped[int | None] = mapped_column(
+        Integer, comment="After this time no follow-up is asked. Empty: standard"
     )
     source: Mapped[str] = mapped_column(
         String(20), server_default=text("'person'"), comment="ai / person"

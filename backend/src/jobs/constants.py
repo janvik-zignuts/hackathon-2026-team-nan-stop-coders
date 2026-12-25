@@ -23,6 +23,9 @@ MAX_CAMPAIGN_JOBS = 20
 TITLE_MIN_LENGTH = 2
 TITLE_MAX_LENGTH = 255
 DEPARTMENT_MAX_LENGTH = 100
+INDUSTRY_MAX_LENGTH = 200
+MAX_REQUIREMENTS = 20
+REQUIREMENT_MAX_LENGTH = 300
 DESCRIPTION_MIN_LENGTH = 40
 DESCRIPTION_MAX_LENGTH = 20_000
 MAX_EXPERIENCE = 60
@@ -41,7 +44,11 @@ class JobMessage:
         "Another campaign uses this job, so its details cannot change here. Add a new "
         "job instead."
     )
-    HAS_APPLICATIONS = "The details of a job cannot change after the first application."
+    TOO_MANY = f"A campaign can have at most {MAX_CAMPAIGN_JOBS} jobs."
+    HAS_APPLICATIONS = (
+        "Only the title of a job can change after the first application. Duplicate the "
+        "job to change more."
+    )
     IN_USE = (
         "Someone applied for this job, so it cannot be removed. Make it inactive "
         "instead."

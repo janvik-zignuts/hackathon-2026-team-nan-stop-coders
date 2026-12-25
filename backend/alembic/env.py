@@ -26,7 +26,9 @@ from src.models import Base
 from src.organisations import models as organisations_models  # noqa: F401
 from src.questions import models as questions_models  # noqa: F401
 from src.recordings import models as recordings_models  # noqa: F401
+from src.reports import models as reports_models  # noqa: F401
 from src.reviews import models as reviews_models  # noqa: F401
+from src.templates import models as templates_models  # noqa: F401
 from src.voice_interviews import models as voice_interviews_models  # noqa: F401
 
 config = context.config

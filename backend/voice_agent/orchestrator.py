@@ -44,6 +44,9 @@ class Limits:
 
     # A probe needs at least this much of the round left
     probe_min_s: float = 60
+    # Kept free for each must-ask question that still waits. When less is left, follow-ups
+    # and optional questions are skipped
+    must_ask_reserve_s: float = 90
     # Clarifications and policy replies on one item before moving on
     max_side_turns: int = 5
     max_closing_questions: int = 3
@@ -281,6 +284,7 @@ class Orchestrator:
             topic is not None
             and topic.follow_ups < self._current_round.max_followups
             and not self._is_over_time(topic)
+            and not self._must_save_time()
             and not self._total_time_is_up()
         )
 
@@ -746,6 +750,7 @@ class Orchestrator:
         """Ask the proposed question when it holds, or the one that a person approved."""
         if (
             topic.follow_ups >= self._current_round.max_followups
+            or self._must_save_time()
             or self._total_time_is_up()
         ):
             return False
@@ -1035,10 +1040,16 @@ class Orchestrator:
             self._open_closing()
             return
         round_ = self._current_round
+        # Must-ask questions are chosen first. They are asked even after the time of the
+        # round, so that everyone gets the same ones
+        has_must_ask = any(item.is_mandatory for item in self._queue)
         if (
             not self._queue
             or self._asked_in_round >= round_.target_questions
-            or self._round_time_left() <= 0
+            or (
+                not has_must_ask
+                and (self._round_time_left() <= 0 or self._must_save_time())
+            )
         ):
             self._leave_items()
             return
@@ -1091,8 +1102,12 @@ class Orchestrator:
             self._system_event("mandatory_items_skipped", detail)
         self._queue = []
         skill = self._next_probe_skill()
-        if skill is not None and self._round_time_left() >= self._limits.probe_min_s:
-            self._probed.add(skill)
+        if (
+            skill is not None
+            and self._round_time_left() >= self._limits.probe_min_s
+            and not self._must_save_time()
+        ):
+            self._probed.add(self._probe_key(skill))
             self._give_floor(self._owner_of(skill))
             self._phase = _Phase.WRITING_PROBE
             self._probe_skill = skill
@@ -1101,7 +1116,14 @@ class Orchestrator:
             self._next_round()
 
     def _next_probe_skill(self) -> str | None:
-        """A skill of the job that no question touched yet."""
+        """What to ask one more question about, or None."""
+        if self._is_section:
+            # Someone on the hiring team chose it, so earlier questions do not matter
+            topics = self._current_round.probe_topics
+            return next(
+                (s for s in topics if self._probe_key(s) not in self._probed), None
+            )
+        # In a panel: a skill of the job that no question touched yet
         if self._dynamic_used >= self.plan.settings.max_dynamic_questions:
             return None
         coming = {item.skill.casefold() for item in self._queue}
@@ -1111,13 +1133,35 @@ class Orchestrator:
                 return skill
         return None
 
+    @property
+    def _is_section(self) -> bool:
+        """One interviewer leads the round alone. A panel has more of them."""
+        return not self._current_round.panel_agent_ids
+
+    def _probe_key(self, skill: str) -> str:
+        """Two sections can choose the same skill. Then each one asks."""
+        return f"{self._current_round.round_id}:{skill}" if self._is_section else skill
+
     def _describe_probe(self, skill: str) -> str:
         """For the model. A skill the resume does not show is never called claimed."""
         claimed = {s.name.casefold() for s in self.plan.job.skills if s.is_claimed}
         source = (
             "in the resume" if skill.casefold() in claimed else "needed for the job"
         )
-        return f"{skill} ({source}). The job: {self.plan.job.title}"
+        topic = f"{skill} ({source}). The job: {self.plan.job.title}"
+        if not self._is_section:
+            return topic
+        # From the plan and not from the call, so the question can be written in advance
+        planned = [
+            item.text
+            for round_ in self.plan.rounds
+            for item in round_.items
+            if item.skill.casefold() == skill.casefold()
+        ]
+        topic += f". This part of the interview: {self._current_round.name}"
+        return (
+            f"{topic}. Planned questions: {' | '.join(planned)}" if planned else topic
+        )
 
     def _asker_for(self, item: PlanItem) -> str:
         return item.agent_id or self._owner_of(item.skill)
@@ -1164,6 +1208,21 @@ class Orchestrator:
     def _round_time_left(self) -> float:
         elapsed = self._clock() - self._round_started_at
         return self._current_round.duration_s - elapsed
+
+    def _must_save_time(self) -> bool:
+        """Whether the must-ask questions that still wait need all the time left."""
+        here = sum(item.is_mandatory for item in self._queue)
+        later = sum(
+            item.is_mandatory
+            for round_ in self.plan.rounds[self._round_index + 1 :]
+            if round_.type is not RoundType.CODING
+            for item in round_.items
+        )
+        reserve = self._limits.must_ask_reserve_s
+        if here and self._round_time_left() < here * reserve:
+            return True
+        waiting = here + later
+        return waiting > 0 and self.time_left_s < waiting * reserve
 
     def _total_time_is_up(self) -> bool:
         elapsed = self._clock() - self._started_at

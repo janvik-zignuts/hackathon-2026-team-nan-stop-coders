@@ -32,6 +32,30 @@ Python runs the interview; the language model reads a reply and proposes. The or
 - **Other language:** asks once for English, keeps the original text and leaves a note. An uncertain case is never a violation.
 - **Out of time:** goes to the closing part.
 
+## The plan of a campaign interview
+
+`interview_plans/service.py` builds it once, at the first join. Later changes never reach a running interview.
+
+| Part | Where it comes from |
+|---|---|
+| Rounds of the call | One for each section in `interview_setup`, in the order HR chose. A section without questions is left out |
+| Interviewer | The role of the section. Name, voice, tone and strictness of the section win over the standard of the role; `focus` is added to the instructions |
+| Time | `minutes` of each section, or a share by its questions, fitted to the time before the closing part |
+| Questions | The same as in the written interview: all must-ask questions, one about the candidate's own test answer, and those about the resume. Only the last ones are optional |
+| Questions of the invitation | Asked too, in the section of their role, or else in the expert's section |
+| Follow-ups | 0 or 1 for each question (`max_follow_ups`) |
+| Extra question | `extra_question_skill`. The agent makes up one question about it at the end of the section, also when other questions were about that skill. Only when at least 60 seconds of the section are left, and never at the cost of a must-ask question |
+
+Without a campaign there are no sections: one panel of three interviewers asks about the job's skills. There, the agent makes up questions only about skills that no question touched yet.
+
+**Must-ask questions and time.** They are asked even after the time of a section is over. The agent keeps 90 seconds free for each one that waits (`must_ask_reserve_s`): with less, follow-ups and optional questions are skipped. Only the total time stops them. A must-ask question that was never asked leaves the round without a score; it is never a zero.
+
+**Questions about the resume.**
+
+- `prepare_resume_questions` starts when the interview time is set, and when a resume arrives after that. The number follows the mix that HR approved.
+- Name, contact details and personal lines are removed before AI reads the resume. Each question needs a skill of the round and a quote that is really in the resume. `interviews/utils.is_personal` refuses personal topics, also when a person edits.
+- They are saved in `candidate_question`. HR can change or remove them until the first try starts. Without a readable resume, only the must-ask questions are asked.
+
 ## When something breaks
 
 | Problem | What happens |

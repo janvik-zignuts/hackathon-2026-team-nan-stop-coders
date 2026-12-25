@@ -8,7 +8,12 @@ from src.audit import service as audit_service
 from src.auth.service import AuthContext
 from src.campaigns import service as campaign_service
 from src.campaigns.constants import CampaignStatus, StepKind
-from src.campaigns.models import Campaign, CampaignJob, CampaignSkill
+from src.campaigns.models import (
+    Campaign,
+    CampaignJob,
+    CampaignSkill,
+    CampaignStep,
+)
 from src.exceptions import NotFoundError
 from src.jobs import service as campaign_job_service
 from src.jobs.service import LinkedJob
@@ -17,6 +22,7 @@ from src.questions.constants import (
     MAX_INTERVIEW_QUESTIONS,
     MAX_TEST_QUESTIONS,
     AuditAction,
+    QuestionMessage,
     QuestionSource,
     QuestionType,
 )
@@ -52,12 +58,21 @@ SKILL_NOT_FOUND = "Choose a skill of this job."
 
 
 async def list_test_questions(
-    session: AsyncSession, campaign_job_id: str, *, approved_only: bool = False
+    session: AsyncSession,
+    campaign_job_id: str,
+    *,
+    step_id: str | None = None,
+    approved_only: bool = False,
 ) -> list[TestQuestion]:
+    """The questions of every test of a job, or of one round."""
     query = select(TestQuestion).where(
         TestQuestion.campaign_job_id == campaign_job_id,
+        # Old questions whose round was removed long ago
+        TestQuestion.step_id.is_not(None),
         TestQuestion.deleted_at.is_(None),
     )
+    if step_id is not None:
+        query = query.where(TestQuestion.step_id == step_id)
     if approved_only:
         query = query.where(TestQuestion.approved_at.is_not(None))
     rows = await session.scalars(
@@ -67,15 +82,18 @@ async def list_test_questions(
 
 
 async def list_interview_questions(
-    session: AsyncSession, campaign_job_id: str
+    session: AsyncSession, campaign_job_id: str, *, step_id: str | None = None
 ) -> list[InterviewQuestion]:
+    """The questions of every interview of a job, or of one round."""
+    query = select(InterviewQuestion).where(
+        InterviewQuestion.campaign_job_id == campaign_job_id,
+        InterviewQuestion.step_id.is_not(None),
+        InterviewQuestion.deleted_at.is_(None),
+    )
+    if step_id is not None:
+        query = query.where(InterviewQuestion.step_id == step_id)
     rows = await session.scalars(
-        select(InterviewQuestion)
-        .where(
-            InterviewQuestion.campaign_job_id == campaign_job_id,
-            InterviewQuestion.deleted_at.is_(None),
-        )
-        .order_by(
+        query.order_by(
             InterviewQuestion.position,
             InterviewQuestion.created_at,
             InterviewQuestion.id,
@@ -185,6 +203,35 @@ async def _check_skill(
         raise QuestionNotValidError({"skill_id": SKILL_NOT_FOUND})
 
 
+async def _find_step(
+    session: AsyncSession, campaign_job_id: str, kind: StepKind, step_id: str | None
+) -> CampaignStep:
+    """The round a new question goes to. It can be left out when there is only one."""
+    found = [
+        step
+        for step in await campaign_service.list_job_steps(session, campaign_job_id)
+        if step.kind == kind and step_id in (None, step.id)
+    ]
+    if len(found) != 1:
+        raise QuestionNotValidError({"step_id": QuestionMessage.CHOOSE_ROUND})
+    return found[0]
+
+
+async def _reopen_round_of(
+    session: AsyncSession,
+    context: AuthContext,
+    campaign: Campaign,
+    link: CampaignJob,
+    question: TestQuestion | InterviewQuestion,
+) -> None:
+    """The round of a changed question must be approved again."""
+    step = await session.get(CampaignStep, question.step_id)
+    if step is not None and step.deleted_at is None:
+        await campaign_service.reopen_round(
+            session, campaign, link, step, context.user.id
+        )
+
+
 async def _next_position(
     session: AsyncSession,
     model: type[TestQuestion] | type[InterviewQuestion],
@@ -210,16 +257,12 @@ async def _check_not_last(
     session: AsyncSession,
     campaign: Campaign,
     link: CampaignJob,
-    kind: StepKind,
     remaining: int,
 ) -> None:
-    """A published step without questions could not be taken by anyone."""
-    if remaining or not await campaign_service.must_stay_complete(
+    """A published round without questions could not be taken by anyone."""
+    if not remaining and await campaign_service.must_stay_complete(
         session, campaign, link
     ):
-        return
-    steps = await campaign_service.list_job_steps(session, link.id)
-    if any(step.kind == kind for step in steps):
         raise LastQuestionError
 
 
@@ -301,9 +344,11 @@ async def add_test_question(
     campaign, linked = await _lock_job_of_skill(
         session, context, campaign_id, data.skill_id
     )
+    step = await _find_step(session, linked.link.id, StepKind.TEST, data.step_id)
     question = TestQuestion(
         campaign_id=campaign.id,
         campaign_job_id=linked.link.id,
+        step_id=step.id,
         skill_id=data.skill_id,
         source=QuestionSource.PERSON,
         position=await _next_position(
@@ -315,6 +360,9 @@ async def add_test_question(
     _approve(question, context)
     session.add(question)
     await session.flush()
+    await campaign_service.reopen_round(
+        session, campaign, linked.link, step, context.user.id
+    )
     _record(session, context, campaign, AuditAction.TEST_QUESTION_ADDED, [question.id])
     await session.commit()
     return _test_question_changed(campaign, question)
@@ -357,6 +405,7 @@ async def update_test_question(
     for name, value in content_values(content).items():
         setattr(question, name, value)
     _approve(question, context)
+    await _reopen_round_of(session, context, campaign, linked.link, question)
     _record(
         session, context, campaign, AuditAction.TEST_QUESTION_UPDATED, [question.id]
     )
@@ -417,14 +466,16 @@ async def remove_test_question(
     campaign, linked, question = await _load_test_question(
         session, context, question_id
     )
-    others = await list_test_questions(session, linked.link.id, approved_only=True)
+    others = await list_test_questions(
+        session, linked.link.id, step_id=question.step_id, approved_only=True
+    )
     await _check_not_last(
         session,
         campaign,
         linked.link,
-        StepKind.TEST,
         remaining=sum(other.id != question.id for other in others),
     )
+    await _reopen_round_of(session, context, campaign, linked.link, question)
     question.mark_deleted(context.user.id)
     _record(
         session, context, campaign, AuditAction.TEST_QUESTION_REMOVED, [question.id]
@@ -446,6 +497,13 @@ async def order_test_questions(
     questions = {
         question.id: question
         for question in await list_test_questions(session, linked.link.id)
+    }
+    # The round of the first question. The list must hold all of its questions
+    step_id = questions[ids[0]].step_id if ids[0] in questions else None
+    questions = {
+        key: question
+        for key, question in questions.items()
+        if question.step_id == step_id
     }
     # Sorted lists, so an ID that is sent twice is refused too
     if sorted(ids) != sorted(questions):
@@ -475,9 +533,11 @@ async def add_interview_question(
     campaign, linked = await _lock_job_of_skill(
         session, context, campaign_id, data.skill_id
     )
+    step = await _find_step(session, linked.link.id, StepKind.INTERVIEW, data.step_id)
     question = InterviewQuestion(
         campaign_id=campaign.id,
         campaign_job_id=linked.link.id,
+        step_id=step.id,
         source=QuestionSource.PERSON,
         position=await _next_position(
             session,
@@ -486,11 +546,14 @@ async def add_interview_question(
             adding=1,
             limit=MAX_INTERVIEW_QUESTIONS,
         ),
-        **data.model_dump(),
+        **data.model_dump(exclude={"step_id"}),
     )
     question.mark_created(context.user.id)
     session.add(question)
     await session.flush()
+    await campaign_service.reopen_round(
+        session, campaign, linked.link, step, context.user.id
+    )
     _record(
         session, context, campaign, AuditAction.INTERVIEW_QUESTION_ADDED, [question.id]
     )
@@ -514,6 +577,7 @@ async def update_interview_question(
         for name, value in changes.items():
             setattr(question, name, value)
         question.mark_updated(context.user.id)
+        await _reopen_round_of(session, context, campaign, linked.link, question)
         _record(
             session,
             context,
@@ -531,14 +595,16 @@ async def remove_interview_question(
     campaign, linked, question = await _load_interview_question(
         session, context, question_id
     )
-    others = await list_interview_questions(session, linked.link.id)
+    others = await list_interview_questions(
+        session, linked.link.id, step_id=question.step_id
+    )
     await _check_not_last(
         session,
         campaign,
         linked.link,
-        StepKind.INTERVIEW,
         remaining=len(others) - 1,
     )
+    await _reopen_round_of(session, context, campaign, linked.link, question)
     question.mark_deleted(context.user.id)
     _record(
         session,
@@ -695,6 +761,7 @@ async def add_from_saved(
     if len(saved) != len(ids):
         raise NotFoundError
 
+    step = await _find_step(session, linked.link.id, StepKind.TEST, data.step_id)
     skills = await campaign_service.list_job_skills(session, linked.link.id)
     if data.skill_id and all(skill.id != data.skill_id for skill in skills):
         raise QuestionNotValidError({"skill_id": SKILL_NOT_FOUND})
@@ -721,6 +788,7 @@ async def add_from_saved(
         question = TestQuestion(
             campaign_id=campaign.id,
             campaign_job_id=linked.link.id,
+            step_id=step.id,
             skill_id=skill_id,
             type=item.type,
             body=item.body,
@@ -733,6 +801,9 @@ async def add_from_saved(
         added.append(question)
     session.add_all(added)
     await session.flush()
+    await campaign_service.reopen_round(
+        session, campaign, linked.link, step, context.user.id
+    )
     _record(
         session,
         context,

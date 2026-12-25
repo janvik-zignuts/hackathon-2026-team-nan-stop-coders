@@ -26,11 +26,13 @@
 
 ## Setup and locking
 
+- The setup of a job goes in order: skills, rounds, content of each round, finalise. See [round-pipeline.md](round-pipeline.md).
 - Skill shares and step shares must each total 100 before approval. An edit removes the approval of that part.
-- After the first attempt for a job starts, the skills, steps and questions of that job are locked. Its other jobs stay open. Rules, monitoring, dates and reviewers can still change.
-- A new job starts with the steps of the template and the monitoring of the campaign. Removing a job removes its setup too.
-- Publishing checks every active job. A job added after publishing must be `inactive` until its setup is complete and approved. Making it `active` runs the same checks.
-- AI suggestions prepare one job: in a draft, or an inactive job that nobody applied for. They fill in who can apply only in a draft, when it is empty or the campaign has one job.
+- The first application or invite locks the setup of that job (`campaign_job.scoring_locked_at`, set by `jobs.service.lock_setup`): details except the title, skills, rounds, interviewers and questions. It never opens again. Its other jobs stay open. Title, openings, status, rules, monitoring, dates and reviewers can still change.
+- The database refuses the same changes with triggers (`tr_*_locked`), for everything that goes around the API. To change a locked job, duplicate it: see [templates.md](templates.md).
+- A new job starts without skills and rounds. New rounds get the monitoring of the campaign. Removing a job removes its setup too.
+- Publishing checks every active job: it must be finalised, and candidates must be able to take each of its rounds. A job added after publishing must be `inactive` until its setup is complete and approved. Making it `active` runs the same checks.
+- AI prepares one job at a time: in a draft, or an inactive job that nobody applied for. They fill in who can apply only in a draft, when it is empty or the campaign has one job.
 - `draft` -> `published` <-> `paused` -> `closed`. A closed campaign is copied, never reopened.
 
 ## Scores
@@ -39,9 +41,16 @@
 - The latest finished try counts. Earlier tries stay visible.
 - A mark changed by a person keeps its first value in `first_score`, and marking jobs never overwrite it.
 
+## AI recommendation
+
+- After the last round is marked, `recommend_application` saves one row in `recommendation`: label, confidence, summary, and reasons that each point to one answer. It never sees the name, the resume or the warnings, and never changes a stage.
+- The server lowers the confidence: `low` with fewer than 3 marked answers, at most `medium` when a mark or a must-have skill is missing.
+- A mark that changes later makes it outdated. A person can ask again. The decision of the recruiter is saved separately in `decision`.
+
 ## Time
 
 - The server owns the clock. The worker submits tests that ran out of time.
+- A candidate speaks the interview with AI interviewers, or types it: see [voice-interviews.md](voice-interviews.md).
 - An interview pauses after 20 seconds without contact. After 10 minutes the state is `needs_team`, and a person chooses: continue (24 hours to come back), end, or a second try.
 - An interview needs 1 credit of the organisation, see [billing](billing.md). Without one, the candidate gets `interview_limit_reached` when starting. Another try of the same candidate is free.
 - A person on hold cannot start a step, but can finish one that is already running. The API answers `step_not_available`, so the hold stays hidden.
@@ -59,12 +68,18 @@
 
 | Job | Does |
 |---|---|
-| `suggest_setup` | Drafts skills, steps and questions for one job, and who can apply when that is empty |
+| `suggest_setup` | Drafts the skills of one job, and who can apply when that is empty |
+| `suggest_rounds` | Drafts the rounds of one job, without their content |
+| `write_round` | Writes the content of one round |
+| `rewrite_question` | Replaces one question |
+| `match_round_request` | Finds the closest round for HR's own words |
 | `match_resume` | Reads a resume without personal details and compares it with the skills |
+| `prepare_resume_questions` | Writes the interview questions about one candidate's resume |
 | `mark_attempt` | Marks written, case and interview answers |
+| `recommend_application` | Sums up the marked answers as a recommendation |
 | `send_message` | Creates the personal link and sends one email |
 
-The worker also checks expired attempts every minute. With `AI_PROVIDER=demo`, suggestions are prepared examples, the match uses words, and people mark written answers.
+The worker also checks expired attempts every minute. With `AI_PROVIDER=demo`, suggestions are prepared examples, the match uses words, and people mark written answers. The recommendation is then made from the scores, only when someone asks for it.
 
 ## Known limits
 

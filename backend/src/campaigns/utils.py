@@ -20,6 +20,14 @@ from src.campaigns.schemas import Notice, NoticeSection
 # Raise it when the text of the data notice changes
 DATA_NOTICE_VERSION = 2
 
+STEP_WORDS = {
+    StepKind.TEST: "online test",
+    StepKind.INTERVIEW: "AI interview",
+    StepKind.ROLEPLAY: "roleplay",
+    StepKind.WORK_TASK: "work task",
+    StepKind.EXTERNAL: "round with the team",
+}
+
 _BLOCKED_PATTERNS = {
     word: re.compile(rf"\b(?:{pattern})\b", re.IGNORECASE)
     for word, pattern in BLOCKED_SKILL_WORDS.items()
@@ -126,6 +134,7 @@ def build_data_notice(
     ]
     if has_interview:
         ai_items.insert(0, "You will talk to an AI interviewer, not a person.")
+        ai_items.append("It can ask about the work in your resume.")
         ai_items.append("You can ask for an interview with a person instead.")
     return Notice(
         title="How your data is used",
@@ -189,7 +198,7 @@ def build_monitoring_notice(
 
     For a person with approved `camera_off`, pass `Monitoring.SCREEN`.
     """
-    step = "online test" if kind == StepKind.TEST else "AI interview"
+    step = STEP_WORDS[kind]
     checked = [
         "Leaving the screen, and for how long.",
         "Using another window for 2 seconds or more.",
@@ -209,10 +218,8 @@ def build_monitoring_notice(
             "This is checked on your own computer."
         )
         not_saved.insert(0, "The camera picture never leaves your computer.")
-    if kind == StepKind.INTERVIEW:
-        not_saved.append(
-            "Without a recording, only the text of what you say is saved."
-        )
+    if kind in (StepKind.INTERVIEW, StepKind.ROLEPLAY):
+        not_saved.append("Without a recording, only the text of what you say is saved.")
     return Notice(
         title=f"What is checked during your {step}",
         version=version,

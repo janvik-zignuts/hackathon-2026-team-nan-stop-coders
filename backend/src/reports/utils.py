@@ -17,6 +17,7 @@ from src.reports.constants import (
     ScoreStatus,
 )
 from src.reports.schemas import NextAction, ScoreSummary, SkillScore, StepScore
+from src.rounds.utils import read_interview_setup
 
 RUNNING_STATES = frozenset({AttemptState.OPEN, AttemptState.DROPPED})
 FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
@@ -34,6 +35,8 @@ class SkillTally:
     weighted_sum: int
     weight: int
     plain_sum: int
+    # The interviewer. Empty for a test
+    asked_by: str = ""
 
 
 @dataclass
@@ -58,6 +61,8 @@ class ApplicationFacts:
     new_time_requested: bool = False
     second_tries: set[str] = field(default_factory=set)
     left_out: set[str] = field(default_factory=set)
+    # By attempt: must-ask questions of an ended interview that were never asked
+    not_asked: dict[str, int] = field(default_factory=dict)
 
     def counted(self, step_id: str) -> AttemptFacts | None:
         """The latest finished try of a step."""
@@ -127,6 +132,26 @@ def average_tallies(tallies: Sequence[SkillTally]) -> int | None:
     return round_ratio(sum(tally.weighted_sum for tally in tallies), weight)
 
 
+def score_attempt(step: CampaignStep, tallies: Sequence[SkillTally]) -> int | None:
+    """The score of one try. HR can give each part of an interview its own weight."""
+    weights: dict[str, int] = {}
+    if step.kind == StepKind.INTERVIEW:
+        weights = {
+            lead.role: lead.weight
+            for lead in read_interview_setup(step).interviewers
+            if lead.weight is not None
+        }
+    if not weights:
+        return average_tallies(tallies)
+    parts: list[tuple[int, int]] = []
+    for role in dict.fromkeys(tally.asked_by for tally in tallies):
+        score = average_tallies([row for row in tallies if row.asked_by == role])
+        if score is None:
+            return None
+        parts.append((score, weights.get(role, 0)))
+    return weighted_average(parts)
+
+
 def calculate_score(
     facts: ApplicationFacts,
     steps: Sequence[CampaignStep],
@@ -139,17 +164,21 @@ def calculate_score(
     for step in active:
         attempt = facts.counted(step.id)
         score = None
+        not_asked = 0
         if attempt is not None:
             has_started = True
             tallies = facts.tallies.get(attempt.id, [])
             counted_tallies.extend(tallies)
-            score = average_tallies(tallies)
+            not_asked = facts.not_asked.get(attempt.id, 0)
+            # The others answered more questions, so a number would not be fair
+            score = None if not_asked else score_attempt(step, tallies)
         results.append(
             StepScore(
                 step_id=step.id,
                 kind=StepKind(step.kind),
                 score=score,
                 below_pass_mark=score is not None and score < step.pass_mark,
+                not_asked=not_asked,
             )
         )
 

@@ -19,6 +19,11 @@ class JobInUseError(AppError):
     message = JobMessage.IN_USE
 
 
+class TooManyJobsError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = JobMessage.TOO_MANY
+
+
 class JobNotFoundError(NotFoundError):
     message = JobMessage.NOT_FOUND
 
