@@ -4,6 +4,8 @@ export const ROLE_LABELS: Record<InterviewerRole, string> = {
   hr: 'HR interviewer',
   domain: 'Field expert',
   manager: 'Management',
+  technical: 'Technical interviewer',
+  culture: 'Culture interviewer',
 };
 
 /** 65 seconds is "1:05"; more than an hour is "1:02:05". */

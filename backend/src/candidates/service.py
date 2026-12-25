@@ -337,7 +337,13 @@ async def _save_applications(
     applications: Sequence[Application],
     actor_id: str | None,
 ) -> None:
-    """Add the applications, and the interview time of those who can start with it."""
+    """Add the applications, and the interview time of those who can start with it.
+
+    The first one locks the setup of its job, so everyone is measured the same way.
+    """
+    await campaign_job_service.lock_setup(
+        session, {item.campaign_job_id for item in applications if item.campaign_job_id}
+    )
     session.add_all(applications)
     # Before the windows, which link to them
     await session.flush()

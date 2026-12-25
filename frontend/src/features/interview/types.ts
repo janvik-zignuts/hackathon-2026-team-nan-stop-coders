@@ -1,6 +1,6 @@
 // Answers of the candidate's interview endpoints (backend/src/voice_interviews/schemas.py).
 
-export type InterviewerRole = 'hr' | 'domain' | 'manager';
+export type InterviewerRole = 'hr' | 'domain' | 'manager' | 'technical' | 'culture';
 export type RecordingMode = 'off' | 'audio' | 'video';
 
 export type Notice = {

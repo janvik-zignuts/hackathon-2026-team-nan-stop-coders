@@ -114,8 +114,8 @@ async def list_campaigns(
     operation_id="list_campaign_templates",
     summary="List campaign templates",
     description=(
-        "Requires `campaigns.create`. The choices for a new campaign, with the steps each "
-        "one starts with."
+        "Requires `campaigns.create`. The choices for a new campaign. `steps` is only an "
+        "example of its rounds: a new job starts without rounds, and AI suggests them."
     ),
     responses=error_responses(
         {
@@ -139,7 +139,7 @@ async def list_campaign_templates(_: CanCreate) -> ApiResponse[TemplateList]:
     summary="Create a draft campaign",
     description=(
         "Requires `campaigns.create`. The draft opens today and closes in 30 days, in the "
-        "organisation's timezone, with the steps of the template."
+        "organisation's timezone."
     ),
     responses=error_responses(
         {
@@ -235,13 +235,17 @@ async def update_campaign(
     "/{campaign_id}/suggestions",
     status_code=status.HTTP_202_ACCEPTED,
     operation_id="suggest_campaign_setup",
-    summary="Get suggestions from AI",
+    summary="Get skills from AI",
     description=(
         "Requires `campaigns.update`. Prepares one job, which needs a description of 40 "
         "characters or more. Only in a draft, or for an inactive job that nobody applied "
-        "for. Starts a background job that replaces the skills, steps and questions of "
-        "that job, so ask first when there are any. In a draft it also suggests who can "
-        "apply, when that is still empty or this is the only job. Follow the job with "
+        "for. Starts a background job that replaces the skills of that job. A skill that is "
+        "suggested again keeps its rounds; rounds of the others need approval again. When "
+        "a person has changed the skills, the answer is 409 with "
+        "`data.needs_confirmation`: ask, then send `replace_edits=true`. In a draft it "
+        "also suggests who can apply, when that is still empty or this is the only job. "
+        "Rounds come next, with `POST /campaigns/{campaign_id}/rounds/suggestions`. "
+        "Follow the job with "
         "`GET /background-jobs/{job_id}`, then load the campaign again. A second request "
         "while the job is unfinished returns the same job."
     ),
@@ -250,7 +254,8 @@ async def update_campaign(
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
             404: NOT_FOUND,
-            409: "People can already apply for this job, or someone has started",
+            409: "People can already apply for this job, someone has started, it is "
+            "finalised, or a person's changes would be lost",
             422: "No job was chosen, or its description is too short",
         }
     ),
@@ -260,9 +265,14 @@ async def suggest_campaign_setup(
     context: CanUpdate,
     session: DbSession,
     job_id: SetupJobId = None,
+    replace_edits: Annotated[
+        bool, Query(description="True after the person agreed to lose their changes")
+    ] = False,
 ) -> ApiResponse[job_schemas.JobQueued]:
     try:
-        job = await service.request_suggestions(session, context, campaign_id, job_id)
+        job = await service.request_suggestions(
+            session, context, campaign_id, job_id, replace_edits=replace_edits
+        )
         return success(
             CampaignMessage.SUGGESTIONS_STARTED,
             job_schemas.JobQueued(job_id=job.id, status=JobStatus(job.status)),
@@ -279,7 +289,8 @@ async def suggest_campaign_setup(
     description=(
         "Requires `campaigns.update`. Send the full list of one job. Skills keep their IDs. A removed "
         "skill also removes its questions. The shares may differ from 100 while a draft. A "
-        "change removes the approval of `skills`."
+        "change removes the approval of `skills`, and of the rounds that use a changed "
+        "skill. Other rounds stay approved."
     ),
     responses=error_responses(
         {
@@ -345,11 +356,13 @@ async def save_campaign_rules(
 @router.put(
     "/{campaign_id}/steps",
     operation_id="save_campaign_steps",
-    summary="Save the hiring steps",
+    summary="Save the rounds",
     description=(
-        "Requires `campaigns.update`. Send one or two steps for one job. One step always counts for "
-        "100%. A change removes the approval of `steps`. Questions of a removed step are "
-        "kept, in case it is added again."
+        "Requires `campaigns.update`. Send the full list of 1 to 4 rounds of one job, in "
+        "order: this adds, changes, reorders and removes rounds. Send the `id` of a saved "
+        "round to keep its content. A change removes the approval of `steps`; a new name, "
+        "skill or topic also removes the approval of that round. A removed round loses "
+        "its content."
     ),
     responses=error_responses(
         {
@@ -383,8 +396,9 @@ async def save_campaign_steps(
     operation_id="approve_campaign_part",
     summary="Approve a part of the setup",
     description=(
-        "Requires `campaigns.update`. `skills` and `steps` are approved for each job and "
-        "need shares that total 100. `rules` belong to all jobs, so `job_id` is ignored. The body "
+        "Requires `campaigns.update`. `skills` and `steps` (the rounds, "
+        "without their content) are approved for each job and need shares that total 100. "
+        "Every must-have skill must be in a round. `rules` belong to all jobs, so `job_id` is ignored. The body "
         "is optional. Approving twice keeps the first approval."
     ),
     responses=error_responses(
@@ -393,7 +407,8 @@ async def save_campaign_steps(
             403: NO_PERMISSION,
             404: NOT_FOUND,
             409: CHANGED_OR_LOCKED,
-            422: "Nothing to approve, or the shares do not total 100",
+            422: "Nothing to approve, the shares do not total 100, or the rounds miss a "
+            "must-have skill",
         }
     ),
 )
@@ -616,8 +631,8 @@ async def get_campaign_missing(
     operation_id="publish_campaign",
     summary="Publish a campaign",
     description=(
-        "Requires `campaigns.update`. Creates the public link and approves the interview "
-        "questions. When something is missing, the answer is 409 and `data.missing` lists "
+        "Requires `campaigns.update`. Creates the public link. Every active job must be "
+        "finalised, and candidates must be able to take each of its rounds on Verviq. When something is missing, the answer is 409 and `data.missing` lists "
         "`{step, job_id, text}`."
     ),
     responses=error_responses(

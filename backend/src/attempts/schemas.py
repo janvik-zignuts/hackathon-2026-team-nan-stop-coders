@@ -309,3 +309,6 @@ class SuggestedMark(BaseModel):
     score: int = Field(description="0 to 100")
     reason: str
     quote: str = Field(description="Exact words from the answer")
+    covered_points: list[int] = Field(
+        description="Numbers of the expected points that the answer covers"
+    )

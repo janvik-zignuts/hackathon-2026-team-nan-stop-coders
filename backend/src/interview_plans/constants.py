@@ -1,4 +1,5 @@
 from src.ai_interviewers.constants import Voice
+from src.campaigns.constants import InterviewerVoice
 from src.questions.constants import InterviewerRole
 
 # Deepgram Flux voices for the voices a platform admin can choose
@@ -10,15 +11,25 @@ VOICES = {
     Voice.LIVELY: "flux-priya-en",
 }
 
-# The screens of the interview always show the panel in this order
+# The voices HR can choose for a section
+SECTION_VOICES = {
+    InterviewerVoice.PRIYA: "flux-priya-en",
+    InterviewerVoice.ROHAN: "flux-rohan-en",
+    InterviewerVoice.FLORENCE: "flux-florence-en",
+}
+
+# Without a campaign, the screens of the interview always show the panel in this order
 PANEL_ORDER = (InterviewerRole.HR, InterviewerRole.DOMAIN, InterviewerRole.MANAGER)
 TONES = {
     InterviewerRole.HR: "friendly",
     InterviewerRole.DOMAIN: "neutral",
     InterviewerRole.MANAGER: "formal",
+    InterviewerRole.TECHNICAL: "neutral",
+    InterviewerRole.CULTURE: "friendly",
 }
 
 ROUND_NAME = "Panel interview"
+MIN_SECTION_SECONDS = 60
 # Of the whole time: questions, then the candidate's own questions
 CLOSING_SHARE = 0.1
 MIN_CLOSING_SECONDS = 60

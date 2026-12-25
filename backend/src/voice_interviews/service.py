@@ -557,7 +557,7 @@ async def get_info(session: AsyncSession, candidate: VoiceCandidate) -> Intervie
     now = datetime.now(UTC)
     mode = _get_recording_mode(invitation, application)
     title = await session.scalar(select(Job.title).where(Job.id == application.job_id))
-    personas = await plan_service.load_personas(session)
+    personas = await plan_service.load_personas(session, candidate.step)
     if latest is not None and latest[0].status in RUNNING_STATUSES:
         # What they agreed to does not change any more
         mode = RecordingMode(latest[0].recording_mode)
