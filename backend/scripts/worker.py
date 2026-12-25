@@ -2,7 +2,8 @@
 
 Run with: python -m scripts.worker
 
-It takes jobs from the background_job table, so no Redis or Celery is needed. Several
+It takes jobs from the background_job table, not from Redis. Only the pictures of camera
+checks come from there. Several
 workers can run at the same time. Stop it with Ctrl+C: it finishes its current jobs.
 """
 
@@ -41,15 +42,19 @@ from src.gd_evaluations import constants as discussion_score_constants
 from src.gd_evaluations import tasks as discussion_score_tasks
 from src.interviews import tasks as interview_tasks
 from src.interviews.constants import PREPARE_QUESTIONS_JOB
+from src.live_view import tasks as live_view_tasks
 from src.livekit import client as livekit_client
 from src.messages import tasks as message_tasks
 from src.models import generate_id
 from src.organisations import models as organisations_models  # noqa: F401
+from src.proctoring import tasks as proctoring_tasks
+from src.proctoring.constants import UPLOAD_JOB
 from src.projects import tasks as project_tasks
 from src.projects.constants import RUN_PROJECT_JOB
 from src.questions import models as question_models  # noqa: F401
 from src.recordings import constants as recording_constants
 from src.recordings import tasks as recording_tasks
+from src.redis import client as redis_client
 from src.reports import tasks as report_tasks
 from src.reports.constants import RECOMMEND_JOB
 from src.reviews import models as review_models  # noqa: F401
@@ -72,7 +77,11 @@ IDLE_SECONDS = 3
 # A candidate waits for these, so they have their own places and never queue behind marks.
 # JOBS_AT_ONCE, the 4 places for runs and E2B_MAX_PREVIEWS make 10: the sandboxes at
 # once of the free plan of E2B
-LIVE_PLACES = {(RUN_CODE_JOB, RUN_PROJECT_JOB): 4}
+LIVE_PLACES: dict[tuple[str, ...], int] = {
+    (RUN_CODE_JOB, RUN_PROJECT_JOB): 4,
+    # Pictures wait in Redis for one hour at most, and HR can be looking at them live
+    (UPLOAD_JOB,): 2,
+}
 LIVE_KINDS = {kind for kinds in LIVE_PLACES for kind in kinds}
 LIVE_IDLE_SECONDS = 1
 DATABASE_RETRY_SECONDS = 10
@@ -100,6 +109,7 @@ HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {
     recording_constants.STOP_JOB: recording_tasks.stop_recording,
     recording_constants.PROCESS_JOB: recording_tasks.process_recording,
     recording_constants.ANALYSE_JOB: recording_tasks.analyse_speakers,
+    UPLOAD_JOB: proctoring_tasks.upload_evidence,
 }
 
 
@@ -161,7 +171,8 @@ async def work(
 
 # Run every minute, one after the other: end tests whose time is up and notice lost
 # interviews, record expired credits, warn owners whose credits run low, take care of
-# voice interviews that lost their agent or their candidate, and look after recordings
+# voice interviews that lost their agent or their candidate, look after recordings and
+# pictures of camera checks, and end live viewings that nobody ended
 REGULAR_WORK: tuple[Callable[[], Awaitable[None]], ...] = (
     attempt_tasks.close_expired,
     billing_tasks.close_expired_packs,
@@ -170,6 +181,9 @@ REGULAR_WORK: tuple[Callable[[], Awaitable[None]], ...] = (
     voice_tasks.mark_no_shows,
     recording_tasks.check_open_recordings,
     recording_tasks.delete_expired_recordings,
+    proctoring_tasks.send_late_interviewers,
+    proctoring_tasks.delete_expired_evidence,
+    live_view_tasks.end_silent_viewings,
 )
 
 
@@ -215,6 +229,7 @@ async def main() -> None:
         await ai_client.close()
         await email_client.close()
         await livekit_client.close()
+        await redis_client.close()
         await engine.dispose()
         logger.info("Worker stopped")
 

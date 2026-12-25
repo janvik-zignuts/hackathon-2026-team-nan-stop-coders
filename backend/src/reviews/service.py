@@ -825,6 +825,10 @@ async def leave_step_out(
         AuditAction.STEP_LEFT_OUT,
         after={"step_id": step.id, "kind": step.kind},
     )
+    # It can be the only round that the report was waiting for
+    await report_service.queue_report_when_finished(
+        session, application, actor_id=context.user.id
+    )
     await session.commit()
     return LeaveOutResult(application_id=application.id, step_id=step.id)
 
@@ -844,6 +848,9 @@ async def put_step_back(
         application,
         AuditAction.STEP_PUT_BACK,
         after={"step_id": step_id},
+    )
+    await report_service.queue_report_when_finished(
+        session, application, actor_id=context.user.id
     )
     await session.commit()
     return LeaveOutResult(application_id=application.id, step_id=step_id)

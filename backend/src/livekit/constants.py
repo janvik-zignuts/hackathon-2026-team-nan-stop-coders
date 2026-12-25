@@ -15,11 +15,15 @@ EMPTY_TIMEOUT_SECONDS = int(TOKEN_LIFETIME.total_seconds())
 # Longer than the agent waits for a candidate to come back (REJOIN_TIMEOUT_S), so that a
 # short loss of the connection never ends the room
 DEPARTURE_TIMEOUT_SECONDS = 210
-# The candidate, the agent, the recorder, and one spare place while someone reconnects
-MAX_PARTICIPANTS = 4
+# Only needed to start watching
+VIEWER_TOKEN_LIFETIME = timedelta(minutes=2)
+# The candidate, the agent, the recorder, the proctor, and one spare place while someone
+# reconnects. People who watch come on top. Unseen ones count too
+MAX_PARTICIPANTS = 5
 
 # Error code of LiveKit when a limit of the plan is reached
 TOO_MANY_REQUESTS = "resource_exhausted"
+NOT_FOUND = "not_found"
 
 MICROPHONE = "microphone"
 CAMERA = "camera"

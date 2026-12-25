@@ -82,10 +82,11 @@ function SkillsForm({ campaign, position, setup, isReadOnly }: PositionStepParts
   const save = (markReady: boolean) =>
     form.handleSubmit(async (values) => {
       const total = values.skills.reduce((sum, { weight }) => sum + weight, 0);
-      if (markReady && total !== FULL_SHARE) {
+      // The team's rule: nothing is saved that could not be marked as ready.
+      if (!values.skills.length || total !== FULL_SHARE) {
         const message = values.skills.length
-          ? `The shares add up to ${total}%. Make them ${FULL_SHARE}%.`
-          : 'Add at least one skill first.';
+          ? `Not saved. The shares add up to ${total}%. Make them ${FULL_SHARE}%.`
+          : 'Not saved. Add at least one skill first.';
         form.setError('root.server', { type: 'server', message });
         return;
       }

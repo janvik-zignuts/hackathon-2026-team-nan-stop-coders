@@ -17,7 +17,6 @@ from src.questions.schemas import (
     CodeContent,
     CodeTest,
     SuggestedCode,
-    SuggestedCodeTest,
 )
 from src.rounds.constants import KIND_NAMES
 from src.rounds.utils import to_hundred
@@ -109,14 +108,11 @@ def build_ready_made(code: ReadyMadeCode) -> TemplateSetup:
 def _read_code(code: SuggestedCode | None) -> CodeContent | None:
     if code is None:
         return None
-
-    def read(tests: list[SuggestedCodeTest]) -> list[CodeTest]:
-        return [CodeTest(input=row.input, output=row.output) for row in tests]
-
     return CodeContent(
         starter={row.language: row.code for row in code.starter},
-        sample_tests=read(code.sample_tests),
-        hidden_tests=read(code.hidden_tests),
+        sample_tests=[
+            CodeTest(input=row.input, output=row.output) for row in code.sample_tests
+        ],
     )
 
 

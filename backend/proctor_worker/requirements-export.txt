@@ -1,0 +1,2 @@
+# Only for export_detector.py. The worker itself does not need PyTorch
+rfdetr[onnx]==1.14.0

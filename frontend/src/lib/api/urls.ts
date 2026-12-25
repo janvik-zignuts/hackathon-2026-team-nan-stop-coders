@@ -226,6 +226,13 @@ export const urls = {
     COMPLETE_DELETION: (id: string) => `/deletion-requests/${encodeURIComponent(id)}/complete`,
     HOME_ACTIONS: '/home/actions',
   },
+  /** The team's side of a candidate's voice interview. */
+  VOICE_INTERVIEWS: {
+    EVENT_REVIEW: (id: string, eventId: string) =>
+      `/voice-interviews/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}/review`,
+    /** The score of its group discussion. */
+    DISCUSSION: (id: string) => `/voice-interviews/${encodeURIComponent(id)}/discussion-evaluation`,
+  },
   /** No login. */
   PUBLIC: {
     CAMPAIGN: (slug: string) => `/public/campaigns/${encodeURIComponent(slug)}`,

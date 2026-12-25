@@ -16,7 +16,15 @@ from src.background_jobs.constants import JobStatus
 from src.campaigns.constants import StepKind
 from src.campaigns.schemas import InterviewSetup, MissingItem, StepRead
 from src.projects.schemas import ProjectContent, SuggestedProject
-from src.questions.schemas import InterviewQuestionRead, TestQuestionRead
+from src.questions.constants import MAX_HIDDEN_TESTS, MAX_SAMPLE_TESTS
+from src.questions.schemas import (
+    CodeTest,
+    InterviewQuestionRead,
+    Starter,
+    SuggestedCodeTest,
+    SuggestedStarter,
+    TestQuestionRead,
+)
 from src.rounds.constants import (
     DEFAULT_GROUP,
     MAX_ATTACHMENTS,
@@ -68,8 +76,8 @@ class Criterion(BaseModel):
     marks: Annotated[int, Field(ge=1, le=100)]
     by_tests: bool = Field(
         default=False,
-        description="Only for a project: the hidden tests give the mark of this line. "
-        "AI suggests the others",
+        description="Only with hidden tests, in `code_task` or `project`: they give the "
+        "mark of this line. AI suggests the others",
     )
 
 
@@ -91,6 +99,23 @@ class Attachment(BaseModel):
     size: int = Field(default=0, description=f"In bytes. {SET_BY_SERVER}")
 
 
+class CodeTaskContent(BaseModel):
+    """One program that reads standard input and prints its answer."""
+
+    starter: Starter
+    sample_tests: list[CodeTest] = Field(
+        default=[],
+        max_length=MAX_SAMPLE_TESTS,
+        description="Examples that the candidate sees and can run",
+    )
+    hidden_tests: list[CodeTest] = Field(
+        default=[],
+        max_length=MAX_HIDDEN_TESTS,
+        description="Run after submitting. They mark the lines of the scoring guide with "
+        "`by_tests`. Never shown to the candidate",
+    )
+
+
 class WorkTaskContent(BaseModel):
     kind: Literal[StepKind.WORK_TASK]
     brief: LongText = Field(description="Read by the candidate")
@@ -104,6 +129,12 @@ class WorkTaskContent(BaseModel):
     )
     file_types: list[FileType] = Field(
         default=[], max_length=len(FileType), description="Only with `file`"
+    )
+    code_task: CodeTaskContent | None = Field(
+        default=None,
+        description="Only with `code`, and optional: starter code, examples and hidden "
+        "tests. Null: the candidate chooses the language and runs own input, and AI "
+        "suggests every mark",
     )
     project: ProjectContent | None = Field(
         default=None,
@@ -280,10 +311,17 @@ class SuggestedCriterion(BaseModel):
     by_tests: bool
 
 
+class SuggestedCodeTask(BaseModel):
+    starter: list[SuggestedStarter]
+    sample_tests: list[SuggestedCodeTest]
+    hidden_tests: list[SuggestedCodeTest]
+
+
 class SuggestedWorkTask(BaseModel):
     brief: str
     submit_as: list[SubmitAs]
     file_types: list[FileType]
+    code_task: SuggestedCodeTask | None
     project: SuggestedProject | None
     criteria: list[SuggestedCriterion]
 

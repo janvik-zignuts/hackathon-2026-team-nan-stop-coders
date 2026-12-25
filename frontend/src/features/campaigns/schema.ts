@@ -15,6 +15,7 @@ import type {
   Skill,
   SkillInput,
 } from './types';
+import { findDescriptionProblem } from '@/lib/jobDescription';
 
 // The limits are those of the backend: `campaigns/schemas.py` and `jobs/schemas.py`. A draft accepts an empty
 // name there, but publishing does not, so it is asked for at once.
@@ -106,7 +107,13 @@ const textList = (most: number, length: number) =>
 
 const positionObject = z.object({
   title: z.string().trim().min(2, 'Use at least 2 characters.').max(255, 'Use 255 characters or fewer.'),
-  description: z.string().max(20_000, 'Use 20,000 characters or fewer.'),
+  description: z
+    .string()
+    .max(20_000, 'Use 20,000 characters or fewer.')
+    .superRefine((value, context) => {
+      const problem = findDescriptionProblem(value);
+      if (problem) context.addIssue({ code: 'custom', message: problem });
+    }),
   industry: z.string().trim().max(200, 'Use 200 characters or fewer.'),
   requirements: textList(20, 300),
   department: z.string().trim().max(100, 'Use 100 characters or fewer.'),

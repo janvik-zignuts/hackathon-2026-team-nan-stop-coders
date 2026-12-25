@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
@@ -19,9 +20,9 @@ from src.attempts import service
 from src.attempts.constants import (
     AI_CALLS_AT_ONCE,
     CLOSE_EXPIRED_BATCH,
-    CODE_NOTE_FEATURE,
-    CODE_NOTE_INSTRUCTIONS,
-    CODE_NOTE_PROMPT_VERSION,
+    CODE_MARKING_FEATURE,
+    CODE_MARKING_INSTRUCTIONS,
+    CODE_MARKING_PROMPT_VERSION,
     CRITERIA_KINDS,
     DROP_AFTER,
     INTERVIEW_OVERTIME,
@@ -48,7 +49,6 @@ from src.attempts.schemas import (
     SuggestedResult,
 )
 from src.attempts.utils import is_quote_in, mentions_honesty
-from src.background_jobs import service as job_service
 from src.background_jobs.constants import JobStatus
 from src.background_jobs.models import BackgroundJob
 from src.campaigns.constants import StepKind
@@ -58,8 +58,7 @@ from src.code_runs import service as code_run_service
 from src.code_runs import tasks as code_run_tasks
 from src.code_runs.constants import CodeRunMessage
 from src.code_runs.models import CodeRun
-from src.code_runs.schemas import SuggestedNote
-from src.code_runs.utils import can_run
+from src.code_runs.utils import can_run, list_code_tests
 from src.database import async_session_factory
 from src.e2b.exceptions import E2BError
 from src.exceptions import ExternalServiceError
@@ -76,7 +75,7 @@ from src.projects.constants import ProjectKit, ProjectMessage, RunKind
 from src.projects.models import ProjectRun
 from src.questions.constants import QuestionType
 from src.questions.models import InterviewQuestion, TestQuestion
-from src.reports.constants import RECOMMEND_JOB
+from src.reports import service as report_service
 from src.storage import client as storage_client
 from src.storage.exceptions import StorageError
 from src.voice_interviews.constants import RUNNING_STATUSES
@@ -101,6 +100,8 @@ class AnswerToMark:
     answer: str
     # A voice interview can ask more than one
     follow_ups: list[tuple[str, str]] = field(default_factory=list)
+    # Only for code: the language, the starter code and the examples
+    code: dict[str, Any] | None = None
 
 
 @dataclass
@@ -129,17 +130,19 @@ UNTOUCHED = and_(
 
 
 async def mark_attempt(job: BackgroundJob) -> None:
-    """Mark code with its hidden tests, and suggest the marks that need judgement.
+    """Run the hidden tests of a work task, and suggest the marks that need judgement.
 
     A person can change every mark.
     """
-    code_error = await _mark_code(job) or await _mark_project(job)
+    code_error = await _mark_code_task(job) or await _mark_project(job)
     if (
         ai_settings.AI_PROVIDER == "demo"
         or not ai_settings.OPEN_AI_API_KEY.get_secret_value()
     ):
         if code_error is not None:
             raise code_error
+        # People mark the rest. Until then the report shows what is there
+        await queue_recommendation(job.subject_id, job.organisation_id)
         return
     result = await _load_result(job)
     if result is not None:
@@ -150,7 +153,6 @@ async def mark_attempt(job: BackgroundJob) -> None:
             raise code_error
         await queue_recommendation(job.subject_id, job.organisation_id)
         return
-    await _write_code_notes(job)
     answers = await _load_answers(job)
     limit = asyncio.Semaphore(AI_CALLS_AT_ONCE)
     async with asyncio.TaskGroup() as group:
@@ -176,24 +178,20 @@ async def queue_recommendation(attempt_id: str, organisation_id: str | None) -> 
     done last starts it, so that it knows the whole score.
     """
     async with async_session_factory() as session:
-        row = (
-            await session.execute(
-                select(Attempt.application_id, CampaignStep)
-                .join(CampaignStep, CampaignStep.id == Attempt.step_id)
-                .join(Application, Application.id == Attempt.application_id)
-                .where(
-                    Attempt.id == attempt_id,
-                    Attempt.state == AttemptState.SUBMITTED,
-                    Attempt.deleted_at.is_(None),
-                    Application.organisation_id == organisation_id,
-                    Application.deleted_at.is_(None),
-                    Application.withdrawn_at.is_(None),
-                )
+        application = await session.scalar(
+            select(Application)
+            .join(Attempt, Attempt.application_id == Application.id)
+            .where(
+                Attempt.id == attempt_id,
+                Attempt.state == AttemptState.SUBMITTED,
+                Attempt.deleted_at.is_(None),
+                Application.organisation_id == organisation_id,
+                Application.deleted_at.is_(None),
+                Application.withdrawn_at.is_(None),
             )
-        ).one_or_none()
-        if row is None or organisation_id is None:
+        )
+        if application is None:
             return
-        application_id, step = row
         is_waiting = await session.scalar(
             select(
                 or_(
@@ -217,25 +215,10 @@ async def queue_recommendation(attempt_id: str, organisation_id: str | None) -> 
         )
         if is_waiting:
             return
-        later = await session.scalar(
-            select(
-                exists().where(
-                    CampaignStep.campaign_job_id == step.campaign_job_id,
-                    CampaignStep.position > step.position,
-                    CampaignStep.deleted_at.is_(None),
-                )
-            )
+        await report_service.queue_report_when_finished(
+            session, application, actor_id=None
         )
-        if not later:
-            await job_service.add_job(
-                session,
-                kind=RECOMMEND_JOB,
-                subject_type=Application.__tablename__,
-                subject_id=application_id,
-                organisation_id=organisation_id,
-                actor_id=None,
-            )
-            await session.commit()
+        await session.commit()
 
 
 async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
@@ -269,7 +252,7 @@ async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
             .where(
                 Mark.attempt_id == attempt_id,
                 UNTOUCHED,
-                TestQuestion.type.in_([QuestionType.WRITTEN, QuestionType.CASE]),
+                TestQuestion.type != QuestionType.CHOICE,
                 TestQuestion.deleted_at.is_(None),
                 TestAnswer.deleted_at.is_(None),
                 CampaignSkill.deleted_at.is_(None),
@@ -282,7 +265,13 @@ async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
                 skill=skill.name,
                 score_guide=skill.score_guide,
                 expected_points=question.expected_points,
-                answer=value.get("text", ""),
+                # Code of a test is not run. AI reads it like a written answer
+                answer=value.get(
+                    "code" if question.type == QuestionType.CODE else "text", ""
+                ),
+                code=_describe_code(question, value)
+                if question.type == QuestionType.CODE
+                else None,
             )
             for mark_id, question, value, skill in test_rows
         ]
@@ -354,86 +343,73 @@ async def _load_answers(job: BackgroundJob) -> list[AnswerToMark]:
     return [answer for answer in answers if answer.answer.strip()]
 
 
-# Code
+def _describe_code(question: TestQuestion, value: dict[str, Any]) -> dict[str, Any]:
+    task = question.code or {}
+    language = value.get("language", "")
+    return {
+        "language": language,
+        "starter_code": (task.get("starter") or {}).get(language, ""),
+        "examples": task.get("sample_tests") or [],
+    }
 
 
-async def _mark_code(job: BackgroundJob) -> E2BError | None:
-    """Run the hidden tests of each code answer. A problem of E2B is returned.
+# Hidden tests of a work task
 
-    Each mark is saved at once, so a new try only runs the missing ones.
+
+async def _mark_code_task(job: BackgroundJob) -> E2BError | None:
+    """Run the hidden tests of the code in a work task. A problem of E2B is returned.
+
+    They mark the lines with `by_tests`.
     """
     async with async_session_factory() as session:
-        rows = (
+        row = (
             await session.execute(
-                select(Mark.id, Mark.attempt_id, TestQuestion, TestAnswer.value)
-                .join(TestQuestion, TestQuestion.id == Mark.question_id)
-                .join(
-                    TestAnswer,
-                    and_(
-                        TestAnswer.attempt_id == Mark.attempt_id,
-                        TestAnswer.question_id == TestQuestion.id,
-                    ),
+                select(
+                    Attempt.id,
+                    CampaignStep.content,
+                    WorkSubmission.language,
+                    WorkSubmission.code,
                 )
-                .join(Attempt, Attempt.id == Mark.attempt_id)
+                .join(CampaignStep, CampaignStep.id == Attempt.step_id)
                 .join(Application, Application.id == Attempt.application_id)
+                .join(WorkSubmission, WorkSubmission.attempt_id == Attempt.id)
                 .where(
-                    Mark.attempt_id == job.subject_id,
-                    UNTOUCHED,
-                    TestQuestion.type == QuestionType.CODE,
-                    TestQuestion.deleted_at.is_(None),
-                    TestAnswer.deleted_at.is_(None),
+                    Attempt.id == job.subject_id,
                     Attempt.state == AttemptState.SUBMITTED,
                     Attempt.deleted_at.is_(None),
+                    CampaignStep.kind == StepKind.WORK_TASK,
+                    WorkSubmission.deleted_at.is_(None),
                     Application.organisation_id == job.organisation_id,
                     Application.deleted_at.is_(None),
                     Application.withdrawn_at.is_(None),
                 )
-                .order_by(TestQuestion.position)
             )
-        ).all()
-    for mark_id, attempt_id, question, value in rows:
-        language, code = value.get("language", ""), value.get("code", "")
-        tests = (question.code or {}).get("hidden_tests") or []
+        ).one_or_none()
+        if row is None:
+            return None
+        attempt_id, content, language, code = row
+        tests = list_code_tests(content, "hidden_tests")
         if not code.strip() or not tests or not can_run(language):
-            # It waits for a person
-            continue
-        try:
-            outcome = await code_run_tasks.run_tests(language, code, tests)
-        except E2BError as exc:
-            # The next answer would have the same problem
-            return exc
-        await _save_test_result(
-            mark_id, attempt_id, question.id, language, code, len(tests), outcome
-        )
-    return None
-
-
-async def _save_test_result(
-    mark_id: str,
-    attempt_id: str,
-    question_id: str,
-    language: str,
-    code: str,
-    total: int,
-    outcome: code_run_tasks.Outcome,
-) -> None:
+            # Those lines wait for a person
+            return None
+        mark_ids = await _list_untouched(session, attempt_id, content)
+    if not mark_ids:
+        return None
+    try:
+        outcome = await code_run_tasks.run_tests(language, code, tests)
+    except E2BError as exc:
+        return exc
     passed = code_run_service.count_passed(outcome.results)
-    reason = CodeRunMessage.TESTS_PASSED.format(passed=passed, total=total)
+    reason = CodeRunMessage.TESTS_PASSED.format(passed=passed, total=len(tests))
     if outcome.compile_error:
         reason = CodeRunMessage.TESTS_NOT_COMPILED
     async with async_session_factory() as session:
-        is_saved = await _save_mark(
-            session,
-            mark_id,
-            marked_by=MarkedBy.TESTS,
-            # Rounded down, so only code that passes everything gets 100
-            score=passed * 100 // total,
-            reason=reason,
+        is_saved = await _save_test_marks(
+            session, mark_ids, passed=passed, total=len(tests), reason=reason
         )
         if is_saved:
             run = CodeRun(
                 attempt_id=attempt_id,
-                question_id=question_id,
                 is_final=True,
                 language=language,
                 code=code,
@@ -444,6 +420,43 @@ async def _save_test_result(
             run.mark_created(None)
             session.add(run)
         await session.commit()
+    return None
+
+
+async def _list_untouched(
+    session: AsyncSession, attempt_id: str, content: dict[str, Any]
+) -> Sequence[str]:
+    """The marks that the hidden tests still have to give."""
+    marks = await session.scalars(
+        select(Mark.id).where(
+            Mark.attempt_id == attempt_id,
+            Mark.criterion.in_(_list_test_lines(content)),
+            UNTOUCHED,
+        )
+    )
+    return marks.all()
+
+
+async def _save_test_marks(
+    session: AsyncSession,
+    mark_ids: Sequence[str],
+    *,
+    passed: int,
+    total: int,
+    reason: str,
+) -> bool:
+    """False when a person marked every line in the meantime."""
+    is_saved = False
+    for mark_id in mark_ids:
+        is_saved |= await _save_mark(
+            session,
+            mark_id,
+            marked_by=MarkedBy.TESTS,
+            # Rounded down, so only work that passes everything gets 100
+            score=passed * 100 // total if total else 0,
+            reason=reason,
+        )
+    return is_saved
 
 
 async def _mark_project(job: BackgroundJob) -> E2BError | None:
@@ -472,14 +485,7 @@ async def _mark_project(job: BackgroundJob) -> E2BError | None:
             return None
         attempt_id, content, saved = row
         project = content.get("project")
-        lines = _list_test_lines(content)
-        mark_ids = (
-            await session.scalars(
-                select(Mark.id).where(
-                    Mark.attempt_id == attempt_id, Mark.criterion.in_(lines), UNTOUCHED
-                )
-            )
-        ).all()
+        mark_ids = await _list_untouched(session, attempt_id, content)
     if not project or not project_utils.can_run():
         return None
     await project_tasks.close_preview(attempt_id)
@@ -499,16 +505,9 @@ async def _mark_project(job: BackgroundJob) -> E2BError | None:
     if outcome.results:
         reason = ProjectMessage.TESTS_PASSED.format(passed=passed, total=total)
     async with async_session_factory() as session:
-        is_saved = False
-        for mark_id in mark_ids:
-            is_saved |= await _save_mark(
-                session,
-                mark_id,
-                marked_by=MarkedBy.TESTS,
-                # Rounded down, so only a project that passes everything gets 100
-                score=passed * 100 // total if total else 0,
-                reason=reason,
-            )
+        is_saved = await _save_test_marks(
+            session, mark_ids, passed=passed, total=total, reason=reason
+        )
         if is_saved:
             run = ProjectRun(
                 attempt_id=attempt_id,
@@ -525,69 +524,15 @@ async def _mark_project(job: BackgroundJob) -> E2BError | None:
 
 def _list_test_lines(content: dict[str, Any]) -> list[int]:
     """The lines of the scoring guide that the hidden tests mark."""
-    if not (content.get("project") or {}).get("hidden_tests"):
+    if not list_code_tests(content, "hidden_tests") and not (
+        content.get("project") or {}
+    ).get("hidden_tests"):
         return []
     return [
         number
         for number, line in enumerate(content.get("criteria", []))
         if line.get("by_tests")
     ]
-
-
-async def _write_code_notes(job: BackgroundJob) -> None:
-    """Ask AI about the quality of the code. It is extra, so a problem is no failure."""
-    async with async_session_factory() as session:
-        rows = (
-            await session.execute(
-                select(CodeRun, TestQuestion)
-                .join(TestQuestion, TestQuestion.id == CodeRun.question_id)
-                .join(Attempt, Attempt.id == CodeRun.attempt_id)
-                .join(Application, Application.id == Attempt.application_id)
-                .where(
-                    CodeRun.attempt_id == job.subject_id,
-                    CodeRun.is_final.is_(True),
-                    CodeRun.note == "",
-                    CodeRun.deleted_at.is_(None),
-                    Attempt.deleted_at.is_(None),
-                    Application.organisation_id == job.organisation_id,
-                    Application.deleted_at.is_(None),
-                    Application.withdrawn_at.is_(None),
-                )
-            )
-        ).all()
-    for run, question in rows:
-        task = question.code or {}
-        content = {
-            "question": question.body,
-            "language": run.language,
-            "starter_code": (task.get("starter") or {}).get(run.language, ""),
-            "code": run.code,
-            "tests_passed": code_run_service.count_passed(run.results or []),
-            "tests_total": len(task.get("hidden_tests") or []),
-            "compile_error": run.compile_error,
-        }
-        try:
-            suggestion = await generate(
-                SuggestedNote,
-                instructions=CODE_NOTE_INSTRUCTIONS,
-                content=json.dumps(content, ensure_ascii=False),
-                feature=CODE_NOTE_FEATURE,
-                prompt_version=CODE_NOTE_PROMPT_VERSION,
-                organisation_id=job.organisation_id,
-            )
-        except AIError as exc:
-            logger.warning("No note about the code: %s", exc.code)
-            return
-        note = suggestion.note.replace("\x00", "").strip()
-        if not note or mentions_honesty(note):
-            continue
-        async with async_session_factory() as session:
-            await session.execute(
-                update(CodeRun)
-                .where(CodeRun.id == run.id, CodeRun.deleted_at.is_(None))
-                .values(note=note, updated_by=None)
-            )
-            await session.commit()
 
 
 async def _load_result(job: BackgroundJob) -> ResultToMark | None:
@@ -880,6 +825,7 @@ async def _mark_answer(
             for number, point in enumerate(answer.expected_points, start=1)
         ],
         "answer": answer.answer,
+        **(answer.code or {}),
     }
     if len(answer.follow_ups) == 1:
         question, reply = answer.follow_ups[0]
@@ -894,10 +840,14 @@ async def _mark_answer(
         try:
             suggestion = await generate(
                 SuggestedMark,
-                instructions=MARKING_INSTRUCTIONS,
+                instructions=CODE_MARKING_INSTRUCTIONS
+                if answer.code
+                else MARKING_INSTRUCTIONS,
                 content=json.dumps(content, ensure_ascii=False),
-                feature=MARKING_FEATURE,
-                prompt_version=MARKING_PROMPT_VERSION,
+                feature=CODE_MARKING_FEATURE if answer.code else MARKING_FEATURE,
+                prompt_version=CODE_MARKING_PROMPT_VERSION
+                if answer.code
+                else MARKING_PROMPT_VERSION,
                 organisation_id=organisation_id,
             )
         except AIError as exc:

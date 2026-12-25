@@ -12,8 +12,13 @@ python_version = "3.12"
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = "voice_agent.*"
+module = ["voice_agent.*", "proctor_worker.*"]
 strict = true
+
+[[tool.mypy.overrides]]
+# These packages have no types
+module = ["mediapipe.*", "onnxruntime.*", "cv2.*", "rfdetr.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

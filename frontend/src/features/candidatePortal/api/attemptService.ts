@@ -34,7 +34,8 @@ export const attemptService = {
   attempt: (id: string, options?: Options) => api.get<Attempt>(CANDIDATE.ATTEMPT(id), options),
   saveAnswer: (id: string, questionId: string, value: AnswerValue) =>
     api.put<{ saved_at: string }>(CANDIDATE.ANSWER(id, questionId), value),
-  run: (id: string, input: { question_id: string; language: string; code: string }) =>
+  /** Only for a work task with code. Without `custom_input` the examples run. */
+  run: (id: string, input: { language: string; code: string; custom_input?: string }) =>
     api.post<RunResult>(CANDIDATE.ATTEMPT_PART(id, 'run'), input),
   runResult: (id: string, runId: string) =>
     api.get<RunResult>(CANDIDATE.ATTEMPT_PART(id, `runs/${encodeURIComponent(runId)}`)),

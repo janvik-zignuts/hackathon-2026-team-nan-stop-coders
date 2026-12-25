@@ -16,6 +16,7 @@ from src.reports.schemas import (
     ApplicationDetail,
     ApplicationItem,
     ApplicationRatings,
+    ApplicationReport,
     Board,
     CampaignExport,
     Comparison,
@@ -260,6 +261,30 @@ async def get_application(
 
 
 @router.get(
+    "/applications/{application_id}/report",
+    operation_id="get_application_report",
+    summary="Read the report about one candidate",
+    description=(
+        f"{CAN_OPEN} The report is made by itself after the last round that counts. "
+        "`state` says which page to show; while it is `preparing`, or `is_updating` is "
+        "true, load it again every few seconds. Scores come only from the marks. "
+        "Interviewers get no text, scores or skills before rating. The answers, notes "
+        "and decisions have their own endpoints. 404 also for someone without rounds, "
+        "such as a direct candidate without an interview from a template."
+    ),
+    responses=ERRORS,
+)
+async def get_application_report(
+    application_id: IdStr, context: CanOpen, session: DbSession
+) -> ApiResponse[ApplicationReport]:
+    try:
+        report = await service.get_report(session, context, application_id)
+        return success(ReportMessage.REPORT_FETCHED, report)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.get(
     "/applications/{application_id}/answers",
     operation_id="get_application_answers",
     summary="Read the test answers and the interview",
@@ -408,7 +433,8 @@ async def set_application_reviewed(
     operation_id="request_recommendation",
     summary="Ask AI for its recommendation again",
     description=(
-        "Requires `reports.create`. AI recommends by itself after the last round. Use this "
+        "Requires `reports.create`. It also writes the text of the report. Marks that "
+        "failed are made first. AI recommends by itself after the last round. Use this "
         "when `recommendation.is_outdated` is true, or to get one earlier. It replaces the "
         "old one and never changes the stage: a person decides. Follow the job with `GET "
         "/background-jobs/{job_id}`, then load the candidate again."

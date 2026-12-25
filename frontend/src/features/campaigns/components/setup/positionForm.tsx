@@ -3,11 +3,11 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { FormProvider, useForm, useFormState } from 'react-hook-form';
 
+import { JobDescriptionField } from '@/components/form/jobDescriptionField';
 import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
 import { SelectField } from '@/components/form/selectField';
 import { SubmitButton } from '@/components/form/submitButton';
-import { TextAreaField } from '@/components/form/textAreaField';
 import { TextField } from '@/components/form/textField';
 import { ModalCancel, ModalFooter } from '@/components/modal';
 import { Note } from '@/components/note';
@@ -16,7 +16,6 @@ import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 
 import { EMPLOYMENT_LABELS } from '../../display';
 import {
-  MIN_DESCRIPTION,
   fixedPositionSchema,
   positionFields,
   positionSchema,
@@ -92,13 +91,7 @@ export function PositionForm({ position, onSubmit }: PositionFormProps) {
               />
               <TextField<Input> name="openings" label="Openings" inputMode="numeric" autoComplete="off" required />
             </div>
-            <TextAreaField<Input>
-              name="description"
-              label="Job description"
-              rows={6}
-              disabled={isFixed}
-              description={`What the person will do and needs to know. AI and publishing need ${MIN_DESCRIPTION} characters or more.`}
-            />
+            <JobDescriptionField<Input> name="description" label="Job description" rows={6} disabled={isFixed} />
             <TagsField<Input>
               name="requirements"
               label="Must have (optional)"

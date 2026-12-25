@@ -40,17 +40,21 @@ from src.group_discussions.router import router as group_discussions_router
 from src.interview_agent.router import router as interview_agent_router
 from src.interviews.router import router as interviews_router
 from src.jobs.router import router as jobs_router
+from src.live_view.router import router as live_view_router
 from src.livekit import client as livekit_client
 from src.messages.router import router as messages_router
 from src.organisations.router import router as organisations_router
 from src.payments.router import router as payments_router
 from src.payments.router import webhook_router
 from src.platform_admin.router import router as platform_admin_router
+from src.proctoring.router import internal_router as proctor_worker_router
+from src.proctoring.router import router as proctoring_router
 from src.projects.router import router as projects_router
 from src.questions.router import router as questions_router
 from src.razorpay import client as razorpay_client
 from src.recordings.router import router as recordings_router
 from src.recordings.router import webhook_router as livekit_webhook_router
+from src.redis import client as redis_client
 from src.reports.router import router as reports_router
 from src.reviews.router import router as reviews_router
 from src.rounds.router import router as rounds_router
@@ -71,6 +75,7 @@ async def lifespan(app: FastAPI):
     await email_client.close()
     await razorpay_client.close()
     await livekit_client.close()
+    await redis_client.close()
     await engine.dispose()
 
 
@@ -158,9 +163,12 @@ api_v1.include_router(voice_candidate_router)
 api_v1.include_router(voice_team_router)
 api_v1.include_router(voice_platform_router)
 api_v1.include_router(recordings_router)
+api_v1.include_router(proctoring_router)
+api_v1.include_router(live_view_router)
 app.include_router(api_v1)
 # Razorpay sends no Origin header. Its signature proves who sent it
 app.include_router(webhook_router, prefix=settings.API_V1_PREFIX)
 # Neither do LiveKit, which signs its events, and our voice agent, which has a token
 app.include_router(livekit_webhook_router, prefix=settings.API_V1_PREFIX)
 app.include_router(interview_agent_router, prefix=settings.API_V1_PREFIX)
+app.include_router(proctor_worker_router, prefix=settings.API_V1_PREFIX)

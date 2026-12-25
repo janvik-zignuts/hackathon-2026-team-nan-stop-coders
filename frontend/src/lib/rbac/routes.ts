@@ -66,7 +66,8 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/candidates/new', accountType: 'organisation', permissions: ['candidates.create'] },
   { path: '/templates', accountType: 'organisation', module: 'templates' },
   { path: '/discussions', accountType: 'organisation', module: 'group_discussions' },
-  { path: '/reports', accountType: 'organisation', module: 'reports' },
+  // The API's own rule for a report. Interviewers have only `candidates.review`, and no reports module.
+  { path: '/reports', accountType: 'organisation', anyPermission: ['candidates.read', 'candidates.review'] },
   { path: '/compare', accountType: 'organisation', permissions: ['candidates.read'] },
   { path: '/team', accountType: 'organisation', permissions: ['team.read'] },
   // Shown as "Payments". The API answers only the owner, and its emails link to this address.

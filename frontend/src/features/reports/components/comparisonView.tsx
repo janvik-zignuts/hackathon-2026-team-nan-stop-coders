@@ -6,8 +6,10 @@ import { Note } from '@/components/note';
 import { TextLink } from '@/components/textLink';
 import { Badge } from '@/components/ui/badge';
 
-import { CONFIDENCE, countOf, getStageDisplay, NOT_ASKED, STEP_NAMES } from '../labels';
+import { confidenceLabels, getComparedStage, stepNames } from '../display';
 import type { ComparedCandidate, Comparison } from '../types';
+
+const countOf = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
 type Row = { id: string; title: string; note?: string; cell: (candidate: ComparedCandidate) => ReactNode };
 
@@ -56,7 +58,7 @@ function toRows({ steps, skills }: Comparison): Row[] {
       id: 'status',
       title: 'Status',
       cell: ({ application }) => {
-        const { label, variant } = getStageDisplay(application, application.withdrawn);
+        const { label, variant } = getComparedStage(application);
         return <Badge variant={variant}>{label}</Badge>;
       },
     },
@@ -74,7 +76,7 @@ function toRows({ steps, skills }: Comparison): Row[] {
           <>
             <strong>{recommendation.label_text}</strong>
             <span className="block text-sm">
-              {CONFIDENCE[recommendation.confidence]}. {recommendation.note}
+              {confidenceLabels[recommendation.confidence]}. {recommendation.note}
               {recommendation.is_outdated && ' A mark or a step changed after this.'}
             </span>
           </>
@@ -84,12 +86,12 @@ function toRows({ steps, skills }: Comparison): Row[] {
     },
     ...steps.map(({ step_id, kind, name, weight, pass_mark }) => ({
       id: step_id,
-      title: name || STEP_NAMES[kind],
+      title: name || stepNames[kind],
       note: `Counts for ${weight}%`,
       cell: ({ application }: ComparedCandidate) => {
         const step = application.score?.steps.find((item) => item.step_id === step_id);
         if (!step) return <Missing>{application.score ? 'Left out' : 'Hidden'}</Missing>;
-        if (step.not_asked > 0) return `${countOf(step.not_asked, 'question')}: ${NOT_ASKED.toLowerCase()}`;
+        if (step.not_asked > 0) return `${countOf(step.not_asked, 'question')}: not asked, the time ran out`;
         if (step.score === null) return <Missing>No score yet</Missing>;
         return (
           <>

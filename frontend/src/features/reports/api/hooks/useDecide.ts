@@ -1,6 +1,6 @@
-import type { DecisionBody } from '../../types';
+import type { DecisionRequest } from '../../types';
 import { reportsService } from '../reportsService';
-import { useReportMutation } from '../useReportMutation';
+import { useReportAction } from './useReportAction';
 
-export const useDecide = (applicationId: string) =>
-  useReportMutation(applicationId, (body: DecisionBody) => reportsService.decide(applicationId, body));
+export const useDecide = (id: string) =>
+  useReportAction((decision: DecisionRequest) => reportsService.decide(id, decision));

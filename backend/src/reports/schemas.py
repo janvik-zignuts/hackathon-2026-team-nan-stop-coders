@@ -29,8 +29,11 @@ from src.reports.constants import (
     ActionCode,
     ActionOwner,
     AnswerSource,
+    CheckSource,
     Confidence,
+    ReasonKind,
     RecommendationLabel,
+    ReportState,
     RequestKind,
     ScoreStatus,
     SkillGroup,
@@ -208,6 +211,7 @@ class SkillFinding(BaseModel):
     )
     no_evidence: bool = Field(description="No answer for this skill counts yet")
     quote: str | None = Field(description="Best exact words from an answer")
+    reason: str | None = Field(description="Why the answer of the quote got its mark")
     attempt_id: str | None = Field(description="Where the quote comes from")
     question_id: str | None = Field(description="Test question of the quote")
     turn_id: str | None = Field(description="Interview question of the quote")
@@ -285,6 +289,9 @@ class SkillRef(BaseModel):
 class RecommendationReason(BaseModel):
     """One reason, with the answer it is about."""
 
+    kind: ReasonKind | None = Field(
+        default=None, description="Null in recommendations from before this field"
+    )
     text: str
     attempt_id: str
     question_id: str | None = Field(description="Test question, or null")
@@ -300,8 +307,10 @@ class RecommendationRead(BaseModel):
     label: RecommendationLabel
     label_text: str = Field(description="Ready to show, such as `Review further`")
     confidence: Confidence
+    headline: str = Field(description="Title of the report. Can be empty")
     summary: str = Field(description="Can be empty")
     reasons: list[RecommendationReason]
+    next_questions: list[str] = Field(description="What a person could ask next")
     skills_not_covered: list[SkillRef] = Field(
         description="No answer for them, so AI knows nothing about them"
     )
@@ -412,8 +421,8 @@ class TestAnswerRead(BaseModel):
     saved_at: datetime | None
     mark: MarkRead | None = Field(description="Null when hidden or not finished")
     code_result: CodeResult | None = Field(
-        description="Only for `code`: the hidden tests. Null when hidden, not run yet, or "
-        "when a person has to mark it"
+        description="Only for older `code` answers: the hidden tests. Code of a test is no "
+        "longer run, so it is null for new ones: `mark` has the reason and the quote of AI"
     )
 
 
@@ -475,6 +484,10 @@ class AttemptAnswers(BaseModel):
     work: WorkRead | None = Field(
         description="Work task: what was handed in. Open a file with "
         "`GET /applications/{application_id}/work-files/{file_id}/link`"
+    )
+    code_result: CodeResult | None = Field(
+        description="Work task with code: the hidden tests. Null before they ran, without "
+        "hidden tests, or while marks are hidden"
     )
     project_result: ProjectResult | None = Field(
         description="Work task with a project: the hidden tests. Null before they ran, "
@@ -603,6 +616,138 @@ class HomeActions(BaseModel):
     total: int = Field(description="Everyone who needs this person")
 
 
+# The report
+
+
+class ReportText(BaseModel):
+    """What AI wrote. The label of the recommendation is left out on purpose."""
+
+    headline: str = Field(description="Can be empty. Then show only the summary")
+    summary: str = Field(description="Can be empty")
+    strengths: list[RecommendationReason] = Field(
+        description="Each points to the answer it is about"
+    )
+    to_explore: list[RecommendationReason] = Field(
+        description="Each points to the answer it is about"
+    )
+    skills_not_covered: list[SkillRef] = Field(
+        description="Not asked or not answered. Show `Not tested`, never as a weakness"
+    )
+    next_questions: list[str]
+    note: str = Field(description="Always show it with the text")
+    is_outdated: bool = Field(
+        description="Marks or rounds changed since. Offer to make the report again"
+    )
+    is_simulated: bool = Field(description="Made from the scores, without AI")
+    created_at: datetime
+
+
+class ReportSkill(SkillFinding):
+    level: int | None = Field(description="1 to 5, from the score. Null without one")
+    level_text: str = Field(
+        description="Ready to show, such as `Solid`, `Not tested` or `Not marked yet`"
+    )
+
+
+class ReportRound(BaseModel):
+    step_id: str
+    kind: StepKind
+    name: str
+    finished: bool
+    left_out: bool = Field(description="True: it does not count, and has no share")
+    share: float = Field(
+        description="Percent of the total, after the shares of left-out rounds were "
+        "given to the others"
+    )
+    score: int | None = Field(description="Null when hidden, not finished or unmarked")
+    points: float | None = Field(
+        description="`score` x `share`. Null while there is no total"
+    )
+    parts: ScoreParts | None = Field(
+        description="Only when a group discussion counts in this interview round"
+    )
+    pass_mark: int
+    below_pass_mark: bool = Field(description="Only a label; it never moves anyone")
+    minutes: int | None = Field(
+        description="From start to end, with pauses. Null until it is finished"
+    )
+    answers_to_mark: int = Field(description="Answers that a person must mark")
+    not_asked: int = Field(description="Above 0: there is no score, and it is no zero")
+
+
+class ReportCheck(BaseModel):
+    """Something noticed during a round. It is not proof and changes no mark."""
+
+    id: str
+    source: CheckSource = Field(
+        description="`warning`: review it with `POST /warnings/{id}/review`. "
+        "`voice_event`: with `PUT /voice-interviews/{session_id}/events/{id}/review`"
+    )
+    session_id: str | None = Field(description="Voice interview, or null")
+    code: str = Field(
+        description="A warning type such as `left_screen`, or a voice event such as "
+        "`page_hidden` or `possible_other_voice`"
+    )
+    detail: str = Field(description="Place or short explanation. Can be empty")
+    seconds: int | None = Field(description="How long, when known")
+    explanation: str | None = Field(description="The candidate's words")
+    happened_at: datetime
+    review: WarningReview | None = Field(description="Null until someone checked it")
+    review_note: str | None
+
+
+class ApplicationReport(BaseModel):
+    id: str
+    campaign_id: str
+    name: str
+    job: JobBrief
+    type: CandidateType = Field(description=APPLICATION_TYPE)
+    stage: Stage
+    on_hold: bool
+    version: int = Field(description="Send it back with a decision")
+    state: ReportState = Field(
+        description="`preparing`: load it again every few seconds. `needs_team`: a round "
+        "stopped and waits for the team. `failed`: offer to try again when "
+        "`can_make_again`. `no_answers`: nothing to report. `removed`: the candidate's "
+        "data was deleted"
+    )
+    is_updating: bool = Field(
+        description="A newer report is being made. Load it again every few seconds"
+    )
+    error_code: str | None = Field(
+        description="Why it failed, when known. Always null for interviewers"
+    )
+    can_make_again: bool = Field(
+        description="Offer `POST /applications/{id}/recommendation`"
+    )
+    marks_hidden: bool = Field(description=MARKS_HIDDEN)
+    text: ReportText | None = Field(
+        description="Null when `marks_hidden`, or while there is none"
+    )
+    finished_at: datetime | None = Field(description="End of the latest counted round")
+    questions_answered: int
+    questions_total: int = Field(
+        description="Questions of the counted tests and interviews, with those that were "
+        "never asked. A work task has none"
+    )
+    score: ScoreSummary | None = Field(description="Null when `marks_hidden` is true")
+    skills: list[ReportSkill] = Field(description="Empty when `marks_hidden` is true")
+    rounds: list[ReportRound]
+    limitations: list[str] = Field(
+        description="What AI could not judge in a voice interview"
+    )
+    hints_used: int = Field(description="Hints in voice interviews. Not a fault")
+    checks: list[ReportCheck] = Field(description="Oldest first, from every try")
+    checks_to_review: int
+    next_steps: list[str] = Field(description="Ready to show, in this order")
+    next_action: NextAction
+    reviewed_at: datetime | None = Field(
+        description="When a teammate marked the report as read. Not a decision"
+    )
+    reviewed_by: str | None = Field(description="Name of that teammate")
+    allowed: AllowedActions
+
+
 # Side by side
 
 
@@ -658,11 +803,14 @@ class Comparison(BaseModel):
 
 class SuggestedReason(BaseModel):
     answer: int = Field(description="`number` of the answer it is about")
+    kind: ReasonKind
     text: str
 
 
 class SuggestedRecommendation(BaseModel):
     label: RecommendationLabel
     confidence: Confidence
+    headline: str
     summary: str
     reasons: list[SuggestedReason]
+    next_questions: list[str]

@@ -510,6 +510,8 @@ async def save_interview_setup(
     if "group_discussion" not in setup.model_fields_set:
         # A page that does not know the discussion must not remove it
         setup = setup.model_copy(update={"group_discussion": current.group_discussion})
+    if "proctoring" not in setup.model_fields_set:
+        setup = setup.model_copy(update={"proctoring": current.proctoring})
     await _check_discussion(session, context, setup, step.minutes)
     fields = set(InterviewSetup.model_fields)
     values = setup.model_dump(mode="json", include=fields)
@@ -543,6 +545,8 @@ async def save_interview_setup(
                 "roles": [lead.role for lead in setup.interviewers],
                 "resume_percent": setup.resume_percent,
                 "has_group_discussion": setup.group_discussion is not None,
+                "has_proctoring": setup.proctoring is not None
+                and setup.proctoring.is_enabled,
             },
         )
     await session.commit()

@@ -28,6 +28,7 @@ import {
   toRoundsInput,
   toRoundsPayload,
   type RoundsInput,
+  type RoundsOutput,
 } from '../../schema';
 import { canAskAi } from '../../setupSteps';
 import type { PositionRounds, Skill, StepKind } from '../../types';
@@ -54,6 +55,19 @@ export function RoundsStep(parts: PositionStepParts) {
   );
 }
 
+/** The team's rule: nothing is saved that could not be marked as ready. The server's rules, in these words. */
+function findBlockedReason(rounds: RoundsOutput['rounds'], skills: readonly Skill[]): string | undefined {
+  const total = rounds.reduce((sum, { weight }) => sum + weight, 0);
+  // One round always counts for everything.
+  if (rounds.length > 1 && total !== FULL_SHARE) return `The shares add up to ${total}%. Make them ${FULL_SHARE}%.`;
+  const without = rounds.find(({ skill_ids }) => !skill_ids.length);
+  if (without) return `Choose at least one skill for "${without.name}".`;
+  const missing = skills.find(
+    ({ id, need }) => need === 'required' && !rounds.some(({ skill_ids }) => skill_ids.includes(id)),
+  );
+  return missing && `Choose the required skill "${missing.name}" in a round.`;
+}
+
 function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionStepParts & { plan: PositionRounds }) {
   const { goNext, goTo } = useSetupNavigation();
   const saveSteps = useSaveSteps(campaign.id);
@@ -71,6 +85,11 @@ function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionSte
 
   const save = (markReady: boolean) =>
     form.handleSubmit(async (values) => {
+      const problem = findBlockedReason(values.rounds, setup.skills);
+      if (problem) {
+        form.setError('root.server', { type: 'server', message: `Not saved. ${problem}` });
+        return;
+      }
       try {
         if (isDirty) {
           const saved = await saveSteps.mutateAsync({ jobId, steps: toRoundsPayload(values) });

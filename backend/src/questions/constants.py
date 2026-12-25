@@ -29,6 +29,14 @@ class CodeLanguage(StrEnum):
     CPP = "cpp"
 
 
+LANGUAGE_NAMES: dict[CodeLanguage, str] = {
+    CodeLanguage.PYTHON: "Python",
+    CodeLanguage.JAVASCRIPT: "JavaScript",
+    CodeLanguage.JAVA: "Java",
+    CodeLanguage.CPP: "C++",
+}
+
+
 # In one round
 MAX_TEST_QUESTIONS = 50
 MAX_INTERVIEW_QUESTIONS = 50
