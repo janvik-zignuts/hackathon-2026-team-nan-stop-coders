@@ -80,6 +80,8 @@ export const urls = {
     REVIEW_EVENT: (id: string, eventId: string) =>
       `/voice-interviews/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}/review`,
     EVALUATION: (id: string) => `/voice-interviews/${encodeURIComponent(id)}/evaluation`,
+    /** The score of its group discussion. */
+    DISCUSSION: (id: string) => `/voice-interviews/${encodeURIComponent(id)}/discussion-evaluation`,
     RECORDINGS: (applicationId: string) => `/applications/${encodeURIComponent(applicationId)}/recordings`,
     RECORDING_LINK: (applicationId: string, id: string) =>
       `/applications/${encodeURIComponent(applicationId)}/recordings/${encodeURIComponent(id)}/link`,

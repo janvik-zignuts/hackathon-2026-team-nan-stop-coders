@@ -29,6 +29,7 @@ class WorkTaskMessage:
 
     NOT_A_WORK_TASK = "This is only possible in a work task."
     NOT_ACCEPTED = "This task does not accept this kind of answer."
+    LANGUAGE_NOT_OFFERED = "This task does not offer this language."
     LINK_NOT_VALID = "Please enter a full web address that starts with https://."
     TOO_MANY_FILES = f"You can add {MAX_FILES} files at most. Remove one first."
     TOO_LARGE = "The file is too large. The limit is 10 MB."

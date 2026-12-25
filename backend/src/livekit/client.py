@@ -11,6 +11,7 @@ import aiohttp
 from google.protobuf.json_format import ParseError
 
 from livekit import api
+from src.live_view.config import live_view_settings
 from src.livekit.config import livekit_settings
 from src.livekit.constants import (
     CALL_MAX_AGE,
@@ -19,11 +20,13 @@ from src.livekit.constants import (
     EMPTY_TIMEOUT_SECONDS,
     MAX_PARTICIPANTS,
     MICROPHONE,
+    NOT_FOUND,
     SCREEN_SHARE,
     SCREEN_SHARE_AUDIO,
     START_TIMEOUT_SECONDS,
     TOKEN_LIFETIME,
     TOO_MANY_REQUESTS,
+    VIEWER_TOKEN_LIFETIME,
     WEBHOOK_MAX_AGE,
     EgressState,
 )
@@ -98,20 +101,32 @@ async def _calling() -> AsyncIterator[None]:
         raise LiveKitUnavailableError from exc
 
 
+async def _create_room(livekit: api.LiveKitAPI, room: str) -> None:
+    # LiveKit returns the existing room when the name is already in use
+    await livekit.room.create_room(
+        api.CreateRoomRequest(
+            name=room,
+            empty_timeout=EMPTY_TIMEOUT_SECONDS,
+            departure_timeout=DEPARTURE_TIMEOUT_SECONDS,
+            max_participants=MAX_PARTICIPANTS
+            + live_view_settings.LIVE_VIEW_MAX_VIEWERS,
+        )
+    )
+
+
+async def open_room(room: str) -> None:
+    """Create the room, or reuse it, without an agent."""
+    livekit = _get_api()
+    async with _calling():
+        await _create_room(livekit, room)
+
+
 async def open_room_with_agent(room: str, metadata: str) -> None:
     """Create the room, or reuse it, and make sure that exactly one agent is sent to it."""
     livekit = _get_api()
     lock = _room_locks.setdefault(room, asyncio.Lock())
     async with lock, _calling():
-        # LiveKit returns the existing room when the name is already in use
-        await livekit.room.create_room(
-            api.CreateRoomRequest(
-                name=room,
-                empty_timeout=EMPTY_TIMEOUT_SECONDS,
-                departure_timeout=DEPARTURE_TIMEOUT_SECONDS,
-                max_participants=MAX_PARTICIPANTS,
-            )
-        )
+        await _create_room(livekit, room)
         dispatches = await livekit.agent_dispatch.list_dispatch(room)
         if any(_is_active(dispatch) for dispatch in dispatches):
             return
@@ -287,6 +302,48 @@ def create_join_token(room: str, identity: str) -> str:
         )
         .to_jwt()
     )
+
+
+def get_candidate_identity(session_id: str) -> str:
+    return f"candidate-{session_id}"
+
+
+def create_viewer_token(room: str, identity: str) -> str:
+    """Let one person watch this room unseen. They cannot speak, write or show anything."""
+    check_configured()
+    return (
+        api.AccessToken(
+            livekit_settings.LIVEKIT_API_KEY,
+            livekit_settings.LIVEKIT_API_SECRET.get_secret_value(),
+        )
+        .with_identity(identity)
+        .with_ttl(VIEWER_TOKEN_LIFETIME)
+        .with_grants(
+            api.VideoGrants(
+                room_join=True,
+                room=room,
+                hidden=True,
+                can_subscribe=True,
+                can_publish=False,
+                can_publish_data=False,
+                can_update_own_metadata=False,
+            )
+        )
+        .to_jwt()
+    )
+
+
+async def remove_participant(room: str, identity: str) -> None:
+    """Take one person out of the room. Someone who left already is no problem."""
+    livekit = _get_api()
+    async with _calling():
+        try:
+            await livekit.room.remove_participant(
+                api.RoomParticipantIdentity(room=room, identity=identity)
+            )
+        except api.ServerError as exc:
+            if exc.code != NOT_FOUND:
+                raise
 
 
 async def close() -> None:

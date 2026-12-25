@@ -18,7 +18,7 @@ from src.campaigns.models import Campaign, CampaignRule
 from src.campaigns.schemas import Notice, NoticeSection
 
 # Raise it when the text of the data notice changes
-DATA_NOTICE_VERSION = 2
+DATA_NOTICE_VERSION = 3
 
 STEP_WORDS = {
     StepKind.TEST: "online test",
@@ -159,8 +159,8 @@ def build_data_notice(
                         "before each step starts."
                     ),
                     (
-                        "Sound or video of an AI interview, only when you agree to it "
-                        "right before that interview."
+                        "Sound, video or pictures of an AI interview, only when you agree "
+                        "to it right before that interview."
                     ),
                     "No other sound, video or pictures.",
                 ],
@@ -191,11 +191,16 @@ def build_data_notice(
 
 
 def build_monitoring_notice(
-    *, kind: StepKind, monitoring: Monitoring, version: int
+    *,
+    kind: StepKind,
+    monitoring: Monitoring,
+    version: int,
+    has_camera_checks: bool = False,
 ) -> Notice:
     """What is checked during one step. Read before anything is checked.
 
-    For a person with approved `camera_off`, pass `Monitoring.SCREEN`.
+    For a person with approved `camera_off`, pass `Monitoring.SCREEN`. With camera checks,
+    pictures can leave their computer, so nothing here may say that they never do.
     """
     step = STEP_WORDS[kind]
     checked = [
@@ -210,13 +215,19 @@ def build_monitoring_notice(
             "No pictures, video or sound, unless you agree to a recording right before "
             "the interview."
         )
+        if has_camera_checks:
+            no_media = (
+                "No pictures, video or sound, unless you agree to a recording or to "
+                "camera checks right before the interview."
+            )
     not_saved = [no_media, "No copied or pasted text."]
     if monitoring == Monitoring.SCREEN_CAMERA:
         checked.append(
             "With the camera: no face, or more than one face, for several seconds. "
             "This is checked on your own computer."
         )
-        not_saved.insert(0, "The camera picture never leaves your computer.")
+        if not has_camera_checks:
+            not_saved.insert(0, "The camera picture never leaves your computer.")
     if kind == StepKind.INTERVIEW:
         not_saved.append("Without a recording, only the text of what you say is saved.")
     return Notice(

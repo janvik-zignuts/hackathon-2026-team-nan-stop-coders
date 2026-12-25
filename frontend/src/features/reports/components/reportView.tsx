@@ -1,126 +1,288 @@
-import { isToday, isYesterday } from 'date-fns';
-import { DownloadIcon } from 'lucide-react';
+'use client';
 
-import { BarList } from '@/components/barList';
+import { CheckIcon, LightbulbIcon, MessageCircleIcon, PrinterIcon } from 'lucide-react';
+import Link from 'next/link';
+import { useState } from 'react';
+
+import { LinearProgress } from '@/components/linearProgress';
 import { PageHeader } from '@/components/pageHeader';
 import { Panel } from '@/components/panel';
 import { ScoreRing } from '@/components/scoreRing';
 import { SplitLayout } from '@/components/splitLayout';
-import { TextLink } from '@/components/textLink';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { formatDay } from '@/lib/formatDate';
-import { Can } from '@/lib/rbac/can';
+import { formatDateTime } from '@/lib/formatDate';
+import { notify } from '@/lib/notify';
 
-import { decisionLabels } from '../decisionLabels';
-import type { DecisionInput } from '../schema';
-import { getOverallPoints } from '../score';
-import type { Report } from '../types';
-import { DecisionForm } from './decisionForm';
-import { InterviewReasons } from './interviewReasons';
-import { ScoreTable } from './scoreTable';
+import { getAnswerId } from '../answerItems';
+import { useMarkReviewed } from '../api/hooks/useMarkReviewed';
+import { getProfileHref, reportStageDisplay } from '../display';
+import type { AnswerRef, Report, ReportReason } from '../types';
+import { AnswerList, type AnswerFilter } from './answerList';
+import { CheckList } from './checkList';
+import { DecisionPanel } from './decisionPanel';
+import { DiscussionPoints } from './discussionPoints';
+import { MakeAgainButton } from './makeAgainButton';
+import { PointList } from './pointList';
+import { ScoreBreakdown } from './scoreBreakdown';
+import { SkillList } from './skillList';
 
-type ReportViewProps = {
-  report: Report;
-  onDecide: (input: DecisionInput) => Promise<unknown>;
-  onDownload: () => void;
-};
+type AnswersState = { isOpen: boolean; filter: AnswerFilter; target: { id: string } | null };
 
-function describeDay(iso: string): string {
-  const date = new Date(iso);
-  if (isToday(date)) return 'today';
-  if (isYesterday(date)) return 'yesterday';
-  return `on ${formatDay(iso)}`;
-}
+/** A report that is ready to read. */
+export function ReportView({ report, onPrint }: { report: Report; onPrint: () => void }) {
+  const { text, skills, rounds, marks_hidden: marksHidden, checks_to_review: checksToReview } = report;
+  const [answers, setAnswers] = useState<AnswersState>({ isOpen: false, filter: 'all', target: null });
 
-export function ReportView({ report, onDecide, onDownload }: ReportViewProps) {
-  const { name, hints, reviewNotes, decision } = report;
-  const score = Math.round(getOverallPoints(report.rounds));
-  const path = `/reports/${encodeURIComponent(report.candidateId)}`;
+  const openAnswer = (answer: AnswerRef) => {
+    const id = getAnswerId(answer);
+    if (id) setAnswers({ isOpen: true, filter: 'all', target: { id } });
+  };
+  const toReasonItems = (reasons: ReportReason[]) =>
+    reasons.map((reason, index) => ({
+      key: `${index}-${reason.text}`,
+      content: (
+        <>
+          {reason.text}
+          {getAnswerId(reason) && (
+            <Button
+              type="button"
+              variant="link"
+              className="ml-1 h-auto p-0 align-baseline print:hidden"
+              onClick={() => openAnswer(reason)}
+            >
+              Read the answer
+              <span className="sr-only">: {reason.text}</span>
+            </Button>
+          )}
+        </>
+      ),
+    }));
+  const toItems = (lines: string[]) => lines.map((line, index) => ({ key: `${index}-${line}`, content: line }));
+
+  const hasDiscussion = !marksHidden && rounds.some(({ kind, parts }) => parts || kind === 'group_discussion');
+  const sections = [
+    ...(skills.length ? [{ href: '#skills', label: 'Skills' }] : []),
+    { href: '#decision', label: 'Your decision' },
+    { href: '#checks', label: `Interview checks${checksToReview ? ` (${checksToReview})` : ''}` },
+    { href: '#answers', label: 'Questions and answers' },
+  ];
 
   return (
     <>
-      <PageHeader
-        title={name}
-        description={`${report.jobTitle}. Interviewed ${describeDay(report.finishedAt)}, ${report.minutes} minutes.`}
-        actions={
-          <Button type="button" variant="outline" onClick={onDownload}>
-            <DownloadIcon aria-hidden />
-            Download PDF
+      <ReportHeader report={report} onPrint={onPrint} />
+
+      {report.is_updating && (
+        <div className="relative overflow-hidden rounded-lg bg-muted px-4 py-3">
+          <LinearProgress label="A new report is being written" />
+          <p>We are writing a new report. You can read this one until it is ready.</p>
+        </div>
+      )}
+      {text?.is_outdated && !report.is_updating && (
+        <Panel tone="sun" aria-label="This report is out of date" className="flex-row flex-wrap items-center gap-4">
+          <div className="min-w-0 flex-[1_1_18rem] space-y-1">
+            <h2>Something changed since this report</h2>
+            <p>The scores below are up to date. The text was written before the change.</p>
+          </div>
+          {report.can_make_again && <MakeAgainButton applicationId={report.id} />}
+        </Panel>
+      )}
+
+      {marksHidden ? (
+        <Panel tone="mint">
+          <h2>Rate first, then see the AI score</h2>
+          <p className="text-lg">Your own view counts most when the AI has not changed it.</p>
+          <div>
+            <Button nativeButton={false} render={<Link href={getProfileHref(report)} />}>
+              Rate on the profile
+            </Button>
+          </div>
+        </Panel>
+      ) : (
+        <Summary report={report} />
+      )}
+
+      <nav aria-label="Parts of this report" className="flex flex-wrap gap-2 print:hidden">
+        {sections.map(({ href, label }) => (
+          <Button key={href} variant="outline" nativeButton={false} render={<a href={href} />}>
+            {label}
           </Button>
+        ))}
+      </nav>
+
+      {!marksHidden && (
+        <SplitLayout>
+          <section id="skills" aria-labelledby="skills-title" className="flex scroll-mt-24 flex-col gap-2">
+            <h2 id="skills-title">Skills</h2>
+            {skills.length ? (
+              <>
+                <SkillList skills={skills} onOpenAnswer={openAnswer} />
+                <p className="text-sm text-muted-foreground">
+                  Levels go from 1, not shown yet, to 5, strong. They describe the answers, not the person.
+                  {skills.some((skill) => skill.no_evidence) && ' Not tested is not a weakness.'}
+                </p>
+              </>
+            ) : (
+              <p className="text-muted-foreground">There are no skills to show.</p>
+            )}
+          </section>
+          <ScoreBreakdown rounds={rounds} total={report.score?.total ?? null} />
+        </SplitLayout>
+      )}
+
+      {hasDiscussion && <DiscussionPoints applicationId={report.id} />}
+
+      {text && (
+        <div className="grid gap-8 panel:grid-cols-2 panel:gap-x-10">
+          <PointList title="Strengths" icon={<CheckIcon />} items={toReasonItems(text.strengths)} />
+          <PointList title="Areas to explore" icon={<LightbulbIcon />} items={toReasonItems(text.to_explore)} />
+          <PointList title="Questions to ask next" icon={<MessageCircleIcon />} items={toItems(text.next_questions)} />
+          <PointList title="Next steps" items={toItems(report.next_steps)} />
+        </div>
+      )}
+      {report.limitations.length > 0 && (
+        <Panel tone="muted" aria-labelledby="limits-title">
+          <h2 id="limits-title">What AI could not judge</h2>
+          <ul className="list-disc space-y-1 pl-5">
+            {report.limitations.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      <DecisionPanel report={report} />
+
+      <section id="checks" aria-labelledby="checks-title" className="flex scroll-mt-24 flex-col gap-4">
+        <div>
+          <h2 id="checks-title">Interview checks</h2>
+          <p className="text-muted-foreground">What we noted while the rounds ran. It proves nothing by itself.</p>
+        </div>
+        <CheckList checks={report.checks} hints_used={report.hints_used} />
+      </section>
+
+      <section id="answers" aria-labelledby="answers-title" className="flex scroll-mt-24 flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="answers-title">Questions and answers</h2>
+          <Button
+            type="button"
+            variant="outline"
+            className="print:hidden"
+            aria-expanded={answers.isOpen}
+            onClick={() => setAnswers({ isOpen: !answers.isOpen, filter: 'all', target: null })}
+          >
+            {answers.isOpen ? 'Hide the answers' : 'Show the answers'}
+          </Button>
+        </div>
+        {answers.isOpen ? (
+          <AnswerList
+            applicationId={report.id}
+            skillNames={new Map(skills.map((skill) => [skill.skill_id, skill.name]))}
+            filter={answers.filter}
+            onFilterChange={(filter) => setAnswers({ isOpen: true, filter, target: null })}
+            target={answers.target}
+          />
+        ) : (
+          <p className="text-muted-foreground">The candidate&apos;s history shows who opened the answers.</p>
+        )}
+      </section>
+    </>
+  );
+}
+
+function ReportHeader({ report, onPrint }: { report: Report; onPrint: () => void }) {
+  const markReviewed = useMarkReviewed();
+  const { stage, rounds, reviewed_at: reviewedAt } = report;
+  const minutes = rounds.reduce((sum, round) => sum + (round.left_out ? 0 : (round.minutes ?? 0)), 0);
+  const facts = [
+    { label: 'Finished', value: report.finished_at && formatDateTime(report.finished_at) },
+    { label: 'Time', value: minutes > 0 && `${minutes} min` },
+    {
+      label: 'Questions answered',
+      value: report.questions_total > 0 && `${report.questions_answered} of ${report.questions_total}`,
+    },
+    {
+      label: 'Reviewed',
+      value: reviewedAt && [report.reviewed_by, formatDateTime(reviewedAt)].filter(Boolean).join(', '),
+    },
+  ].filter(({ value }) => value);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <PageHeader
+        title={
+          <span className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
+            {report.name}
+            <Badge variant={reportStageDisplay[stage].variant}>{reportStageDisplay[stage].label}</Badge>
+            {report.on_hold && <Badge variant="warning">On hold</Badge>}
+            {reviewedAt && (
+              <Badge variant="success">
+                <CheckIcon aria-hidden />
+                Reviewed
+              </Badge>
+            )}
+          </span>
+        }
+        description={report.job.title}
+        actions={
+          <div className="flex flex-wrap items-center gap-3 print:hidden">
+            <Button variant="ghost" nativeButton={false} render={<Link href={getProfileHref(report)} />}>
+              Open profile
+            </Button>
+            {/* The API makes no PDF yet. The browser's print window can save one. */}
+            <Button type="button" variant="outline" onClick={onPrint}>
+              <PrinterIcon aria-hidden />
+              Print or save as PDF
+            </Button>
+            {report.allowed.can_update && !reviewedAt && (
+              <Button
+                type="button"
+                disabled={markReviewed.isPending}
+                onClick={() =>
+                  markReviewed.mutate(report.id, {
+                    onSuccess: () => notify.success('Marked as reviewed.'),
+                    onError: (error) => notify.danger(error.message),
+                  })
+                }
+              >
+                <CheckIcon aria-hidden />
+                Mark as reviewed
+              </Button>
+            )}
+          </div>
         }
       />
+      <dl className="flex flex-wrap gap-x-7 gap-y-1 tabular-nums">
+        {facts.map(({ label, value }) => (
+          <div key={label} className="flex gap-2">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="font-bold">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
 
-      <Panel tone="mint" className="flex-row flex-wrap items-center gap-7">
-        <ScoreRing percent={score} value={score} caption="of 100" label={`Overall score ${score} of 100`} size={168} />
-        <div className="flex min-w-0 flex-[1_1_17.5rem] flex-col gap-2">
-          <h2 className="text-[1.75rem] md:text-[1.75rem]">{report.headline}</h2>
-          <p className="text-lg">{report.advice}</p>
-        </div>
-      </Panel>
-
-      <SplitLayout>
-        <div className="flex min-w-0 flex-col gap-8">
-          <section aria-labelledby="score-title" className="flex flex-col gap-4">
-            <h2 id="score-title">How the score adds up</h2>
-            <ScoreTable rounds={report.rounds} />
-          </section>
-          <section aria-labelledby="reasons-title" className="flex flex-col gap-4">
-            <h2 id="reasons-title">Interview, with reasons</h2>
-            <InterviewReasons points={report.interviewPoints} />
-          </section>
-          <section aria-labelledby="discussion-title" className="flex flex-col gap-4">
-            <h2 id="discussion-title">Group discussion, all {report.discussionPoints.length} points</h2>
-            <BarList
-              className="grid grid-cols-[repeat(auto-fit,minmax(min(18.75rem,100%),1fr))] gap-x-8 gap-y-3.5 panel:[&>li]:grid-cols-[8.75rem_minmax(0,1fr)_4rem]"
-              items={report.discussionPoints.map((point) => ({
-                key: point.name,
-                label: point.name,
-                percent: (point.score / 5) * 100,
-                value: `${point.score} of 5`,
-                barLabel: `${point.name} score`,
-              }))}
-            />
-          </section>
-        </div>
-
-        <aside aria-label="Decision and notes" className="flex min-w-0 flex-col gap-4">
-          <Panel aria-labelledby="decision-title">
-            <h2 id="decision-title">Your decision</h2>
-            <p>The AI gives evidence. You decide.</p>
-            <Can
-              permissions={['reports.decide']}
-              fallback={
-                <p>
-                  <strong>{decision ? `Decided: ${decisionLabels[decision.value]}.` : 'Not decided yet.'}</strong>{' '}
-                  {decision?.note}
-                </p>
-              }
-            >
-              <DecisionForm firstName={name.split(' ')[0]} decision={decision} onSubmit={onDecide} />
-            </Can>
-          </Panel>
-          {hints.length > 0 && (
-            <Panel tone="sun">
-              <h2>Hints used: {hints.length}</h2>
-              <p>{hints.join(' ')} The score already takes this into account.</p>
-            </Panel>
-          )}
-          {reviewNotes.length > 0 && (
-            <Panel>
-              <h2>Needs review</h2>
-              <p>{reviewNotes.join(' ')} This does not change the score.</p>
-            </Panel>
-          )}
-          <section aria-label="Strengths and gaps" className="flex flex-col items-start gap-2">
-            <h2>Strengths</h2>
-            <p>{report.strengths}</p>
-            <h2 className="mt-3">Gaps</h2>
-            <p>{report.gaps}</p>
-            {report.hasTranscript && <TextLink href={`${path}/transcript`}>Read the full transcript</TextLink>}
-            {report.hasCodingTest && <TextLink href={`${path}/code`}>Read the coding test</TextLink>}
-          </section>
-        </aside>
-      </SplitLayout>
-    </>
+function Summary({ report: { id, text, score, can_make_again: canMakeAgain } }: { report: Report }) {
+  const total = score?.total ?? null;
+  return (
+    <Panel tone="mint" aria-label="Summary" className="flex-row flex-wrap items-center gap-7">
+      <ScoreRing
+        percent={total ?? 0}
+        value={total ?? '–'}
+        caption={total === null ? 'no total yet' : 'of 100'}
+        label={total === null ? 'There is no overall score yet' : `Overall score ${total} of 100`}
+        size={140}
+      />
+      <div className="flex min-w-0 flex-[1_1_17.5rem] flex-col items-start gap-2 wrap-break-word">
+        {text?.headline && <h2 className="text-[1.75rem] md:text-[1.75rem]">{text.headline}</h2>}
+        {text?.summary && <p className="text-lg">{text.summary}</p>}
+        {text && <p>{text.note}</p>}
+        {text?.is_simulated && <p>Demo mode: this text was made from the scores, without AI.</p>}
+        {/* An outdated report has the button in its own notice. */}
+        {canMakeAgain && !text?.is_outdated && <MakeAgainButton applicationId={id} variant="ghost" />}
+      </div>
+    </Panel>
   );
 }

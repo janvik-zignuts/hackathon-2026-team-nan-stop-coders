@@ -1,7 +1,8 @@
 'use client';
 
 import { StageBadges } from '@/components/stageBadges';
-import { CopyIcon, LinkIcon, LoaderCircleIcon } from 'lucide-react';
+import { CopyIcon, FileTextIcon, LinkIcon, LoaderCircleIcon } from 'lucide-react';
+import Link from 'next/link';
 import { useId, type ReactNode } from 'react';
 
 import { AsyncContent } from '@/components/asyncContent';
@@ -89,6 +90,17 @@ function Profile({ application, invitation, interviewResults }: InterviewSlots &
           <>
             <Badge variant={isCampaign ? 'sun' : 'secondary'}>{isCampaign ? 'Campaign' : 'Normal'}</Badge>
             <StageBadges stage={application.stage} onHold={application.on_hold} />
+            {/* Before the first round there is nothing to report. */}
+            {!isRemoved && application.attempts.length > 0 && (
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={<Link href={`/reports/${encodeURIComponent(application.id)}`} />}
+              >
+                <FileTextIcon aria-hidden />
+                Read the report
+              </Button>
+            )}
           </>
         }
       />

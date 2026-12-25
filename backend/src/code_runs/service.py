@@ -32,19 +32,20 @@ from src.code_runs.schemas import (
     RunRequest,
     RunResult,
 )
-from src.code_runs.utils import can_run
+from src.code_runs.utils import can_run, list_code_tests, list_languages
 from src.exceptions import NotFoundError
 from src.models import generate_id
 from src.projects.models import ProjectRun
-from src.questions.models import TestQuestion
+from src.rounds.constants import SubmitAs
+from src.work_tasks import service as work_task_service
 
 # For other modules
 
 
 async def list_final_runs(
     session: AsyncSession, attempt_ids: Collection[str]
-) -> dict[tuple[str, str], CodeRun]:
-    """The hidden tests, by attempt and question."""
+) -> dict[tuple[str, str | None], CodeRun]:
+    """The hidden tests, by attempt and question. A work task has no question."""
     rows = await session.scalars(
         select(CodeRun).where(
             CodeRun.attempt_id.in_(attempt_ids),
@@ -120,11 +121,13 @@ async def start_run(
     data: RunRequest,
 ) -> RunRead:
     """Queue one run of the examples, or of the candidate's own input. Commits."""
-    attempt, question = await attempt_service.lock_code_question(
-        session, candidate, attempt_id, data.question_id
-    )
-    if data.language not in (question.code or {}).get("starter", {}):
+    attempt, step = await work_task_service.load_running(session, candidate, attempt_id)
+    if SubmitAs.CODE not in step.content.get("submit_as", []):
+        raise InvalidFieldError("body.code", CodeRunMessage.NO_CODE)
+    if data.language not in list_languages(step.content):
         raise InvalidFieldError("body.language", CodeRunMessage.LANGUAGE_NOT_OFFERED)
+    if data.custom_input is None and not list_code_tests(step.content, "sample_tests"):
+        raise InvalidFieldError("body.custom_input", CodeRunMessage.NO_EXAMPLES)
     if not can_run(data.language):
         raise RunNotAvailableError
     own_runs = (
@@ -143,7 +146,6 @@ async def start_run(
     run = CodeRun(
         id=generate_id(),
         attempt_id=attempt.id,
-        question_id=question.id,
         is_final=False,
         language=data.language,
         code=data.code,
@@ -165,47 +167,44 @@ async def start_run(
         actor_id=None,
     )
     await session.commit()
-    return _build(run, question, RunStatus.RUNNING)
+    return _build(run, step.content, RunStatus.RUNNING)
 
 
 async def read_run(
     session: AsyncSession, candidate: CandidateContext, attempt_id: str, run_id: str
 ) -> RunRead:
-    attempt, _ = await attempt_service.get_own_attempt(session, candidate, attempt_id)
-    row = (
-        await session.execute(
-            select(CodeRun, TestQuestion)
-            .join(TestQuestion, TestQuestion.id == CodeRun.question_id)
-            .where(
-                CodeRun.id == run_id,
-                CodeRun.attempt_id == attempt.id,
-                # The result of the hidden tests is only for the team
-                CodeRun.is_final.is_(False),
-                CodeRun.deleted_at.is_(None),
-            )
+    attempt, step = await attempt_service.get_own_attempt(
+        session, candidate, attempt_id
+    )
+    run = await session.scalar(
+        select(CodeRun).where(
+            CodeRun.id == run_id,
+            CodeRun.attempt_id == attempt.id,
+            CodeRun.question_id.is_(None),
+            # The result of the hidden tests is only for the team
+            CodeRun.is_final.is_(False),
+            CodeRun.deleted_at.is_(None),
         )
-    ).one_or_none()
-    if row is None:
+    )
+    if run is None:
         raise NotFoundError
-    run, question = row
     status = await _find_status(session, run)
     if status == RunStatus.FAILED:
         # It can finish between reading the run and reading the job
         await session.refresh(run)
         if run.finished_at is not None:
             status = RunStatus.DONE
-    return _build(run, question, status)
+    return _build(run, step.content, status)
 
 
-def list_tests(run: CodeRun, question: TestQuestion) -> list[dict[str, Any]]:
-    """Input and right output of each test of this run."""
+def list_tests(run: CodeRun, content: dict[str, Any]) -> list[dict[str, Any]]:
+    """Input and right output of each test that the candidate runs."""
     if run.custom_input is not None:
         return [{"input": run.custom_input, "output": None}]
-    field = "hidden_tests" if run.is_final else "sample_tests"
-    return (question.code or {}).get(field) or []
+    return list_code_tests(content, "sample_tests")
 
 
-def _build(run: CodeRun, question: TestQuestion, status: RunStatus) -> RunRead:
+def _build(run: CodeRun, content: dict[str, Any], status: RunStatus) -> RunRead:
     results = [
         RunResult(
             input=test["input"],
@@ -216,12 +215,11 @@ def _build(run: CodeRun, question: TestQuestion, status: RunStatus) -> RunRead:
             passed=result["status"] == TestStatus.PASSED,
         )
         for test, result in zip(
-            list_tests(run, question), run.results or [], strict=False
+            list_tests(run, content), run.results or [], strict=False
         )
     ]
     return RunRead(
         id=run.id,
-        question_id=run.question_id,
         status=status,
         message=_describe(run, status),
         compile_error=run.compile_error,

@@ -52,6 +52,15 @@ class InvitationState(StrEnum):
     FINISHED = "finished"
 
 
+class LinkUnavailableReason(StrEnum):
+    # Never created, or withdrawn
+    NONE = "none"
+    # The interview has ended or stopped, or its time has passed
+    CLOSED = "closed"
+    # Made before links could be read again, or with another SECRET_KEY
+    NOT_RECOVERABLE = "not_recoverable"
+
+
 class BrowserEvent(StrEnum):
     """What the page notices. It can never see the whole computer."""
 
@@ -66,6 +75,9 @@ class BrowserEvent(StrEnum):
     DEVICE_REMOVED = "device_removed"
     SHARE_STARTED = "screen_share_started"
     SHARE_STOPPED = "screen_share_stopped"
+    # Only that something was pasted, never the text
+    PASTE = "paste"
+    MICROPHONE_MUTED = "microphone_muted"
 
 
 # Worth a look by a person. The others only explain what happened in the call
@@ -74,8 +86,12 @@ INTEGRITY_EVENTS = frozenset(
         BrowserEvent.PAGE_HIDDEN,
         BrowserEvent.WINDOW_BLURRED,
         BrowserEvent.FULLSCREEN_LEFT,
+        BrowserEvent.PASTE,
     }
 )
+# These can come many times a minute, so a repeated one says nothing new
+REPEATED_EVENTS = frozenset({BrowserEvent.PASTE, BrowserEvent.MICROPHONE_MUTED})
+REPEAT_AFTER = timedelta(seconds=10)
 
 
 class ExportFormat(StrEnum):
@@ -91,8 +107,8 @@ INVITATION_PATH = "/interview/"
 
 # Holds the invitation, so the cookie of a replaced one stops working
 INTERVIEW_COOKIE = "voice_interview"
-# 2: the group discussion is scored
-CONSENT_VERSION = 2
+# 2: the group discussion is scored. 3: people can watch live, and camera checks
+CONSENT_VERSION = 3
 # How early the waiting room opens before the interview time
 EARLY_ARRIVAL = timedelta(minutes=30)
 MIN_MINUTES = 5
@@ -113,6 +129,8 @@ START_LIMIT = timedelta(minutes=15)
 
 OPEN_LIMIT = 30
 SESSION_LIMIT = 120
+# How often the page asks whether the interviewer is on the way
+SCAN_CHECK_SECONDS = 5
 
 EVALUATE_JOB = "evaluate_interview"
 REMOVED_REASON = "data_deleted"
@@ -152,7 +170,8 @@ class AuditAction(StrEnum):
 
 
 class VoiceMessage:
-    INVITED = "Interview invitation created. Copy the link or the code now."
+    INVITED = "Interview invitation created. Share the link or the code."
+    LINK_FETCHED = "Interview link checked successfully."
     INVITATIONS_FETCHED = "Interview invitation fetched successfully."
     REVOKED = "Interview invitation withdrawn."
     OPENED = "Welcome."
@@ -161,6 +180,7 @@ class VoiceMessage:
     READY = "Your interview room is ready."
     EVENTS_SAVED = "Saved."
     ENDED = "Your interview has ended."
+    SCAN_CHECKED = "Room check fetched successfully."
     TRANSCRIPT = "Transcript fetched successfully."
     EXPORTED = "Transcript export created."
     EVENTS = "Interview events fetched successfully."
@@ -188,6 +208,7 @@ class VoiceMessage:
     NO_CREDITS = "This interview cannot start yet. Please contact the company."
     TIME_NEEDED = "Offer an interview time for this candidate first."
     OWN_TIME = "This candidate's time is set on the interview time screen."
+    OWN_PROCTORING = "The camera checks of this candidate are set in the interview round."
     TIMES_REQUIRED = "Choose when the interview starts and ends."
     WRONG_ORDER = "The end must be after the start and in the future."
     TOO_LONG = "The interview can be open for at most 60 days."

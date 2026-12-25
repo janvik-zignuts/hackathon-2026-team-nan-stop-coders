@@ -1,29 +1,25 @@
 'use client';
 
-import { PlayIcon } from 'lucide-react';
 import { useId, useState } from 'react';
 
 import { SelectBox } from '@/components/selectBox';
-import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
-import { useRunCode } from '../../api/hooks/useRunCode';
-import { errorText, languageNames } from '../../display';
+import { languageNames } from '../../display';
 import { CODE_LANGUAGES, type AnswerValue, type CodeLanguage, type TestQuestion } from '../../types';
 
 const MAX_CODE = 50_000;
 
 type CodeAnswerProps = {
-  attemptId: string;
   question: TestQuestion;
   value: { language: CodeLanguage; code: string } | undefined;
   onChange: (value: AnswerValue, isTyping: boolean) => void;
 };
 
-export function CodeAnswer({ attemptId, question, value, onChange }: CodeAnswerProps) {
+/** Code of a test is not run: AI reads it after the test. Only a work task can run code. */
+export function CodeAnswer({ question, value, onChange }: CodeAnswerProps) {
   const id = useId();
-  const run = useRunCode(attemptId);
   const offered = CODE_LANGUAGES.filter((language) => question.starter[language] !== undefined);
   const languages = offered.length ? offered : CODE_LANGUAGES;
   const [language, setLanguage] = useState<CodeLanguage>(value?.language ?? languages[0]);
@@ -80,33 +76,6 @@ export function CodeAnswer({ attemptId, question, value, onChange }: CodeAnswerP
             onChange({ language, code: next }, true);
           }}
         />
-      </div>
-      <Button
-        type="button"
-        variant="outline"
-        className="self-start"
-        disabled={run.isPending || !code.trim()}
-        onClick={() => run.mutate({ question_id: question.id, language, code })}
-      >
-        <PlayIcon aria-hidden />
-        {run.isPending ? 'Running…' : 'Run the examples'}
-      </Button>
-      <div role="status" className="flex flex-col gap-2">
-        {run.error && <p>{errorText(run.error)}</p>}
-        {run.data && <p>{run.data.message}</p>}
-        {run.data?.compile_error && (
-          <dl className="rounded-lg border p-3">
-            <Sample label="Error" text={run.data.compile_error} />
-          </dl>
-        )}
-        {run.data?.results.map((result, index) => (
-          <dl key={index} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-3">
-            <Sample label={result.passed ? 'Passed' : 'Not passed'} text={result.input} />
-            <Sample label="Expected output" text={result.expected ?? ''} />
-            <Sample label="Your output" text={result.output} />
-            {result.error && <Sample label="Error" text={result.error} />}
-          </dl>
-        ))}
       </div>
     </div>
   );

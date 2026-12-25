@@ -20,6 +20,7 @@ from src.group_discussions.schemas import (
     DiscussionSetup,
     TopicTitle,
 )
+from src.proctoring.schemas import ProctoringSetup, ScanTask
 from src.questions.constants import InterviewerRole
 from src.schemas import IdStr
 from src.voice_interviews.constants import (
@@ -32,6 +33,7 @@ from src.voice_interviews.constants import (
     DiscussionChoice,
     EvaluationStatus,
     InvitationState,
+    LinkUnavailableReason,
     RecordingMode,
     ReviewResult,
     SessionStatus,
@@ -109,6 +111,11 @@ class InvitationCreate(BaseModel):
         default_factory=InvitationDiscussion,
         description="Held first in the same call, inside its minutes",
     )
+    proctoring: ProctoringSetup | None = Field(
+        default=None,
+        description="The box \"Enable proctoring\". Left out: as the interview round "
+        "says; without a campaign that is off. Send `settings` only without a campaign",
+    )
 
     @field_validator("time_zone")
     @classmethod
@@ -138,6 +145,10 @@ class InvitationRead(BaseModel):
     group_discussion: DiscussionSetup | None = Field(
         description="As it was when the invitation was made. Null: none"
     )
+    proctoring: ProctoringSetup | None = Field(
+        description="As it was when the invitation was made. Null: off, because the "
+        "invitation is older than this choice"
+    )
     consented_at: datetime | None
     is_no_show: bool = Field(description="The time passed and nobody joined")
 
@@ -148,8 +159,28 @@ class InvitationResult(BaseModel):
 
 class InvitationCreated(BaseModel):
     invitation: InvitationRead
-    url: str = Field(description="Shown only now. It cannot be read again")
-    code: str = Field(description="Shown only now. 6 letters and digits")
+    url: str = Field(
+        description="Read it again with `GET /applications/{id}/voice-invitation/link`"
+    )
+    code: str = Field(
+        description="6 letters and digits. Read it again in the same way as `url`"
+    )
+
+
+class InvitationLink(BaseModel):
+    url: str
+    code: str = Field(description="6 letters and digits")
+
+
+class InvitationLinkResult(BaseModel):
+    link: InvitationLink | None = Field(
+        description="Null when `unavailable_reason` is set"
+    )
+    unavailable_reason: LinkUnavailableReason | None = Field(
+        description="`none`: no active invitation. `closed`: the interview has ended or "
+        "stopped, or its time has passed. `not_recoverable`: an older invitation that "
+        "still works, but whose link cannot be shown again. Null: `link` is set"
+    )
 
 
 # The candidate
@@ -179,6 +210,10 @@ class ConsentRead(BaseModel):
     notice: Notice
     data_notice: Notice | None = Field(description="Only when not accepted before")
     monitoring_notice: Notice | None = Field(description="Only when not accepted yet")
+    proctoring_notice: Notice | None = Field(
+        description="Needs its own yes or no, sent as `accept_proctoring`. Null: do not "
+        "ask"
+    )
 
 
 class InterviewInfo(BaseModel):
@@ -193,6 +228,10 @@ class InterviewInfo(BaseModel):
     time_zone: str
     server_now: datetime
     recording_mode: RecordingMode = Field(description="What will really be recorded")
+    needs_camera: bool = Field(
+        description="Turn the camera on in the call: for a video recording, or because "
+        "they agreed to camera checks"
+    )
     interviewers: list[InterviewerIntro]
     discussion: DiscussionIntro | None = Field(
         description="The group discussion that comes first, inside `minutes`. Null: none"
@@ -207,6 +246,11 @@ class ConsentCreate(BaseModel):
     monitoring_version: int | None = Field(
         default=None, description="`consent.monitoring_notice.version`, when it is set"
     )
+    accept_proctoring: bool | None = Field(
+        default=None,
+        description="Their answer to `consent.proctoring_notice`. Left out counts as no. "
+        "A no never stops the interview",
+    )
 
 
 class JoinDetails(BaseModel):
@@ -214,6 +258,10 @@ class JoinDetails(BaseModel):
     url: str = Field(description="LiveKit address")
     token: str = Field(description="Valid for a short time and only for this room")
     is_new: bool = Field(description="False when the candidate joins again")
+    scan: ScanTask | None = Field(
+        description="First let them show the room with the camera. Null: the interviewer "
+        "is on the way"
+    )
 
 
 class CandidateQuestionRead(BaseModel):

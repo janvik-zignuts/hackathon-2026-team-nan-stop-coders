@@ -1,6 +1,6 @@
+import base64
 import hashlib
 import hmac
-import secrets
 from collections.abc import Mapping
 from datetime import UTC, datetime
 
@@ -57,8 +57,25 @@ def read_interview_token(token: str | None) -> str | None:
     return claims["sub"] if claims["type"] == INTERVIEW_COOKIE else None
 
 
-def create_code() -> str:
-    return "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+def _derive(purpose: str) -> bytes:
+    key = settings.SECRET_KEY.get_secret_value().encode()
+    return hmac.new(key, purpose.encode(), hashlib.sha256).digest()
+
+
+def derive_link_token(invitation_id: str) -> str:
+    """The same invitation always gives the same token, so it is never saved."""
+    digest = _derive(f"interview-link:{invitation_id}")
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def derive_code(invitation_id: str, attempt: int) -> str:
+    """Another attempt gives another code, for when someone else has the first one."""
+    number = int.from_bytes(_derive(f"interview-code:{invitation_id}:{attempt}"))
+    code = ""
+    for _ in range(CODE_LENGTH):
+        number, position = divmod(number, len(CODE_ALPHABET))
+        code += CODE_ALPHABET[position]
+    return code
 
 
 def hash_code(code: str) -> str:
@@ -68,7 +85,9 @@ def hash_code(code: str) -> str:
     return hmac.new(key, f"interview:{cleaned}".encode(), hashlib.sha256).hexdigest()
 
 
-def build_consent_notice(mode: str, *, has_discussion: bool = False) -> Notice:
+def build_consent_notice(
+    mode: str, *, has_discussion: bool = False, can_be_watched: bool = False
+) -> Notice:
     """What a candidate agrees to right before the interview."""
     saved = ["What you and the interviewers say, as text.", "Your chat messages."]
     if mode == RecordingMode.AUDIO:
@@ -93,6 +112,11 @@ def build_consent_notice(mode: str, *, has_discussion: bool = False) -> Notice:
                 "reasons and can change it."
             ),
         ]
+    if can_be_watched:
+        people.append(
+            "Members of the hiring team may observe your interview live. They can't "
+            "speak or interact."
+        )
     return Notice(
         title="Before you start",
         version=CONSENT_VERSION,
@@ -108,10 +132,11 @@ def build_consent_notice(mode: str, *, has_discussion: bool = False) -> Notice:
             NoticeSection(
                 heading="What is noticed",
                 items=[
-                    "Leaving the interview page, muting, sharing your screen and lost "
-                    "connections are noted. They never change a mark.",
-                    "If you share your screen, the interviewers may read what is on it "
-                    "to ask about your work. Close anything private first.",
+                    ("Leaving the interview page, muting, pasting, sharing your screen "
+                    "and lost connections are noted, but never the text you paste. They "
+                    "never change a mark."),
+                    ("If you share your screen, the interviewers may read what is on it "
+                    "to ask about your work. Close anything private first."),
                 ],
             ),
         ],

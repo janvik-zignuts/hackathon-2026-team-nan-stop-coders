@@ -19,6 +19,7 @@ from src.interviews.utils import is_personal
 from src.reports import service
 from src.reports.constants import (
     EXPLORE_BELOW,
+    MAX_NEXT_QUESTIONS,
     MAX_REASONS,
     MIN_ANSWERS_FOR_CONFIDENCE,
     RECOMMENDATION_FEATURE,
@@ -26,14 +27,17 @@ from src.reports.constants import (
     RECOMMENDATION_PROMPT_VERSION,
     STRENGTH_FROM,
     Confidence,
+    ReasonKind,
     RecommendationLabel,
 )
 from src.reports.models import Recommendation
 from src.reports.schemas import SuggestedReason, SuggestedRecommendation
 from src.reports.service import Evidence
-from src.rounds.utils import clean
+from src.rounds.utils import clean, clean_list
 
+MAX_HEADLINE_LENGTH = 160
 MAX_REASON_LENGTH = 500
+MAX_QUESTION_LENGTH = 300
 
 
 async def recommend(job: BackgroundJob) -> None:
@@ -72,7 +76,13 @@ async def recommend(job: BackgroundJob) -> None:
     if not reasons:
         # Without an answer behind it, nobody could check it
         raise JobFailedError(AIErrorCode.ANSWER_NOT_VALID, can_retry=not is_simulated)
+    headline = clean(answer.headline, MAX_HEADLINE_LENGTH)
     summary = clean(answer.summary)
+    next_questions = clean_list(
+        [row for row in answer.next_questions if not _is_not_allowed(row)],
+        limit=MAX_NEXT_QUESTIONS,
+        length=MAX_QUESTION_LENGTH,
+    )
 
     async with async_session_factory() as session:
         application = await session.scalar(
@@ -98,8 +108,10 @@ async def recommend(job: BackgroundJob) -> None:
                 application_id=application.id,
                 label=answer.label,
                 confidence=_limit_confidence(answer.confidence, evidence),
+                headline="" if _is_not_allowed(headline) else headline,
                 summary="" if _is_not_allowed(summary) else summary,
                 reasons=reasons,
+                next_questions=next_questions,
                 skill_ids_not_covered=[skill.id for skill in evidence.not_covered],
                 based_on_at=based_on_at,
                 is_simulated=is_simulated,
@@ -146,9 +158,15 @@ def _find_problems(answer: SuggestedRecommendation, evidence: Evidence) -> list[
         problems.append("Give reasons, each with the `number` of an answer.")
     if any(not 1 <= row.answer <= len(evidence.answers) for row in answer.reasons):
         problems.append("`answer` must be the `number` of an answer in the list.")
-    if any(_is_not_allowed(row.text) for row in answer.reasons) or _is_not_allowed(
-        answer.summary
-    ):
+    if not answer.headline.strip():
+        problems.append("Give a `headline`.")
+    texts = [
+        answer.headline,
+        answer.summary,
+        *(row.text for row in answer.reasons),
+        *answer.next_questions,
+    ]
+    if any(_is_not_allowed(text) for text in texts):
         problems.append("Write only about skills. Nothing about honesty or the person.")
     return problems
 
@@ -168,6 +186,7 @@ def _keep_valid_reasons(
         answer = evidence.answers[reason.answer - 1]
         kept.append(
             {
+                "kind": reason.kind,
                 "text": text,
                 "attempt_id": answer.attempt_id,
                 "question_id": answer.question_id,
@@ -209,17 +228,28 @@ def _prepare_example(evidence: Evidence) -> SuggestedRecommendation:
     by_score = sorted(numbered, key=lambda row: row[1].score or 0)
     # The lowest and the highest, once each
     chosen = dict([by_score[0], by_score[-1]])
+    open_skills = [skill.name for skill in evidence.not_covered] or [
+        by_score[0][1].skill
+    ]
     return SuggestedRecommendation(
         label=label,
         confidence=Confidence.LOW,
+        headline="Prepared example from the scores",
         summary="A prepared example, made only from the scores. No AI was used.",
         reasons=[
             SuggestedReason(
                 answer=number,
+                kind=ReasonKind.STRENGTH
+                if answer.score is not None and answer.score >= EXPLORE_BELOW
+                else ReasonKind.EXPLORE,
                 text=f"{answer.skill}: this answer has {answer.score} of 100."
                 if answer.score is not None
                 else f"{answer.skill}: this answer has no mark yet.",
             )
             for number, answer in chosen.items()
+        ],
+        next_questions=[
+            f"Can you tell us about work where you used {skill}?"
+            for skill in open_skills[:MAX_NEXT_QUESTIONS]
         ],
     )

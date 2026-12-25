@@ -25,3 +25,5 @@ AGENTS.md
 CLAUDE.md
 Dockerfile
 .dockerignore
+# Made again in the image of the proctor worker
+proctor_worker/models

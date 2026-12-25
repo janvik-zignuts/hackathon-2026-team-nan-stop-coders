@@ -96,7 +96,7 @@ def test_candidates_read_that_the_discussion_is_scored():
     assert "not scored" not in text
     assert "never scored" in text
     # Whoever agreed to the older text has to agree again
-    assert CONSENT_VERSION == 2
+    assert CONSENT_VERSION == 3
     assert "scores" not in str(build_consent_notice("audio").model_dump())
 
 

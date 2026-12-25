@@ -9,7 +9,7 @@ class E2BSettings(BaseSettings):
     # marks code answers. The app still works without it
     E2B_API_KEY: SecretStr = SecretStr("")
     # True after scripts/build_code_kits.py. Without the kits there is only Python and
-    # JavaScript for code questions, and no projects
+    # JavaScript for code in work tasks, and no projects
     E2B_KITS_READY: bool = False
     # Projects that are open in a preview at the same time. With the places of the worker
     # this stays at the 10 computers of the free plan

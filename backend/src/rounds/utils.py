@@ -19,9 +19,11 @@ from src.campaigns.schemas import (
     OLD_INTERVIEW_SETUP,
     InterviewSetup,
 )
+from src.code_runs.utils import can_run as can_run_code
+from src.code_runs.utils import list_code_tests, list_languages
 from src.projects.utils import can_run as can_run_project
 from src.questions import utils as question_utils
-from src.questions.constants import InterviewerRole, QuestionType
+from src.questions.constants import LANGUAGE_NAMES, InterviewerRole, QuestionType
 from src.questions.schemas import (
     SuggestedInterview,
     SuggestedInterviewQuestion,
@@ -181,7 +183,7 @@ def find_content_problems(
         problems.append(
             f"The marks of the scoring guide add up to {total}. Make them {FULL_SHARE}"
         )
-    problems += _find_project_problems(step.content)
+    problems += _find_test_problems(step.content)
     known = {skill.id for skill in skills}
     scored_ids = {row["skill_id"] for row in criteria}
     if scored_ids - known:
@@ -189,16 +191,21 @@ def find_content_problems(
     return problems + find_uncovered(step, skills, scored_ids)
 
 
-def _find_project_problems(content: dict[str, Any]) -> list[str]:
-    if SubmitAs.PROJECT not in content.get("submit_as", []):
+def _find_test_problems(content: dict[str, Any]) -> list[str]:
+    submit_as = content.get("submit_as", [])
+    if not {SubmitAs.CODE, SubmitAs.PROJECT} & set(submit_as):
         return []
-    project = content.get("project")
-    if not project:
-        return ["Choose a kit for the project"]
     problems = []
-    if not project["starter_files"]:
+    has_project = SubmitAs.PROJECT in submit_as
+    project = content.get("project") if has_project else None
+    if has_project and not project:
+        problems.append("Choose a kit for the project")
+    if project and not project["starter_files"]:
         problems.append("Add the files that the candidate starts with")
-    has_tests = bool(project["hidden_tests"])
+    has_tests = bool(
+        list_code_tests(content, "hidden_tests")
+        or (project and project["hidden_tests"])
+    )
     is_used = any(row.get("by_tests") for row in content["criteria"])
     if is_used and not has_tests:
         problems.append(
@@ -211,9 +218,41 @@ def _find_project_problems(content: dict[str, Any]) -> list[str]:
 
 def find_work_task_warnings(step: CampaignStep) -> list[str]:
     content = step.content or {}
-    project = content.get("project")
-    if not project or SubmitAs.PROJECT not in content.get("submit_as", []):
-        return []
+    submit_as = content.get("submit_as", [])
+    warnings = []
+    if SubmitAs.CODE in submit_as:
+        warnings += _find_code_warnings(content)
+    if SubmitAs.PROJECT in submit_as and content.get("project"):
+        warnings += _find_project_warnings(content["project"])
+    return warnings
+
+
+def _find_code_warnings(content: dict[str, Any]) -> list[str]:
+    warnings = []
+    if list_code_tests(content, "hidden_tests"):
+        warnings.append(
+            "Read the hidden tests of the code carefully. A wrong test lowers the marks "
+            "of everyone"
+        )
+    else:
+        warnings.append(
+            "This task has no hidden tests for the code, so AI only reads it. Add some to "
+            "check that it works"
+        )
+    names = [
+        LANGUAGE_NAMES[language]
+        for language in list_languages(content)
+        if not can_run_code(language)
+    ]
+    if names:
+        warnings.append(
+            f"Code in {', '.join(names)} cannot run right now. Candidates cannot try it, "
+            "and a person has to mark what the hidden tests would check"
+        )
+    return warnings
+
+
+def _find_project_warnings(project: dict[str, Any]) -> list[str]:
     warnings = []
     if project.get("check_problems"):
         warnings.append(
@@ -457,6 +496,7 @@ def prepare_content(skills: Sequence[str]) -> SuggestedWorkTask:
         "choices in a few sentences.",
         submit_as=[SubmitAs.TEXT, SubmitAs.FILE, SubmitAs.LINK],
         file_types=list(FileType),
+        code_task=None,
         project=None,
         criteria=[
             SuggestedCriterion(

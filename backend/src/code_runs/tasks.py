@@ -13,6 +13,7 @@ from sqlalchemy import select
 from src.attempts.models import Attempt
 from src.background_jobs.exceptions import JobFailedError
 from src.background_jobs.models import BackgroundJob
+from src.campaigns.models import CampaignStep
 from src.candidates.models import Application
 from src.code_runs import service
 from src.code_runs.constants import (
@@ -34,7 +35,6 @@ from src.e2b.config import e2b_settings
 from src.e2b.exceptions import E2BError
 from src.projects.constants import CODE_KIT
 from src.questions.constants import CodeLanguage
-from src.questions.models import TestQuestion
 
 
 @dataclass
@@ -97,12 +97,13 @@ async def run_code(job: BackgroundJob) -> None:
     async with async_session_factory() as session:
         row = (
             await session.execute(
-                select(CodeRun, TestQuestion)
-                .join(TestQuestion, TestQuestion.id == CodeRun.question_id)
+                select(CodeRun, CampaignStep.content)
                 .join(Attempt, Attempt.id == CodeRun.attempt_id)
+                .join(CampaignStep, CampaignStep.id == Attempt.step_id)
                 .join(Application, Application.id == Attempt.application_id)
                 .where(
                     CodeRun.id == job.subject_id,
+                    CodeRun.question_id.is_(None),
                     CodeRun.finished_at.is_(None),
                     CodeRun.deleted_at.is_(None),
                     Attempt.deleted_at.is_(None),
@@ -114,8 +115,8 @@ async def run_code(job: BackgroundJob) -> None:
         ).one_or_none()
     if row is None:
         return
-    run, question = row
-    tests = service.list_tests(run, question)
+    run, content = row
+    tests = service.list_tests(run, content)
     tries = 0
     while True:
         tries += 1

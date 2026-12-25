@@ -191,7 +191,6 @@ export function TestRoom({ attempt, receivedAt }: { attempt: Attempt; receivedAt
             <legend className="sr-only">Your answer</legend>
             <AnswerField
               key={question.id}
-              attemptId={attempt.id}
               question={question}
               value={answers[question.id]}
               onChange={change}
@@ -276,13 +275,12 @@ export function TestRoom({ attempt, receivedAt }: { attempt: Attempt; receivedAt
 }
 
 type AnswerFieldProps = {
-  attemptId: string;
   question: TestQuestion;
   value: AnswerValue | undefined;
   onChange: (value: AnswerValue, isTyping: boolean) => void;
 };
 
-function AnswerField({ attemptId, question, value, onChange }: AnswerFieldProps) {
+function AnswerField({ question, value, onChange }: AnswerFieldProps) {
   if (question.type === 'choice') {
     const chosen = value && 'option' in value ? value.option : null;
     return (
@@ -313,12 +311,7 @@ function AnswerField({ attemptId, question, value, onChange }: AnswerFieldProps)
   }
   if (question.type === 'code') {
     return (
-      <CodeAnswer
-        attemptId={attemptId}
-        question={question}
-        value={value && 'code' in value ? value : undefined}
-        onChange={onChange}
-      />
+      <CodeAnswer question={question} value={value && 'code' in value ? value : undefined} onChange={onChange} />
     );
   }
   const text = value && 'text' in value ? value.text : '';
