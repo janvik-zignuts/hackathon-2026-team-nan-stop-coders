@@ -56,7 +56,7 @@ async def login(
         "Public: uses only the refresh cookie. Call it once when an API returns 401, then "
         "repeat that API call. Replaces both tokens; it does not extend the 7 days. Using "
         "an old refresh token cancels the session, except within 30 seconds of its "
-        "replacement, when only the access token is replaced."
+        "replacement, when it gives the same new refresh token again."
     ),
     responses=error_responses(
         {

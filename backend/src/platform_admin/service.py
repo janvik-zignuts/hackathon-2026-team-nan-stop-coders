@@ -146,11 +146,15 @@ async def get_organisation(
 async def _lock_organisation(
     session: AsyncSession, organisation_id: str, *allowed: OrganisationStatus
 ) -> Organisation:
-    """Lock an organisation for a change that is possible only in some statuses."""
+    """Lock an organisation for a change that is possible only in some statuses.
+
+    key_share lets others still add rows that point to the organisation, such as audit
+    events. Without it, this and a team change could wait for each other forever.
+    """
     organisation = await session.scalar(
         select(Organisation)
         .where(Organisation.id == organisation_id, Organisation.deleted_at.is_(None))
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     if organisation is None:
         raise NotFoundError
@@ -230,7 +234,7 @@ async def renew_owner_invite(
             Organisation.status == OrganisationStatus.INVITED,
             Organisation.deleted_at.is_(None),
         )
-        .with_for_update(of=[TeamInvite.id, Organisation.id])
+        .with_for_update(of=[TeamInvite.id, Organisation.id], key_share=True)
     )
     if invite is None:
         # Tells a missing organisation (404) apart from one with another status (409)

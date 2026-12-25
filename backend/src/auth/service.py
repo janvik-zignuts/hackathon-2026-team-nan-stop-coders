@@ -115,10 +115,14 @@ async def login(
         await hash_password(password)
         raise InvalidCredentialsError
     await check_password(session, user, password, InvalidCredentialsError())
-    # Saved first: the reset count must stay even if access is refused below
-    await session.commit()
-
-    context = await load_context(session, user)
+    try:
+        context = await load_context(session, user)
+    except AppError:
+        # The password was right, so the reset count is saved although access is refused
+        await session.commit()
+        raise
+    # No commit before this: the lock makes a password change wait for the new session,
+    # so that it can log this session out too
     tokens = _start_session(session, user)
     audit_service.record_event(
         session,
@@ -163,7 +167,11 @@ def _start_session(session: AsyncSession, user: AppUser) -> SessionTokens:
     session_id = generate_id()
     expires_at = datetime.now(UTC) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
     refresh_token = create_token(
-        TokenType.REFRESH, user_id=user.id, session_id=session_id, expires_at=expires_at
+        TokenType.REFRESH,
+        user_id=user.id,
+        session_id=session_id,
+        token_id=generate_id(),
+        expires_at=expires_at,
     )
     user_session = UserSession(
         id=session_id,
@@ -176,15 +184,29 @@ def _start_session(session: AsyncSession, user: AppUser) -> SessionTokens:
     return _build_tokens(user_session, refresh_token)
 
 
-def _build_tokens(
-    user_session: UserSession, refresh_token: str | None
-) -> SessionTokens:
+def _next_refresh_token(user_session: UserSession, old_token_hash: str) -> str:
+    """Build the token that replaces an old one. The same old token gives the same result.
+
+    So a second tab, or a browser that lost our first answer, gets the token we saved.
+    Nobody else can build it, because it is signed with our secret key.
+    """
+    return create_token(
+        TokenType.REFRESH,
+        user_id=user_session.user_id,
+        session_id=user_session.id,
+        token_id=old_token_hash,
+        expires_at=user_session.expires_at,
+    )
+
+
+def _build_tokens(user_session: UserSession, refresh_token: str) -> SessionTokens:
     access_expires_at = access_expiry(user_session.expires_at)
     return SessionTokens(
         access_token=create_token(
             TokenType.ACCESS,
             user_id=user_session.user_id,
             session_id=user_session.id,
+            token_id=generate_id(),
             expires_at=access_expires_at,
         ),
         access_expires_at=access_expires_at,
@@ -218,12 +240,7 @@ async def refresh(session: AsyncSession, token: str | None) -> SessionTokens:
     token_hash = hash_token(token)
 
     if secrets.compare_digest(token_hash, user_session.token_hash):
-        new_token = create_token(
-            TokenType.REFRESH,
-            user_id=user_session.user_id,
-            session_id=user_session.id,
-            expires_at=user_session.expires_at,
-        )
+        new_token = _next_refresh_token(user_session, token_hash)
         user_session.previous_token_hash = user_session.token_hash
         user_session.token_hash = hash_token(new_token)
         user_session.rotated_at = now
@@ -236,8 +253,9 @@ async def refresh(session: AsyncSession, token: str | None) -> SessionTokens:
         and user_session.rotated_at is not None
         and now - user_session.rotated_at <= REFRESH_REUSE_ALLOWANCE
     ):
-        # Another tab was first, and its answer already gave the browser the new token
-        return _build_tokens(user_session, None)
+        return _build_tokens(
+            user_session, _next_refresh_token(user_session, token_hash)
+        )
 
     # We signed this token, but it was replaced earlier: someone may have copied it
     user_session.revoked_at = now
