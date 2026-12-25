@@ -35,8 +35,10 @@ const BusyContext = createContext<{ isBusy: boolean; setIsBusy: (isBusy: boolean
 type ModalProps = Pick<ComponentProps<typeof Dialog>, 'open' | 'onOpenChange'> & {
   title: string;
   description?: string;
-  /** Decoration beside the title. */
+  /** Decoration beside the title, or above it when centred. */
   icon?: ReactNode;
+  /** For a short message, such as that something worked: everything in the header sits in the middle. */
+  isCentered?: boolean;
   size?: keyof typeof SIZES;
   showCloseButton?: boolean;
   /** Off by default: a stray click must not throw away what was typed, or a link that is shown only once. */
@@ -57,6 +59,7 @@ export function Modal({
   title,
   description,
   icon,
+  isCentered = false,
   size = 'md',
   showCloseButton = true,
   closeOnOutsideClick = false,
@@ -96,11 +99,20 @@ export function Modal({
           className={cn('group/modal flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0', SIZES[size])}
         >
           <BusyContext value={{ isBusy, setIsBusy }}>
-            <div className={cn('flex items-start gap-3 px-6 pt-6 pb-3', showCloseButton && 'pr-18')}>
+            <div
+              className={cn(
+                'flex gap-3 px-6 pt-6 pb-3',
+                isCentered ? 'flex-col items-center pt-10 text-center' : ['items-start', showCloseButton && 'pr-18'],
+              )}
+            >
               {icon && (
                 <span
                   aria-hidden
-                  className="flex size-11 shrink-0 items-center justify-center rounded-full bg-muted text-primary [&_svg]:size-5"
+                  className={cn(
+                    'flex size-11 shrink-0 items-center justify-center rounded-full bg-muted text-primary [&_svg]:size-5',
+                    isCentered &&
+                      'size-20 animate-in duration-300 zoom-in-50 fade-in motion-reduce:animate-none [&_svg]:size-10',
+                  )}
                 >
                   {icon}
                 </span>

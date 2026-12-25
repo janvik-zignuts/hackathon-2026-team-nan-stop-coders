@@ -1,3 +1,4 @@
+import type { WaitingItem } from '@/components/waitingList';
 import type { Stage } from '@/lib/candidateStage';
 
 // The API's own shapes (snake_case), so nothing is renamed on the way in.
@@ -15,6 +16,7 @@ export type RecentInterview = {
   submitted_at: string | null;
 };
 
+/** The filters change `candidates`, `on_hold`, `stages` and `recent_interviews`. */
 export type DashboardSummary = {
   has_campaigns: boolean;
   /** Different jobs in open campaigns. */
@@ -27,8 +29,11 @@ export type DashboardSummary = {
   stages: Record<Stage, number>;
   /** The newest 5. Empty for people who cannot see candidates. */
   recent_interviews: RecentInterview[];
-  /** What waits for the signed-in person. The list itself comes from `/home/actions`. */
-  actions: { total: number };
+  /** What waits for the signed-in person: the first 5, and how many there are. Filters do not change it. */
+  actions: { items: WaitingItem[]; total: number };
   /** null for people who cannot see all candidates. */
   credits_left: number | null;
 };
+
+/** What the filter needs from an entry of `GET /jobs`. */
+export type JobOption = { id: string; title: string };

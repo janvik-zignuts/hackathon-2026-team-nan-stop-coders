@@ -168,9 +168,9 @@ async def suggest_all_round_content(
     summary="Ask for a round in your own words",
     description=(
         "Requires `campaigns.update`. For a round that is not in the menu, such as a Figma "
-        "test. AI finds the closest kind of round, and an external round is always the other "
-        "option. Changes nothing: read the options with `GET /round-requests/{job_id}`, and "
-        "add the chosen one with `PUT /campaigns/{campaign_id}/steps`. A second request while "
+        "test. AI finds the closest kind of round. "
+        "Changes nothing: read the option with `GET /round-requests/{job_id}`, and "
+        "add it with `PUT /campaigns/{campaign_id}/steps`. A second request while "
         "the first is unfinished returns the first."
     ),
     responses=error_responses(
@@ -269,6 +269,42 @@ async def suggest_round_content(
 
 
 @router.post(
+    "/rounds/{step_id}/project/check",
+    status_code=status.HTTP_202_ACCEPTED,
+    operation_id="check_round_project",
+    summary="Check the hidden tests of a project",
+    description=(
+        "Requires `campaigns.update`. Save the content first. Runs the saved hidden tests "
+        "with the saved solution: all must pass, and not all may pass with the starter "
+        f"files. {FOLLOW} Then `content.project.test_count` has a number when it is fine, "
+        "and `check_problems` says what is wrong when it is not. It never changes the "
+        "files or the approval."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: NOT_FOUND,
+            409: "Not a project, no hidden tests or solution are saved, the job is "
+            "finalised, or people can already apply",
+            422: INVALID,
+            503: "Projects cannot run right now",
+        }
+    ),
+)
+async def check_round_project(
+    step_id: IdStr, context: CanUpdate, session: DbSession
+) -> ApiResponse[job_schemas.JobQueued]:
+    try:
+        result = await service.request_project_check(session, context, step_id)
+        return success(
+            RoundMessage.CHECK_STARTED, _queued(result), status.HTTP_202_ACCEPTED
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
     "/rounds/{step_id}/questions/{question_id}/suggestions",
     status_code=status.HTTP_202_ACCEPTED,
     operation_id="suggest_round_question",
@@ -308,8 +344,8 @@ async def suggest_round_question(
     operation_id="save_round_content",
     summary="Save the content of a round",
     description=(
-        "Requires `campaigns.update`. Only for `roleplay`, `work_task` and `external`; a test "
-        "and an interview have questions, with their own APIs. `content.kind` must be the kind "
+        "Requires `campaigns.update`. Only for `work_task` and "
+        "`group_discussion`; a test and an interview have questions, with their own APIs. `content.kind` must be the kind "
         "of the round. The marks may differ from 100 until the round is approved. A change "
         "removes the approval of this round."
     ),
@@ -346,6 +382,8 @@ async def save_round_content(
         "Requires `campaigns.update`. Choose 1 to 5 interviewers, the part each one leads, "
         "and the share of questions about the resume. Do it before AI writes the questions: "
         "it writes them for these interviewers. A change removes the approval of this round. "
+        "`group_discussion` holds a discussion with AI participants first, inside the "
+        "minutes of the round. Leave it out to keep it, or send null to remove it. "
         "When a question belongs to an interviewer who was removed, `problems` says so."
     ),
     responses=error_responses(

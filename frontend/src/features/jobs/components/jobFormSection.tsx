@@ -71,7 +71,8 @@ export function JobFormSection() {
       await createJob.mutateAsync({ ...values, status: values.status as 'draft' | 'active' });
       notify.success('Opening created.');
     }
-    router.push('/openings');
+    // The list shows active openings by default, so open it on the status that includes the saved one.
+    router.push(`/openings?status=${values.status}`);
   };
 
   if (!jobId) {

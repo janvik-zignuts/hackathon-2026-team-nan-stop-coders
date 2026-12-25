@@ -76,7 +76,8 @@ class Application(AuditedBase):
     __tablename__ = "application"
     __table_args__ = (
         CheckConstraint(
-            "stage IN ('applied', 'test', 'interview', 'selected', 'rejected')",
+            "stage IN ('applied', 'test', 'interview', 'work_task', "
+            "'group_discussion', 'selected', 'rejected')",
             name="ck_application_stage_allowed",
         ),
         CheckConstraint(f"source IN ({SOURCES})", name="ck_application_source_allowed"),
@@ -179,8 +180,15 @@ class Application(AuditedBase):
     stage: Mapped[str] = mapped_column(
         String(20),
         server_default=text("'applied'"),
-        comment="applied / test / interview / selected / rejected. Only a person "
-        "changes it, except when the application is created",
+        comment="applied / test / interview / work_task / group_discussion / "
+        "selected / rejected. Only a person changes it, except when "
+        "it is created",
+    )
+    current_step_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("campaign_step.id"),
+        index=True,
+        comment="Round they are in, or were in when it was decided. Empty: in none yet",
     )
     on_hold: Mapped[bool] = mapped_column(
         server_default=text("false"), comment="A flag, so the stage is not lost"

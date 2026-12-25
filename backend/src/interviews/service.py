@@ -26,7 +26,7 @@ from src.campaigns.exceptions import EditsWouldBeLostError
 from src.campaigns.models import Campaign, CampaignStep
 from src.candidate_portal.dependencies import CandidateContext
 from src.candidates import service as candidate_service
-from src.candidates.constants import MatchStatus, Stage
+from src.candidates.constants import FINAL_STAGES, MatchStatus
 from src.candidates.models import Application, Resume
 from src.exceptions import NotFoundError
 from src.interviews.constants import (
@@ -117,8 +117,37 @@ def _question_key(row: "PlannedQuestion | InterviewTurn") -> str:
 async def find_interview_step(
     session: AsyncSession, application: Application
 ) -> CampaignStep | None:
+    """The interview that comes next for this candidate, or came last."""
     steps = await campaign_service.list_job_steps(session, application.campaign_job_id)
-    return next((step for step in steps if step.kind == StepKind.INTERVIEW), None)
+    second_tries = await session.scalars(
+        select(SecondTry.step_id).where(
+            SecondTry.application_id == application.id,
+            SecondTry.used_at.is_(None),
+            SecondTry.deleted_at.is_(None),
+        )
+    )
+    return round_utils.choose_interview_step(
+        steps, application.current_step_id, set(second_tries)
+    )
+
+
+async def is_interview_due(
+    session: AsyncSession, application: Application, step: CampaignStep
+) -> bool:
+    """Whether this candidate is in this interview now, or may take it again."""
+    if application.stage in FINAL_STAGES:
+        return False
+    if application.current_step_id == step.id:
+        return True
+    second_try = await session.scalar(
+        select(SecondTry.id).where(
+            SecondTry.application_id == application.id,
+            SecondTry.step_id == step.id,
+            SecondTry.used_at.is_(None),
+            SecondTry.deleted_at.is_(None),
+        )
+    )
+    return second_try is not None
 
 
 async def _plan_own_answer(
@@ -135,7 +164,7 @@ async def _plan_own_answer(
             CampaignStep.kind == StepKind.TEST,
             CampaignStep.deleted_at.is_(None),
         )
-        .order_by(Attempt.number.desc())
+        .order_by(Attempt.submitted_at.desc(), Attempt.number.desc())
         .limit(1)
         .scalar_subquery()
     )
@@ -167,7 +196,7 @@ async def _plan_own_answer(
 
 
 async def build_question_plan(
-    session: AsyncSession, application: Application
+    session: AsyncSession, application: Application, step: CampaignStep
 ) -> list[PlannedQuestion]:
     """The part of each interviewer, one after the other.
 
@@ -175,9 +204,6 @@ async def build_question_plan(
     resume come at the end of a part, and the question about the candidate's own test
     answer at the end of the expert's must-ask questions.
     """
-    step = await find_interview_step(session, application)
-    if step is None:
-        return []
     questions = await question_service.list_interview_questions(
         session, step.campaign_job_id, step_id=step.id
     )
@@ -336,12 +362,15 @@ async def _add_follow_up(
 
 
 async def start_interview(
-    session: AsyncSession, candidate: CandidateContext, attempt: Attempt
+    session: AsyncSession,
+    candidate: CandidateContext,
+    attempt: Attempt,
+    step: CampaignStep,
 ) -> None:
     """Ask the first question of a new attempt. The caller commits."""
     # A new attempt gets its ID here
     await session.flush()
-    plan = await build_question_plan(session, candidate.application)
+    plan = await build_question_plan(session, candidate.application, step)
     if not plan:
         raise NoInterviewQuestionsError
     await _add_question(session, attempt, plan[0], position=0)
@@ -362,13 +391,13 @@ async def get_interview(
     session: AsyncSession, candidate: CandidateContext, attempt_id: str
 ) -> InterviewRead:
     """Everything needed to join again. It counts as contact with the candidate."""
-    attempt, _ = await _lock_interview(session, candidate, attempt_id)
+    attempt, step = await _lock_interview(session, candidate, attempt_id)
     now = datetime.now(UTC)
     if attempt.state != AttemptState.SUBMITTED:
         await attempt_service.check_not_by_voice(session, attempt)
         attempt_service.note_contact(attempt, now)
     turns = await _list_turns(session, attempt.id)
-    plan = await build_question_plan(session, candidate.application)
+    plan = await build_question_plan(session, candidate.application, step)
     await session.commit()
 
     current = None
@@ -418,7 +447,7 @@ async def answer_turn(
     if earlier is not None:
         if earlier.id != turn.id:
             raise RequestIdUsedError
-        plan = await build_question_plan(session, candidate.application)
+        plan = await build_question_plan(session, candidate.application, step)
         until_next = turns[: turns.index(turn) + 2]
         return _build_result(
             attempt,
@@ -442,7 +471,7 @@ async def answer_turn(
     turn.request_id = data.request_id
     turn.mark_updated(None)
 
-    plan = await build_question_plan(session, candidate.application)
+    plan = await build_question_plan(session, candidate.application, step)
     next_turn = None
     # After the deadline the current question is finished and no new one is asked
     if not attempt_service.is_time_up(attempt, now):
@@ -520,7 +549,10 @@ async def _find_resume(session: AsyncSession, application_id: str) -> Resume | N
 
 
 async def queue_resume_questions(
-    session: AsyncSession, application: Application, actor_id: str | None
+    session: AsyncSession,
+    application: Application,
+    actor_id: str | None,
+    step: CampaignStep | None = None,
 ) -> None:
     """Let AI prepare the questions, once for each resume. Does not commit.
 
@@ -529,7 +561,7 @@ async def queue_resume_questions(
     """
     if application.campaign_job_id is None or application.withdrawn_at is not None:
         return
-    step = await find_interview_step(session, application)
+    step = step or await find_interview_step(session, application)
     if step is None or not round_utils.read_interview_setup(step).resume_percent:
         return
     resume = await _find_resume(session, application.id)
@@ -756,6 +788,7 @@ async def set_window(
     session: AsyncSession,
     *,
     application: Application,
+    step: CampaignStep,
     starts_at: datetime,
     ends_at: datetime,
     time_zone: str,
@@ -771,6 +804,7 @@ async def set_window(
     if window is None:
         window = InterviewWindow(
             application_id=application.id,
+            step_id=step.id,
             starts_at=starts_at,
             ends_at=ends_at,
             time_zone=time_zone,
@@ -779,11 +813,13 @@ async def set_window(
         window.mark_created(actor_id)
         session.add(window)
     elif (
-        window.starts_at != starts_at
+        window.step_id != step.id
+        or window.starts_at != starts_at
         or window.ends_at != ends_at
         or window.time_zone != time_zone
         or window.new_time_request is not None
     ):
+        window.step_id = step.id
         window.starts_at = starts_at
         window.ends_at = ends_at
         window.time_zone = time_zone
@@ -791,7 +827,7 @@ async def set_window(
         window.updated_at = datetime.now(UTC)
         window.mark_updated(actor_id)
     await session.flush()
-    await queue_resume_questions(session, application, actor_id)
+    await queue_resume_questions(session, application, actor_id, step)
     return window
 
 
@@ -801,15 +837,17 @@ async def _check_can_offer_time(
     """Refuse a time that the candidate could not use. Returns the interview step."""
     if application.withdrawn_at is not None:
         raise WindowNotAllowedError(InterviewMessage.WITHDRAWN)
-    if application.stage != Stage.INTERVIEW:
+    wanted = await find_interview_step(session, application)
+    if wanted is None:
+        raise WindowNotAllowedError(InterviewMessage.NO_INTERVIEW_STEP)
+    if not await is_interview_due(session, application, wanted):
         raise WindowNotAllowedError(InterviewMessage.NOT_IN_INTERVIEW)
     row = (
         await session.execute(
             select(CampaignStep, Campaign.status)
             .join(Campaign, Campaign.id == CampaignStep.campaign_id)
             .where(
-                CampaignStep.campaign_job_id == application.campaign_job_id,
-                CampaignStep.kind == StepKind.INTERVIEW,
+                CampaignStep.id == wanted.id,
                 CampaignStep.deleted_at.is_(None),
                 Campaign.deleted_at.is_(None),
                 ~exists().where(
@@ -837,17 +875,16 @@ async def _check_can_offer_time(
     ).all()
     if any(state != AttemptState.SUBMITTED for state in states):
         raise WindowNotAllowedError(InterviewMessage.UNFINISHED_ATTEMPT)
-    if states:
-        second_try = await session.scalar(
-            select(SecondTry.id).where(
-                SecondTry.application_id == application.id,
-                SecondTry.step_id == step.id,
-                SecondTry.used_at.is_(None),
-                SecondTry.deleted_at.is_(None),
-            )
+    second_try = await session.scalar(
+        select(SecondTry.id).where(
+            SecondTry.application_id == application.id,
+            SecondTry.step_id == step.id,
+            SecondTry.used_at.is_(None),
+            SecondTry.deleted_at.is_(None),
         )
-        if second_try is None:
-            raise WindowNotAllowedError(InterviewMessage.ALREADY_DONE)
+    )
+    if states and second_try is None:
+        raise WindowNotAllowedError(InterviewMessage.ALREADY_DONE)
     return step
 
 
@@ -892,9 +929,12 @@ async def offer_window(
     step = await _check_can_offer_time(session, application)
     previous = await get_window(session, application.id)
     before = _describe_window(previous) if previous else None
+    # The time of an earlier interview does not make this one a change
+    is_new_time = previous is not None and previous.step_id in (None, step.id)
     window = await set_window(
         session,
         application=application,
+        step=step,
         starts_at=data.starts_at,
         ends_at=data.ends_at,
         time_zone=data.time_zone,
@@ -922,7 +962,7 @@ async def offer_window(
             application=application,
             template=(
                 MessageTemplate.NEW_TIME
-                if previous
+                if is_new_time
                 else MessageTemplate.INTERVIEW_INVITE
             ),
             # A repeated click keeps `updated_at`, so it does not send twice

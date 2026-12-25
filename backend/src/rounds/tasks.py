@@ -1,5 +1,7 @@
 """AI work for rounds: which rounds a job needs, and what is in each one."""
 
+import logging
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -17,9 +19,7 @@ from src.background_jobs.models import BackgroundJob
 from src.campaigns import service as campaign_service
 from src.campaigns import tasks as campaign_tasks
 from src.campaigns.constants import (
-    MAX_EXTERNAL_MINUTES,
     MAX_MINUTES,
-    MAX_ROUNDS,
     MIN_MINUTES,
     ApprovalPart,
     CampaignStatus,
@@ -30,8 +30,14 @@ from src.campaigns.constants import (
 )
 from src.campaigns.models import Campaign, CampaignSkill, CampaignStep
 from src.database import async_session_factory
+from src.e2b.config import e2b_settings
+from src.e2b.exceptions import E2BError
 from src.jobs.service import LinkedJob
 from src.models import generate_id
+from src.projects import tasks as project_tasks
+from src.projects.constants import KITS, ProjectKit
+from src.projects.schemas import ProjectContent
+from src.projects.utils import add_hidden_tests, as_files, is_same_project
 from src.questions import constants as question_constants
 from src.questions import schemas as question_schemas
 from src.questions import service as question_service
@@ -44,7 +50,11 @@ from src.rounds.constants import (
     KIND_NAMES,
     KIND_OF_PROOF,
     MAX_CRITERIA,
+    MAX_GROUP,
+    MAX_SUGGESTED_ROUNDS,
+    MIN_GROUP,
     MIN_SUGGESTED_ROUNDS,
+    RUNNABLE_KINDS,
     AuditAction,
     JobErrorCode,
     SubmitAs,
@@ -52,17 +62,18 @@ from src.rounds.constants import (
 from src.rounds.schemas import (
     RoundContent,
     SuggestedCriterion,
-    SuggestedExternal,
+    SuggestedDiscussion,
     SuggestedOption,
     SuggestedPlan,
-    SuggestedRoleplay,
     SuggestedRound,
     SuggestedWorkTask,
 )
 from src.rounds.utils import clamp, clean, clean_list, to_hundred
 
+logger = logging.getLogger(__name__)
+
 FEATURE = "round_setup"
-PROMPT_VERSION = "2"
+PROMPT_VERSION = "5"
 
 MIN_TEST_QUESTIONS = 3
 MAX_SUGGESTED_QUESTIONS = 12
@@ -71,41 +82,50 @@ MAX_SUGGESTED_TOPICS = 6
 MAX_TOPIC_LENGTH = 200
 MAX_LONG_TEXT = 5000
 MAX_SHORT_TEXT = 500
+# A job may take 5 minutes, and a second try takes about as long as the first
+SECOND_TRY_BEFORE_SECONDS = 120
 
 CONTENT: TypeAdapter[RoundContent] = TypeAdapter(RoundContent)
 
 MENU = """\
 - `test`: choice, written or case questions. For what a person knows, rules, aptitude
   and reasoning. Proof `know`.
-- `interview`: a talk with an AI interviewer. For experience, decisions and approach.
-  Proof `explain`.
-- `roleplay`: a live situation with a person played by AI, such as a customer, patient,
-  parent or colleague. Proof `handle_person`.
+- `interview`: a talk with an AI interviewer. For experience, decisions and approach, also
+  in handling people or in work with hands. Proof `explain`.
 - `work_task`: a brief, and the person hands in a text, file, link or code. For design,
-  writing, sheets, code and plans. Proof `make`.
-- `external`: happens outside this product, and the team enters the scores. Only for what
-  cannot be judged on a screen, such as driving, cooking, welding or lab work. Proof
-  `do_physically`."""
+  writing, sheets, code and plans. Proof `make`."""
+DISCUSSION_LINE = """
+- `group_discussion`: several candidates discuss one topic with each other. For teamwork,
+  listening and convincing others. Proof `explain`."""
+# AI plans one only when candidates can take it. HR can ask for it at any time
+CAN_PLAN_DISCUSSION = StepKind.GROUP_DISCUSSION in RUNNABLE_KINDS
+PLAN_MENU = MENU + DISCUSSION_LINE if CAN_PLAN_DISCUSSION else MENU
+DISCUSSION_RULE = (
+    """
+- At most one round is a `group_discussion`, and only when the job really needs people to
+  work in a group. It never replaces the interview."""
+    if CAN_PLAN_DISCUSSION
+    else ""
+)
 PLAN_INSTRUCTIONS = f"""\
 You plan the rounds of a hiring process for one job in any industry. The user message is
 JSON with the job and its skills. Each skill has `need`, `weight` and `proof`, which says
 how to prove it. Write simple English.
 
 These are the only kinds of round. Never use or invent another one:
-{MENU}
+{PLAN_MENU}
 
 - Put skills with the same proof in one round. A skill without a proof goes where it is
-  proved best. Give {MIN_SUGGESTED_ROUNDS} to {MAX_ROUNDS} rounds in total: when there would
+  proved best. Give {MIN_SUGGESTED_ROUNDS} to {MAX_SUGGESTED_ROUNDS} rounds in total: when there would
   be more, keep the ones with the most important skills, and move a must-have skill of a
   dropped round to the next best round.
-- When all skills have the same proof, add one interview about experience with them.
+- When all skills have the same proof, add one interview about experience with them.{DISCUSSION_RULE}
 - Every skill with `need` `required` is in at least one round.
 - `skills` holds skill names exactly as they are in the list.
-- `name` is short and made for this job, such as "Pitch to a doubtful buyer".
+- `name` is short and made for this job, such as "Experience with difficult buyers".
 - `reason` is one sentence: why this job needs this round.
 - `topics` are 2 to 5 short topics of the round.
-- `minutes` is {MIN_MINUTES} to {MAX_MINUTES}. Only an `external` round can take up to
-  {MAX_EXTERNAL_MINUTES}.
+- `minutes` is {MIN_MINUTES} to {MAX_MINUTES}.
 - `weight` is the share of the total score; all weights together make 100. `pass_mark` is
   0 to 100.
 - Order: a `test` first, and an `interview` after it. Short and cheap rounds come before
@@ -116,11 +136,16 @@ ROUND_RULE = """\
 The user message is JSON with the job, the round and its skills. Write simple English,
 and make everything fit this job, its industry and the topics and minutes of the round.
 Use skill names exactly as they are in the list. Do not repeat what `other_rounds` check."""
+CODE_LANGUAGES = (
+    "python, javascript, java and cpp"
+    if e2b_settings.has_kits
+    else "python and javascript"
+)
 CODE_RULE = (
     "Add exactly one easy `code` question only when people in this job write programs. For "
     "every other job write none. The program reads standard input and prints "
-    "its answer. `code` has starter code for python and javascript that does not solve "
-    "the task, 2 sample tests and 4 hidden tests with correct outputs. `code` is null "
+    "its answer. A Java class is called `Main`. `code` has starter code for "
+    f"{CODE_LANGUAGES} that does not solve the task, 2 sample tests and 4 hidden tests with correct outputs. `code` is null "
     "for every other question."
 )
 TEST_INSTRUCTIONS = f"""\
@@ -154,21 +179,33 @@ CRITERIA_RULE = """\
 - `criteria` is the scoring guide: 3 to 6 lines. Each has one skill, one thing to look for
   that a person can see in the result, and `marks`. All marks together make 100. Every
   skill has a line."""
-ROLEPLAY_INSTRUCTIONS = f"""\
-You write one roleplay of a hiring process. The candidate handles a live situation with a
-person played by AI. {ROUND_RULE}
-
-- `situation`: what the candidate reads before it starts: who they are, who they meet and
-  what happened. Do not say what a good answer is.
-- `character_name`: a first name or a role, such as "The customer".
-- `character`: who the AI plays, what this person wants, their concerns, and what makes
-  them agree or not. The candidate never sees it.
-- `opening_line`: the first thing the character says.
-- `goal`: one sentence, what the candidate should reach.
-{CRITERIA_RULE}
-- The character is never rude about a person or a group.
-
-{campaign_tasks.FAIRNESS_RULE}"""
+PROJECT_RULE = (
+    """\
+- `project`: only when people in this job write software that fits a kit below, and small
+  enough for the minutes. Then `submit_as` is only `project`. For every other job it is null.
+  The brief says exactly what the program must do, with the names, paths and texts that the
+  hidden tests need, so nobody has to guess.
+  - `starter_files`: a small project that starts without errors and does not solve the task,
+    with one visible test.
+  - `hidden_tests`: 1 or 2 files with 4 to 8 tests in total. They check only what the brief
+    asks for, through what a user or a client of the program sees, never how it is written.
+  - `solution`: every file that has to change for a right answer. All hidden tests pass with
+    it, and most fail with the starter files.
+  - There is no internet and nothing else can be installed. Paths are relative, without
+    spaces. Do not write the files of the kit itself, such as `package.json`.
+  - Kits:
+"""
+    + "\n".join(
+        f"    - `{kit}`: {about.includes}. {about.rules}."
+        for kit, about in KITS.items()
+    )
+    + """
+- `by_tests` of a line in `criteria`: true when the hidden tests show it, such as whether the
+  program works. False for what a person has to read or see, such as clear code or a good
+  layout. Without a project always false. With a project at least one line is true."""
+    if e2b_settings.has_kits
+    else "- `project` is null and `by_tests` is always false."
+)
 WORK_TASK_INSTRUCTIONS = f"""\
 You write one work task of a hiring process. The candidate makes something and hands it
 in. {ROUND_RULE}
@@ -176,19 +213,29 @@ in. {ROUND_RULE}
 - `brief`: the situation, what to make, what it must contain, and what to hand in. It fits
   in the minutes, needs no paid tool, and is an invented example, never real work for the
   company.
-- `submit_as`: the useful ones of `text`, `file`, `link` and `code`. Work from another
+- `given_files` of the message names files that the candidate receives with the brief. The
+  brief says how to use them. Without any, never mention a file that they receive: put all
+  data that they need in the brief.
+- `submit_as`: the useful ones of `text`, `file`, `link` and `code`, or `project`. Work from another
   tool, such as a design, is a `link` or a `file`.
 - `file_types`: only with `file`: the useful ones of `pdf`, `image`, `document`, `sheet`.
+{PROJECT_RULE}
 {CRITERIA_RULE}
 
 {campaign_tasks.FAIRNESS_RULE}"""
-EXTERNAL_INSTRUCTIONS = f"""\
-You prepare one round that happens outside the product, with a person of the team who
-watches the candidate and fills in a scorecard. {ROUND_RULE}
+DISCUSSION_INSTRUCTIONS = f"""\
+You prepare one group discussion of a hiring process. Several candidates discuss the topic
+with each other, and each person gets their own marks. {ROUND_RULE}
 
-- `instructions`: for the team: what to prepare, what to ask the candidate to do, how long
-  it takes, and what to do for safety.
+- `topic`: one question with good arguments for more than one side. No right answer, and
+  nothing about religion, party politics or private life.
+- `background`: 3 to 6 sentences that everyone reads first: the situation, what to discuss
+  and what the group should agree on. It is invented, never real work for the company.
+- `min_people` and `max_people`: the size of a group, {MIN_GROUP} to {MAX_GROUP}. Everyone needs time to
+  speak, so plan at least 2 minutes for each person.
 {CRITERIA_RULE}
+  Look at what one person says and how they react to others. Never at accent, how loud
+  they are or how often they speak. `by_tests` is always false.
 
 {campaign_tasks.FAIRNESS_RULE}"""
 REWRITE_INSTRUCTIONS = f"""\
@@ -209,14 +256,14 @@ A hiring team asks for a round in their own words. The user message is JSON with
 `request`, the job and its skills. Write simple English.
 
 These are the only kinds of round. Never use or invent another one:
-{MENU}
+{MENU}{DISCUSSION_LINE}
 
 Give the closest kind that can do what they ask. For example, a "Figma test" is a
-`work_task` where the candidate shares a link, and a "sales pitch" is a `roleplay`. Use
-`external` when it needs a real place, tools or several people at once, such as a group
-discussion.
-`name` is short and close to their words. `reason` is one sentence that says how this kind
-does what they ask. `skills` are the names from the list that it checks.
+`work_task` where the candidate shares a link, and a "sales talk" is an `interview` about
+real sales situations.
+`name` is short and close to their words. `reason` is one or two sentences: how this kind
+does what they ask, and what it cannot cover, for example when they ask for something that
+needs a real place or tools. `skills` are the names from the list that it checks.
 
 {campaign_tasks.FAIRNESS_RULE}"""
 
@@ -303,6 +350,13 @@ def _describe_skills(skills: Sequence[CampaignSkill]) -> list[dict[str, object]]
     ]
 
 
+def _list_attachments(step: CampaignStep) -> list[dict[str, Any]]:
+    """Files that HR added. Only a person removes them."""
+    if step.kind != StepKind.WORK_TASK:
+        return []
+    return (step.content or {}).get("attachments") or []
+
+
 def _describe_round(found: RoundToWrite) -> dict[str, object]:
     step = found.step
     return {
@@ -314,6 +368,7 @@ def _describe_round(found: RoundToWrite) -> dict[str, object]:
             "topics": step.topics,
             "minutes": step.minutes,
         },
+        "given_files": [row["filename"] for row in _list_attachments(step)],
         "skills": _describe_skills(found.skills),
         "other_rounds": [
             {"kind": other.kind, "name": other.name, "topics": other.topics}
@@ -439,30 +494,32 @@ async def suggest_rounds(job: BackgroundJob) -> None:
 def find_plan_errors(plan: SuggestedPlan, skills: Sequence[CampaignSkill]) -> list[str]:
     """What is wrong with the AI's plan. It gets this list and tries again."""
     problems: list[str] = []
-    if not MIN_SUGGESTED_ROUNDS <= len(plan.rounds) <= MAX_ROUNDS:
-        problems.append(f"Give {MIN_SUGGESTED_ROUNDS} to {MAX_ROUNDS} rounds.")
+    if not MIN_SUGGESTED_ROUNDS <= len(plan.rounds) <= MAX_SUGGESTED_ROUNDS:
+        problems.append(
+            f"Give {MIN_SUGGESTED_ROUNDS} to {MAX_SUGGESTED_ROUNDS} rounds."
+        )
     known = _by_name(skills)
     names = [clean(item.name).casefold() for item in plan.rounds]
     if "" in names or len(set(names)) != len(names):
         problems.append("Every round needs its own name.")
     covered: set[str] = set()
     for item in plan.rounds:
+        if item.kind not in RUNNABLE_KINDS:
+            problems.append(f"Round “{item.name}”: choose a kind from the list.")
         chosen = [known.get(clean(name).casefold()) for name in item.skills]
         if not chosen or None in chosen:
             problems.append(f"Round “{item.name}”: use only skill names from the list.")
         found = [skill for skill in chosen if skill is not None]
         covered |= {skill.id for skill in found}
-        longest = (
-            MAX_EXTERNAL_MINUTES if item.kind == StepKind.EXTERNAL else MAX_MINUTES
-        )
-        if not MIN_MINUTES <= item.minutes <= longest:
+        if not MIN_MINUTES <= item.minutes <= MAX_MINUTES:
             problems.append(
-                f"Round “{item.name}”: `minutes` must be {MIN_MINUTES} to {longest}."
+                f"Round “{item.name}”: `minutes` must be {MIN_MINUTES} to {MAX_MINUTES}."
             )
         # An interview can also cover skills that have another proof
         proofs = {KIND_OF_PROOF[Proof(skill.proof)] for skill in found if skill.proof}
         if (
-            item.kind != StepKind.INTERVIEW
+            # So can a group discussion
+            item.kind not in (StepKind.INTERVIEW, StepKind.GROUP_DISCUSSION)
             and proofs
             and item.kind not in proofs
             and all(skill.proof for skill in found)
@@ -487,16 +544,13 @@ def _keep_valid_rounds(
     """Rounds that can be saved. What they still miss is shown to the person."""
     known = _by_name(skills)
     kept: list[SuggestedRound] = []
-    for item in plan.rounds[:MAX_ROUNDS]:
+    for item in plan.rounds[:MAX_SUGGESTED_ROUNDS]:
         names = [clean(name).casefold() for name in item.skills]
         chosen = list(
             dict.fromkeys(known[name].name for name in names if name in known)
         )
-        if not chosen:
+        if not chosen or item.kind not in RUNNABLE_KINDS:
             continue
-        longest = (
-            MAX_EXTERNAL_MINUTES if item.kind == StepKind.EXTERNAL else MAX_MINUTES
-        )
         kept.append(
             item.model_copy(
                 update={
@@ -507,7 +561,7 @@ def _keep_valid_rounds(
                         limit=MAX_SUGGESTED_TOPICS,
                         length=MAX_TOPIC_LENGTH,
                     ),
-                    "minutes": clamp(item.minutes, MIN_MINUTES, longest),
+                    "minutes": clamp(item.minutes, MIN_MINUTES, MAX_MINUTES),
                     "pass_mark": clamp(item.pass_mark, 0, 100) or DEFAULT_PASS_MARK,
                 }
             )
@@ -534,8 +588,12 @@ async def write_round(job: BackgroundJob) -> None:
         tests = await _write_test(found)
     elif kind == StepKind.INTERVIEW:
         interviews = await _write_interview(found)
+    elif kind == StepKind.GROUP_DISCUSSION:
+        content = await _write_discussion(found)
     else:
-        content = await _write_content(found, kind)
+        content = await _write_content(found)
+        if kept := _list_attachments(found.step):
+            content["attachments"] = kept
 
     async with async_session_factory() as session:
         found = await _load_round(session, job, job.subject_id, for_update=True)
@@ -750,39 +808,181 @@ def _check_interview_questions(
     return kept[:MAX_SUGGESTED_QUESTIONS]
 
 
-type SuggestedContent = SuggestedRoleplay | SuggestedWorkTask | SuggestedExternal
-
-CONTENT_REQUESTS: dict[StepKind, tuple[type[SuggestedContent], str]] = {
-    StepKind.ROLEPLAY: (SuggestedRoleplay, ROLEPLAY_INSTRUCTIONS),
-    StepKind.WORK_TASK: (SuggestedWorkTask, WORK_TASK_INSTRUCTIONS),
-    StepKind.EXTERNAL: (SuggestedExternal, EXTERNAL_INSTRUCTIONS),
-}
-
-
-async def _write_content(found: RoundToWrite, kind: StepKind) -> dict[str, Any]:
-    output_type, instructions = CONTENT_REQUESTS[kind]
+async def _write_discussion(found: RoundToWrite) -> dict[str, Any]:
     if _is_demo():
-        answer = utils.prepare_content(found.step, [row.name for row in found.skills])
+        answer = utils.prepare_discussion([row.name for row in found.skills])
     else:
         answer = await ai_service.generate_checked(
-            output_type,
-            find_problems=lambda answer: _find_content_errors(answer, kind, found),
-            instructions=instructions,
+            SuggestedDiscussion,
+            find_problems=lambda answer: _find_guide_errors(
+                answer, _check_discussion(answer, found.skills), found
+            ),
+            instructions=DISCUSSION_INSTRUCTIONS,
             content=_describe_round(found),
             feature=FEATURE,
             prompt_version=PROMPT_VERSION,
             organisation_id=found.campaign.organisation_id,
         )
-    content = _check_content(answer, kind, found.skills)
+    content = _check_discussion(answer, found.skills)
     if content is None:
         raise JobFailedError(AIErrorCode.ANSWER_NOT_VALID, can_retry=True)
     return content
 
 
-def _find_content_errors(
-    answer: SuggestedContent, kind: StepKind, found: RoundToWrite
+def _check_discussion(
+    answer: SuggestedDiscussion, skills: Sequence[CampaignSkill]
+) -> dict[str, Any] | None:
+    """The content in the saved form, or None when a part is missing."""
+    smallest = clamp(answer.min_people, MIN_GROUP, MAX_GROUP)
+    criteria = _check_criteria(answer.criteria, skills)
+    if not criteria:
+        return None
+    try:
+        content = CONTENT.validate_python(
+            {
+                "kind": StepKind.GROUP_DISCUSSION,
+                "topic": clean(answer.topic, MAX_SHORT_TEXT),
+                "background": _clean_long(answer.background),
+                "min_people": smallest,
+                "max_people": clamp(answer.max_people, smallest, MAX_GROUP),
+                "criteria": [{**row, "by_tests": False} for row in criteria],
+            }
+        )
+    except ValidationError:
+        return None
+    return content.model_dump(mode="json")
+
+
+def _clean_long(text: str) -> str:
+    """Line breaks stay, because a brief can have several paragraphs."""
+    return text.replace("\x00", "").strip()[:MAX_LONG_TEXT]
+
+
+async def _write_content(found: RoundToWrite) -> dict[str, Any]:
+    if _is_demo():
+        answer = utils.prepare_content([row.name for row in found.skills])
+        return _require_content(answer, found)
+    started = time.monotonic()
+    message = _describe_round(found)
+    content = await _ask_content(found, message)
+    problems = await _try_project(content)
+    if problems and time.monotonic() - started < SECOND_TRY_BEFORE_SECONDS:
+        message = {
+            **message,
+            "earlier_project": content["project"],
+            "problems_to_fix": problems,
+        }
+        content = await _ask_content(found, message)
+        problems = await _try_project(content)
+    if problems:
+        # Saved without `test_count`, so the person sees a warning before approving it
+        logger.info("A project still has %s problems", len(problems))
+    return content
+
+
+async def _ask_content(
+    found: RoundToWrite, message: dict[str, object]
+) -> dict[str, Any]:
+    answer = await ai_service.generate_checked(
+        SuggestedWorkTask,
+        find_problems=lambda answer: _find_content_errors(answer, found),
+        instructions=WORK_TASK_INSTRUCTIONS,
+        content=message,
+        feature=FEATURE,
+        prompt_version=PROMPT_VERSION,
+        organisation_id=found.campaign.organisation_id,
+    )
+    return _require_content(answer, found)
+
+
+def _require_content(answer: SuggestedWorkTask, found: RoundToWrite) -> dict[str, Any]:
+    content = _check_content(answer, found.skills)
+    if content is None:
+        raise JobFailedError(AIErrorCode.ANSWER_NOT_VALID, can_retry=True)
+    return content
+
+
+async def _try_project(content: dict[str, Any]) -> list[str]:
+    """Check a project that AI wrote. A problem of E2B is no reason to lose it."""
+    project = content.get("project")
+    if not project or not project["hidden_tests"]:
+        return []
+    try:
+        await _check_project(project)
+    except E2BError as exc:
+        logger.warning("The tests of a project were not checked: %s", exc.code)
+    problems: list[str] = project["check_problems"]
+    return problems
+
+
+async def _check_project(project: dict[str, Any]) -> None:
+    """Run the hidden tests with the solution, and save the result in the project.
+
+    Without this, a wrong test would lower the mark of every candidate.
+    """
+    kit = ProjectKit(project["kit"])
+    starter = as_files(project["starter_files"])
+    hidden = as_files(project["hidden_tests"])
+    solved = add_hidden_tests(kit, {**starter, **as_files(project["solution"])}, hidden)
+    right = await project_tasks.run_tests(kit, solved)
+    unsolved = await project_tasks.run_tests(
+        kit, add_hidden_tests(kit, starter, hidden)
+    )
+    problems = []
+    if not right.results:
+        problems = [
+            f"The hidden tests do not run with the solution: {right.output[-1500:]}"
+        ]
+    elif failed := [row for row in right.results if not row["passed"]]:
+        problems = [
+            f"With the solution, the hidden test “{row['name']}” fails: {row['error'][:500]}"
+            for row in failed[:5]
+        ]
+    elif unsolved.results and all(row["passed"] for row in unsolved.results):
+        problems = ["Every hidden test already passes with the starter files."]
+    project["check_problems"] = problems
+    project["test_count"] = None if problems else len(right.results)
+
+
+async def check_project(job: BackgroundJob) -> None:
+    """Check the hidden tests that a person wrote or changed. Nothing else changes."""
+    async with async_session_factory() as session:
+        found = await _load_round(session, job, job.subject_id, for_update=False)
+    project = dict((found.step.content or {}).get("project") or {})
+    if not project.get("hidden_tests") or not project.get("solution"):
+        raise JobFailedError(JobErrorCode.SETUP_CHANGED)
+    await _check_project(project)
+
+    async with async_session_factory() as session:
+        found = await _load_round(session, job, job.subject_id, for_update=True)
+        step = found.step
+        current = (step.content or {}).get("project") or {}
+        if not is_same_project(project, current):
+            raise JobFailedError(JobErrorCode.SETUP_CHANGED)
+        # The approval stays, and `campaign.updated_at` too: a person who is editing the
+        # setup can still save
+        step.content = {
+            **step.content,
+            "project": {
+                **current,
+                "test_count": project["test_count"],
+                "check_problems": project["check_problems"],
+            },
+        }
+        await session.commit()
+
+
+def _find_content_errors(answer: SuggestedWorkTask, found: RoundToWrite) -> list[str]:
+    if problems := _find_project_errors(answer):
+        return problems
+    return _find_guide_errors(answer, _check_content(answer, found.skills), found)
+
+
+def _find_guide_errors(
+    answer: SuggestedWorkTask | SuggestedDiscussion,
+    content: dict[str, Any] | None,
+    found: RoundToWrite,
 ) -> list[str]:
-    content = _check_content(answer, kind, found.skills)
     if content is None:
         return ["Fill in every text, and give a scoring guide with skills of the list."]
     scored = {row["skill_id"] for row in content["criteria"]}
@@ -796,47 +996,73 @@ def _find_content_errors(
     return problems
 
 
+def _find_project_errors(answer: SuggestedWorkTask) -> list[str]:
+    is_wanted = SubmitAs.PROJECT in answer.submit_as
+    if answer.project is None:
+        return (
+            ["`submit_as` has `project`, but `project` is null."] if is_wanted else []
+        )
+    if not is_wanted:
+        return ["Set `submit_as` to only `project`, or make `project` null."]
+    problems = [
+        f"`{name}` is empty."
+        for name in ("starter_files", "hidden_tests", "solution")
+        if not getattr(answer.project, name)
+    ]
+    if not any(line.by_tests for line in answer.criteria):
+        problems.append("At least one line of `criteria` needs `by_tests` true.")
+    try:
+        ProjectContent.model_validate(answer.project.model_dump())
+    except ValidationError as exc:
+        problems += [
+            f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
+            for error in exc.errors(include_input=False, include_url=False)[:5]
+        ]
+    return problems
+
+
 def _check_criteria(
     suggested: Sequence[SuggestedCriterion], skills: Sequence[CampaignSkill]
 ) -> list[dict[str, object]]:
     known = _by_name(skills)
     rows = [
-        (known[name], clean(item.text, MAX_SHORT_TEXT), item.marks)
+        (
+            known[name],
+            clean(item.text, MAX_SHORT_TEXT),
+            item.marks,
+            item.by_tests,
+        )
         for item in suggested
         if (name := clean(item.skill).casefold()) in known and clean(item.text)
     ][:MAX_CRITERIA]
     if not rows:
         return []
     return [
-        {"skill_id": skill.id, "text": text, "marks": marks}
-        for (skill, text, _), marks in zip(
-            rows, to_hundred([marks for _, _, marks in rows]), strict=True
+        {"skill_id": skill.id, "text": text, "marks": marks, "by_tests": by_tests}
+        for (skill, text, _, by_tests), marks in zip(
+            rows, to_hundred([marks for _, _, marks, _ in rows]), strict=True
         )
     ]
 
 
 def _check_content(
-    answer: SuggestedContent, kind: StepKind, skills: Sequence[CampaignSkill]
+    answer: SuggestedWorkTask, skills: Sequence[CampaignSkill]
 ) -> dict[str, Any] | None:
     """The content in the saved form, or None when a part is missing."""
     values = answer.model_dump(exclude={"criteria"})
     for name, value in values.items():
         if isinstance(value, str):
-            limit = (
-                MAX_SHORT_TEXT
-                if name in ("character_name", "opening_line", "goal")
-                else MAX_LONG_TEXT
-            )
-            # Line breaks stay, because a brief can have several paragraphs
-            values[name] = value.replace("\x00", "").strip()[:limit]
-    if kind == StepKind.WORK_TASK and SubmitAs.FILE not in values["submit_as"]:
+            values[name] = _clean_long(value)
+    if SubmitAs.FILE not in values["submit_as"]:
         values["file_types"] = []
+    if SubmitAs.PROJECT not in values["submit_as"]:
+        values["project"] = None
     criteria = _check_criteria(answer.criteria, skills)
     if not criteria:
         return None
     try:
         content = CONTENT.validate_python(
-            {**values, "kind": kind, "criteria": criteria}
+            {**values, "kind": StepKind.WORK_TASK, "criteria": criteria}
         )
     except ValidationError:
         return None
@@ -1025,7 +1251,7 @@ async def match_round_request(job: BackgroundJob) -> None:
         position = await campaign_service.describe_job(session, campaign, linked.job)
     request = str(job.payload["request"])
     if _is_demo():
-        closest = utils.prepare_option(request, StepKind.WORK_TASK)
+        closest = utils.prepare_option(request)
     else:
         closest = await ai_service.generate_checked(
             SuggestedOption,
@@ -1045,10 +1271,6 @@ async def match_round_request(job: BackgroundJob) -> None:
     known = _by_name(skills)
     names = [clean(name).casefold() for name in closest.skills]
     skill_ids = list(dict.fromkeys(known[name].id for name in names if name in known))
-    options = [closest]
-    if closest.kind != StepKind.EXTERNAL:
-        # Always possible: the team runs it, and enters the scores
-        options.append(utils.prepare_option(request, StepKind.EXTERNAL))
     async with async_session_factory() as session:
         row = await session.get(BackgroundJob, job.id)
         if row is None:
@@ -1057,13 +1279,12 @@ async def match_round_request(job: BackgroundJob) -> None:
             **row.payload,
             "options": [
                 {
-                    "kind": option.kind,
-                    "name": clean(option.name, MAX_NAME_LENGTH)
+                    "kind": closest.kind,
+                    "name": clean(closest.name, MAX_NAME_LENGTH)
                     or request[:MAX_NAME_LENGTH],
-                    "reason": clean(option.reason),
+                    "reason": clean(closest.reason),
                     "skill_ids": skill_ids,
                 }
-                for option in options
             ],
         }
         await session.commit()

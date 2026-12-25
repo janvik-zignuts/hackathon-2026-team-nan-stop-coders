@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Self
+from typing import Annotated
 
 from pydantic import (
     AwareDatetime,
@@ -11,7 +11,6 @@ from pydantic import (
     StringConstraints,
     ValidationInfo,
     field_validator,
-    model_validator,
 )
 
 from src.background_jobs import schemas as job_schemas
@@ -19,7 +18,6 @@ from src.campaigns.constants import (
     DEFAULT_RESUME_PERCENT,
     DESCRIPTION_MAX_LENGTH,
     LAST_SETUP_STEP,
-    MAX_EXTERNAL_MINUTES,
     MAX_FOLLOW_UPS,
     MAX_INTERVIEWERS,
     MAX_MINUTES,
@@ -45,6 +43,7 @@ from src.campaigns.constants import (
     Tone,
 )
 from src.candidates.constants import CandidateSource
+from src.group_discussions.schemas import DiscussionSetup
 from src.jobs.constants import MAX_CAMPAIGN_JOBS
 from src.jobs.schemas import CampaignJobInput, CampaignJobRead, JobBrief, JobCount
 from src.questions.constants import InterviewerRole
@@ -227,6 +226,11 @@ class InterviewSetup(BaseModel):
         description="Share of questions about the candidate's own resume. The rest are "
         "the must-ask questions, the same for everyone"
     )
+    group_discussion: DiscussionSetup | None = Field(
+        default=None,
+        description="A group discussion with AI participants, held first in the same "
+        "call. Null: none",
+    )
 
     @field_validator("interviewers")
     @classmethod
@@ -308,8 +312,7 @@ class SkillRead(BaseModel):
     topics: list[str] = Field(description="What the skill covers")
     proof: Proof | None = Field(
         description="How to prove it, which decides the kind of round. `know`: test, "
-        "`explain`: interview, `handle_person`: roleplay, `make`: work_task, "
-        "`do_physically`: external. Null when nobody chose"
+        "`explain`: interview, `make`: work_task. Null when nobody chose"
     )
     score_guide: ScoreGuide
     position: int
@@ -555,17 +558,9 @@ class StepInput(BaseModel):
         default=None, description="Skills of this job that the round checks"
     )
     topics: Topics | None = None
-    minutes: Annotated[int, Field(ge=MIN_MINUTES, le=MAX_EXTERNAL_MINUTES)] = Field(
-        description="5 to 90. Only `external` can take longer, up to 480"
-    )
+    minutes: Annotated[int, Field(ge=MIN_MINUTES, le=MAX_MINUTES)]
     weight: Percent = Field(description="With one round this is always saved as 100")
     pass_mark: Percent
-
-    @model_validator(mode="after")
-    def _check_minutes(self) -> Self:
-        if self.kind != StepKind.EXTERNAL and self.minutes > MAX_MINUTES:
-            raise ValueError(f"This round can take {MAX_MINUTES} minutes at most.")
-        return self
 
 
 class StepsUpdate(BaseModel):
@@ -634,6 +629,8 @@ class StageCounts(BaseModel):
     applied: int = 0
     test: int = 0
     interview: int = 0
+    work_task: int = 0
+    group_discussion: int = 0
     selected: int = 0
     rejected: int = 0
 
@@ -645,11 +642,11 @@ class CampaignProgress(BaseModel):
         description="All applications. Someone who applied for two jobs counts twice"
     )
     tested: int | None = Field(
-        description="People who finished the online test, whatever happened later. "
+        description="People who finished an online test, whatever happened later. "
         "Null when no job has a test"
     )
     interviewed: int | None = Field(
-        description="People who finished the AI interview, whatever happened later. "
+        description="People who finished an AI interview, whatever happened later. "
         "Null when no job has an interview"
     )
     selected: int

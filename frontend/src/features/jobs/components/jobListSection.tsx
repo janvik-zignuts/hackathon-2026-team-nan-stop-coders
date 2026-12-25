@@ -10,7 +10,7 @@ import { useJobFilters } from '../useJobFilters';
 import { JobListSkeleton, JobListView } from './jobListView';
 
 export function JobListSection() {
-  const { filters, setFilters, reset } = useJobFilters();
+  const { filters, setFilters, showAll } = useJobFilters();
   const { page, pageSize, setPage, setPageSize, resetPage } = usePagination();
   // The search field only commits its value after it stops changing, so this needs no debounce of its own.
   const jobs = useJobs({
@@ -40,8 +40,8 @@ export function JobListSection() {
               void setFilters(patch);
               resetPage();
             }}
-            onReset={() => {
-              void reset();
+            onShowAll={() => {
+              void showAll();
               resetPage();
             }}
           />

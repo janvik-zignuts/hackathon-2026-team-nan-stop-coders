@@ -12,7 +12,6 @@ from src.auth.service import AuthContext
 from src.background_jobs import service as job_service
 from src.background_jobs.constants import JobStatus
 from src.background_jobs.models import BackgroundJob
-from src.campaigns.constants import StepKind
 from src.campaigns.models import Campaign, CampaignStep
 from src.candidate_portal.constants import LINK_LIFETIME, PERSONAL_LINK_PATH
 from src.candidate_portal.models import CandidateLink
@@ -57,6 +56,7 @@ from src.messages.utils import first_name, format_time_value
 from src.models import generate_id
 from src.organisations.models import Organisation
 from src.pagination import PaginatedData, PaginationParams
+from src.rounds.utils import choose_interview_step
 
 # For other modules. The caller commits
 
@@ -216,23 +216,27 @@ async def _add_interview_values(
 ) -> dict[str, str]:
     """Fill in the saved interview time and minutes that the caller left out."""
     found: dict[str, str] = {}
-    minutes = await session.scalar(
-        select(CampaignStep.minutes).where(
-            CampaignStep.campaign_job_id == application.campaign_job_id,
-            CampaignStep.kind == StepKind.INTERVIEW,
-            CampaignStep.deleted_at.is_(None),
+    steps = list(
+        await session.scalars(
+            select(CampaignStep)
+            .where(
+                CampaignStep.campaign_job_id == application.campaign_job_id,
+                CampaignStep.deleted_at.is_(None),
+            )
+            .order_by(CampaignStep.position)
         )
     )
-    if minutes is not None:
+    step = choose_interview_step(steps, application.current_step_id)
+    if step is not None:
         factor = EXTRA_TIME_FACTOR if application.extra_time else 1
-        found["minutes"] = str(math.ceil(minutes * factor))
+        found["minutes"] = str(math.ceil(step.minutes * factor))
     window = await session.scalar(
         select(InterviewWindow).where(
             InterviewWindow.application_id == application.id,
             InterviewWindow.deleted_at.is_(None),
         )
     )
-    if window is not None:
+    if window is not None and (step is None or window.step_id in (None, step.id)):
         found["time_zone"] = window.time_zone
         # A new start is never mixed with the end of the old time
         if values.keys().isdisjoint({"starts_at", "ends_at"}):

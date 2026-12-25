@@ -21,15 +21,17 @@ class InterviewRecording(AuditedBase):
     __tablename__ = "interview_recording"
     __table_args__ = (
         CheckConstraint(
-            "mode IN ('audio', 'video')", name="ck_interview_recording_mode_allowed"
+            "mode IN ('audio', 'video', 'off')",
+            name="ck_interview_recording_mode_allowed",
         ),
         CheckConstraint(
-            "status IN ('starting', 'active', 'ending', 'complete', 'failed')",
+            "status IN "
+            "('starting', 'active', 'ending', 'complete', 'failed', 'skipped')",
             name="ck_interview_recording_status_allowed",
         ),
         CheckConstraint(
             "processing_status IN "
-            "('waiting', 'ready', 'original', 'failed', 'deleted')",
+            "('waiting', 'ready', 'original', 'failed', 'deleted', 'skipped')",
             name="ck_interview_recording_processing_status_allowed",
         ),
         CheckConstraint(
@@ -57,19 +59,19 @@ class InterviewRecording(AuditedBase):
         comment="Interview",
     )
     part: Mapped[int] = mapped_column(Integer, comment="1 for the first part")
-    mode: Mapped[str] = mapped_column(String(10), comment="audio / video")
+    mode: Mapped[str] = mapped_column(String(10), comment="audio / video / off")
     provider_id: Mapped[str | None] = mapped_column(
         String(100), unique=True, comment="LiveKit egress ID"
     )
     status: Mapped[str] = mapped_column(
         String(20),
         server_default=text("'starting'"),
-        comment="starting / active / ending / complete / failed",
+        comment="starting / active / ending / complete / failed / skipped",
     )
     processing_status: Mapped[str] = mapped_column(
         String(20),
         server_default=text("'waiting'"),
-        comment="waiting / ready / original / failed / deleted",
+        comment="waiting / ready / original / failed / deleted / skipped",
     )
     speaker_analysis: Mapped[str] = mapped_column(
         String(20),

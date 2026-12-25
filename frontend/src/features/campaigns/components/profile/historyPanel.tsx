@@ -7,10 +7,10 @@ import { PageControls } from '@/components/pageControls';
 import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/formatDate';
+import { useLocalPagination } from '@/lib/hooks/useLocalPagination';
 
 import { useHistory } from '../../api/hooks/useHistory';
 
-const PAGE_SIZE = 20;
 /** The server's names for "nobody from the team". */
 const ACTORS: Record<string, string> = { system: 'Automatic', candidate: 'The candidate' };
 
@@ -31,8 +31,8 @@ export function HistoryPanel({ applicationId }: { applicationId: string }) {
 }
 
 function History({ applicationId }: { applicationId: string }) {
-  const [page, setPage] = useState(1);
-  const history = useHistory(applicationId, { page, page_size: PAGE_SIZE });
+  const { page, pageSize, setPage, setPageSize } = useLocalPagination(20);
+  const history = useHistory(applicationId, { page, page_size: pageSize });
   return (
     <AsyncContent
       data={history.data}
@@ -53,7 +53,13 @@ function History({ applicationId }: { applicationId: string }) {
                 </li>
               ))}
             </ul>
-            <PageControls page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
+            <PageControls
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
+            />
           </>
         ) : (
           <p className="text-muted-foreground">Nothing yet.</p>

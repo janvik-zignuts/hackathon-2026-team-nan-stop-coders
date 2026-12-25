@@ -37,12 +37,18 @@ from src.candidates.constants import (
     Stage,
 )
 from src.candidates.models import Application, Candidate, Resume
+from src.code_runs import service as code_run_service
 from src.exceptions import NotFoundError
+from src.gd_evaluations.constants import EvaluationStatus as DiscussionStatus
+from src.gd_evaluations.models import DiscussionEvaluation
+from src.gd_evaluations.utils import to_mark
 from src.interviews.constants import TurnKind
 from src.interviews.models import CandidateQuestion, InterviewTurn, InterviewWindow
 from src.jobs.models import Job
 from src.jobs.schemas import JobBrief
 from src.pagination import PaginatedData, PaginationParams
+from src.projects import service as project_service
+from src.projects.schemas import ProjectResult
 from src.questions.constants import InterviewerRole, QuestionType
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.reports.constants import (
@@ -85,6 +91,7 @@ from src.reports.schemas import (
     ComparedSkill,
     ComparedStep,
     Comparison,
+    CriterionRead,
     DecisionRead,
     HistoryItem,
     HomeAction,
@@ -118,6 +125,7 @@ from src.reports.utils import (
     ApplicationFacts,
     ApplicationOverview,
     AttemptFacts,
+    DiscussionFact,
     SkillTally,
     calculate_score,
     choose_next_action,
@@ -126,10 +134,13 @@ from src.reports.utils import (
     find_next_step,
     is_time_missed,
     label_action,
+    tally_criteria,
     to_level,
     write_csv,
 )
 from src.reviews.models import Decision, Rating, StepLeftOut, TeamNote
+from src.voice_interviews.models import VoiceSession
+from src.work_tasks import service as work_task_service
 from voice_agent.contract import QuestionOrigin
 
 MAIN_TURNS = (TurnKind.QUESTION, TurnKind.OWN_ANSWER)
@@ -151,7 +162,7 @@ async def load_overviews(
     """
     if not applications:
         return {}
-    facts = await _load_facts(session, [row.id for row in applications], skills)
+    facts = await _load_facts(session, [row.id for row in applications], steps, skills)
     steps_by_job = campaign_service.group_by_job(steps)
     skills_by_job = campaign_service.group_by_job(skills)
     now = datetime.now(UTC)
@@ -187,6 +198,7 @@ async def can_see_marks(
 async def _load_facts(
     session: AsyncSession,
     application_ids: Collection[str],
+    steps: Sequence[CampaignStep],
     skills: Sequence[CampaignSkill],
 ) -> dict[str, ApplicationFacts]:
     facts = {application_id: ApplicationFacts() for application_id in application_ids}
@@ -252,6 +264,29 @@ async def _load_facts(
             )
         )
 
+    criteria_marks = await session.execute(
+        select(
+            Attempt.application_id,
+            Attempt.id,
+            Attempt.step_id,
+            Mark.criterion,
+            Mark.score,
+        )
+        .join(Mark, and_(Mark.attempt_id == Attempt.id, Mark.deleted_at.is_(None)))
+        .where(*finished, Mark.criterion.is_not(None))
+    )
+    criteria_scores: dict[tuple[str, str, str], dict[int, int | None]] = {}
+    for application_id, attempt_id, step_id, criterion, score in criteria_marks:
+        criteria_scores.setdefault((application_id, attempt_id, step_id), {})[
+            criterion or 0
+        ] = score
+    steps_by_id = {step.id: step for step in steps}
+    for (application_id, attempt_id, step_id), scores in criteria_scores.items():
+        if step_id in steps_by_id:
+            facts[application_id].tallies[attempt_id] = tally_criteria(
+                steps_by_id[step_id], scores
+            )
+
     # From the turns, so a question without a mark row also counts as not marked
     interview_marks = await session.execute(
         select(
@@ -307,6 +342,33 @@ async def _load_facts(
     for application_id, attempt_id, number in not_asked:
         facts[application_id].not_asked[attempt_id] = number
 
+    discussions = await session.execute(
+        select(
+            VoiceSession.application_id,
+            VoiceSession.attempt_id,
+            DiscussionEvaluation.status,
+            DiscussionEvaluation.overall,
+            DiscussionEvaluation.round_weight,
+        )
+        .join(DiscussionEvaluation, DiscussionEvaluation.session_id == VoiceSession.id)
+        .where(
+            VoiceSession.application_id.in_(application_ids),
+            VoiceSession.deleted_at.is_(None),
+            DiscussionEvaluation.is_current,
+            DiscussionEvaluation.is_counted,
+            DiscussionEvaluation.round_weight > 0,
+            # Too little to judge is not a low score, so the interview counts alone
+            DiscussionEvaluation.status != DiscussionStatus.INSUFFICIENT,
+            DiscussionEvaluation.deleted_at.is_(None),
+        )
+    )
+    for application_id, attempt_id, status, overall, weight in discussions:
+        facts[application_id].discussions[attempt_id] = DiscussionFact(
+            weight=weight,
+            mark=to_mark(overall) if overall is not None else None,
+            has_failed=status == DiscussionStatus.FAILED,
+        )
+
     warnings = await session.execute(
         select(Attempt.application_id, func.count(AttemptWarning.id))
         .join(AttemptWarning, AttemptWarning.attempt_id == Attempt.id)
@@ -336,6 +398,7 @@ async def _load_facts(
     windows = await session.execute(
         select(
             InterviewWindow.application_id,
+            InterviewWindow.step_id,
             InterviewWindow.ends_at,
             InterviewWindow.new_time_request,
         ).where(
@@ -343,7 +406,8 @@ async def _load_facts(
             InterviewWindow.deleted_at.is_(None),
         )
     )
-    for application_id, ends_at, request in windows:
+    for application_id, step_id, ends_at, request in windows:
+        facts[application_id].window_step_id = step_id
         facts[application_id].window_ends_at = ends_at
         facts[application_id].new_time_requested = request is not None
 
@@ -515,6 +579,12 @@ async def _fetch_applications(
     ]
 
 
+def _read_ref(step: CampaignStep | None) -> StepRef | None:
+    if step is None:
+        return None
+    return StepRef(id=step.id, kind=StepKind(step.kind), name=step.name)
+
+
 async def _build_items(
     session: AsyncSession,
     context: AuthContext,
@@ -552,6 +622,7 @@ async def _build_items(
                 candidate_type=CandidateType(row.candidate.type),
                 candidate_source=CandidateSource(row.candidate.source),
                 stage=Stage(application.stage),
+                current_step=_read_ref(overview.current_step),
                 on_hold=application.on_hold,
                 version=application.version,
                 rule_result=RuleResult(application.rule_result),
@@ -856,8 +927,21 @@ async def export_campaign(
         session, [row.application for row in listed], steps, skills
     )
     items = await _build_items(session, context, listed, overviews, set())
-    # Jobs have their own steps and skills. The same kind or name shares one column
-    kinds = [kind for kind in StepKind if any(step.kind == kind for step in steps)]
+    # Jobs have their own steps and skills. The same kind or name shares one column, and
+    # a second round of a kind gets its own, such as `test_2_score`
+    columns_by_step: dict[str, str] = {}
+    for own_steps in campaign_service.group_by_job(steps).values():
+        seen: dict[str, int] = {}
+        for step in own_steps:
+            seen[step.kind] = number = seen.get(step.kind, 0) + 1
+            columns_by_step[step.id] = (
+                f"{step.kind}_score" if number == 1 else f"{step.kind}_{number}_score"
+            )
+    order = {kind.value: place for place, kind in enumerate(StepKind)}
+    kind_of = {columns_by_step[step.id]: step.kind for step in steps}
+    step_columns = sorted(
+        kind_of, key=lambda name: (order[kind_of[name]], len(name), name)
+    )
     skill_names: dict[str, str] = {}
     for skill in skills:
         skill_names.setdefault(skill.name.lower(), skill.name)
@@ -882,7 +966,7 @@ async def export_campaign(
         "rule_result",
         "score_status",
         "overall_score",
-        *(f"{kind}_score" for kind in kinds),
+        *step_columns,
         "below_pass_mark",
         *(f"skill: {name}" for name in skill_names.values()),
         "resume_match_score",
@@ -893,7 +977,9 @@ async def export_campaign(
     for row, item in zip(listed, items, strict=True):
         application = row.application
         score = overviews[application.id].score
-        step_scores = {step.kind: step.score for step in score.steps}
+        step_scores = {
+            columns_by_step[step.step_id]: step.score for step in score.steps
+        }
         skill_scores = {skill.name.lower(): skill.score for skill in score.skills}
         rows.append(
             [
@@ -916,7 +1002,7 @@ async def export_campaign(
                 application.rule_result,
                 score.status.value,
                 score.total,
-                *(step_scores.get(kind) for kind in kinds),
+                *(step_scores.get(name) for name in step_columns),
                 ", ".join(score.below_pass_mark),
                 *(skill_scores.get(name) for name in skill_names),
                 item.resume_match_score,
@@ -1089,6 +1175,18 @@ async def _find_neighbour(
     return await session.scalar(query.limit(1))
 
 
+def _index_criteria(
+    facts: ApplicationFacts, steps: Sequence[CampaignStep]
+) -> dict[tuple[str, int], tuple[str, str]]:
+    """Skill and text of each line of the scoring guides, by attempt and number."""
+    return {
+        (attempt.id, number): (line["skill_id"], line["text"])
+        for step in steps
+        if (attempt := facts.counted(step.id)) is not None
+        for number, line in enumerate(step.content.get("criteria", []))
+    }
+
+
 async def _find_skills(
     session: AsyncSession,
     overview: ApplicationOverview,
@@ -1099,6 +1197,7 @@ async def _find_skills(
     facts = overview.facts
     counted = _list_counted(facts, steps)
     quotes: dict[str, tuple[Mark, str]] = {}
+    criteria = _index_criteria(facts, steps)
     if counted:
         rows = await session.execute(
             select(
@@ -1129,6 +1228,10 @@ async def _find_skills(
             .order_by(Mark.score.desc(), Mark.id)
         )
         for mark, skill_id, body in rows:
+            if mark.criterion is not None:
+                skill_id, body = criteria.get(
+                    (mark.attempt_id, mark.criterion), ("", "")
+                )
             quotes.setdefault(skill_id, (mark, body))
 
     with_answers = {
@@ -1161,6 +1264,7 @@ async def _find_skills(
                 attempt_id=mark.attempt_id if mark else None,
                 question_id=mark.question_id if mark else None,
                 turn_id=mark.turn_id if mark else None,
+                criterion=mark.criterion if mark else None,
                 question=question,
             )
         )
@@ -1183,6 +1287,7 @@ class AnswerEvidence:
     attempt_id: str
     question_id: str | None
     turn_id: str | None
+    criterion: int | None
 
 
 @dataclass(frozen=True)
@@ -1221,21 +1326,28 @@ async def load_evidence(session: AsyncSession, application: Application) -> Evid
         .outerjoin(TestQuestion, TestQuestion.id == Mark.question_id)
         .outerjoin(InterviewTurn, InterviewTurn.id == Mark.turn_id)
         .where(Mark.attempt_id.in_(counted), Mark.deleted_at.is_(None))
-        .order_by(TestQuestion.position, InterviewTurn.position, Mark.id)
+        .order_by(
+            TestQuestion.position, InterviewTurn.position, Mark.criterion, Mark.id
+        )
     )
+    criteria = _index_criteria(overview.facts, steps)
     answers: list[AnswerEvidence] = []
     covered: set[str] = set()
     for mark, question, turn in rows:
-        source = question or turn
+        if mark.criterion is not None:
+            skill_id, body = criteria.get((mark.attempt_id, mark.criterion), ("", ""))
+        else:
+            source = question or turn
+            skill_id, body = source.skill_id, source.body
         # A skipped interview question says nothing about the skill
-        if source.skill_id not in names or (turn is not None and not turn.answer):
+        if skill_id not in names or (turn is not None and not turn.answer):
             continue
-        covered.add(source.skill_id)
+        covered.add(skill_id)
         answers.append(
             AnswerEvidence(
                 kind=kinds[mark.attempt_id],
-                skill=names[source.skill_id],
-                question=source.body,
+                skill=names[skill_id],
+                question=body,
                 score=mark.score,
                 reason=mark.reason,
                 quote=mark.quote,
@@ -1244,6 +1356,7 @@ async def load_evidence(session: AsyncSession, application: Application) -> Evid
                 attempt_id=mark.attempt_id,
                 question_id=mark.question_id,
                 turn_id=mark.turn_id,
+                criterion=mark.criterion,
             )
         )
     job_title = await session.scalar(
@@ -1527,10 +1640,12 @@ async def get_application_detail(
             StepResult(
                 step_id=step.id,
                 kind=StepKind(step.kind),
+                name=step.name,
                 minutes=step.minutes,
                 weight=step.weight,
                 pass_mark=step.pass_mark,
                 score=result.score if result else None,
+                parts=result.parts if result else None,
                 below_pass_mark=result is not None and result.below_pass_mark,
                 finished=facts.counted(step.id) is not None,
                 answers_to_mark=facts.answers_to_mark(step.id),
@@ -1555,7 +1670,6 @@ async def get_application_detail(
 
     is_active = application.withdrawn_at is None
     can_update = "candidates.update" in context.permissions and is_active
-    next_step = overview.next_step
     return ApplicationDetail(
         id=application.id,
         campaign_id=campaign.id,
@@ -1578,6 +1692,7 @@ async def get_application_detail(
         data_notice_accepted_at=application.data_notice_accepted_at,
         withdrawn_at=application.withdrawn_at,
         stage=Stage(application.stage),
+        current_step=_read_ref(overview.current_step),
         on_hold=application.on_hold,
         version=application.version,
         rule=RuleRead(
@@ -1612,6 +1727,7 @@ async def get_application_detail(
         attempts=[_read_attempt(attempt, facts, kinds) for attempt in attempts],
         requests=requests,
         window=WindowRead(
+            step_id=window.step_id,
             starts_at=window.starts_at,
             ends_at=window.ends_at,
             time_zone=window.time_zone,
@@ -1638,9 +1754,7 @@ async def get_application_detail(
             can_update=can_update,
             can_complete_deletion=context.is_owner
             and any(row.kind == RequestKind.DELETION_REQUEST for row in requests),
-            next_step=StepRef(id=next_step.id, kind=StepKind(next_step.kind))
-            if next_step
-            else None,
+            next_step=_read_ref(overview.next_step),
         ),
         previous_id=await _find_neighbour(session, context, application, newer=True),
         next_id=await _find_neighbour(session, context, application, newer=False),
@@ -1767,7 +1881,10 @@ async def get_answers(
                 Mark.attempt_id.in_(attempt_ids), Mark.deleted_at.is_(None)
             )
         )
-        marks = {(row.attempt_id, row.question_id or row.turn_id): row for row in rows}
+        marks = {
+            (row.attempt_id, row.question_id or row.turn_id or str(row.criterion)): row
+            for row in rows
+        }
     names = await _load_names(session, [mark.changed_by for mark in marks.values()])
     not_asked: dict[str, list[NotAskedQuestion]] = {}
     for attempt_id, missed in await session.execute(
@@ -1789,13 +1906,57 @@ async def get_answers(
             )
         )
 
-    def read_question(attempt: Attempt, question: TestQuestion) -> TestAnswerRead:
+    final_runs = (
+        {}
+        if marks_hidden
+        else await code_run_service.list_final_runs(session, attempt_ids)
+    )
+    work_ids = [
+        attempt.id
+        for attempt in attempts
+        if attempt.step_id and kinds[attempt.step_id] == StepKind.WORK_TASK
+    ]
+    work = await work_task_service.load_work(session, work_ids)
+    project_runs = (
+        {} if marks_hidden else await project_service.list_final_runs(session, work_ids)
+    )
+
+    def read_criteria(attempt: Attempt) -> list[CriterionRead]:
+        content = steps_by_id[attempt.step_id].content
+        return [
+            CriterionRead(
+                criterion=number,
+                skill_id=line["skill_id"],
+                text=line["text"],
+                marks=line["marks"],
+                mark=_read_mark(marks.get((attempt.id, str(number))), names),
+            )
+            for number, line in enumerate(content.get("criteria", []))
+        ]
+
+    def read_project(attempt: Attempt) -> ProjectResult | None:
+        run = project_runs.get(attempt.id)
+        if run is None:
+            return None
+        project = steps_by_id[attempt.step_id].content.get("project") or {}
+        return project_service.read_final_run(run, project.get("test_count"))
+
+    def read_questions(attempt: Attempt) -> list[TestAnswerRead]:
+        own = [row for row in questions if row.step_id == attempt.step_id]
+        shown = attempt_service.arrange_questions(attempt, own)
+        numbers = {row.id: number for number, row in enumerate(shown, start=1)}
+        return [read_question(attempt, row, numbers[row.id]) for row in own]
+
+    def read_question(
+        attempt: Attempt, question: TestQuestion, shown_number: int
+    ) -> TestAnswerRead:
         answer = answers.get((attempt.id, question.id))
         return TestAnswerRead(
             question_id=question.id,
             type=QuestionType(question.type),
             skill_id=question.skill_id,
             body=question.body,
+            shown_number=shown_number,
             marks=question.marks,
             options=question.options,
             correct_option=None if marks_hidden else question.correct_option,
@@ -1803,6 +1964,11 @@ async def get_answers(
             answer=answer.value if answer else None,
             saved_at=answer.saved_at if answer else None,
             mark=_read_mark(marks.get((attempt.id, question.id)), names),
+            code_result=code_run_service.read_final_run(
+                final_run, (question.code or {}).get("hidden_tests") or []
+            )
+            if (final_run := final_runs.get((attempt.id, question.id)))
+            else None,
         )
 
     def read_turn(turn: InterviewTurn, expected_points: list[str]) -> TurnRead:
@@ -1830,7 +1996,7 @@ async def get_answers(
         attempts=[
             AttemptAnswers(
                 attempt=_read_attempt(attempt, overview.facts, kinds),
-                test_answers=[read_question(attempt, row) for row in questions]
+                test_answers=read_questions(attempt)
                 if kinds[attempt.step_id] == StepKind.TEST
                 else [],
                 turns=[read_turn(*entry) for entry in turns.get(attempt.id, [])],
@@ -1841,6 +2007,9 @@ async def get_answers(
                     [turn for turn, _ in turns.get(attempt.id, [])],
                 ),
                 not_asked=not_asked.get(attempt.id, []),
+                criteria=read_criteria(attempt),
+                work=work.get(attempt.id),
+                project_result=read_project(attempt),
             )
             for attempt in attempts
             # Without a campaign there is no step. Those answers are in the transcript
@@ -2023,6 +2192,7 @@ async def list_decisions(
                 reason=decision.reason,
                 from_stage=decision.from_stage,
                 to_stage=decision.to_stage,
+                step_id=decision.step_id,
                 unchecked_warnings=decision.unchecked_warnings,
                 decided_by=names.get(decision.user_id),
                 created_at=decision.created_at,

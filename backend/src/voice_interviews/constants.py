@@ -23,6 +23,13 @@ class RecordingMode(StrEnum):
     VIDEO = "video"
 
 
+class DiscussionChoice(StrEnum):
+    # What the interview round of the campaign says
+    USE_ROUND = "use_round"
+    OFF = "off"
+    CUSTOM = "custom"
+
+
 class EvaluationStatus(StrEnum):
     NONE = "none"
     PROCESSING = "processing"
@@ -70,6 +77,12 @@ INTEGRITY_EVENTS = frozenset(
     }
 )
 
+
+class ExportFormat(StrEnum):
+    JSON = "json"
+    TEXT = "text"
+
+
 # No 0, O, 1, I or L, because people read the code from an email and type it
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 6
@@ -78,7 +91,8 @@ INVITATION_PATH = "/interview/"
 
 # Holds the invitation, so the cookie of a replaced one stops working
 INTERVIEW_COOKIE = "voice_interview"
-CONSENT_VERSION = 1
+# 2: the group discussion is scored
+CONSENT_VERSION = 2
 # How early the waiting room opens before the interview time
 EARLY_ARRIVAL = timedelta(minutes=30)
 MIN_MINUTES = 5
@@ -133,6 +147,7 @@ class AuditAction(StrEnum):
     CONSENTED = "application.voice_interview_consented"
     NO_SHOW = "application.voice_interview_no_show"
     TRANSCRIPT_OPENED = "application.voice_interview_opened"
+    TRANSCRIPT_EXPORTED = "application.voice_transcript_exported"
     EVENT_REVIEWED = "application.integrity_event_reviewed"
 
 
@@ -147,6 +162,7 @@ class VoiceMessage:
     EVENTS_SAVED = "Saved."
     ENDED = "Your interview has ended."
     TRANSCRIPT = "Transcript fetched successfully."
+    EXPORTED = "Transcript export created."
     EVENTS = "Interview events fetched successfully."
     EVENT_REVIEWED = "Review saved."
     EVALUATION = "Evaluation fetched successfully."
@@ -186,4 +202,9 @@ class VoiceMessage:
         "there."
     )
     UNKNOWN_SKILL = "Choose a skill of this job for each question."
+    TOPIC_NEEDED = "Choose the topic of the group discussion for this candidate."
+    TOPIC_NOT_FOUND = "This topic does not exist any more. Choose another one."
+    DISCUSSION_TOO_LONG = (
+        "The group discussion must leave at least 5 minutes for the interview."
+    )
     NOT_ENDED = "The assessment starts when the interview has ended."

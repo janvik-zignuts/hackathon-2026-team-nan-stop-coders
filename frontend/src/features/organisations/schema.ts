@@ -9,12 +9,9 @@ import {
   website,
 } from '@/lib/forms/organisationFields';
 
-import { planGrantSchema } from './planGrant';
-
 export const inviteOrganisationSchema = z.object({
   ...organisationAndAdminShape,
   modules: z.array(z.string()),
-  plan: planGrantSchema,
 });
 
 export type InviteOrganisationInput = z.infer<typeof inviteOrganisationSchema>;

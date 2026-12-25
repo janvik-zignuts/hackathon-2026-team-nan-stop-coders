@@ -1,8 +1,9 @@
-"""Finds a second voice in the candidate's own speaking time. Pure functions."""
+"""Finds a second voice, and the place of a moment in a recording. Pure functions."""
 
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
 from src.deepgram.schemas import SpokenWord
 from src.recordings.constants import (
@@ -11,6 +12,7 @@ from src.recordings.constants import (
     MIN_SPEAKER_CONFIDENCE,
     TURN_MARGIN_SECONDS,
 )
+from src.recordings.models import InterviewRecording
 
 
 @dataclass(frozen=True)
@@ -77,3 +79,25 @@ def find_other_voices(
         and total >= MIN_OTHER_SPEAKER_SECONDS
         and len(turns[speaker]) >= MIN_OTHER_SPEAKER_TIMES
     ]
+
+
+@dataclass(frozen=True)
+class Moment:
+    """A place in one part of a recording."""
+
+    recording_id: str
+    offset_ms: int
+
+
+def find_moment(parts: Sequence[InterviewRecording], at: datetime) -> Moment | None:
+    """Where a time of the interview can be heard, or None when it was not recorded."""
+    for part in parts:
+        if part.started_at is None:
+            continue
+        offset_ms = round((at - part.started_at).total_seconds() * 1000)
+        length_ms = part.duration_ms
+        if length_ms is None and part.ended_at is not None:
+            length_ms = round((part.ended_at - part.started_at).total_seconds() * 1000)
+        if length_ms is not None and 0 <= offset_ms <= length_ms:
+            return Moment(part.id, offset_ms)
+    return None

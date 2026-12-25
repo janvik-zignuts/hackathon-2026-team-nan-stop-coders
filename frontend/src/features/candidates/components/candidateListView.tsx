@@ -1,29 +1,19 @@
-import { SearchIcon, SearchXIcon, UsersIcon } from 'lucide-react';
+import { SearchXIcon, UsersIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
-import { FilterPills } from '@/components/filterPills';
 import { RowActions, RowActionsSkeleton } from '@/components/rowActions';
+import { SearchInput } from '@/components/searchInput';
 import type { SelectOption } from '@/components/selectBox';
-import { TextInput } from '@/components/textInput';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { candidateStageDisplay, SOURCE_LABELS } from '../display';
-import { CANDIDATE_STAGE_FILTERS, type CandidateFilters } from '../searchParams';
+import type { CandidateFilters } from '../searchParams';
 import type { CandidateListItem } from '../types';
 import { CandidateFilterBar } from './candidateFilterBar';
-
-const STAGE_LABELS: Record<(typeof CANDIDATE_STAGE_FILTERS)[number], string> = {
-  all: 'All',
-  interview: 'Interview',
-  selected: 'Shortlisted',
-  rejected: 'Rejected',
-};
-
-const STAGE_OPTIONS = CANDIDATE_STAGE_FILTERS.map((stage) => ({ value: stage, label: STAGE_LABELS[stage] }));
 
 function getColumns(): DataTableColumn<CandidateListItem>[] {
   return [
@@ -126,24 +116,16 @@ export function CandidateListView({
 
   return (
     <section aria-label="Candidates" className="flex flex-col gap-4">
-      <TextInput
-        type="search"
-        label="Search by name or email"
-        placeholder="Search candidates"
-        startIcon={<SearchIcon />}
-        maxLength={200}
-        value={filters.q}
-        debounceMs={300}
-        onValueChange={(q) => onFiltersChange({ q })}
-        containerClassName="min-w-0 max-w-105"
-      />
-      <FilterPills
-        label="Filter by status"
-        options={STAGE_OPTIONS}
-        value={filters.stage}
-        onValueChange={(stage) => onFiltersChange({ stage })}
-      />
-      <CandidateFilterBar positions={positions} filters={filters} onFiltersChange={onFiltersChange} />
+      <div className="flex items-end gap-3">
+        <SearchInput
+          label="Search by name or email"
+          placeholder="Search candidates"
+          value={filters.q}
+          onValueChange={(q) => onFiltersChange({ q })}
+          containerClassName="flex-1"
+        />
+        <CandidateFilterBar positions={positions} filters={filters} onFiltersChange={onFiltersChange} />
+      </div>
       <p role="status" className="sr-only">
         {total !== undefined && `${total} ${total === 1 ? 'candidate' : 'candidates'}.`}
       </p>

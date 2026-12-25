@@ -56,10 +56,3 @@ export type Transcript = {
   duration: number;
   turns: TranscriptTurn[];
 };
-
-export type Comparison = {
-  jobTitle: string;
-  people: { candidateId: string; name: string; score: number; summary: string }[];
-  /** `scores` is keyed by candidate ID. */
-  points: { name: string; weight?: number; outOf: number; scores: Record<string, number>; reason: string }[];
-};

@@ -12,6 +12,8 @@ class MessageTemplate(StrEnum):
     NEW_LINK = "new_link"
     TEST_OPEN = "test_open"
     INTERVIEW_INVITE = "interview_invite"
+    WORK_TASK_OPEN = "work_task_open"
+    DISCUSSION_NEXT = "discussion_next"
     NEW_TIME = "new_time"
     SECOND_TRY = "second_try"
     HELP_REPLY = "help_reply"
@@ -122,6 +124,18 @@ TEMPLATES: dict[MessageTemplate, tuple[str, str]] = {
         "not a person. It takes about {minutes} minutes. You can answer by voice or by "
         "text, and join at any moment in this time:{times}\n\nIf the time does not suit "
         "you, ask for another one on your page.{link}" + _GOODBYE,
+    ),
+    MessageTemplate.WORK_TASK_OPEN: (
+        "Your work task for {campaign} is open",
+        _HELLO + "Your next step for {campaign} is a short work task. You read what is "
+        "needed and hand in your result. The time starts when you open the task, so "
+        "choose a quiet moment.{link}" + _GOODBYE,
+    ),
+    MessageTemplate.DISCUSSION_NEXT: (
+        "Your group discussion for {campaign}",
+        _HELLO
+        + "Your next step for {campaign} is a group discussion. You will discuss "
+        "a topic with other candidates. We will send you the time.{link}" + _GOODBYE,
     ),
     MessageTemplate.NEW_TIME: (
         "A new interview time for {campaign}",

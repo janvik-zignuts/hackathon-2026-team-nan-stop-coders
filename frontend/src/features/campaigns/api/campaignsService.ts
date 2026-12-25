@@ -1,3 +1,4 @@
+import type { AnalyticsFilters } from '@/lib/analyticsFilters';
 import { api } from '@/lib/api/client';
 import { toQuery } from '@/lib/api/toQuery';
 import { urls } from '@/lib/api/urls';
@@ -16,6 +17,7 @@ import type {
   CampaignExport,
   CampaignListItem,
   CampaignNotice,
+  CampaignResults,
   CampaignStatus,
   CampaignTemplate,
   CampaignUpdate,
@@ -33,8 +35,8 @@ import type {
   RulesInput,
   SavedQuestion,
   SkillInput,
+  StepInput,
   Template,
-  TemplateStep,
   TestQuestionInput,
   TestQuestionUpdate,
   UploadCheck,
@@ -75,11 +77,15 @@ export const campaignsService = {
   setStatus: (id: string, status: CampaignStatus) => api.post<Campaign>(CAMPAIGNS.PART(id, 'status'), { status }),
 
   // Setup
-  suggest: (id: string, jobId: string) => api.post<{ job_id: string }>(part(id, 'suggestions', jobId)),
+  /** Without `replaceEdits` the API refuses, with a 409, to replace skills that a person changed. */
+  suggest: (id: string, jobId: string, replaceEdits: boolean) =>
+    api.post<{ job_id: string }>(
+      `${CAMPAIGNS.PART(id, 'suggestions')}${toQuery({ job_id: jobId, replace_edits: replaceEdits })}`,
+    ),
   backgroundJob: (id: string, options?: Options) => api.get<BackgroundJob>(CAMPAIGNS.BACKGROUND_JOB(id), options),
   saveSkills: (id: string, jobId: string, updatedAt: string, skills: SkillInput[]) =>
     api.put<Campaign>(part(id, 'skills', jobId), { updated_at: updatedAt, skills }),
-  saveSteps: (id: string, jobId: string, updatedAt: string, steps: TemplateStep[]) =>
+  saveSteps: (id: string, jobId: string, updatedAt: string, steps: StepInput[]) =>
     api.put<Campaign>(part(id, 'steps', jobId), { updated_at: updatedAt, steps }),
   saveRules: (id: string, rules: RulesInput) => api.put<Campaign>(CAMPAIGNS.PART(id, 'rules'), rules),
   approve: (id: string, approval: ApprovalPart, updatedAt: string, jobId?: string) =>
@@ -128,6 +134,8 @@ export const campaignsService = {
   // A published campaign
   qr: (id: string, options?: Options) => api.get<{ svg: string }>(CAMPAIGNS.PART(id, 'qr'), options),
   progress: (id: string, options?: Options) => api.get<Progress>(CAMPAIGNS.PART(id, 'progress'), options),
+  results: (id: string, filters: AnalyticsFilters, options?: Options) =>
+    api.get<CampaignResults>(`${urls.ANALYTICS.CAMPAIGN(id)}${toQuery(filters)}`, options),
   applications: (id: string, params: ApplicationListParams, options?: Options) =>
     api.get<Paged<ApplicationItem>>(`${CAMPAIGNS.PART(id, 'applications')}${toQuery(params)}`, options),
   addPerson: (id: string, jobId: string, row: PersonRow) =>

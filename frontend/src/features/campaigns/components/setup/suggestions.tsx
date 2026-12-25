@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { ConfirmDialog } from '@/components/confirmDialog';
 import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
+import { MIN_DESCRIPTION_WORDS } from '@/lib/jobDescription';
 import { notify } from '@/lib/notify';
 
 import { useSuggest } from '../../api/hooks/useSuggest';
@@ -13,6 +14,7 @@ import { useSuggestionWork } from '../../api/hooks/useSuggestionWork';
 import { errorText } from '../../display';
 import type { Campaign, CampaignJob, JobSetup } from '../../types';
 
+/** The backend's own limit, in characters. Older descriptions can be shorter than the 40 words asked for now. */
 const MIN_DESCRIPTION = 40;
 
 type SuggestionsProps = { campaign: Campaign; job: CampaignJob; setup: JobSetup };
@@ -31,9 +33,9 @@ export function Suggestions({ campaign, job, setup }: SuggestionsProps) {
   const failed = status === 'failed' || (!workId && latest?.status === 'failed');
   const hasDescription = job.description.trim().length >= MIN_DESCRIPTION;
 
-  const start = () => {
+  const start = (replaceEdits: boolean) => {
     setIsConfirming(false);
-    suggest.mutate(undefined, { onError: (error) => notify.danger(errorText(error)) });
+    suggest.mutate(replaceEdits, { onError: (error) => notify.danger(errorText(error)) });
   };
 
   if (campaign.status !== 'draft' && setup.skills.length) return null;
@@ -44,7 +46,7 @@ export function Suggestions({ campaign, job, setup }: SuggestionsProps) {
       <p>AI reads the job description and suggests skills, steps and questions. You check and approve them.</p>
       {!hasDescription && (
         <p>
-          First write a job description of at least {MIN_DESCRIPTION} characters in &quot;1. Details and jobs&quot;.
+          First write a job description of at least {MIN_DESCRIPTION_WORDS} words in &quot;1. Details and jobs&quot;.
         </p>
       )}
       {setup.suggestions_simulated && !isWorking && (
@@ -60,7 +62,7 @@ export function Suggestions({ campaign, job, setup }: SuggestionsProps) {
         className="self-start max-sm:w-full"
         disabled={!hasDescription || isWorking || setup.is_locked}
         aria-busy={isWorking}
-        onClick={() => (setup.skills.length ? setIsConfirming(true) : start())}
+        onClick={() => (setup.skills.length ? setIsConfirming(true) : start(false))}
       >
         {isWorking ? (
           <LoaderCircleIcon aria-hidden className="animate-spin motion-reduce:animate-none" />
@@ -72,10 +74,10 @@ export function Suggestions({ campaign, job, setup }: SuggestionsProps) {
       <ConfirmDialog
         open={isConfirming}
         onOpenChange={setIsConfirming}
-        title="Replace this job's setup?"
-        description="Its skills, steps and questions are replaced by new suggestions."
+        title="Replace this job's skills?"
+        description="New suggestions replace its skills, also the ones you changed. Questions for a removed skill are deleted."
         confirmLabel="Replace"
-        onConfirm={start}
+        onConfirm={() => start(true)}
       />
     </Panel>
   );

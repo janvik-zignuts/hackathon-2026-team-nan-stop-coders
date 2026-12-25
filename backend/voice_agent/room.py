@@ -31,6 +31,7 @@ FROM_PAGE = frozenset(
         RoomEventType.PAUSE,
         RoomEventType.RESUME,
         RoomEventType.END,
+        RoomEventType.SPEAKING_MUTED,
     }
 )
 SEEN_LIMIT = 500
@@ -63,6 +64,38 @@ class RoomPublisher:
                 "display_name": agent.display_name,
                 "role_type": agent.role_type.value,
             },
+        )
+
+    async def participant(
+        self, participant_id: str, name: str, *, is_moderator: bool
+    ) -> None:
+        """Who speaks now in a group discussion."""
+        await self._set(
+            {
+                "verviq.agent_id": participant_id,
+                "verviq.display_name": name,
+                "verviq.role_type": "moderator" if is_moderator else "participant",
+                "verviq.gd.speaker_id": participant_id,
+                "verviq.gd.is_moderator": str(is_moderator).lower(),
+            }
+        )
+        await self.send(
+            RoomEventType.GD_SPEAKER,
+            {
+                "speaker_id": participant_id,
+                "display_name": name,
+                "is_moderator": is_moderator,
+            },
+        )
+
+    async def stage(self, stage: str, *, phase: str = "", topic: str = "") -> None:
+        """Which part of the call it is: `discussion` or `interview`."""
+        await self._set(
+            {
+                "verviq.stage": stage,
+                "verviq.gd.phase": phase,
+                "verviq.gd.topic": topic,
+            }
         )
 
     async def recording(self, state: str) -> None:

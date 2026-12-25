@@ -40,9 +40,9 @@ export function useUnsavedChanges(isDirty: boolean, names: () => string[]) {
   }, [isDirty]);
 }
 
-/** Never saved, though nothing was typed. It only stops the next step. */
-export function useNeverSaved(isMissing: boolean, name: string) {
-  useEditor(isMissing, false, () => [name]);
+/** Never saved or not complete, though nothing was typed. It only stops the next step. */
+export function useNeverSaved(isMissing: boolean, ...names: string[]) {
+  useEditor(isMissing, false, () => names);
 }
 
 /** The fields of a form that differ from what is saved. */

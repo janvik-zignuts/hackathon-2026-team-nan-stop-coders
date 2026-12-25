@@ -86,8 +86,25 @@ export const urls = {
     /** The organisation of the signed-in user. */
     CURRENT: '/organisation',
   },
+  /** The organisation's own credits, orders and invoices. Owner only. */
+  BILLING: {
+    OVERVIEW: '/billing',
+    DETAILS: '/billing/details',
+    ORDERS: '/billing/orders',
+    CANCEL_ORDER: (id: string) => `/billing/orders/${encodeURIComponent(id)}/cancel`,
+    REPORT_PAYMENT: (id: string) => `/billing/orders/${encodeURIComponent(id)}/report-payment`,
+    ONLINE_PAYMENT: (id: string) => `/billing/orders/${encodeURIComponent(id)}/online-payment`,
+    CONFIRM_ONLINE_PAYMENT: (id: string) => `/billing/orders/${encodeURIComponent(id)}/online-payment/confirm`,
+    SWITCH_TO_FREE: '/billing/switch-to-free',
+    CREDIT_TRANSACTIONS: '/billing/credit-transactions',
+    INVOICES: '/billing/invoices',
+    INVOICE: (id: string) => `/billing/invoices/${encodeURIComponent(id)}`,
+    /** The plans anyone can buy. Public. */
+    PLANS: '/plans',
+  },
   ANALYTICS: {
     DASHBOARD: '/analytics/dashboard',
+    CAMPAIGN: (id: string) => `/analytics/campaigns/${encodeURIComponent(id)}`,
   },
   /** Super admin only. */
   PLATFORM: {
@@ -129,8 +146,15 @@ export const urls = {
   TEAM: {
     MEMBERS: '/team/members',
     MEMBER: (id: string) => `/team/members/${encodeURIComponent(id)}`,
+    MEMBER_ROLES: (id: string) => `/team/members/${encodeURIComponent(id)}/roles`,
+    MEMBER_MODULES: (id: string) => `/team/members/${encodeURIComponent(id)}/modules`,
     INVITES: '/team/invites',
+    INVITE: (id: string) => `/team/invites/${encodeURIComponent(id)}`,
+    RENEW_INVITE: (id: string) => `/team/invites/${encodeURIComponent(id)}/renew`,
     ROLES: '/team/roles',
+    ROLE: (id: string) => `/team/roles/${encodeURIComponent(id)}`,
+    ROLE_PERMISSIONS: (id: string) => `/team/roles/${encodeURIComponent(id)}/permissions`,
+    ACCESS_OPTIONS: '/team/access-options',
   },
   CAMPAIGNS: {
     LIST: '/campaigns',

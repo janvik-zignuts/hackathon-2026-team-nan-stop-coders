@@ -94,7 +94,12 @@ from src.campaigns.utils import (
     find_blocked_word,
     today_in,
 )
-from src.candidates.constants import FINAL_STAGES, CandidateSource, Stage
+from src.candidates.constants import (
+    FINAL_STAGES,
+    ROUND_STAGES,
+    CandidateSource,
+    Stage,
+)
 from src.candidates.models import Application
 from src.exceptions import NotFoundError
 from src.jobs import service as campaign_job_service
@@ -1244,7 +1249,8 @@ async def _check_step_unused(session: AsyncSession, step: CampaignStep) -> None:
         select(
             exists().where(
                 Application.campaign_job_id == step.campaign_job_id,
-                Application.stage == step.kind,
+                Application.current_step_id == step.id,
+                Application.stage.not_in(FINAL_STAGES),
                 Application.deleted_at.is_(None),
                 Application.withdrawn_at.is_(None),
             )
@@ -1424,15 +1430,13 @@ async def read_notice(
                 ),
             )
             for step in steps
-            # Verviq checks nothing in a round that happens somewhere else
-            if step.kind != StepKind.EXTERNAL
         ],
     )
 
 
 def _reviewer_memberships(organisation_id: str) -> Select[tuple[str]]:
-    """Memberships whose roles allow rating, unless the module is off for the person."""
-    return (
+    """The owner, and memberships whose roles allow rating while the module is on."""
+    by_role = (
         select(MembershipRole.membership_id)
         .join(OrganisationRole, OrganisationRole.id == MembershipRole.role_id)
         .join(RolePermission, RolePermission.role_id == OrganisationRole.id)
@@ -1455,6 +1459,10 @@ def _reviewer_memberships(organisation_id: str) -> Select[tuple[str]]:
             MembershipModule.is_enabled.is_not(False),
         )
     )
+    return select(Membership.id).where(
+        Membership.organisation_id == organisation_id,
+        or_(Membership.is_owner, Membership.id.in_(by_role)),
+    )
 
 
 async def list_reviewer_options(
@@ -1464,8 +1472,21 @@ async def list_reviewer_options(
     rows = await session.execute(
         select(AppUser.id, AppUser.name, OrganisationRole.name)
         .join(Membership, Membership.user_id == AppUser.id)
-        .join(MembershipRole, MembershipRole.membership_id == Membership.id)
-        .join(OrganisationRole, OrganisationRole.id == MembershipRole.role_id)
+        # The owner may have no role
+        .outerjoin(
+            MembershipRole,
+            and_(
+                MembershipRole.membership_id == Membership.id,
+                MembershipRole.deleted_at.is_(None),
+            ),
+        )
+        .outerjoin(
+            OrganisationRole,
+            and_(
+                OrganisationRole.id == MembershipRole.role_id,
+                OrganisationRole.deleted_at.is_(None),
+            ),
+        )
         .where(
             Membership.organisation_id == organisation_id,
             Membership.status == MembershipStatus.ACTIVE,
@@ -1473,8 +1494,6 @@ async def list_reviewer_options(
             Membership.id.in_(_reviewer_memberships(organisation_id)),
             AppUser.is_active.is_(True),
             AppUser.deleted_at.is_(None),
-            MembershipRole.deleted_at.is_(None),
-            OrganisationRole.deleted_at.is_(None),
         )
         .order_by(func.lower(AppUser.name), AppUser.id, OrganisationRole.name)
     )
@@ -1483,7 +1502,8 @@ async def list_reviewer_options(
         option = options.setdefault(
             user_id, ReviewerOption(id=user_id, name=name, roles=[])
         )
-        option.roles.append(role)
+        if role is not None:
+            option.roles.append(role)
     return list(options.values())
 
 
@@ -1719,34 +1739,49 @@ async def _find_missing_content(
     for problem in round_utils.find_run_problems(steps):
         add(SetupStep.ROUNDS, problem)
 
-    test_ids = [step.id for step in steps if step.kind == StepKind.TEST]
-    if test_ids:
-        total, approved = (
-            await session.execute(
-                select(func.count(), func.count(TestQuestion.approved_at)).where(
-                    TestQuestion.step_id.in_(test_ids),
-                    TestQuestion.deleted_at.is_(None),
-                )
-            )
-        ).one()
-        drafts = total - approved
-        if total == 0:
-            add(SetupStep.QUESTIONS, "Add at least one question to the online test")
-        elif drafts:
-            noun = "question" if drafts == 1 else "questions"
-            add(SetupStep.QUESTIONS, f"Approve or discard {drafts} {noun}")
-    interview_ids = [step.id for step in steps if step.kind == StepKind.INTERVIEW]
-    if interview_ids:
-        has_question = await session.scalar(
+    step_ids = [step.id for step in steps]
+    tests = {
+        step_id: (total, approved)
+        for step_id, total, approved in await session.execute(
             select(
-                exists().where(
-                    InterviewQuestion.step_id.in_(interview_ids),
-                    InterviewQuestion.deleted_at.is_(None),
-                )
+                TestQuestion.step_id,
+                func.count(),
+                func.count(TestQuestion.approved_at),
             )
+            .where(
+                TestQuestion.step_id.in_(step_ids), TestQuestion.deleted_at.is_(None)
+            )
+            .group_by(TestQuestion.step_id)
         )
-        if not has_question:
-            add(SetupStep.QUESTIONS, "Add at least one interview question")
+    }
+    interviews = set(
+        await session.scalars(
+            select(InterviewQuestion.step_id)
+            .where(
+                InterviewQuestion.step_id.in_(step_ids),
+                InterviewQuestion.deleted_at.is_(None),
+            )
+            .distinct()
+        )
+    )
+    for step in steps:
+        name = round_utils.quote_name(step)
+        if step.kind == StepKind.TEST:
+            total, approved = tests.get(step.id, (0, 0))
+            drafts = total - approved
+            if total == 0:
+                add(SetupStep.QUESTIONS, f"Add at least one question to {name}")
+            elif drafts:
+                noun = "question" if drafts == 1 else "questions"
+                add(
+                    SetupStep.QUESTIONS, f"Approve or discard {drafts} {noun} of {name}"
+                )
+        elif step.kind == StepKind.INTERVIEW:
+            if step.id not in interviews:
+                add(SetupStep.QUESTIONS, f"Add at least one question to {name}")
+        else:
+            for problem in round_utils.find_content_problems(step, skills):
+                add(SetupStep.QUESTIONS, f"{name}: {problem}")
     return missing
 
 
@@ -1878,14 +1913,13 @@ async def _tell_open_again(
             CampaignStep,
             and_(
                 CampaignStep.campaign_job_id == Application.campaign_job_id,
-                # The stage has the same name as the kind of step
-                CampaignStep.kind == Application.stage,
+                CampaignStep.id == Application.current_step_id,
                 CampaignStep.deleted_at.is_(None),
             ),
         )
         .where(
             Application.campaign_id == campaign.id,
-            Application.stage.in_([Stage.TEST, Stage.INTERVIEW]),
+            Application.stage.in_(ROUND_STAGES),
             Application.on_hold.is_(False),
             Application.withdrawn_at.is_(None),
             Application.deleted_at.is_(None),

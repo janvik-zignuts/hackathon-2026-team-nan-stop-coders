@@ -51,12 +51,27 @@ class Funnel(BaseModel):
     selected: int = Field(description="Selected by the team")
 
 
-class StepAnalytics(BaseModel):
-    kind: StepKind
+class StepNumbers(BaseModel):
     started: int
     finished: int = Field(description="The others stopped here or are still busy")
     average_score: int | None = Field(description="0 to 100; null when hidden or none")
     below_pass_mark: int | None = Field(description="Null when hidden")
+
+
+class StepAnalytics(StepNumbers):
+    """All rounds of one kind together, from every job."""
+
+    kind: StepKind
+
+
+class RoundAnalytics(StepNumbers):
+    """One round of one job. A job can have several of the same kind."""
+
+    step_id: str
+    job_id: str
+    kind: StepKind
+    name: str
+    position: int = Field(description="Order in its job, from 0")
 
 
 class ScoreRange(BaseModel):
@@ -74,7 +89,8 @@ class CampaignAnalytics(BaseModel):
         description="Completed divided by invited, in percent. Null when nobody was "
         "invited"
     )
-    steps: list[StepAnalytics] = Field(description="Test first, then interview")
+    steps: list[StepAnalytics] = Field(description="One for each kind of round")
+    rounds: list[RoundAnalytics] = Field(description="Every round, job by job")
     marks_hidden: bool = Field(
         description="True for people who cannot see all candidates: an average could "
         "tell them the mark of one person"

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.recordings.constants import (
     ProcessingStatus,
     RecordingStatus,
+    SkipReason,
     SpeakerAnalysisStatus,
 )
 
@@ -33,8 +34,18 @@ class RecordingRead(BaseModel):
     expires_at: datetime | None
 
 
+class SkippedRecording(BaseModel):
+    session_id: str
+    reason: SkipReason
+    at: datetime
+
+
 class RecordingList(BaseModel):
     items: list[RecordingRead]
+    skipped: list[SkippedRecording] = Field(
+        description="Interviews without a recording, and why. The interview itself "
+        "went on as usual"
+    )
 
 
 class PlaybackLink(BaseModel):

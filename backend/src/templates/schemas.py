@@ -4,7 +4,7 @@ from typing import Annotated, Self
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from src.campaigns.constants import (
-    MAX_EXTERNAL_MINUTES,
+    MAX_MINUTES,
     MAX_ROUNDS,
     MAX_SKILLS,
     MIN_MINUTES,
@@ -101,14 +101,14 @@ class TemplateRound(BaseModel):
     reason: str = ""
     skill_ids: list[IdStr]
     topics: Topics = []
-    minutes: Annotated[int, Field(ge=MIN_MINUTES, le=MAX_EXTERNAL_MINUTES)]
+    minutes: Annotated[int, Field(ge=MIN_MINUTES, le=MAX_MINUTES)]
     weight: Percent
     pass_mark: Percent
     interview_setup: InterviewSetup | None = Field(
         default=None, description="Only for `interview`"
     )
     content: RoundContent | None = Field(
-        default=None, description="Only for `roleplay`, `work_task` and `external`"
+        default=None, description="Only for `work_task` and `group_discussion`"
     )
     test_questions: list[TemplateTestQuestion] = []
     interview_questions: list[TemplateInterviewQuestion] = []

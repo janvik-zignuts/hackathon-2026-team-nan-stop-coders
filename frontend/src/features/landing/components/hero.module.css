@@ -1,0 +1,60 @@
+/*
+ * The entrance of the hero. CSS and not GSAP: it starts with the first paint, before any JavaScript has loaded,
+ * and every element ends where the markup already is.
+ */
+.word {
+  display: inline-block;
+  /* Hides the word below its line. Unlike overflow, this leaves the baseline alone. */
+  clip-path: inset(-0.1em -0.1em -0.22em);
+}
+
+.word > span {
+  display: inline-block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .word > span {
+    animation: word-up 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    animation-delay: calc(var(--order) * 45ms);
+  }
+
+  .rise {
+    animation: rise 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    animation-delay: var(--delay);
+  }
+
+  .line {
+    animation: line 1.6s ease-in-out 0.9s backwards;
+  }
+
+  .stop {
+    animation: stop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) backwards;
+    animation-delay: calc(0.9s + var(--order) * 0.5s);
+  }
+}
+
+@keyframes word-up {
+  from {
+    transform: translateY(125%);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+}
+
+@keyframes line {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes stop {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}

@@ -16,10 +16,4 @@ export const reportQueries = {
       queryKey: [...reportQueries.all(), 'transcript', candidateId],
       queryFn: ({ signal }) => reportsService.transcript(candidateId, { signal }),
     }),
-
-  comparison: () =>
-    queryOptions({
-      queryKey: [...reportQueries.all(), 'comparison'],
-      queryFn: ({ signal }) => reportsService.comparison({ signal }),
-    }),
 };

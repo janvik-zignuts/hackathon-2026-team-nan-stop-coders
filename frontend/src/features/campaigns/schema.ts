@@ -4,6 +4,7 @@ import * as z from 'zod';
 import { CANDIDATE_SOURCES } from '@/lib/candidateStage';
 import { EMPLOYMENT_TYPES } from '@/lib/employmentType';
 import { emailField } from '@/lib/forms/emailField';
+import { findDescriptionProblem } from '@/lib/jobDescription';
 
 const text = (max: number) =>
   z
@@ -40,7 +41,16 @@ const jobRow = z
     openings: wholeNumber(1, 100_000),
     isActive: z.boolean(),
   })
-  .superRefine(({ experienceMin, experienceMax }, context) => {
+  .superRefine(({ canEdit, title, description, experienceMin, experienceMax }, context) => {
+    // A locked job cannot be corrected here, so it must not stop the rest.
+    if (canEdit) {
+      if (title.length < 2) {
+        const message = title ? 'Use at least 2 characters.' : 'Add the job title.';
+        context.addIssue({ code: 'custom', path: ['title'], message });
+      }
+      const problem = findDescriptionProblem(description);
+      if (problem) context.addIssue({ code: 'custom', path: ['description'], message: problem });
+    }
     if (experienceMin && experienceMax && Number(experienceMax) < Number(experienceMin)) {
       context.addIssue({ code: 'custom', path: ['experienceMax'], message: 'Use the same years or more.' });
     }
@@ -48,11 +58,11 @@ const jobRow = z
 
 export const detailsSchema = z
   .object({
-    name: text(120),
+    name: required(120, 'Add the campaign name.'),
     description: text(20_000),
-    opensOn: z.string(),
-    closesOn: z.string(),
-    jobs: z.array(jobRow).max(20, 'A campaign can have 20 jobs at most.'),
+    opensOn: z.string().min(1, 'Choose the opening date.'),
+    closesOn: z.string().min(1, 'Choose the closing date.'),
+    jobs: z.array(jobRow).min(1, 'Add at least one job.').max(20, 'A campaign can have 20 jobs at most.'),
     registrationEnabled: z.boolean(),
     needsApproval: z.boolean(),
   })
@@ -111,7 +121,13 @@ export const skillsSchema = z.object({
 });
 export type SkillsInput = z.infer<typeof skillsSchema>;
 
-const stepRow = z.object({ isOn: z.boolean(), minutes: z.string(), weight: z.string(), passMark: z.string() });
+const stepRow = z.object({
+  isOn: z.boolean(),
+  skillIds: z.array(z.string()),
+  minutes: z.string(),
+  weight: z.string(),
+  passMark: z.string(),
+});
 export const stepsSchema = z.object({ test: stepRow, interview: stepRow }).superRefine((values, context) => {
   const add = (path: string[], message: string) => context.addIssue({ code: 'custom', path, message });
   if (!values.test.isOn && !values.interview.isOn) add(['interview', 'isOn'], 'Keep at least one step.');

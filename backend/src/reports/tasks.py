@@ -172,6 +172,7 @@ def _keep_valid_reasons(
                 "attempt_id": answer.attempt_id,
                 "question_id": answer.question_id,
                 "turn_id": answer.turn_id,
+                "criterion": answer.criterion,
             }
         )
     return kept[:MAX_REASONS]

@@ -6,6 +6,8 @@ import { FormProvider, useFieldArray, useForm, useFormContext, useWatch, type Pa
 
 import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
+import { FormProblems } from '@/components/form/formProblems';
+import { JobDescriptionField } from '@/components/form/jobDescriptionField';
 import { SelectField } from '@/components/form/selectField';
 import { SubmitButton } from '@/components/form/submitButton';
 import { TextAreaField } from '@/components/form/textAreaField';
@@ -20,7 +22,7 @@ import { useUpdateCampaign } from '../../api/hooks/useUpdateCampaign';
 import { applyApiErrors } from '../../formErrors';
 import { detailsSchema, type DetailsInput } from '../../schema';
 import { type Campaign, type CampaignUpdate, type JobInput, type Setup } from '../../types';
-import { changedKeys, useUnsavedChanges } from './unsavedChanges';
+import { changedKeys, useNeverSaved, useUnsavedChanges } from './unsavedChanges';
 
 const PAIR = 'grid grid-cols-[repeat(auto-fit,minmax(min(15rem,100%),1fr))] items-start gap-4';
 // The select reads an empty value as "nothing chosen", so "not set" is a choice of its own.
@@ -119,6 +121,20 @@ function unsavedNames(values: DetailsInput, saved: DetailsInput): string[] {
   return names.length ? names : ['your changes'];
 }
 
+/** The name of a field from its path, such as "Job 1, job description". */
+function fieldLabel(path: string): string {
+  const [key, index, field] = path.split('.');
+  if (key !== 'jobs') return FIELD_NAMES[key as keyof typeof FIELD_NAMES] ?? path;
+  if (index === undefined) return 'jobs';
+  return `job ${Number(index) + 1}, ${JOB_FIELD_NAMES[field as keyof typeof JOB_FIELD_NAMES] ?? 'details'}`;
+}
+const toHeading = (label: string) => label.charAt(0).toUpperCase() + label.slice(1);
+
+/** What the saved campaign still lacks, such as an untouched new draft. */
+const missingNames = (saved: DetailsInput) => [
+  ...new Set(detailsSchema.safeParse(saved).error?.issues.map((issue) => fieldLabel(issue.path.join('.')))),
+];
+
 /** The API's name of each field, and the form's. */
 const errorNames = (jobCount: number): Record<string, Path<DetailsInput>> => {
   const names: Record<string, Path<DetailsInput>> = {
@@ -154,6 +170,8 @@ export function DetailsStep({ campaign, setup, onNext }: { campaign: Campaign; s
   const { isDirty } = form.formState;
   const update = useUpdateCampaign(campaign.id);
   useUnsavedChanges(isDirty, () => unsavedNames(form.getValues(), toValues(campaign, setup)));
+  const missing = missingNames(toValues(campaign, setup));
+  useNeverSaved(!isDirty && missing.length > 0, ...missing);
   const isDraft = campaign.status === 'draft';
 
   const save = async (values: DetailsInput) => {
@@ -169,14 +187,18 @@ export function DetailsStep({ campaign, setup, onNext }: { campaign: Campaign; s
 
   return (
     <FormProvider {...form}>
-      <form method="post" noValidate onSubmit={form.handleSubmit(save)}>
+      <form
+        method="post"
+        noValidate
+        onSubmit={form.handleSubmit(save, () =>
+          notify.warning('Not saved. Fix the marked fields first.', 'details-problems'),
+        )}
+      >
         <FormFields>
           <div className="flex flex-col gap-8">
             <section aria-labelledby="about-title" className="flex flex-col gap-4">
               <h2 id="about-title">About the campaign</h2>
-              <p className="text-muted-foreground">
-                Fields with * are needed to publish. You can save a draft without them.
-              </p>
+              <p className="text-muted-foreground">Fill in every field with * to save and continue.</p>
               <TextField<DetailsInput>
                 name="name"
                 label="Campaign name"
@@ -205,7 +227,7 @@ export function DetailsStep({ campaign, setup, onNext }: { campaign: Campaign; s
                   onRemove={() => jobs.remove(index)}
                 />
               ))}
-              {jobs.fields.length === 0 && <p className="text-muted-foreground">Add at least one job.</p>}
+              {jobs.fields.length === 0 && <p className="text-muted-foreground">Add at least one job to save.</p>}
               <Button
                 type="button"
                 variant="outline"
@@ -239,12 +261,21 @@ export function DetailsStep({ campaign, setup, onNext }: { campaign: Campaign; s
               </OptionCard>
             </section>
 
+            <FormProblems getLabel={(path) => toHeading(fieldLabel(path))} />
             <FormError />
             <div className="flex flex-wrap items-center gap-3">
               <SubmitButton pendingLabel="Saving…" className="max-sm:w-full" variant={isDirty ? 'default' : 'outline'}>
                 Save
               </SubmitButton>
-              <Button type="button" variant="outline" className="max-sm:w-full" onClick={onNext}>
+              <Button
+                type="button"
+                variant="outline"
+                className="max-sm:w-full"
+                // Checks the fields first, so what is missing is marked instead of only refused.
+                onClick={form.handleSubmit(onNext, () =>
+                  notify.warning('Fix the marked fields before moving on.', 'details-problems'),
+                )}
+              >
                 Next: skills and steps
               </Button>
               <p role="status" className="text-muted-foreground">
@@ -286,12 +317,11 @@ function JobFields({ index, title, onRemove }: { index: number; title: string; o
         />
         <TextField<DetailsInput> name={`jobs.${index}.openings`} inputMode="numeric" label="Openings" required />
       </div>
-      <TextAreaField<DetailsInput>
+      <JobDescriptionField<DetailsInput>
         name={`jobs.${index}.description`}
         label="Job description"
-        required
-        description="At least 40 characters to publish. Skills are suggested from it."
         rows={5}
+        className="field-sizing-fixed resize-none"
         readOnly={!canEdit}
       />
       <div className={PAIR}>

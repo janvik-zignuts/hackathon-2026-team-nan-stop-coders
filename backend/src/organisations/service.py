@@ -48,12 +48,14 @@ from src.organisations.exceptions import (
     NameRequiredError,
     NewOwnerError,
     NotSetUpError,
+    OwnAccessError,
     OwnerAlreadyInvitedError,
     OwnerProtectedError,
+    OwnRoleError,
     RegistrationPaidError,
+    RoleHasMoreAccessError,
     RoleInUseError,
     RoleNameInUseError,
-    StarterRoleError,
     UnknownModuleError,
     UnknownPermissionError,
     UnknownRoleError,
@@ -94,6 +96,7 @@ from src.organisations.schemas import (
 )
 from src.organisations.utils import slugify
 from src.pagination import PaginationParams, fetch_page
+from src.recordings.config import recording_settings
 
 # Shared helpers
 
@@ -210,6 +213,8 @@ async def _has_all_access(
     Modules that are off for the organisation count too. Otherwise a role could allow
     more than this person has as soon as such a module is switched on.
     """
+    if context.is_owner:
+        return True
     own_disabled = await _disabled_modules(session, [context.membership_id])
     own_roles = await _role_access(session, [role.id for role in context.roles])
     held = {
@@ -223,6 +228,11 @@ async def _has_all_access(
         if module_id not in disabled_module_ids
     }
     return allowed <= held
+
+
+def _can_give_permissions(context: AuthContext, codes: Collection[str]) -> bool:
+    """The owner can give every permission, also one that no role has any more."""
+    return context.is_owner or set(codes) <= set(context.permissions)
 
 
 async def _check_can_give(
@@ -256,17 +266,19 @@ async def _find_roles(
     return found
 
 
-async def _admin_role(session: AsyncSession, organisation_id: str) -> OrganisationRole:
-    role = await session.scalar(
-        select(OrganisationRole).where(
+async def _find_admin_role(
+    session: AsyncSession, organisation_id: str
+) -> OrganisationRole | None:
+    """The organisation can delete it. Locked, so that cannot happen while it is given."""
+    return await session.scalar(
+        select(OrganisationRole)
+        .where(
             OrganisationRole.organisation_id == organisation_id,
             OrganisationRole.code == RoleCode.ORGANISATION_ADMIN,
             OrganisationRole.deleted_at.is_(None),
         )
+        .with_for_update(read=True)
     )
-    if role is None:
-        raise NotFoundError
-    return role
 
 
 # Creating an organisation. Also used by platform_admin
@@ -1103,9 +1115,8 @@ async def _get_member(
 ) -> Membership:
     """Find a member to change, and lock the row.
 
-    The owner is refused, and so is anyone who has more access than the logged-in person.
+    The owner is refused, and so are the logged-in person and anyone who has more access.
     """
-    # populate_existing: the person may be changing themselves, already read before the lock
     membership = await session.scalar(
         select(Membership)
         .where(
@@ -1120,6 +1131,8 @@ async def _get_member(
         raise NotFoundError
     if membership.is_owner:
         raise OwnerProtectedError
+    if membership.id == context.membership_id:
+        raise OwnAccessError
     if not await _has_all_access(
         session,
         context,
@@ -1356,7 +1369,7 @@ async def get_access_options(
             PermissionOption(
                 code=permission.code,
                 description=permission.description,
-                can_give=permission.code in context.permissions,
+                can_give=_can_give_permissions(context, [permission.code]),
             )
         )
     return AccessOptions(
@@ -1389,7 +1402,7 @@ async def create_role(
     session: AsyncSession, context: AuthContext, data: RoleCreate
 ) -> RoleRead:
     permissions = await _find_permissions(session, data.permissions)
-    if not set(permissions) <= set(context.permissions):
+    if not _can_give_permissions(context, permissions):
         raise AccessNotHeldError
     role = OrganisationRole(
         id=generate_id(),
@@ -1427,7 +1440,7 @@ async def _flush_role(session: AsyncSession) -> None:
         raise RoleNameInUseError from exc
 
 
-async def _get_custom_role(
+async def _get_role(
     session: AsyncSession, context: AuthContext, role_id: str
 ) -> OrganisationRole:
     # populate_existing: the person may have this role, already read before the lock
@@ -1443,15 +1456,21 @@ async def _get_custom_role(
     )
     if role is None:
         raise NotFoundError
-    if role.is_system:
-        raise StarterRoleError
     return role
+
+
+async def _check_role_access(
+    session: AsyncSession, context: AuthContext, role: OrganisationRole
+) -> None:
+    """As with members: nobody changes what is above their own access."""
+    if not await _has_all_access(session, context, [role.id], []):
+        raise RoleHasMoreAccessError
 
 
 async def update_role(
     session: AsyncSession, context: AuthContext, role_id: str, data: RoleUpdate
 ) -> RoleRead:
-    role = await _get_custom_role(session, context, role_id)
+    role = await _get_role(session, context, role_id)
     changes = data.model_dump(exclude_unset=True)
     if changes:
         before = {name: getattr(role, name) for name in changes}
@@ -1486,12 +1505,15 @@ async def _role_permission_rows(
 async def set_role_permissions(
     session: AsyncSession, context: AuthContext, role_id: str, codes: Collection[str]
 ) -> RoleRead:
-    role = await _get_custom_role(session, context, role_id)
+    role = await _get_role(session, context, role_id)
+    # The owner's access does not come from a role, so this never changes their own
+    if not context.is_owner and role.id in {own.id for own in context.roles}:
+        raise OwnRoleError
+    await _check_role_access(session, context, role)
     wanted = await _find_permissions(session, codes)
     current = await _role_permission_rows(session, role.id)
     added = set(wanted) - set(current)
-    # Permissions the role already has may stay, even if this person lacks them
-    if not added <= set(context.permissions):
+    if not _can_give_permissions(context, added):
         raise AccessNotHeldError
     for code in set(current) - set(wanted):
         current[code].mark_deleted(context.user.id)
@@ -1518,12 +1540,22 @@ async def set_role_permissions(
 async def delete_role(
     session: AsyncSession, context: AuthContext, role_id: str
 ) -> None:
-    role = await _get_custom_role(session, context, role_id)
+    role = await _get_role(session, context, role_id)
+    await _check_role_access(session, context, role)
+    # The owner keeps full access without it, so only other people keep a role in use
+    owner_id = await session.scalar(
+        select(Membership.id).where(
+            Membership.organisation_id == context.organisation_id,
+            Membership.is_owner,
+            Membership.deleted_at.is_(None),
+        )
+    )
     in_use = await session.scalar(
         select(
             or_(
                 exists().where(
                     MembershipRole.role_id == role.id,
+                    MembershipRole.membership_id != owner_id,
                     MembershipRole.deleted_at.is_(None),
                 ),
                 # An expired invite counts too, because it can be renewed
@@ -1537,6 +1569,10 @@ async def delete_role(
     )
     if in_use:
         raise RoleInUseError
+    if owner_id is not None:
+        owner_role = (await _member_roles(session, owner_id)).get(role.id)
+        if owner_role is not None:
+            owner_role.mark_deleted(context.user.id)
     for row in (await _role_permission_rows(session, role.id)).values():
         row.mark_deleted(context.user.id)
     role.mark_deleted(context.user.id)
@@ -1579,6 +1615,8 @@ def _organisation_read(
         brand_colour=organisation.brand_colour,
         timezone=settings.timezone,
         locale=settings.locale,
+        recording_retention_days=settings.recording_retention_days
+        or recording_settings.RECORDING_RETENTION_DAYS,
     )
 
 
@@ -1619,7 +1657,7 @@ async def update_organisation(
             include=set(changes)
         )
         for name, value in changes.items():
-            if name in ("timezone", "locale"):
+            if name in ("timezone", "locale", "recording_retention_days"):
                 setattr(settings, name, value)
                 settings.updated_by_membership_id = context.membership_id
                 settings.mark_updated(context.user.id)
@@ -1645,12 +1683,10 @@ async def transfer_ownership(
     new_owner_id: str,
     *,
     actor: AppUser,
-    current_owner_id: str | None = None,
 ) -> None:
-    """Make another active member the owner. The old owner stays an organisation admin.
+    """Make another active member the owner. Only for a platform admin.
 
-    `current_owner_id` is the membership of an owner who transfers their own ownership.
-    A platform admin leaves it out.
+    The old owner keeps their roles, which is normally the organisation admin role.
     """
     rows = await session.scalars(
         select(Membership)
@@ -1666,11 +1702,6 @@ async def transfer_ownership(
     members = {member.id: member for member in rows}
     new_owner = members.get(new_owner_id)
     old_owner = next((m for m in members.values() if m.is_owner), None)
-    if current_owner_id is not None and (
-        old_owner is None or old_owner.id != current_owner_id
-    ):
-        # Ownership moved while this request was waiting
-        raise PermissionDeniedError
     if new_owner is None:
         raise NotFoundError
     new_user = await session.get(AppUser, new_owner.user_id)
@@ -1690,14 +1721,15 @@ async def transfer_ownership(
     new_owner.is_owner = True
     new_owner.mark_updated(actor.id)
 
-    # The owner is always an organisation admin with every module
-    admin_role = await _admin_role(session, organisation_id)
-    if admin_role.id not in await _member_roles(session, new_owner.id):
+    # Owners have full access anyway. The role is what they keep if ownership moves on
+    admin_role = await _find_admin_role(session, organisation_id)
+    if admin_role is not None and admin_role.id not in await _member_roles(
+        session, new_owner.id
+    ):
         role = MembershipRole(
             organisation_id=organisation_id,
             membership_id=new_owner.id,
             role_id=admin_role.id,
-            assigned_by_membership_id=current_owner_id,
         )
         role.mark_created(actor.id)
         session.add(role)

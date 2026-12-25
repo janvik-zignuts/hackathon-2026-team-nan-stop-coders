@@ -1,7 +1,5 @@
-import { SearchIcon } from 'lucide-react';
-
+import { SearchInput } from '@/components/searchInput';
 import { SelectField, type SelectOption } from '@/components/selectField';
-import { TextInput } from '@/components/textInput';
 
 import { FIELD_OPTIONS, LEVEL_OPTIONS } from '../labels';
 import type { TopicLevel, WorkField } from '../types';
@@ -21,16 +19,12 @@ type TopicFiltersProps = {
 export function TopicFilters({ search, field, level, onChange }: TopicFiltersProps) {
   return (
     <div role="search" className="flex flex-wrap items-end gap-4">
-      <TextInput
-        type="search"
+      <SearchInput
         label="Search topics"
         placeholder="Search topics"
-        startIcon={<SearchIcon />}
-        maxLength={200}
         value={search}
-        debounceMs={300}
         onValueChange={(value) => onChange({ search: value || null })}
-        containerClassName="min-w-0 flex-1 basis-64"
+        containerClassName="flex-1 basis-64"
       />
       <SelectField
         label="Field"

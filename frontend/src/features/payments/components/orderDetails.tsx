@@ -1,23 +1,16 @@
 import { KeyValueList } from '@/components/keyValueList';
-import { ModalFooter } from '@/components/modal';
-import { Button } from '@/components/ui/button';
 import { formatMoney } from '@/lib/platform/money';
 
-import { formatDate, isOpenOrder, ORDER_STATUS_DISPLAY, ORDER_TERMS } from '../display';
+import { formatDate, ORDER_TERMS } from '../display';
 import type { AdminOrder } from '../types';
+import { SubscriptionStatus } from './subscriptionStatus';
 
-type OrderDetailsProps = {
-  order: AdminOrder;
-  onRecordPayment: () => void;
-  onCancelOrder: () => void;
-};
-
-export function OrderDetails({ order, onRecordPayment, onCancelOrder }: OrderDetailsProps) {
+export function OrderDetails({ order }: { order: AdminOrder }) {
   const money = (minor: number) => formatMoney(minor, order.currency);
   const items = [
     { label: 'Organisation', value: order.organisation_name },
     { label: 'Reference', value: order.reference },
-    { label: 'Status', value: ORDER_STATUS_DISPLAY[order.status].label },
+    { label: 'Status', value: <SubscriptionStatus status={order.status} /> },
     { label: 'Terms', value: ORDER_TERMS[order.terms] },
     { label: 'Plan', value: order.plan_name },
     { label: 'Credits', value: order.credits.toLocaleString('en-IN') },
@@ -35,19 +28,5 @@ export function OrderDetails({ order, onRecordPayment, onCancelOrder }: OrderDet
     ...(order.reason ? [{ label: 'Reason', value: order.reason }] : []),
   ];
 
-  return (
-    <>
-      <KeyValueList items={items} className="pb-4" />
-      {isOpenOrder(order) && (
-        <ModalFooter>
-          <Button type="button" variant="outline-destructive" onClick={onCancelOrder}>
-            Cancel order
-          </Button>
-          <Button type="button" onClick={onRecordPayment}>
-            Record payment
-          </Button>
-        </ModalFooter>
-      )}
-    </>
-  );
+  return <KeyValueList items={items} />;
 }

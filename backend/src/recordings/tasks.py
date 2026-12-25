@@ -107,7 +107,11 @@ async def check_open_recordings() -> None:
                 InterviewRecording, recording_id, with_for_update=True
             )
             if recording is not None and recording.provider_id is None:
-                service.fail_recording(recording, RecordingErrorCode.START_FAILED)
+                service.fail_recording(
+                    recording,
+                    RecordingErrorCode.START_FAILED,
+                    await service.find_retention_days(session, recording.session_id),
+                )
             await session.commit()
 
 

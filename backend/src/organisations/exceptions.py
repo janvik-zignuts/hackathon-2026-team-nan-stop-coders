@@ -85,8 +85,16 @@ class RoleInUseError(ConflictError):
     message = OrganisationMessage.ROLE_IN_USE
 
 
-class StarterRoleError(ConflictError):
-    message = OrganisationMessage.STARTER_ROLE
+class OwnAccessError(PermissionDeniedError):
+    message = OrganisationMessage.OWN_ACCESS
+
+
+class OwnRoleError(PermissionDeniedError):
+    message = OrganisationMessage.OWN_ROLE
+
+
+class RoleHasMoreAccessError(PermissionDeniedError):
+    message = OrganisationMessage.ROLE_HAS_MORE_ACCESS
 
 
 class StatusChangeError(ConflictError):

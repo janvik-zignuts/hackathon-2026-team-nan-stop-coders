@@ -34,7 +34,15 @@ export type CampaignListItem = {
 export type TemplateStep = { kind: StepKind; minutes: number; weight: number; pass_mark: number };
 export type Template = { code: CampaignTemplate; title: string; notes: string; steps: TemplateStep[] };
 
-export type Step = TemplateStep & { id: string; position: number; monitoring: Monitoring; notice_version: number };
+export type Step = TemplateStep & {
+  id: string;
+  /** Skills of this job that the step checks. */
+  skill_ids: string[];
+  position: number;
+  monitoring: Monitoring;
+  notice_version: number;
+};
+export type StepInput = TemplateStep & Pick<Step, 'skill_ids'>;
 
 export type CampaignJob = {
   job_id: string;
@@ -242,6 +250,40 @@ export type Progress = {
   stages: Partial<Record<Stage, number>>;
   sources: Partial<Record<CandidateSource, number>>;
   jobs: { job_id: string; title: string; applied: number }[];
+};
+
+/** Every kind of round a result can be about. The setup offers only `StepKind`. */
+export type RoundKind = StepKind | 'roleplay' | 'work_task' | 'external';
+
+export type RoundResult = {
+  kind: RoundKind;
+  started: number;
+  finished: number;
+  /** 0 to 100. null when hidden, or when there is none. */
+  average_score: number | null;
+  /** null when hidden. */
+  below_pass_mark: number | null;
+};
+
+/** `GET /analytics/campaigns/{id}`. People whose data was deleted are not counted. */
+export type CampaignResults = {
+  campaign_id: string;
+  has_candidates: boolean;
+  /** `invited`: reached a round. `completed`: finished every round they had to do. */
+  funnel: Record<'applied' | 'invited' | 'started' | 'completed' | 'selected', number>;
+  stages: Record<Stage, number>;
+  /** Completed out of invited, in percent. null when nobody was invited. */
+  completion_rate: number | null;
+  steps: RoundResult[];
+  /** True for people who cannot see all candidates: an average could give away one person's mark. */
+  marks_hidden: boolean;
+  /** Candidates with a complete score. null when hidden. */
+  scored: number | null;
+  average_score: number | null;
+  /** Empty when marks are hidden. */
+  score_ranges: { lowest: number; highest: number; candidates: number }[];
+  /** True when only the newest 5,000 candidates are counted. */
+  truncated: boolean;
 };
 
 export type ScoreSummary = {

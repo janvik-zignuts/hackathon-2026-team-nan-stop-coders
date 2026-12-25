@@ -1,7 +1,6 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { TriangleAlertIcon } from 'lucide-react';
 import { FormProvider, useForm } from 'react-hook-form';
 
 import { FormError } from '@/components/form/formError';
@@ -10,34 +9,39 @@ import { SubmitButton } from '@/components/form/submitButton';
 import { TextAreaField } from '@/components/form/textAreaField';
 import { TextField } from '@/components/form/textField';
 import { ModalCancel, ModalFooter } from '@/components/modal';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Note } from '@/components/note';
 import { FieldGroup } from '@/components/ui/field';
-import { ApiError } from '@/lib/api/errors';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
-import { formatMoney } from '@/lib/platform/money';
+import { formatMoney, toMinor } from '@/lib/platform/money';
 
 import { useRefundPayment } from '../api/hooks/useRefundPayment';
-import { refundSchema, toRefundBody, type RefundInput } from '../schema';
+import { refundSchema, type RefundInput } from '../schema';
 import type { Payment } from '../types';
 
 export function RefundForm({ payment, onRefunded }: { payment: Payment; onRefunded: () => void }) {
-  const refund = useRefundPayment();
+  const refundPayment = useRefundPayment();
+  const isOnline = payment.method === 'razorpay';
+  const full = formatMoney(payment.amount_minor, payment.currency);
   const form = useForm<RefundInput>({
     resolver: zodResolver(refundSchema(payment)),
     mode: 'all',
     defaultValues: { amount: '', reference: '', reason: '' },
   });
-  const isRazorpay = payment.method === 'razorpay';
-  const total = formatMoney(payment.amount_minor, payment.currency);
 
-  const onSubmit = async (values: RefundInput) => {
+  const onSubmit = async ({ amount, reference, reason }: RefundInput) => {
     try {
-      await refund.mutateAsync([payment.id, toRefundBody(values)]);
+      await refundPayment.mutateAsync([
+        payment.id,
+        {
+          reason,
+          ...(amount && { amount_minor: toMinor(amount) }),
+          ...(!isOnline && { reference }),
+        },
+      ]);
       onRefunded();
     } catch (error) {
-      const amountError = error instanceof ApiError ? error.fieldErrors.amount_minor : undefined;
-      if (amountError) form.setError('amount', { type: 'server', message: amountError }, { shouldFocus: true });
-      else applyServerErrors(error, ['reference', 'reason'], form.setError);
+      // `amount` goes to the API as `amount_minor`, so its error shows on the form.
+      applyServerErrors(error, ['reference', 'reason'], form.setError);
     }
   };
 
@@ -46,37 +50,32 @@ export function RefundForm({ payment, onRefunded }: { payment: Payment; onRefund
       <form method="post" noValidate onSubmit={form.handleSubmit(onSubmit)}>
         <FormFields>
           <FieldGroup className="gap-4">
-            <Alert variant="destructive">
-              <TriangleAlertIcon aria-hidden />
-              <AlertDescription>
-                {isRazorpay
-                  ? 'Razorpay really pays this money back to the customer.'
-                  : 'Pay the money back from your bank first. This only records it.'}{' '}
-                The unused credits of the order are removed and a credit note is created. This cannot be undone.
-              </AlertDescription>
-            </Alert>
+            <Note>
+              {isOnline
+                ? 'This was paid online. Razorpay sends the money back as soon as you confirm, and it cannot be undone.'
+                : 'This only records a refund. Send the money back first, then enter its transfer number here.'}
+            </Note>
             <TextField<RefundInput>
               name="amount"
-              label="Amount (₹)"
+              label="Amount to refund in rupees (optional)"
+              description={`Leave it empty to refund all of it, ${full}.`}
               inputMode="decimal"
               autoComplete="off"
-              description={`Leave empty to refund the full ${total}.`}
             />
-            {!isRazorpay && (
+            {!isOnline && (
               <TextField<RefundInput>
                 name="reference"
                 label="Transfer number of the refund"
                 autoComplete="off"
-                maxLength={100}
                 required
               />
             )}
             <TextAreaField<RefundInput> name="reason" label="Reason" required />
             <FormError />
             <ModalFooter isBusy={form.formState.isSubmitting}>
-              <ModalCancel />
+              <ModalCancel>Keep payment</ModalCancel>
               <SubmitButton variant="destructive" pendingLabel="Refunding…">
-                {isRazorpay ? 'Pay money back' : 'Record refund'}
+                {isOnline ? 'Refund now' : 'Record refund'}
               </SubmitButton>
             </ModalFooter>
           </FieldGroup>

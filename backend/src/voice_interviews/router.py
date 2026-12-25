@@ -13,7 +13,12 @@ from src.candidate_portal.dependencies import limit_requests
 from src.exceptions import raise_api_error
 from src.schemas import ApiResponse, EmptyData, IdStr, error_responses, success
 from src.voice_interviews import service
-from src.voice_interviews.constants import OPEN_LIMIT, SESSION_LIMIT, VoiceMessage
+from src.voice_interviews.constants import (
+    OPEN_LIMIT,
+    SESSION_LIMIT,
+    ExportFormat,
+    VoiceMessage,
+)
 from src.voice_interviews.dependencies import CurrentVoiceCandidate
 from src.voice_interviews.schemas import (
     BrowserEvents,
@@ -31,6 +36,7 @@ from src.voice_interviews.schemas import (
     JoinDetails,
     SessionList,
     SessionState,
+    TranscriptExport,
     TranscriptRead,
 )
 from src.voice_interviews.utils import set_interview_cookie
@@ -247,12 +253,15 @@ async def end_voice_interview(
         "hashes are saved. An earlier invitation stops working. In a campaign the "
         "offered interview time and the minutes of the step are used. Without a "
         "campaign, send `starts_at` and `ends_at`, and pass the link on yourself: "
-        "Verviq cannot email these people yet."
+        "Verviq cannot email these people yet. `group_discussion` changes or removes the "
+        "discussion of the round for this person. Its topic is copied, so later changes "
+        "do not reach the call."
     ),
     responses=error_responses(
         {
             **TEAM_ERRORS,
-            409: "Not possible now. `data.reason` says why",
+            409: "Not possible now. `data.reason` says why. For a discussion: "
+            "`topic_needed`, `topic_not_found`, `discussion_too_long`",
         }
     ),
 )
@@ -338,6 +347,31 @@ async def get_voice_transcript(
     try:
         transcript = await service.read_transcript(session, context, session_id)
         return success(VoiceMessage.TRANSCRIPT, transcript)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@team_router.get(
+    "/voice-interviews/{session_id}/transcript/export",
+    operation_id="export_voice_transcript",
+    summary="Save the transcript as a file",
+    description=(
+        REVIEW_ONLY + "Returns the file inside the usual JSON response; the browser "
+        "saves it. `text` is for reading, `json` holds everything with times and places "
+        "in the recording. Both hold typed messages and what happened. Each export is "
+        "written to the audit log."
+    ),
+    responses=error_responses(TEAM_ERRORS),
+)
+async def export_voice_transcript(
+    session_id: IdStr,
+    context: CanReview,
+    session: DbSession,
+    format: ExportFormat = ExportFormat.TEXT,
+) -> ApiResponse[TranscriptExport]:
+    try:
+        export = await service.export_transcript(session, context, session_id, format)
+        return success(VoiceMessage.EXPORTED, export)
     except Exception as exc:
         raise_api_error(exc)
 

@@ -32,6 +32,14 @@ const toValues = (skills: Skill[]): SkillsInput => ({
   skills: skills.map(({ id, name, need, weight }) => ({ skillId: id, name, need, weight: String(weight) })),
 });
 
+/** Why these skills cannot be saved or approved yet. */
+function findBlockedReason(count: number, total: number) {
+  if (!count) return 'Add at least one skill.';
+  return total === 100 ? undefined : `The shares must total 100. Now they total ${total}.`;
+}
+const sumWeights = (skills: SkillsInput['skills']) =>
+  skills.reduce((sum, skill) => sum + (Number(skill.weight) || 0), 0);
+
 export function SkillsForm({ campaign, setup, job }: { campaign: Campaign; setup: Setup; job: JobSetup }) {
   const form = useForm<SkillsInput>({
     resolver: zodResolver(skillsSchema),
@@ -40,7 +48,7 @@ export function SkillsForm({ campaign, setup, job }: { campaign: Campaign; setup
   });
   const rows = useFieldArray({ control: form.control, name: 'skills' });
   const values = useWatch({ control: form.control, name: 'skills' });
-  const total = values.reduce((sum, skill) => sum + (Number(skill.weight) || 0), 0);
+  const total = sumWeights(values);
   const { isDirty } = form.formState;
   const needsReview = isSuggested(job);
   const save = useSaveSkills(campaign.id, job.job_id, setup.updated_at, !needsReview);
@@ -73,6 +81,8 @@ export function SkillsForm({ campaign, setup, job }: { campaign: Campaign; setup
   };
 
   const submit = (input: SkillsInput) => {
+    const problem = findBlockedReason(input.skills.length, sumWeights(input.skills));
+    if (problem) return form.setError('root.server', { type: 'custom', message: `Not saved. ${problem}` });
     const kept = new Set(input.skills.map((skill) => skill.skillId));
     if (job.skills.some((skill) => !kept.has(skill.id))) return setRemoving(input);
     return send(input);
@@ -168,13 +178,7 @@ export function SkillsForm({ campaign, setup, job }: { campaign: Campaign; setup
         isLocked={job.is_locked}
         needsReview={needsReview}
         saveLabel="Save skills"
-        blockedReason={
-          !job.skills.length
-            ? 'Add and save a skill before you approve.'
-            : total !== 100
-              ? 'The shares must total 100 before you approve.'
-              : undefined
-        }
+        blockedReason={findBlockedReason(job.skills.length, total)}
       />
       <ConfirmDialog
         open={!!removing}

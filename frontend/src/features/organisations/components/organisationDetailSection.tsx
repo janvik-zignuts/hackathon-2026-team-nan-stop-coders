@@ -11,11 +11,12 @@ import { EmptyState } from '@/components/emptyState';
 import { Modal } from '@/components/modal';
 import { PageHeader } from '@/components/pageHeader';
 import { getInitials, Initials } from '@/components/initials';
+import { PageTabsList } from '@/components/pageTabsList';
 import { Panel } from '@/components/panel';
 import { TextLink } from '@/components/textLink';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { formatDay } from '@/lib/formatDate';
 import { usePagination } from '@/lib/hooks/usePagination';
 import { ApiError } from '@/lib/api/errors';
@@ -171,22 +172,14 @@ function Detail({ organisation }: { organisation: OrganisationDetail }) {
         }}
         className="gap-6"
       >
-        <TabsList
-          variant="line"
-          aria-label="Organisation sections"
-          className="w-full justify-start gap-2 overflow-x-auto border-b p-0 group-data-horizontal/tabs:h-auto"
-        >
-          {ORGANISATION_TABS.map((value) => (
-            <TabsTrigger
-              key={value}
-              value={value}
-              className="h-11 flex-none px-4 text-base font-bold after:h-[3px] after:bg-primary group-data-horizontal/tabs:after:bottom-0 data-active:text-primary"
-            >
-              {TAB_LABELS[value]}
-              {value === 'members' && <Badge variant="secondary">{members.length}</Badge>}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+        <PageTabsList
+          label="Organisation sections"
+          tabs={ORGANISATION_TABS.map((value) => ({
+            value,
+            label: TAB_LABELS[value],
+            extra: value === 'members' && <Badge variant="secondary">{members.length}</Badge>,
+          }))}
+        />
 
         <TabsContent value="overview" className="flex flex-col gap-4 text-base">
           <div className="grid gap-4 lg:grid-cols-2">
