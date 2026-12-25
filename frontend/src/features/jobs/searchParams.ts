@@ -4,7 +4,7 @@ export const JOB_STATUS_FILTERS = ['all', 'draft', 'active', 'closed'] as const;
 
 export const jobSearchParams = {
   search: parseAsString.withDefault(''),
-  status: parseAsStringLiteral(JOB_STATUS_FILTERS).withDefault('all'),
+  status: parseAsStringLiteral(JOB_STATUS_FILTERS).withDefault('active'),
 };
 
 export type JobFilters = inferParserType<typeof jobSearchParams>;

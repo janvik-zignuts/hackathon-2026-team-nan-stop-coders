@@ -40,10 +40,10 @@ type JobListViewProps = {
   isRefreshing: boolean;
   filters: JobFilters;
   onFiltersChange: (patch: Partial<JobFilters>) => void;
-  onReset: () => void;
+  onShowAll: () => void;
 };
 
-export function JobListView({ jobs, total, isRefreshing, filters, onFiltersChange, onReset }: JobListViewProps) {
+export function JobListView({ jobs, total, isRefreshing, filters, onFiltersChange, onShowAll }: JobListViewProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const capture = useFlip(listRef, filters.status);
 
@@ -94,9 +94,9 @@ export function JobListView({ jobs, total, isRefreshing, filters, onFiltersChang
         </ul>
       ) : (
         <EmptyState
-          title="No openings match"
+          title={!filters.search && filters.status === 'active' ? 'No active openings' : 'No openings match'}
           actions={
-            <Button type="button" variant="outline" onClick={onReset}>
+            <Button type="button" variant="outline" onClick={onShowAll}>
               Show all openings
             </Button>
           }
