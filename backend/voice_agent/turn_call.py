@@ -27,6 +27,7 @@ from voice_agent.contract import (
     Verdict,
 )
 from voice_agent.guardrails import find_blocked, pre_check
+from voice_agent.language import is_surely_not_english
 from voice_agent.timeline import Timeline
 
 logger = logging.getLogger(__name__)
@@ -69,9 +70,14 @@ class TurnInput:
     next_question: str | None
     follow_ups_used: int
     allows_follow_up: bool
-    allows_nudge: bool
+    allows_hint: bool
     is_closing: bool
-    company_info: str | None
+    # What a candidate may hear about the job, the company and the next steps
+    approved_info: dict[str, object]
+    # A practical question, and what could be read on the shared screen
+    is_practical: bool
+    is_sharing: bool
+    shared_screen: str | None
     agents: Sequence[PlanAgent]
     asking_agent_id: str
     # The persona of the interviewer who is speaking
@@ -105,13 +111,16 @@ class TurnInput:
             "skill": self.skill,
             "follow_ups_used": self.follow_ups_used,
             "allowed_actions": actions,
-            "may_nudge": self.allows_nudge,
+            "may_hint": self.allows_hint,
             "next_question": self.next_question,
             "recent_turns": [[turn.speaker, turn.text] for turn in self.recent_turns],
+            "approved_info": self.approved_info,
             "candidate_reply": self.reply[:MAX_REPLY_CHARACTERS],
         }
-        if self.is_closing:
-            moment["company_info"] = self.company_info
+        if self.is_practical or self.is_sharing:
+            moment["is_practical_question"] = self.is_practical
+            moment["is_sharing_screen"] = self.is_sharing
+            moment["shared_screen"] = self.shared_screen
         return json.dumps(moment, ensure_ascii=False)
 
 
@@ -131,9 +140,7 @@ class ReplyParser:
         """The new part of `say`. Raises ValueError when the decision is not valid."""
         self._received += chunk
         try:
-            reply = from_json(
-                self._received.encode(), partial_mode="trailing-strings"
-            )
+            reply = from_json(self._received.encode(), partial_mode="trailing-strings")
         except ValueError:
             # Cut in the middle of something. The next chunk completes it
             return ""
@@ -360,6 +367,8 @@ def simple_decision(
         verdict=Verdict.NONE,
         action=Action.NEXT if is_answer else Action.POLICY,
         skill=None,
+        speaker_agent_id=None,
+        follow_up_kind="follow_up",
         follow_up_text=None,
     )
 
@@ -367,25 +376,30 @@ def simple_decision(
 def fallback_decision(reply: str, agents: Sequence[PlanAgent]) -> Decision:
     """The local check when it matches, otherwise a normal answer."""
     match = pre_check(reply, agents)
+    if match is None and is_surely_not_english(reply):
+        return simple_decision(Category.OTHER_LANGUAGE)
     if match is None:
         return simple_decision()
     return simple_decision(match.category, match.addressed_agent_id)
 
 
 def check_decision(decision: Decision, data: TurnInput) -> Decision:
-    """Correct what the model may get wrong, so the orchestrator can rely on it."""
+    """Correct what the model may get wrong, so the orchestrator can rely on it.
+
+    A follow-up without a usable question stays a follow-up: the orchestrator may then
+    ask the one that a person approved.
+    """
     changes: dict[str, object] = {}
-    if decision.addressed_agent_id not in {agent.agent_id for agent in data.agents}:
+    known = {agent.agent_id for agent in data.agents}
+    if decision.addressed_agent_id not in known:
         changes["addressed_agent_id"] = None
+    if decision.speaker_agent_id not in known:
+        changes["speaker_agent_id"] = None
     text = (decision.follow_up_text or "").strip()
-    is_usable = (
-        bool(text) and find_blocked(text, allowed=data.question or "") is None
-    )
+    is_usable = bool(text) and find_blocked(text, allowed=data.question or "") is None
     changes["follow_up_text"] = text if is_usable else None
     if decision.category is not Category.ANSWER:
         changes |= {"action": Action.POLICY, "follow_up_text": None}
-    elif decision.action is Action.FOLLOW_UP and not is_usable:
-        changes["action"] = Action.NEXT
     elif decision.action in (Action.POLICY, Action.PROBE):
         # Only the orchestrator decides when there is time for a probe
         changes["action"] = Action.NEXT

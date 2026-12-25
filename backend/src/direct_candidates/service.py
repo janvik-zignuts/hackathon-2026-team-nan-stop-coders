@@ -100,6 +100,7 @@ from src.storage import client as storage_client
 from src.storage import constants as storage_constants
 from src.storage.exceptions import StorageError
 from src.templates import service as template_service
+from src.voice_interviews.models import InterviewInvitation
 
 logger = logging.getLogger(__name__)
 
@@ -1127,6 +1128,19 @@ async def update_candidate(
     return await get_candidate(session, context, application.id)
 
 
+async def _has_own_interview(session: AsyncSession, application_id: str) -> bool:
+    """A voice interview from the job's skills, without a template."""
+    has_attempt = exists().where(
+        Attempt.application_id == application_id, Attempt.deleted_at.is_(None)
+    )
+    is_invited = exists().where(
+        InterviewInvitation.application_id == application_id,
+        InterviewInvitation.revoked_at.is_(None),
+        InterviewInvitation.deleted_at.is_(None),
+    )
+    return bool(await session.scalar(select(or_(has_attempt, is_invited))))
+
+
 async def prepare_interview(
     session: AsyncSession, context: AuthContext, application_id: str, template_id: str
 ) -> CandidateRead:
@@ -1141,7 +1155,9 @@ async def prepare_interview(
         raise NotDirectError
     if _closed(application):
         raise AlreadyClosedError
-    if application.campaign_id is not None:
+    if application.campaign_id is not None or await _has_own_interview(
+        session, application.id
+    ):
         raise InterviewExistsError
     job = await session.get_one(Job, application.job_id)
     link = await template_service.prepare_direct_interview(

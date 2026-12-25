@@ -12,7 +12,10 @@ from livekit.agents import (
     AgentServer,
     AgentSession,
     AgentStateChangedEvent,
+    AutoSubscribe,
     CloseEvent,
+    CloseReason,
+    ErrorEvent,
     JobContext,
     JobProcess,
     UserInputTranscribedEvent,
@@ -21,30 +24,37 @@ from livekit.agents import (
 )
 from livekit.agents.voice.room_io import RoomOptions
 from livekit.plugins import silero
+from pydantic import ValidationError
 
 from livekit import rtc
 from voice_agent.agents import InterviewerAgent, build_agents
 from voice_agent.config import AgentSettings, RecorderKind, get_agent_settings
 from voice_agent.contract import (
-    CompletionStatus,
-    EndReason,
-    EventCreate,
-    EventType,
-    InterviewComplete,
+    ChatPayload,
+    ClaimResult,
     LivePlan,
-    PlanAgent,
+    RoomEvent,
+    RoomEventType,
+    TypingPayload,
+    VisibilityPayload,
 )
+from voice_agent.errors import describe_error
+from voice_agent.ids import new_id, utc_now
 from voice_agent.openai_client import create_openai_client
-from voice_agent.plan_source import FIXTURE_ID, PlanError, create_plan_source
-from voice_agent.recorder import HttpRecorder, LocalRecorder, Recorder
-from voice_agent.runner import (
-    InterviewRunner,
-    LatencyMeter,
-    PausableClock,
-    create_flow,
-    new_id,
-    utc_now,
+from voice_agent.orchestrator import Orchestrator
+from voice_agent.plan_source import (
+    FIXTURE_ID,
+    NotOwnerError,
+    PlanError,
+    PlanSource,
+    create_http_client,
+    create_plan_source,
 )
+from voice_agent.recorder import HttpRecorder, LocalRecorder, Recorder
+from voice_agent.replay import replay
+from voice_agent.room import PageEvents, RoomPublisher
+from voice_agent.runner import InterviewRunner, PausableClock
+from voice_agent.screen import ScreenReader
 from voice_agent.speech_to_text import FluxSTT, TurnListener
 from voice_agent.timeline import FILE_PREFIX, Timeline
 from voice_agent.turn_call import TurnCaller
@@ -54,36 +64,14 @@ logger = logging.getLogger(__name__)
 JOIN_TIMEOUT_S = 180.0
 # The page needs a moment to read the last status before the room closes
 LEAVE_DELAY_S = 2.0
+# Three can be missed before the lease ends
+HEARTBEATS_PER_LEASE = 3
+# Someone who looks at another window for a moment has not left
+HIDDEN_LIMIT_S = 5.0
+REPLAY_LIMIT_S = 20.0
+MICROPHONE_WAIT_S = 8.0
+NOT_STARTED = "This interview could not be started. Please contact the hiring team."
 settings = get_agent_settings()
-
-
-class RoomPublisher:
-    """Publishes the current speaker and status as attributes of the agent."""
-
-    def __init__(self, room: rtc.Room) -> None:
-        self._room = room
-
-    async def speaker(self, agent: PlanAgent) -> None:
-        await self._set(
-            {
-                "verviq.agent_id": agent.agent_id,
-                "verviq.display_name": agent.display_name,
-                "verviq.role_type": agent.role_type.value,
-            }
-        )
-
-    async def ended(self, reason: EndReason) -> None:
-        await self._set({"verviq.ended": reason.value})
-
-    async def error(self, message: str) -> None:
-        await self._set({"verviq.error": message})
-
-    async def _set(self, attributes: dict[str, str]) -> None:
-        try:
-            await self._room.local_participant.set_attributes(attributes)
-        except Exception:
-            # The page is less informative, but the interview can go on
-            logger.warning("Room status not published", exc_info=True)
 
 
 def prewarm(process: JobProcess) -> None:
@@ -105,42 +93,53 @@ async def interview(ctx: JobContext) -> None:
     interview_id = read_interview_id(ctx.job.metadata)
     ctx.log_context_fields = {"interview_id": interview_id}
 
-    await ctx.connect()
+    # Audio only: a camera is for the recording, and a shared screen is asked for later
+    await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
     # The console has no room, so nobody joins it
-    candidate = "" if ctx.is_fake_job() else await _wait_for_candidate(ctx)
+    candidate = (
+        "" if ctx.is_fake_job() else await _wait_for_candidate(ctx, interview_id)
+    )
     if candidate is None:
+        # Nothing was claimed. The backend notes the no-show when the time is over
         logger.warning("Nobody joined, so the interview was not started")
         ctx.shutdown("nobody joined")
         return
 
-    http = httpx.AsyncClient(
-        base_url=settings.BACKEND_INTERNAL_URL,
-        headers={
-            "Authorization": f"Bearer {settings.INTERNAL_SERVICE_TOKEN.get_secret_value()}"
-        },
-    )
-    publisher = RoomPublisher(ctx.room)
+    http = create_http_client(settings)
+    source = create_plan_source(settings, interview_id, http)
+    publisher = RoomPublisher(ctx.room, interview_id)
     try:
-        plan = await create_plan_source(settings, interview_id, http).load(interview_id)
-    except PlanError as exc:
-        logger.error("The interview cannot start: %s", exc)
-        recorder = create_recorder(settings, interview_id, interview_id, http)
-        await refuse_to_start(recorder, str(exc))
+        claim = await source.claim(interview_id, f"{ctx.worker_id}:{ctx.job.id}"[:100])
+    except NotOwnerError:
+        logger.warning("Another agent runs this interview, or it has ended")
         await http.aclose()
-        await publisher.error(
-            "This interview could not be started. Please contact the hiring team."
-        )
+        ctx.shutdown("not the owner")
+        return
+    except PlanError as exc:
+        # Not completed: nobody owns it, and the backend closes it after a while
+        logger.error("The interview cannot start: %s", exc)
+        await http.aclose()
+        await publisher.error(NOT_STARTED)
         await asyncio.sleep(LEAVE_DELAY_S)
         ctx.shutdown("plan not usable")
         return
 
-    recorder = create_recorder(settings, interview_id, plan.interview_id, http)
-    await _run_interview(ctx, plan, recorder, publisher, http, candidate)
+    recorder = create_recorder(settings, interview_id, claim, http)
+    leftovers = None
+    if settings.RECORDER is RecorderKind.HTTP:
+        # Also after a crash of another interview, without waiting for a restart
+        leftovers = asyncio.create_task(_send_leftovers((interview_id, claim.epoch)))
+    await _run_interview(ctx, claim, source, recorder, publisher, http, candidate)
+    if leftovers is not None:
+        await leftovers
 
 
-async def _wait_for_candidate(ctx: JobContext) -> str | None:
+async def _wait_for_candidate(ctx: JobContext, interview_id: str) -> str | None:
+    identity = None if interview_id == FIXTURE_ID else f"candidate-{interview_id}"
     try:
-        participant = await asyncio.wait_for(ctx.wait_for_participant(), JOIN_TIMEOUT_S)
+        participant = await asyncio.wait_for(
+            ctx.wait_for_participant(identity=identity), JOIN_TIMEOUT_S
+        )
     except TimeoutError:
         return None
     return participant.identity
@@ -148,12 +147,14 @@ async def _wait_for_candidate(ctx: JobContext) -> str | None:
 
 async def _run_interview(
     ctx: JobContext,
-    plan: LivePlan,
+    claim: ClaimResult,
+    source: PlanSource,
     recorder: Recorder,
     publisher: RoomPublisher,
     http: httpx.AsyncClient,
     candidate: str,
 ) -> None:
+    plan = claim.plan
     timeline = create_timeline(plan)
     openai_client = create_openai_client(
         settings.OPEN_AI_KEY.get_secret_value(), timeline
@@ -165,9 +166,11 @@ async def _run_interview(
         timeline=timeline,
     )
     clock = PausableClock()
+    flow, saved = restore_flow(plan, clock, claim.checkpoint, recorder)
     runner = InterviewRunner(
         plan=plan,
-        flow=create_flow(plan, clock),
+        flow=flow,
+        saved=saved,
         clock=clock,
         caller=caller,
         turn_timeout_s=settings.TURN_TIMEOUT_MS / 1000,
@@ -178,7 +181,18 @@ async def _run_interview(
         rejoin_timeout_s=settings.REJOIN_TIMEOUT_S,
         timeline=timeline,
     )
+    runner.screen = ScreenReader(
+        openai_client,
+        model=settings.SCREEN_READING_MODEL,
+        max_reads=settings.SCREEN_READS_MAX,
+        on_read=runner.on_screen_read,
+        on_error=lambda exc: runner.on_error(
+            exc, "vision", "read_screen", is_recovered=True
+        ),
+    )
     task: asyncio.Task[None] | None = None
+    keeping: asyncio.Task[None] | None = None
+    ending: asyncio.Task[None] | None = None
 
     async def cancel_interview() -> None:
         if task is not None:
@@ -186,12 +200,21 @@ async def _run_interview(
             await asyncio.gather(task, return_exceptions=True)
 
     async def finish(_reason: str) -> None:
-        # Also runs when the process is stopped in the middle of an interview. LiveKit
-        # runs shutdown callbacks at the same time, so everything in order is in this one
+        # Also runs when the process is stopped in the middle of an interview. Then the
+        # interview stays open, and the backend sends another agent that goes on from the
+        # last checkpoint. LiveKit runs shutdown callbacks at the same time, so
+        # everything in order is in this one
+        if ending is not None:
+            ending.cancel()
+            await asyncio.gather(ending, return_exceptions=True)
         await cancel_interview()
-        await runner.stop(EndReason.ERROR)
+        if keeping is not None:
+            keeping.cancel()
+        runner.abandon()
         await recorder.aclose()
         await http.aclose()
+        if runner.screen is not None:
+            await runner.screen.aclose()
         await caller.aclose()
         await openai_client.close()
         timeline.close()
@@ -217,27 +240,123 @@ async def _run_interview(
     session.on("close", on_close)
     try:
         await start_session(session, first, ctx.room)
-    except Exception:
+    except Exception as exc:
+        runner.on_error(exc, "livekit", "start_session", is_recovered=False)
+        # Another agent can try it, once our ownership has run out
         logger.exception("The voice session could not start")
-        await publisher.error("The call could not be started. Please try again later.")
-        await asyncio.sleep(LEAVE_DELAY_S)
         ctx.shutdown("session not started")
         return
     if candidate:
         _follow_candidate(ctx.room, candidate, runner)
+        _follow_page(ctx.room, PageEvents(plan.interview_id, candidate), runner)
 
     task = asyncio.create_task(runner.run(), name="interview")
-    waiting: set[asyncio.Future[Any]] = {task, closed}
-    await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
-    if not task.done():
-        event = closed.result()
-        logger.error("The session closed early", extra={"reason": event.reason.value})
-        timeline.mark("session_closed", reason=event.reason.value)
-        await cancel_interview()
-        await runner.stop(EndReason.ERROR)
-    await asyncio.sleep(LEAVE_DELAY_S)
-    await ctx.delete_room()
-    ctx.shutdown("interview ended")
+    lost: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    keeping = asyncio.create_task(
+        _keep_ownership(ctx, source, claim, candidate, runner, publisher, lost),
+        name="ownership",
+    )
+
+    async def leave_at_the_end(interview: asyncio.Task[None]) -> None:
+        waiting: set[asyncio.Future[Any]] = {interview, closed, lost}
+        await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+        if not interview.done() and lost.done():
+            # Another agent talks to the candidate now, in this same room
+            await cancel_interview()
+            runner.abandon()
+            ctx.shutdown("another agent took over")
+            return
+        if not interview.done():
+            reason = closed.result().reason
+            timeline.mark("session_closed", reason=reason.value)
+            await cancel_interview()
+            if reason is CloseReason.JOB_SHUTDOWN:
+                # The process is being stopped, so `finish` does the rest
+                return
+            logger.error("The session closed early", extra={"reason": reason.value})
+            # The room stays open, so that the next agent can go on in it
+            ctx.shutdown("session closed early")
+            return
+        await asyncio.sleep(LEAVE_DELAY_S)
+        await ctx.delete_room()
+        ctx.shutdown("interview ended")
+
+    # Not awaited: LiveKit waits up to 15 seconds for this function when the process is
+    # stopped, and closes the session only after that
+    ending = asyncio.create_task(leave_at_the_end(task), name="leave")
+
+
+async def _keep_ownership(
+    ctx: JobContext,
+    source: PlanSource,
+    claim: ClaimResult,
+    candidate: str,
+    runner: InterviewRunner,
+    publisher: RoomPublisher,
+    lost: asyncio.Future[None],
+) -> None:
+    """Renew the ownership, start the recording and tell the page about both."""
+    interview_id = claim.plan.interview_id
+
+    async def show(state: str | None) -> None:
+        if state is not None and runner.on_recording(state):
+            await publisher.recording(state)
+
+    try:
+        await show(await source.start_recording(interview_id))
+    except Exception as exc:
+        # The interview goes on. The hiring team sees that there is no recording
+        logger.warning("Recording not started", extra={"error": type(exc).__name__})
+        runner.on_error(exc, "recording", "start", is_recovered=True)
+    while not runner.is_completed:
+        await asyncio.sleep(claim.lease_s / HEARTBEATS_PER_LEASE)
+        try:
+            result = await source.heartbeat(
+                interview_id,
+                claim.epoch,
+                candidate_present=not candidate
+                or candidate in ctx.room.remote_participants,
+            )
+        except Exception as exc:
+            logger.warning("Heartbeat failed", extra={"error": type(exc).__name__})
+            continue
+        if result is None:
+            # Without the backend nobody else can take over, so we go on
+            continue
+        await show(result.recording)
+        if not result.is_owner and not runner.is_completed:
+            logger.error("Another agent owns the interview, or it was ended")
+            lost.set_result(None)
+            return
+
+
+def restore_flow(
+    plan: LivePlan,
+    clock: PausableClock,
+    checkpoint: dict[str, Any] | None,
+    recorder: Recorder,
+) -> tuple[Orchestrator, dict[str, Any] | None]:
+    """The interview from its last saved state, or from the start."""
+    flow = Orchestrator(plan, clock=clock, new_id=new_id)
+    if checkpoint is None:
+        return flow, None
+    try:
+        flow.restore(checkpoint["flow"])
+        saved = checkpoint["runner"]
+        return flow, {
+            "seq": int(saved["seq"]),
+            "pause_used_s": float(saved["pause_used_s"]),
+            "last_asked_id": saved["last_asked_id"],
+            "history": [(str(who), str(text)) for who, text in saved["history"]],
+        }
+    except (KeyError, TypeError, ValueError) as exc:
+        logger.error("Saved state not usable", extra={"error": type(exc).__name__})
+        recorder.add(
+            describe_error(
+                exc, component="agent", operation="restore", is_recovered=False
+            )
+        )
+        return Orchestrator(plan, clock=clock, new_id=new_id), None
 
 
 def create_timeline(plan: LivePlan) -> Timeline:
@@ -252,7 +371,7 @@ def create_timeline(plan: LivePlan) -> Timeline:
         eot_threshold=settings.FLUX_EOT_THRESHOLD,
         eager_eot_threshold=settings.FLUX_EAGER_EOT_THRESHOLD,
         eot_timeout_ms=settings.FLUX_EOT_TIMEOUT_MS,
-        silence_prompt_s=plan.settings.silence_prompt_s,
+        silence_steps_s=plan.settings.silence.as_tuple(),
     )
     return timeline
 
@@ -323,6 +442,15 @@ def _listen_to_session(session: AgentSession[None], runner: InterviewRunner) -> 
     def on_candidate_state(event: UserStateChangedEvent) -> None:
         runner.on_candidate_sound(event.new_state == "speaking")
 
+    def on_error(event: ErrorEvent) -> None:
+        # LiveKit tries again by itself while the error is recoverable
+        kind = type(event.error).__name__
+        cause = getattr(event.error, "error", None)
+        if isinstance(cause, BaseException):
+            can_go_on = bool(getattr(event.error, "recoverable", False))
+            runner.on_error(cause, kind, "speech", is_recovered=can_go_on)
+
+    session.on("error", on_error)
     session.on("agent_state_changed", on_agent_state)
     session.on("user_input_transcribed", on_words)
     session.on("user_state_changed", on_candidate_state)
@@ -352,23 +480,121 @@ def _follow_candidate(room: rtc.Room, identity: str, runner: InterviewRunner) ->
     room.on("participant_disconnected", check)
     room.on("participant_connected", check)
 
-    def on_data(packet: rtc.DataPacket) -> None:
-        sender = packet.participant.identity if packet.participant else None
-        if sender == identity and is_end_request(packet.data):
-            runner.on_end_requested()
+    def on_track(
+        publication: rtc.RemoteTrackPublication, participant: rtc.RemoteParticipant
+    ) -> None:
+        if participant.identity != identity:
+            return
+        if publication.source == rtc.TrackSource.SOURCE_MICROPHONE:
+            runner.on_microphone(not publication.muted)
+        elif publication.source == rtc.TrackSource.SOURCE_SCREENSHARE:
+            runner.on_sharing(True)
+            if runner.screen is not None and runner.screen.is_available:
+                publication.set_subscribed(True)
 
-    room.on("data_received", on_data)
+    def on_track_gone(
+        publication: rtc.RemoteTrackPublication, participant: rtc.RemoteParticipant
+    ) -> None:
+        if participant.identity != identity:
+            return
+        if publication.source == rtc.TrackSource.SOURCE_MICROPHONE:
+            runner.on_microphone(False)
+        elif publication.source == rtc.TrackSource.SOURCE_SCREENSHARE:
+            runner.on_sharing(False)
+            if runner.screen is not None:
+                runner.screen.stop_following()
+
+    def on_subscribed(
+        track: rtc.Track,
+        publication: rtc.RemoteTrackPublication,
+        participant: rtc.RemoteParticipant,
+    ) -> None:
+        if (
+            participant.identity == identity
+            and publication.source == rtc.TrackSource.SOURCE_SCREENSHARE
+            and runner.screen is not None
+        ):
+            runner.screen.follow(track)
+
+    def on_mute(
+        participant: rtc.Participant, publication: rtc.TrackPublication
+    ) -> None:
+        if (
+            participant.identity == identity
+            and publication.source == rtc.TrackSource.SOURCE_MICROPHONE
+        ):
+            runner.on_microphone(not publication.muted)
+
+    room.on("track_published", on_track)
+    room.on("track_unpublished", on_track_gone)
+    room.on("track_subscribed", on_subscribed)
+    room.on("track_muted", on_mute)
+    room.on("track_unmuted", on_mute)
     # They can already have left while the session was starting
     check()
+    participant = room.remote_participants.get(identity)
+    if participant is not None:
+        for publication in participant.track_publications.values():
+            on_track(publication, participant)
+            if publication.track is not None:
+                on_subscribed(publication.track, publication, participant)
+
+    def check_microphone() -> None:
+        """Without a microphone track, they are not silent but muted."""
+        present = room.remote_participants.get(identity)
+        if present is not None and not any(
+            publication.source == rtc.TrackSource.SOURCE_MICROPHONE
+            for publication in present.track_publications.values()
+        ):
+            runner.on_microphone(False)
+
+    # The page publishes it a moment after joining
+    asyncio.get_running_loop().call_later(MICROPHONE_WAIT_S, check_microphone)
 
 
-def is_end_request(data: bytes) -> bool:
-    """The only message the page can send. Everything else is ignored."""
-    try:
-        message = json.loads(data)
-    except (ValueError, RecursionError):
-        return False
-    return isinstance(message, dict) and message.get("type") == "end_interview"
+def _follow_page(room: rtc.Room, events: PageEvents, runner: InterviewRunner) -> None:
+    """Pass on what the candidate does on the page. Nothing in it is a fact by itself."""
+    hiding: asyncio.TimerHandle | None = None
+
+    def on_visible(is_visible: bool) -> None:
+        nonlocal hiding
+        if hiding is not None:
+            hiding.cancel()
+            hiding = None
+        # Whoever shares a screen has to look at other windows
+        if not is_visible and not runner.is_sharing:
+            loop = asyncio.get_running_loop()
+            hiding = loop.call_later(HIDDEN_LIMIT_S, runner.on_pause, "left_page")
+
+    def handle(event: RoomEvent) -> None:
+        match event.type:
+            case RoomEventType.READY:
+                runner.on_ready()
+            case RoomEventType.CHAT:
+                runner.on_chat(event.id, ChatPayload.model_validate(event.payload))
+            case RoomEventType.TYPING:
+                payload = TypingPayload.model_validate(event.payload)
+                runner.on_typing(payload.is_typing)
+            case RoomEventType.VISIBILITY:
+                seen = VisibilityPayload.model_validate(event.payload)
+                on_visible(seen.is_visible)
+            case RoomEventType.PAUSE:
+                runner.on_pause("asked")
+            case RoomEventType.RESUME:
+                runner.on_resume()
+            case RoomEventType.END:
+                runner.on_end_requested()
+
+    def on_data(packet: rtc.DataPacket) -> None:
+        event = events.read(packet)
+        if event is None:
+            return
+        try:
+            handle(event)
+        except ValidationError:
+            logger.warning("Page event not valid", extra={"type": event.type.value})
+
+    room.on("data_received", on_data)
 
 
 def read_interview_id(metadata: str) -> str:
@@ -381,35 +607,28 @@ def read_interview_id(metadata: str) -> str:
 def create_recorder(
     settings: AgentSettings,
     requested_id: str,
-    interview_id: str,
+    claim: ClaimResult,
     http: httpx.AsyncClient,
 ) -> Recorder:
     folder = Path(settings.RECORDER_DIR)
+    interview_id = claim.plan.interview_id
     # The sample interview does not exist in the backend
     if requested_id == FIXTURE_ID or settings.RECORDER is RecorderKind.LOCAL:
         return LocalRecorder(interview_id, folder)
-    return HttpRecorder(interview_id, folder, http)
+    return HttpRecorder(interview_id, folder, http, epoch=claim.epoch)
 
 
-async def refuse_to_start(recorder: Recorder, detail: str) -> None:
-    recorder.event(
-        EventCreate(
-            event_id=new_id(),
-            type=EventType.SYSTEM,
-            category="interview_not_started",
-            detail=detail,
-            at=utc_now(),
-        )
-    )
-    recorder.complete(
-        InterviewComplete(
-            status=CompletionStatus.FAILED,
-            end_reason=EndReason.ERROR,
-            ended_at=utc_now(),
-            latency_summary=LatencyMeter().summary(),
-        )
-    )
-    await recorder.aclose()
+async def _send_leftovers(owned: tuple[str, int] | None = None) -> None:
+    """Records of earlier interviews that did not reach the backend."""
+    try:
+        async with asyncio.timeout(REPLAY_LIMIT_S):
+            count = await replay(owned)
+    except Exception as exc:
+        # They stay on the disk, and the next start tries again
+        logger.warning("Journals not sent", extra={"error": type(exc).__name__})
+    else:
+        if count:
+            logger.info("Journals sent", extra={"count": count})
 
 
 if __name__ == "__main__":
@@ -417,4 +636,6 @@ if __name__ == "__main__":
         raise SystemExit(
             f"Missing in .env, or damaged when copied: {', '.join(unusable)}"
         )
+    if settings.RECORDER is RecorderKind.HTTP:
+        asyncio.run(_send_leftovers())
     cli.run_app(server)

@@ -4,6 +4,11 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
+# The worker makes recordings smaller with it
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY requirements.txt .
@@ -14,6 +19,8 @@ COPY alembic.ini logging.ini ./
 COPY alembic ./alembic
 COPY scripts ./scripts
 COPY src ./src
+# Only the contract that the API shares with the voice agent, not the agent itself
+COPY voice_agent/__init__.py voice_agent/contract.py ./voice_agent/
 
 RUN useradd --system --no-create-home appuser
 USER appuser

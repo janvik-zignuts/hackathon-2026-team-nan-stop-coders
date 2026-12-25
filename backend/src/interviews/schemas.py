@@ -75,17 +75,6 @@ class TurnRead(TurnQuestion):
     answered: bool = Field(description="True also when the question was skipped")
 
 
-class RecordingChoice(BaseModel):
-    text: str = Field(description="Show it with the two answers, before the call")
-    version: int = Field(description="Send it back with the answer")
-    allowed: bool | None = Field(description="Null: not answered yet, so ask")
-
-
-class RecordingAnswer(BaseModel):
-    allowed: bool
-    version: int = Field(ge=1, description="The `version` of the text that was read")
-
-
 class InterviewRead(BaseModel):
     state: AttemptState = Field(
         description="`needs_team`: the connection was lost for more than 10 minutes "
@@ -107,10 +96,6 @@ class InterviewRead(BaseModel):
         description="The question to answer now. Null when the interview is over"
     )
     progress: InterviewProgress
-    recording: RecordingChoice | None = Field(
-        description="Null when the voice call is never recorded. Nothing is recorded "
-        "until the candidate allows it"
-    )
 
 
 class TurnAnswerRequest(BaseModel):

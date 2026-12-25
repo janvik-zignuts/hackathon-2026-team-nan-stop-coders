@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Response, status
 
 from src.attempts import service
-from src.attempts.constants import AttemptMessage, AttemptMode, AttemptState
+from src.attempts.constants import AttemptMessage, AttemptState
 from src.attempts.schemas import (
     AnswerSave,
     AnswerSaved,
@@ -329,8 +329,7 @@ async def send_attempt_heartbeat(
     summary="Switch between voice and text",
     description=(
         "Requires the candidate session. Switching never affects the score. Voice is "
-        "refused in a test and for a person with approved text only. After a switch to "
-        "text, load the interview again: it continues with the next question."
+        "refused in a test and for a person with approved text only."
     ),
     responses=error_responses(
         {
@@ -349,8 +348,6 @@ async def change_attempt_mode(
         attempt, step = await service.change_mode(
             session, candidate, attempt_id, body.mode
         )
-        if body.mode == AttemptMode.TEXT and step.kind == StepKind.INTERVIEW:
-            await interview_service.continue_in_text(session, candidate, attempt_id)
         return success(
             AttemptMessage.MODE_CHANGED,
             service.build_summary(candidate, attempt, step),

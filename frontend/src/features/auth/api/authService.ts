@@ -22,7 +22,7 @@ export const authService = {
   forgotPassword: (body: ForgotPasswordInput) => api.post<void>(urls.AUTH.FORGOT_PASSWORD, body),
   /** Logs out every device, including this browser. It does not log the person in. */
   resetPassword: (body: { token: string; new_password: string }) => api.post<void>(urls.AUTH.RESET_PASSWORD, body),
-  /** The organisation is active as soon as its admin sets a password with the returned link. */
+  /** The organisation is active as soon as its admin sets a password with the emailed link. */
   registerOrganisation: (body: RegisterInput) => api.post<OrganisationRegistered>(urls.ORGANISATION.REGISTER, body),
   previewInvite: (token: string, options?: RequestOptions) =>
     api.post<InvitePreview>(urls.INVITES.PREVIEW, { token }, options),

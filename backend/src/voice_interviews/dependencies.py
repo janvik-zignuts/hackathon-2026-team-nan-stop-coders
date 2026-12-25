@@ -1,28 +1,31 @@
-import secrets
 from typing import Annotated
 
 from fastapi import Depends
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import APIKeyCookie
 
-from src.config import settings
-from src.exceptions import UnauthorizedError
+from src.auth.dependencies import DbSession
+from src.voice_interviews import service
+from src.voice_interviews.constants import INTERVIEW_COOKIE
+from src.voice_interviews.exceptions import NoInvitationError
+from src.voice_interviews.service import VoiceCandidate
+from src.voice_interviews.utils import read_interview_token
 
-service_bearer = HTTPBearer(
+interview_cookie = APIKeyCookie(
+    name=INTERVIEW_COOKIE,
+    scheme_name="InterviewCookie",
     auto_error=False,
-    scheme_name="InternalServiceToken",
-    description="The INTERNAL_SERVICE_TOKEN shared with the voice agent",
+    description="Set by `POST /public/interview-invitations/open`",
 )
 
 
-async def require_service_token(
-    credentials: Annotated[
-        HTTPAuthorizationCredentials | None, Depends(service_bearer)
-    ],
-) -> None:
-    """Accept only our own services. Without a configured token, nobody gets in."""
-    expected = settings.INTERNAL_SERVICE_TOKEN.get_secret_value()
-    if not expected or credentials is None:
-        raise UnauthorizedError
-    # Takes the same time for every wrong token, so the right one cannot be guessed
-    if not secrets.compare_digest(credentials.credentials.encode(), expected.encode()):
-        raise UnauthorizedError
+async def get_voice_candidate(
+    session: DbSession, token: Annotated[str | None, Depends(interview_cookie)]
+) -> VoiceCandidate:
+    """The candidate of one invitation, with or without a campaign."""
+    invitation_id = read_interview_token(token)
+    if invitation_id is None:
+        raise NoInvitationError
+    return await service.load_candidate(session, invitation_id)
+
+
+CurrentVoiceCandidate = Annotated[VoiceCandidate, Depends(get_voice_candidate)]

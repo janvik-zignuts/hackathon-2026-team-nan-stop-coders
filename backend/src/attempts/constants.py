@@ -130,6 +130,9 @@ START_PROBLEM_MESSAGES = {
 
 
 class AttemptMessage:
+    HELD_BY_VOICE = (
+        "This interview is held by voice. Open the link of your interview to continue."
+    )
     NOTICE_FETCHED = "Notice fetched successfully."
     NOTICE_ACCEPTED = "Notice accepted."
     NOTICE_CHANGED = "The notice has changed. Please read the new version."

@@ -1,0 +1,64 @@
+import * as z from 'zod';
+
+// Messages between this page and the interviewers, inside the LiveKit room. The contract is
+// backend/docs/verviq-live-interview-contract.md. Unknown types are ignored, so the agent can add new ones.
+
+export const ROOM_TOPIC = 'verviq.events';
+
+const question = z.object({
+  question_id: z.string(),
+  number: z.number(),
+  text: z.string(),
+  is_practical: z.boolean(),
+});
+const time = { time_left_s: z.number(), is_paused: z.boolean(), pause_left_s: z.number() };
+
+const envelope = <T extends string, P extends z.ZodType>(type: T, payload: P) =>
+  z.object({ v: z.literal(1), id: z.string(), type: z.literal(type), at: z.string(), seq: z.number(), payload });
+
+const agentEvent = z.discriminatedUnion('type', [
+  envelope('interview.state_changed', z.object({ phase: z.string(), question: question.nullable(), ...time })),
+  envelope('interview.question_started', question),
+  envelope(
+    'interview.chat_message',
+    z.object({
+      message_id: z.string(),
+      question_id: z.string().nullable(),
+      text: z.string(),
+      is_code: z.boolean(),
+    }),
+  ),
+  envelope('interview.chat_received', z.object({ message_id: z.string() })),
+  envelope('interview.timer_sync', z.object(time)),
+  envelope('interview.paused', z.object({ reason: z.string(), left_s: z.number() })),
+  envelope('interview.resumed', z.object({ left_s: z.number() })),
+  envelope('interview.error', z.object({ message: z.string() })),
+  envelope('interview.warning', z.object({ code: z.string(), message_id: z.string().optional() })),
+]);
+
+export type AgentEvent = z.infer<typeof agentEvent>;
+export type RoomQuestion = z.infer<typeof question>;
+
+export function readAgentEvent(data: Uint8Array): AgentEvent | undefined {
+  try {
+    return agentEvent.safeParse(JSON.parse(new TextDecoder().decode(data))).data;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Every message from the page is a wish. The agent checks it and decides what happens. */
+export type PageEvent =
+  | { type: 'candidate.ready'; payload: Record<string, never> }
+  | { type: 'candidate.chat_message'; payload: { text: string; is_code: boolean; question_id: string | null } }
+  | { type: 'candidate.typing_changed'; payload: { is_typing: boolean } }
+  | { type: 'candidate.visibility_changed'; payload: { is_visible: boolean } }
+  | { type: 'candidate.pause_requested'; payload: Record<string, never> }
+  | { type: 'candidate.resume_requested'; payload: Record<string, never> }
+  | { type: 'candidate.end_requested'; payload: Record<string, never> };
+
+export function writePageEvent(event: PageEvent, details: { id: string; sessionId: string; sender: string }) {
+  const { id, sessionId, sender } = details;
+  const message = { v: 1, id, interview_id: sessionId, sender, at: new Date().toISOString(), seq: 0, ...event };
+  return new TextEncoder().encode(JSON.stringify(message));
+}

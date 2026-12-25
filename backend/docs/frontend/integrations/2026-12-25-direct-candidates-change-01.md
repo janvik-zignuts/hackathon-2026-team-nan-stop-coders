@@ -14,5 +14,6 @@
 | `can_change_job` was true until the first attempt | Also false once an interview is prepared |
 
 - `campaign` stays null for these people, and they do not appear in campaign lists or analytics.
-- 409: has an interview, is decided, or came through a campaign. 422: the template has no AI interview.
+- Without a template, HR can send a [voice invitation](2026-12-25-voice-interview-initial.md) directly. It gives an assessment but no marks. Use one way for each person
+- 409: has an interview or an open voice invitation, is decided, or came through a campaign. 422: the template has no AI interview.
 - **Breaking changes:** none

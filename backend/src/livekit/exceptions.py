@@ -12,3 +12,8 @@ class LiveKitNotConfiguredError(AppError):
 class LiveKitUnavailableError(AppError):
     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     message = LiveKitMessage.UNAVAILABLE
+
+
+class LiveKitWebhookNotValidError(AppError):
+    status_code = status.HTTP_401_UNAUTHORIZED
+    message = LiveKitMessage.WEBHOOK_NOT_VALID

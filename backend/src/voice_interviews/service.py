@@ -1,893 +1,1380 @@
+"""Voice interviews: invitations, live sessions and their results.
+
+A voice interview is one way to do an attempt. The attempt, its questions and marks stay
+in the tables that written interviews use, so reports and reviews work for both.
+"""
+
+import hashlib
 import json
 import logging
-from collections.abc import Sequence
-from datetime import UTC, datetime
-from typing import Any
+import math
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
-from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.ai_interviewers.constants import Language
-from src.ai_interviewers.models import AiInterviewer
 from src.attempts import service as attempt_service
-from src.attempts.constants import AttemptMode, AttemptState, SubmittedBy
-from src.attempts.exceptions import ModeNotAvailableError
-from src.attempts.models import Attempt
-from src.audit import service as audit_service
+from src.attempts.constants import (
+    CANDIDATE_ACTOR,
+    EXTRA_TIME_FACTOR,
+    STEP_STARTED_ACTION,
+    STEP_SUBMITTED_ACTION,
+    AttemptMode,
+    AttemptState,
+    SubmittedBy,
+)
+from src.attempts.models import Attempt, SecondTry
+from src.audit.service import SYSTEM_ACTOR, record_event
+from src.auth import utils as auth_utils
 from src.auth.service import AuthContext
+from src.background_jobs.service import add_job
+from src.billing import service as billing_service
 from src.campaigns import service as campaign_service
 from src.campaigns.constants import StepKind
-from src.campaigns.models import CampaignJob, CampaignStep
+from src.campaigns.models import Campaign, CampaignStep
+from src.campaigns.utils import build_data_notice
+from src.candidate_portal import service as portal_service
 from src.candidate_portal.dependencies import CandidateContext
 from src.candidates import service as candidate_service
+from src.candidates.constants import FINAL_STAGES, Stage
 from src.candidates.models import Application
 from src.exceptions import AppError, NotFoundError
+from src.interview_plans import service as plan_service
+from src.interview_plans.constants import NEXT_STEPS
+from src.interview_plans.schemas import OwnQuestion, PlanRequest
 from src.interviews import service as interview_service
-from src.interviews.exceptions import InterviewFinishedError, InterviewStoppedError
-from src.jobs.models import Job
+from src.interviews.models import InterviewTurn, InterviewWindow
+from src.jobs.models import Job, JobSkill
 from src.livekit import client as livekit_client
 from src.livekit.config import livekit_settings
 from src.messages.utils import first_name
 from src.models import generate_id
-from src.organisations.models import Organisation
-from src.rounds import utils as round_utils
-from src.storage import client as storage_client
-from src.storage.config import storage_settings
-from src.storage.constants import AUDIO_LINK_LIFETIME
+from src.organisations.constants import OrganisationStatus
+from src.organisations.models import Organisation, OrganisationSettings
+from src.recordings import service as recording_service
+from src.reports import service as report_service
 from src.voice_interviews.constants import (
-    CANDIDATE_IDENTITY,
-    ENDED_STATUSES,
-    FIXTURE_INTERVIEW,
-    MAX_PLAN_ERRORS,
-    MIN_CALL_SECONDS,
-    PLAN_INVALID_CATEGORY,
-    RECORDING_KEY,
-    ROOM_PREFIX,
+    CODE_TRIES,
+    CONSENT_VERSION,
+    DEFAULT_MINUTES,
+    EARLY_ARRIVAL,
+    EVALUATE_JOB,
+    INTEGRITY_EVENTS,
+    INVITATION_PATH,
+    MAX_EVENTS_PER_SESSION,
+    MAX_WINDOW,
+    RUNNING_STATUSES,
+    SESSION_SUBJECT,
     AuditAction,
-    EndReason,
-    EventType,
-    InterviewStatus,
-    QuestionSource,
-    RecordingStatus,
-    Speaker,
+    BrowserEvent,
+    EvaluationStatus,
+    InvitationState,
+    RecordingMode,
+    SessionStatus,
+    VoiceMessage,
 )
 from src.voice_interviews.exceptions import (
-    AllAnsweredError,
-    IdInUseError,
-    InterviewEndedError,
-    InterviewNotFoundError,
-    InterviewTimeUpError,
-    NoRecordingError,
-    PlanInvalidError,
-    PlanItemNotFoundError,
-    QuestionNotFoundError,
-    RecordingNotReadyError,
-    UnknownReferenceError,
+    InvitationNotValidError,
+    NoInvitationError,
+    VoiceConflictError,
 )
 from src.voice_interviews.models import (
-    Interview,
+    ChatMessage,
+    InterviewError,
+    InterviewEvaluation,
     InterviewEvent,
-    InterviewPlanItem,
-    TranscriptTurn,
-    VoiceQuestion,
+    InterviewInvitation,
+    TranscriptLine,
+    VoiceSession,
 )
 from src.voice_interviews.schemas import (
-    AnswerUpdate,
-    CallRead,
-    EventCreate,
-    InterviewComplete,
-    LivePlan,
-    PlanItemUpdate,
-    QuestionCreate,
-    RecordingLink,
-    RecordingRead,
-    TranscriptLine,
+    BrowserEvents,
+    CandidateQuestionRead,
+    ChatRead,
+    ConsentCreate,
+    ConsentRead,
+    ErrorList,
+    ErrorRead,
+    EvaluationRead,
+    EvaluationResult,
+    EventList,
+    EventRead,
+    EventReview,
+    InterviewerIntro,
+    InterviewInfo,
+    InvitationCreate,
+    InvitationCreated,
+    InvitationQuestion,
+    InvitationRead,
+    InvitationResult,
+    JoinDetails,
+    QuestionRead,
+    SessionList,
+    SessionRead,
+    SessionState,
+    TranscriptLineRead,
     TranscriptRead,
-    TurnCreate,
-    VoiceSessionRead,
 )
-from src.voice_interviews.utils import (
-    STARTERS,
-    build_live_plan,
-    find_agent_role,
-    find_section_role,
-)
+from src.voice_interviews.utils import build_consent_notice, create_code, hash_code
+from voice_agent import contract as live_contract
 
 logger = logging.getLogger(__name__)
 
-# The agent retries its writes, so each one gives the same result when it is repeated.
-# Writes are also accepted after the interview has ended, because a retry can be late
+
+@dataclass
+class VoiceCandidate:
+    """The person who opened an invitation. `campaign` is empty without one."""
+
+    application: Application
+    organisation: Organisation
+    campaign: Campaign | None
+    step: CampaignStep | None
+    invitation: InterviewInvitation
 
 
-async def _get_interview(
-    session: AsyncSession, interview_id: str, *, lock: bool = False
-) -> Interview:
-    query = select(Interview).where(
-        Interview.id == interview_id, Interview.deleted_at.is_(None)
-    )
-    if lock:
-        query = query.with_for_update()
-    interview = await session.scalar(query)
-    if interview is None:
-        raise InterviewNotFoundError
-    return interview
+@dataclass(frozen=True)
+class _Times:
+    starts_at: datetime
+    ends_at: datetime
+    time_zone: str
+    minutes: int
 
 
-async def _lock_attempt(
-    session: AsyncSession, interview_id: str
-) -> tuple[Attempt, CampaignStep] | None:
-    """The candidate's try behind a call. Call it first, so the locks keep one order."""
+# Shared
+
+
+async def _get_step(
+    session: AsyncSession, application: Application
+) -> CampaignStep | None:
+    if application.campaign_job_id is None:
+        return None
+    steps = await campaign_service.list_job_steps(session, application.campaign_job_id)
+    return next((step for step in steps if step.kind == StepKind.INTERVIEW), None)
+
+
+def _get_times(
+    invitation: InterviewInvitation,
+    application: Application,
+    step: CampaignStep | None,
+    window: InterviewWindow | None,
+) -> _Times:
+    """In a campaign the interview time decides, because the team can still move it."""
+    source = window if step is not None and window is not None else invitation
+    minutes = step.minutes if step is not None else invitation.minutes
+    if application.extra_time:
+        minutes = math.ceil(minutes * EXTRA_TIME_FACTOR)
+    return _Times(source.starts_at, source.ends_at, source.time_zone, minutes)
+
+
+_RECORDING_SCOPE = [RecordingMode.OFF, RecordingMode.AUDIO, RecordingMode.VIDEO]
+
+
+def _get_recording_mode(
+    invitation: InterviewInvitation, application: Application
+) -> RecordingMode:
+    """What will really be recorded, so that nobody agrees to something else."""
+    mode = RecordingMode(invitation.recording_mode)
+    if not recording_service.is_available():
+        return RecordingMode.OFF
+    if mode == RecordingMode.VIDEO and application.camera_off:
+        mode = RecordingMode.AUDIO
+    if invitation.consent_recording is not None:
+        # The settings can change after they agreed. Never record more than that
+        agreed = RecordingMode(invitation.consent_recording)
+        if _RECORDING_SCOPE.index(agreed) < _RECORDING_SCOPE.index(mode):
+            return agreed
+    return mode
+
+
+async def _find_latest_session(
+    session: AsyncSession, application_id: str
+) -> tuple[VoiceSession, Attempt] | None:
     row = (
         await session.execute(
-            select(Attempt, CampaignStep)
-            .join(CampaignStep, CampaignStep.id == Attempt.step_id)
-            .join(Interview, Interview.attempt_id == Attempt.id)
-            .where(Interview.id == interview_id, Attempt.deleted_at.is_(None))
-            .with_for_update(of=Attempt)
+            select(VoiceSession, Attempt)
+            .join(Attempt, Attempt.id == VoiceSession.attempt_id)
+            .where(
+                VoiceSession.application_id == application_id,
+                VoiceSession.deleted_at.is_(None),
+                Attempt.deleted_at.is_(None),
+            )
+            .order_by(VoiceSession.created_at.desc())
+            .limit(1)
         )
     ).one_or_none()
-    return (row[0], row[1]) if row is not None else None
+    return (row[0], row[1]) if row else None
 
 
-def _takes_speech(attempt: Attempt) -> bool:
-    """Not after it was submitted, or after the candidate went on by typing."""
-    return attempt.mode == AttemptMode.VOICE and attempt.state != AttemptState.SUBMITTED
+def _find_state(
+    times: _Times, latest: tuple[VoiceSession, Attempt] | None, now: datetime
+) -> InvitationState | None:
+    """None when the time has passed and nobody joined."""
+    if latest is not None:
+        voice, attempt = latest
+        if voice.status in RUNNING_STATUSES:
+            return InvitationState.RUNNING
+        if attempt.state in (AttemptState.OPEN, AttemptState.DROPPED):
+            # The team let them continue after a problem
+            return InvitationState.RUNNING
+        if attempt.state == AttemptState.NEEDS_TEAM:
+            return InvitationState.STOPPED
+        return InvitationState.FINISHED
+    if now < times.starts_at:
+        return InvitationState.UPCOMING
+    if now < times.ends_at:
+        return InvitationState.OPEN
+    return None
 
 
-async def _get_application(session: AsyncSession, attempt: Attempt) -> Application:
-    application = await session.scalar(
-        select(Application).where(
-            Application.id == attempt.application_id,
-            Application.deleted_at.is_(None),
-            Application.withdrawn_at.is_(None),
+async def _find_current(
+    session: AsyncSession, invitation: InterviewInvitation
+) -> tuple[VoiceSession, Attempt] | None:
+    """The newest call, unless the team has allowed a new one after it."""
+    latest = await _find_latest_session(session, invitation.application_id)
+    if latest is None or latest[1].state != AttemptState.SUBMITTED:
+        return latest
+    voice, attempt = latest
+    if attempt.step_id is None:
+        return latest if voice.invitation_id == invitation.id else None
+    can_repeat = await session.scalar(
+        select(SecondTry.id).where(
+            SecondTry.application_id == attempt.application_id,
+            SecondTry.step_id == attempt.step_id,
+            SecondTry.used_at.is_(None),
+            SecondTry.deleted_at.is_(None),
         )
     )
-    if application is None:
-        raise InterviewNotFoundError
-    return application
+    return None if can_repeat else latest
 
 
-async def _insert_once(
-    session: AsyncSession,
-    model: type[VoiceQuestion | TranscriptTurn | InterviewEvent],
-    interview_id: str,
-    rows: Sequence[dict[str, Any]],
-) -> None:
-    """Insert rows whose IDs the agent created, and skip the ones that are already saved."""
-    if not rows:
-        return
-    await session.execute(
-        insert(model).on_conflict_do_nothing(index_elements=["id"]), rows
-    )
-    other = await session.scalar(
-        select(model.id)
-        .where(
-            model.id.in_([row["id"] for row in rows]),
-            model.interview_id != interview_id,
+async def _active_invitation(
+    session: AsyncSession, application_id: str
+) -> InterviewInvitation | None:
+    return await session.scalar(
+        select(InterviewInvitation).where(
+            InterviewInvitation.application_id == application_id,
+            InterviewInvitation.revoked_at.is_(None),
+            InterviewInvitation.deleted_at.is_(None),
         )
-        .limit(1)
-    )
-    if other is not None:
-        raise IdInUseError
-
-
-# The live plan
-
-
-def _read_plan(interview: Interview) -> tuple[LivePlan | None, str]:
-    """Return the plan, or None and the problems. They never include values from the plan."""
-    if interview.live_plan is None:
-        return None, "The plan is missing."
-    try:
-        plan = LivePlan.model_validate(interview.live_plan)
-    except ValidationError as exc:
-        errors = exc.errors(
-            include_url=False, include_context=False, include_input=False
-        )
-        problems = [
-            f"{'.'.join(str(part) for part in error['loc']) or 'plan'}: {error['msg']}"
-            for error in errors[:MAX_PLAN_ERRORS]
-        ]
-        return None, "; ".join(problems)
-    if plan.interview_id != interview.id:
-        return None, "interview_id: Does not match the interview."
-    return plan, ""
-
-
-async def _build_plan(
-    session: AsyncSession, interview: Interview, attempt: Attempt
-) -> dict[str, Any] | None:
-    """The plan for what is left of the round, or None when nothing is left.
-
-    It is built each time an agent starts, so a new agent goes on where a lost one stopped.
-    """
-    application = await _get_application(session, attempt)
-    questions = await interview_service.list_open_questions(
-        session, application, attempt.id
-    )
-    if not questions:
-        return None
-    company, job_title = (
-        await session.execute(
-            select(Organisation.name, Job.title)
-            .join(CampaignJob, CampaignJob.id == application.campaign_job_id)
-            .join(Job, Job.id == CampaignJob.job_id)
-            .where(Organisation.id == application.organisation_id)
-        )
-    ).one()
-    skills = await campaign_service.list_job_skills(
-        session, application.campaign_job_id
-    )
-    time_left = attempt.deadline_at - datetime.now(UTC)
-    step = await session.get_one(CampaignStep, attempt.step_id)
-    setup = round_utils.read_interview_setup(step)
-    leads = {lead.role: lead for lead in setup.interviewers}
-    # One for each part. A new agent does not ask it again
-    had_extra = await interview_service.list_extra_question_roles(session, attempt.id)
-    known_skills = {skill.name for skill in skills}
-    plan = build_live_plan(
-        interview_id=interview.id,
-        attempt_id=attempt.id,
-        first_name=first_name(application.name),
-        company_blurb=f"The company is {company}. The role is {job_title}.",
-        seconds_left=int(time_left.total_seconds()),
-        round_minutes=step.minutes,
-        questions=questions,
-        skill_names={skill.id: skill.name for skill in skills},
-        leads=leads,
-        interviewers=await _list_interviewers(session),
-        extra_topics={
-            role: lead.extra_question_skill
-            for role, lead in leads.items()
-            if lead.extra_question_skill in known_skills and role not in had_extra
-        },
-    )
-    return plan.model_dump(mode="json")
-
-
-async def _list_interviewers(session: AsyncSession) -> dict[str, AiInterviewer]:
-    """The first published interviewer of each role. The agent speaks only English."""
-    rows = await session.scalars(
-        select(AiInterviewer)
-        .where(AiInterviewer.published.is_not(None), AiInterviewer.deleted_at.is_(None))
-        .order_by(AiInterviewer.created_at, AiInterviewer.id)
-    )
-    found: dict[str, AiInterviewer] = {}
-    for row in rows:
-        values = row.published or {}
-        if values.get("language") == Language.ENGLISH_INDIA:
-            found.setdefault(values["role"], row)
-    return found
-
-
-async def _record_invalid_plan(
-    session: AsyncSession, interview: Interview, detail: str
-) -> None:
-    # The interview is locked, so a repeated request cannot add the same event twice
-    known = await session.scalar(
-        select(InterviewEvent.id)
-        .where(
-            InterviewEvent.interview_id == interview.id,
-            InterviewEvent.category == PLAN_INVALID_CATEGORY,
-            InterviewEvent.detail == detail,
-            InterviewEvent.deleted_at.is_(None),
-        )
-        .limit(1)
-    )
-    if known is None:
-        event = InterviewEvent(
-            interview_id=interview.id,
-            type=EventType.SYSTEM,
-            category=PLAN_INVALID_CATEGORY,
-            detail=detail,
-            at=datetime.now(UTC),
-        )
-        event.mark_created(None)
-        session.add(event)
-
-
-async def _create_plan_items(session: AsyncSession, plan: LivePlan) -> None:
-    rows = [
-        {
-            "id": generate_id(),
-            "interview_id": plan.interview_id,
-            "plan_item_id": item.plan_item_id,
-            "round_id": round_.round_id,
-            "ord": item.ord,
-        }
-        for round_ in plan.rounds
-        for item in round_.items
-    ]
-    if rows:
-        await session.execute(
-            insert(InterviewPlanItem).on_conflict_do_nothing(
-                index_elements=["interview_id", "plan_item_id"]
-            ),
-            rows,
-        )
-
-
-async def start_interview(session: AsyncSession, interview_id: str) -> LivePlan:
-    """Check the plan, mark the interview live and return the plan to the agent."""
-    locked = await _lock_attempt(session, interview_id)
-    interview = await _get_interview(session, interview_id, lock=True)
-    if interview.status in ENDED_STATUSES:
-        raise InterviewEndedError
-    if locked is not None:
-        if not _takes_speech(locked[0]):
-            raise InterviewEndedError
-        interview.live_plan = await _build_plan(session, interview, locked[0])
-
-    plan, problems = _read_plan(interview)
-    if plan is None:
-        await _record_invalid_plan(session, interview, problems)
-        await session.commit()
-        logger.warning("Interview %s has no valid plan", interview_id)
-        raise PlanInvalidError
-
-    if interview.status == InterviewStatus.SCHEDULED:
-        interview.status = InterviewStatus.LIVE
-        interview.started_at = datetime.now(UTC)
-        interview.mark_updated(None)
-        audit_service.record_event(
-            session,
-            action=AuditAction.STARTED,
-            entity_type=Interview.__tablename__,
-            entity_id=interview.id,
-            organisation_id=interview.organisation_id,
-        )
-    await _create_plan_items(session, plan)
-    await session.commit()
-    return plan
-
-
-# Writes during the call
-
-
-async def _check_references(
-    session: AsyncSession, interview: Interview, data: QuestionCreate
-) -> None:
-    plan, _ = _read_plan(interview)
-    if plan is None or data.round_id not in {round_.round_id for round_ in plan.rounds}:
-        raise UnknownReferenceError("round")
-    if data.agent_id not in {agent.agent_id for agent in plan.agents}:
-        raise UnknownReferenceError("agent")
-    if data.plan_item_id is not None:
-        item = await _get_plan_item(session, interview.id, data.plan_item_id)
-        if item is None:
-            raise UnknownReferenceError("plan item")
-    if data.parent_question_id is not None:
-        parent = await _get_question(session, interview.id, data.parent_question_id)
-        if parent is None:
-            raise UnknownReferenceError("parent question")
-
-
-async def _get_plan_item(
-    session: AsyncSession, interview_id: str, plan_item_id: str, *, lock: bool = False
-) -> InterviewPlanItem | None:
-    query = select(InterviewPlanItem).where(
-        InterviewPlanItem.interview_id == interview_id,
-        InterviewPlanItem.plan_item_id == plan_item_id,
-        InterviewPlanItem.deleted_at.is_(None),
-    )
-    return await session.scalar(query.with_for_update() if lock else query)
-
-
-async def _get_question(
-    session: AsyncSession, interview_id: str, question_id: str, *, lock: bool = False
-) -> VoiceQuestion | None:
-    query = select(VoiceQuestion).where(
-        VoiceQuestion.id == question_id,
-        VoiceQuestion.interview_id == interview_id,
-        VoiceQuestion.deleted_at.is_(None),
-    )
-    return await session.scalar(query.with_for_update() if lock else query)
-
-
-async def save_question(
-    session: AsyncSession, interview_id: str, data: QuestionCreate
-) -> None:
-    locked = await _lock_attempt(session, interview_id)
-    interview = await _get_interview(session, interview_id)
-    await _check_references(session, interview, data)
-    row = data.model_dump(exclude={"question_id"})
-    row |= {"id": data.question_id, "interview_id": interview_id}
-    await _insert_once(session, VoiceQuestion, interview_id, [row])
-    if locked is not None and _takes_speech(locked[0]):
-        await _copy_question(session, interview_id, locked[0], data)
-    await session.commit()
-
-
-async def _copy_question(
-    session: AsyncSession, interview_id: str, attempt: Attempt, data: QuestionCreate
-) -> None:
-    """Add the question to the interview round, where answers are marked."""
-    question = await _get_question(session, interview_id, data.question_id)
-    # A repeated request finds its turn
-    if question is None or question.turn_id is not None:
-        return
-    if data.parent_question_id is not None:
-        parent = await _get_question(session, interview_id, data.parent_question_id)
-        if parent is not None and parent.turn_id is not None:
-            question.turn_id = await interview_service.add_spoken_follow_up(
-                session, attempt, parent.turn_id, body=data.text, asked_at=data.asked_at
-            )
-    elif data.plan_item_id is not None:
-        question.turn_id = await interview_service.add_spoken_question(
-            session,
-            attempt,
-            await _get_application(session, attempt),
-            key=data.plan_item_id,
-            asked_at=data.asked_at,
-        )
-    elif data.source == QuestionSource.PROBE:
-        question.turn_id = await _copy_extra_question(session, attempt, data)
-
-
-async def _copy_extra_question(
-    session: AsyncSession, attempt: Attempt, data: QuestionCreate
-) -> str | None:
-    """A question that AI made up in the call, about the skill HR chose for this part."""
-    role = find_section_role(attempt.id, data.round_id)
-    if role is None:
-        return None
-    step = await session.get_one(CampaignStep, attempt.step_id)
-    leads = round_utils.read_interview_setup(step).interviewers
-    wanted = next(
-        (lead.extra_question_skill for lead in leads if lead.role == role), ""
-    )
-    skills = await campaign_service.list_job_skills(session, step.campaign_job_id)
-    skill_id = next((skill.id for skill in skills if skill.name == wanted), None)
-    if skill_id is None:
-        return None
-    return await interview_service.add_extra_question(
-        session,
-        attempt,
-        asked_by=role,
-        skill_id=skill_id,
-        body=data.text,
-        asked_at=data.asked_at,
     )
 
 
-async def save_answer(
-    session: AsyncSession, interview_id: str, question_id: str, data: AnswerUpdate
-) -> None:
-    """Save the answer. A later part of it arrives as a new, longer text."""
-    locked = await _lock_attempt(session, interview_id)
-    await _get_interview(session, interview_id)
-    question = await _get_question(session, interview_id, question_id, lock=True)
-    if question is None:
-        raise QuestionNotFoundError
-    # A delayed retry of an earlier part must not replace the longer answer
-    if question.answered_at is None or question.answered_at <= data.answered_at:
-        question.answer_text = data.answer_text
-        question.answered_at = data.answered_at
-        question.mark_updated(None)
-        if locked is not None and _takes_speech(locked[0]):
-            attempt_service.note_contact(locked[0], datetime.now(UTC))
-            if question.turn_id is not None:
-                await interview_service.save_spoken_answer(
-                    session, question.turn_id, data.answer_text, data.answered_at
-                )
-        await session.commit()
+# Invitations, for the hiring team
 
 
-async def save_plan_item(
-    session: AsyncSession, interview_id: str, plan_item_id: str, data: PlanItemUpdate
-) -> None:
-    await _get_interview(session, interview_id)
-    item = await _get_plan_item(session, interview_id, plan_item_id, lock=True)
-    if item is None:
-        raise PlanItemNotFoundError
-    item.status = data.status
-    item.mark_updated(None)
-    await session.commit()
-
-
-async def save_turns(
-    session: AsyncSession, interview_id: str, turns: list[TurnCreate]
-) -> None:
-    await _get_interview(session, interview_id)
-    rows = [
-        turn.model_dump(exclude={"turn_id"})
-        | {"id": turn.turn_id, "interview_id": interview_id}
-        for turn in turns
-    ]
-    await _insert_once(session, TranscriptTurn, interview_id, rows)
-    await session.commit()
-
-
-async def save_event(
-    session: AsyncSession, interview_id: str, data: EventCreate
-) -> None:
-    await _get_interview(session, interview_id)
-    row = data.model_dump(exclude={"event_id"})
-    row |= {"id": data.event_id, "interview_id": interview_id}
-    await _insert_once(session, InterviewEvent, interview_id, [row])
-    await session.commit()
-
-
-async def complete_interview(
-    session: AsyncSession, interview_id: str, data: InterviewComplete
-) -> None:
-    """End the call. The first result stays. The end of the round starts the marking."""
-    locked = await _lock_attempt(session, interview_id)
-    interview = await _get_interview(session, interview_id, lock=True)
-    if interview.status in ENDED_STATUSES:
-        return
-    interview.status = InterviewStatus(data.status)
-    interview.end_reason = data.end_reason
-    interview.ended_at = data.ended_at
-    interview.latency_summary = data.latency_summary.model_dump()
-    interview.mark_updated(None)
-    audit_service.record_event(
-        session,
-        action=AuditAction.ENDED,
-        entity_type=Interview.__tablename__,
-        entity_id=interview.id,
-        organisation_id=interview.organisation_id,
-        after={"status": data.status, "end_reason": data.end_reason},
-    )
-    if locked is not None and _takes_speech(locked[0]):
-        await _end_round(session, *locked, data.end_reason)
-    await session.commit()
-
-
-async def _end_round(
-    session: AsyncSession, attempt: Attempt, step: CampaignStep, reason: EndReason
-) -> None:
-    """After a lost call or an error the round stays open, so the candidate can return."""
-    if reason in (EndReason.CANDIDATE_LEFT, EndReason.ERROR):
-        return
-    if reason == EndReason.CANDIDATE_PAUSED:
-        # Only a person can offer another day
-        attempt_service.stop_session(attempt)
-        return
-    submitted_by = (
-        SubmittedBy.TIME if reason == EndReason.TIME_UP else SubmittedBy.CANDIDATE
-    )
-    await attempt_service.finish_attempt(session, attempt, step, submitted_by)
-
-
-# Voice session
-
-
-async def _open_voice_session(interview_id: str, room: str) -> VoiceSessionRead:
-    await livekit_client.open_room_with_agent(
-        room, json.dumps({"interview_id": interview_id})
-    )
-    return VoiceSessionRead(
-        url=livekit_settings.LIVEKIT_URL,
-        token=livekit_client.create_join_token(room, CANDIDATE_IDENTITY),
-        room=room,
+async def _read_invitation(
+    session: AsyncSession, application: Application, invitation: InterviewInvitation
+) -> InvitationRead:
+    step = await _get_step(session, application)
+    window = await interview_service.get_window(session, application.id)
+    times = _get_times(invitation, application, step, window)
+    latest = await _find_current(session, invitation)
+    state = _find_state(times, latest, datetime.now(UTC))
+    return InvitationRead(
+        id=invitation.id,
+        state=state or InvitationState.FINISHED,
+        starts_at=times.starts_at,
+        ends_at=times.ends_at,
+        time_zone=times.time_zone,
+        minutes=times.minutes,
+        recording_mode=RecordingMode(invitation.recording_mode),
+        questions=[InvitationQuestion.model_validate(q) for q in invitation.questions],
+        consented_at=invitation.consent_at,
+        # A later time from the team makes the invitation usable again
+        is_no_show=invitation.no_show_at is not None and state is None,
     )
 
 
-async def start_voice_session(
-    session: AsyncSession, interview_id: str
-) -> VoiceSessionRead:
-    """Let the candidate join the call. The caller checks who may join this interview.
-
-    Calling it again returns a new token for the same room, and never a second agent.
-    """
-    interview = await _get_interview(session, interview_id)
-    # A real candidate joins only with their own session
-    if interview.attempt_id is not None:
-        raise InterviewNotFoundError
-    if interview.status in ENDED_STATUSES:
-        raise InterviewEndedError
-    # Ends the transaction, so the database connection is free while LiveKit answers
-    await session.commit()
-    return await _open_voice_session(interview_id, f"{ROOM_PREFIX}{interview_id}")
-
-
-async def start_candidate_session(
-    session: AsyncSession, candidate: CandidateContext, attempt_id: str
-) -> VoiceSessionRead:
-    """Let a candidate speak their interview round, or join the call again."""
-    attempt, step = await attempt_service.get_own_attempt(
-        session, candidate, attempt_id, for_update=True
-    )
-    if step.kind != StepKind.INTERVIEW:
-        raise NotFoundError
-    if attempt.state == AttemptState.SUBMITTED:
-        raise InterviewFinishedError
-    if candidate.application.text_only:
-        raise ModeNotAvailableError
+async def _choose_times(
+    session: AsyncSession, application: Application, data: InvitationCreate
+) -> tuple[CampaignStep | None, _Times]:
     now = datetime.now(UTC)
-    attempt_service.note_contact(attempt, now)
-    if attempt.state == AttemptState.NEEDS_TEAM:
-        # The team must see that it stopped
-        await session.commit()
-        raise InterviewStoppedError
-    if (attempt.deadline_at - now).total_seconds() < MIN_CALL_SECONDS:
-        raise InterviewTimeUpError
-    if not await interview_service.list_open_questions(
-        session, candidate.application, attempt.id
-    ):
-        raise AllAnsweredError
-
-    attempt.mode = AttemptMode.VOICE
-    interview_id = await session.scalar(
-        select(Interview.id)
-        .where(
-            Interview.attempt_id == attempt.id,
-            Interview.status.not_in(ENDED_STATUSES),
-            Interview.deleted_at.is_(None),
+    if application.campaign_job_id is not None:
+        step = await _get_step(session, application)
+        if step is None:
+            raise VoiceConflictError(VoiceMessage.NO_STEP, "no_step")
+        if application.stage != Stage.INTERVIEW:
+            raise VoiceConflictError(VoiceMessage.NOT_IN_INTERVIEW, "wrong_stage")
+        if data.starts_at is not None or data.minutes is not None:
+            raise VoiceConflictError(VoiceMessage.OWN_TIME, "own_time")
+        window = await interview_service.get_window(session, application.id)
+        if window is None or window.ends_at <= now:
+            raise VoiceConflictError(VoiceMessage.TIME_NEEDED, "time_needed")
+        return step, _Times(
+            window.starts_at, window.ends_at, window.time_zone, step.minutes
         )
-        .limit(1)
+    if data.starts_at is None or data.ends_at is None:
+        raise VoiceConflictError(VoiceMessage.TIMES_REQUIRED, "times_required")
+    if data.ends_at <= data.starts_at or data.ends_at <= now:
+        raise VoiceConflictError(VoiceMessage.WRONG_ORDER, "wrong_order")
+    if data.ends_at - data.starts_at > MAX_WINDOW:
+        raise VoiceConflictError(VoiceMessage.TOO_LONG, "too_long")
+    return None, _Times(
+        data.starts_at,
+        data.ends_at,
+        data.time_zone,
+        data.minutes or DEFAULT_MINUTES,
     )
-    if interview_id is None:
-        interview_id = generate_id()
-        interview = Interview(
-            id=interview_id,
-            organisation_id=candidate.application.organisation_id,
-            attempt_id=attempt.id,
-            status=InterviewStatus.SCHEDULED,
-        )
-        interview.mark_created(None)
-        session.add(interview)
-    room = f"{ROOM_PREFIX}{interview_id}"
-    recording_key = None
-    if (
-        attempt.recording_allowed
-        and round_utils.read_interview_setup(step).record_audio
-        and storage_settings.is_configured
-    ):
-        recording_key = await _claim_recording(session, interview_id)
-    # Ends the transaction, so the database connection is free while LiveKit answers
-    await session.commit()
-    voice_session = await _open_voice_session(interview_id, room)
-    if recording_key is not None:
-        await _start_recording(session, interview_id, room, recording_key)
-    return voice_session
 
 
-# Recording
-
-
-async def _claim_recording(session: AsyncSession, interview_id: str) -> str | None:
-    """Reserve the recording of a call. The lock on the attempt keeps it to one."""
-    await session.flush()
-    interview = await _get_interview(session, interview_id, lock=True)
-    if interview.recording_status is not None:
-        return None
-    interview.recording_status = RecordingStatus.RECORDING
-    interview.recording_key = RECORDING_KEY.format(
-        organisation_id=interview.organisation_id, interview_id=interview_id
-    )
-    interview.mark_updated(None)
-    return interview.recording_key
-
-
-async def _start_recording(
-    session: AsyncSession, interview_id: str, room: str, key: str
+async def _check_questions(
+    session: AsyncSession, application: Application, data: InvitationCreate
 ) -> None:
-    """The interview goes on when the recording cannot start."""
-    try:
-        recording_id = await livekit_client.start_recording(room, key)
-        values: dict[str, Any] = {"recording_id": recording_id}
-    except AppError:
-        logger.warning("Interview %s is not recorded", interview_id)
-        values = {"recording_status": RecordingStatus.FAILED, "recording_key": None}
-    await session.execute(
-        update(Interview).where(Interview.id == interview_id).values(**values)
-    )
-    await session.commit()
-
-
-async def refresh_recording(session: AsyncSession, interview_id: str) -> None:
-    """Ask LiveKit if a recording is finished. Commits, and keeps no transaction open."""
-    recording_id = await session.scalar(
-        select(Interview.recording_id).where(
-            Interview.id == interview_id,
-            Interview.recording_status == RecordingStatus.RECORDING,
+    """Marks belong to a skill, so each question needs one that the job has."""
+    if application.campaign_job_id is not None:
+        rows = await campaign_service.list_job_skills(
+            session, application.campaign_job_id
         )
-    )
-    await session.commit()
-    if recording_id is None:
-        return
-    try:
-        state = await livekit_client.read_recording(recording_id)
-    except AppError:
-        # Asked again the next time
-        return
-    if state is not None and state.is_running:
-        return
-    values: dict[str, Any] = {"recording_status": RecordingStatus.FAILED}
-    if state is not None and state.has_file:
-        values = {
-            "recording_status": RecordingStatus.READY,
-            "recording_started_at": state.started_at,
-            "recording_seconds": state.seconds,
-        }
-    await session.execute(
-        update(Interview)
-        .where(
-            Interview.id == interview_id,
-            Interview.recording_status == RecordingStatus.RECORDING,
+        names = {row.name.lower() for row in rows}
+    else:
+        found = await session.scalars(
+            select(JobSkill.name).where(
+                JobSkill.job_id == application.job_id, JobSkill.deleted_at.is_(None)
+            )
         )
-        .values(**values)
-        .execution_options(synchronize_session=False)
-    )
-    await session.commit()
+        names = {name.lower() for name in found}
+    if not names:
+        raise VoiceConflictError(VoiceMessage.NO_SKILLS, "no_skills")
+    if any(question.skill.lower() not in names for question in data.questions):
+        raise VoiceConflictError(VoiceMessage.UNKNOWN_SKILL, "unknown_skill")
 
 
-# What the team reads
-
-
-async def _get_attempt_of(
-    session: AsyncSession, context: AuthContext, application_id: str, attempt_id: str
-) -> tuple[Application, Attempt]:
-    application = await candidate_service.get_application(
-        session, context, application_id
-    )
-    attempt = await session.scalar(
-        select(Attempt).where(
-            Attempt.id == attempt_id,
-            Attempt.application_id == application.id,
-            Attempt.deleted_at.is_(None),
-        )
-    )
-    if attempt is None:
-        raise NotFoundError
-    return application, attempt
-
-
-def _record_opened(
+async def create_invitation(
     session: AsyncSession,
     context: AuthContext,
     application_id: str,
-    action: AuditAction,
-    attempt_id: str,
-) -> None:
-    audit_service.record_event(
+    data: InvitationCreate,
+) -> InvitationCreated:
+    """Make a link and a code. An earlier invitation stops working."""
+    application = await candidate_service.get_application(
+        session, context, application_id, for_update=True
+    )
+    if application.withdrawn_at is not None or application.stage in FINAL_STAGES:
+        raise VoiceConflictError(VoiceMessage.CLOSED, "closed")
+    if application.text_only:
+        raise VoiceConflictError(VoiceMessage.TEXT_ONLY, "text_only")
+    latest = await _find_latest_session(session, application.id)
+    if latest is not None and latest[0].status in RUNNING_STATUSES:
+        raise VoiceConflictError(VoiceMessage.RUNNING, "running")
+    step, times = await _choose_times(session, application, data)
+    await _check_questions(session, application, data)
+
+    now = datetime.now(UTC)
+    actor_id = context.user.id
+    previous = await _active_invitation(session, application.id)
+    if previous is not None:
+        previous.revoked_at = now
+        previous.mark_updated(actor_id)
+    if step is None and latest is not None:
+        # Nobody else can close a stopped interview that belongs to no campaign
+        stopped = await session.get(Attempt, latest[1].id, with_for_update=True)
+        if stopped is not None and stopped.state != AttemptState.SUBMITTED:
+            _submit_direct(session, application, stopped, SubmittedBy.TEAM)
+    await session.flush()
+
+    token = auth_utils.create_link_token()
+    invitation = InterviewInvitation(
+        id=generate_id(),
+        application_id=application.id,
+        step_id=step.id if step else None,
+        token_hash=auth_utils.hash_token(token),
+        starts_at=times.starts_at,
+        ends_at=times.ends_at,
+        time_zone=times.time_zone,
+        minutes=times.minutes,
+        recording_mode=data.recording_mode,
+        questions=[question.model_dump(mode="json") for question in data.questions],
+    )
+    invitation.mark_created(actor_id)
+    code = await _save_with_code(session, invitation)
+    record_event(
         session,
-        action=action,
-        entity_type=Application.__tablename__,
-        entity_id=application_id,
-        organisation_id=context.organisation_id,
-        actor_id=context.user.id,
+        action=AuditAction.INVITED,
+        entity_type="application",
+        entity_id=application.id,
+        organisation_id=application.organisation_id,
+        actor_id=actor_id,
         actor_label=context.user.name,
-        after={"attempt_id": attempt_id},
+        after={"invitation_id": invitation.id, "recording": data.recording_mode},
     )
-
-
-async def read_transcript(
-    session: AsyncSession, context: AuthContext, application_id: str, attempt_id: str
-) -> TranscriptRead:
-    """Everything that was said in the voice calls of one try."""
-    await _get_attempt_of(session, context, application_id, attempt_id)
-    open_recordings = await session.scalars(
-        select(Interview.id).where(
-            Interview.attempt_id == attempt_id,
-            Interview.recording_status == RecordingStatus.RECORDING,
-            Interview.status.in_(ENDED_STATUSES),
-            Interview.deleted_at.is_(None),
-        )
-    )
-    for interview_id in open_recordings.all():
-        await refresh_recording(session, interview_id)
-
-    application, attempt = await _get_attempt_of(
-        session, context, application_id, attempt_id
-    )
-    calls = list(
-        await session.scalars(
-            select(Interview)
-            .where(Interview.attempt_id == attempt_id, Interview.deleted_at.is_(None))
-            .order_by(Interview.created_at, Interview.id)
-            .execution_options(populate_existing=True)
-        )
-    )
-    turns: dict[str, list[TranscriptTurn]] = {}
-    for turn in await session.scalars(
-        select(TranscriptTurn)
-        .where(
-            TranscriptTurn.interview_id.in_([call.id for call in calls]),
-            TranscriptTurn.deleted_at.is_(None),
-        )
-        .order_by(TranscriptTurn.started_at, TranscriptTurn.seq)
-    ):
-        turns.setdefault(turn.interview_id, []).append(turn)
-    # The newest plan can leave out interviewers who had already finished
-    names = {
-        agent["agent_id"]: agent["display_name"]
-        for call in calls
-        for agent in (call.live_plan or {}).get("agents", [])
-    }
-
-    def read_line(turn: TranscriptTurn, second_zero: datetime) -> TranscriptLine:
-        role = find_agent_role(attempt_id, turn.agent_id)
-        is_candidate = turn.speaker == Speaker.CANDIDATE
-        interviewer = names.get(turn.agent_id or "") or (
-            STARTERS[role][0] if role else "Interviewer"
-        )
-        return TranscriptLine(
-            id=turn.id,
-            speaker=Speaker(turn.speaker),
-            name=application.name if is_candidate else interviewer,
-            asked_by=None if is_candidate else role,
-            text=turn.text,
-            interrupted=turn.interrupted,
-            started_at=turn.started_at,
-            offset_seconds=max(0, int((turn.started_at - second_zero).total_seconds())),
-        )
-
-    result = TranscriptRead(
-        attempt_id=attempt_id,
-        recording_allowed=attempt.recording_allowed,
-        calls=[
-            CallRead(
-                id=call.id,
-                started_at=call.started_at,
-                ended_at=call.ended_at,
-                end_reason=EndReason(call.end_reason) if call.end_reason else None,
-                recording=RecordingRead(
-                    status=RecordingStatus(call.recording_status),
-                    seconds=call.recording_seconds,
-                )
-                if call.recording_status
-                else None,
-                lines=[
-                    read_line(
-                        turn,
-                        call.recording_started_at or call.started_at or turn.started_at,
-                    )
-                    for turn in turns.get(call.id, [])
-                ],
-            )
-            for call in calls
-            # Never connected
-            if call.started_at is not None
-        ],
-    )
-    _record_opened(
-        session, context, application_id, AuditAction.TRANSCRIPT_OPENED, attempt_id
+    url = auth_utils.build_link(INVITATION_PATH, token)
+    result = InvitationCreated(
+        invitation=await _read_invitation(session, application, invitation),
+        url=url,
+        code=code,
     )
     await session.commit()
     return result
 
 
-async def create_recording_link(
-    session: AsyncSession,
-    context: AuthContext,
-    application_id: str,
-    attempt_id: str,
-    call_id: str,
-) -> RecordingLink:
-    await _get_attempt_of(session, context, application_id, attempt_id)
-    await refresh_recording(session, call_id)
+async def _save_with_code(
+    session: AsyncSession, invitation: InterviewInvitation
+) -> str:
+    for attempt in range(1, CODE_TRIES + 1):
+        code = create_code()
+        invitation.code_hash = hash_code(code)
+        try:
+            async with session.begin_nested():
+                session.add(invitation)
+            return code
+        except IntegrityError:
+            # Someone else has this code
+            if attempt == CODE_TRIES:
+                raise
+    raise AssertionError("unreachable")
+
+
+async def read_invitation(
+    session: AsyncSession, context: AuthContext, application_id: str
+) -> InvitationResult:
+    application = await candidate_service.get_application(
+        session, context, application_id
+    )
+    invitation = await _active_invitation(session, application.id)
+    return InvitationResult(
+        invitation=(
+            await _read_invitation(session, application, invitation)
+            if invitation
+            else None
+        )
+    )
+
+
+async def revoke_invitation(
+    session: AsyncSession, context: AuthContext, application_id: str
+) -> None:
+    application = await candidate_service.get_application(
+        session, context, application_id, for_update=True
+    )
+    invitation = await _active_invitation(session, application.id)
+    if invitation is None:
+        raise NotFoundError
+    latest = await _find_latest_session(session, application.id)
+    if latest is not None and latest[0].status in RUNNING_STATUSES:
+        raise VoiceConflictError(VoiceMessage.RUNNING, "running")
+    invitation.revoked_at = datetime.now(UTC)
+    invitation.mark_updated(context.user.id)
+    record_event(
+        session,
+        action=AuditAction.REVOKED,
+        entity_type="application",
+        entity_id=application.id,
+        organisation_id=application.organisation_id,
+        actor_id=context.user.id,
+        actor_label=context.user.name,
+        after={"invitation_id": invitation.id},
+    )
+    await session.commit()
+
+
+# The candidate
+
+
+async def open_invitation(
+    session: AsyncSession, *, token: str | None, code: str | None
+) -> str:
+    """Return the ID of the invitation that belongs to a valid link or code."""
+    if token is not None:
+        match = InterviewInvitation.token_hash == auth_utils.hash_token(token)
+    else:
+        match = InterviewInvitation.code_hash == hash_code(code or "")
+    invitation = await session.scalar(
+        select(InterviewInvitation)
+        .where(match, InterviewInvitation.deleted_at.is_(None))
+        # A code that was withdrawn can belong to a newer invitation too
+        .order_by(
+            InterviewInvitation.revoked_at.is_not(None),
+            InterviewInvitation.created_at.desc(),
+        )
+        .limit(1)
+    )
+    if invitation is None:
+        raise InvitationNotValidError(VoiceMessage.CODE_NOT_VALID, "not_found")
+    if invitation.revoked_at is not None:
+        raise InvitationNotValidError(VoiceMessage.WITHDRAWN, "revoked")
+    candidate = await load_candidate(session, invitation.id)
+    window = await interview_service.get_window(session, candidate.application.id)
+    times = _get_times(invitation, candidate.application, candidate.step, window)
+    latest = await _find_current(session, invitation)
+    if _find_state(times, latest, datetime.now(UTC)) is None:
+        raise InvitationNotValidError(VoiceMessage.EXPIRED, "expired")
+    return invitation.id
+
+
+async def load_candidate(session: AsyncSession, invitation_id: str) -> VoiceCandidate:
+    """Only the invitation they opened counts, so a replaced one lets nobody in."""
     row = (
         await session.execute(
-            select(Interview.recording_status, Interview.recording_key).where(
-                Interview.id == call_id,
-                Interview.attempt_id == attempt_id,
-                Interview.deleted_at.is_(None),
+            select(Application, Organisation, Campaign, InterviewInvitation)
+            .join(Organisation, Organisation.id == Application.organisation_id)
+            .outerjoin(Campaign, Campaign.id == Application.campaign_id)
+            .join(
+                InterviewInvitation,
+                InterviewInvitation.application_id == Application.id,
+            )
+            .where(
+                InterviewInvitation.id == invitation_id,
+                Application.deleted_at.is_(None),
+                Application.withdrawn_at.is_(None),
+                Organisation.deleted_at.is_(None),
+                Organisation.status == OrganisationStatus.ACTIVE,
+                or_(Application.campaign_id.is_(None), Campaign.deleted_at.is_(None)),
+                InterviewInvitation.revoked_at.is_(None),
+                InterviewInvitation.deleted_at.is_(None),
             )
         )
     ).one_or_none()
-    if row is None or row.recording_status is None:
-        raise NoRecordingError
-    if row.recording_status == RecordingStatus.RECORDING:
-        raise RecordingNotReadyError
-    if row.recording_status != RecordingStatus.READY or not row.recording_key:
-        raise NoRecordingError
-    _record_opened(
-        session, context, application_id, AuditAction.RECORDING_OPENED, attempt_id
+    if row is None:
+        raise NoInvitationError
+    application = row[0]
+    return VoiceCandidate(
+        application=application,
+        organisation=row[1],
+        campaign=row[2],
+        step=await _get_step(session, application),
+        invitation=row[3],
+    )
+
+
+def _campaign_context(candidate: VoiceCandidate) -> CandidateContext | None:
+    if candidate.campaign is None:
+        return None
+    return CandidateContext(
+        application=candidate.application,
+        campaign=candidate.campaign,
+        organisation=candidate.organisation,
+    )
+
+
+async def get_info(session: AsyncSession, candidate: VoiceCandidate) -> InterviewInfo:
+    application, invitation = candidate.application, candidate.invitation
+    window = await interview_service.get_window(session, application.id)
+    times = _get_times(invitation, application, candidate.step, window)
+    latest = await _find_current(session, invitation)
+    now = datetime.now(UTC)
+    mode = _get_recording_mode(invitation, application)
+    title = await session.scalar(select(Job.title).where(Job.id == application.job_id))
+    personas = await plan_service.load_personas(session, candidate.step)
+    if latest is not None and latest[0].status in RUNNING_STATUSES:
+        # What they agreed to does not change any more
+        mode = RecordingMode(latest[0].recording_mode)
+    return InterviewInfo(
+        state=_find_state(times, latest, now) or InvitationState.FINISHED,
+        first_name=first_name(application.name),
+        company=candidate.organisation.name,
+        job_title=title or "",
+        minutes=times.minutes,
+        starts_at=times.starts_at,
+        ends_at=times.ends_at,
+        waiting_room_at=times.starts_at - EARLY_ARRIVAL,
+        time_zone=times.time_zone,
+        server_now=now,
+        recording_mode=mode,
+        interviewers=[
+            InterviewerIntro(name=persona.name, role=persona.role)
+            for persona in personas
+        ],
+        consent=await _read_consent(session, candidate, mode),
+        next_steps=NEXT_STEPS,
+    )
+
+
+async def _read_consent(
+    session: AsyncSession, candidate: VoiceCandidate, mode: RecordingMode
+) -> ConsentRead:
+    data_notice = monitoring_notice = None
+    context = _campaign_context(candidate)
+    if candidate.application.data_notice_accepted_at is None:
+        retention = await session.scalar(
+            select(OrganisationSettings.retention_days).where(
+                OrganisationSettings.organisation_id == candidate.organisation.id,
+                OrganisationSettings.deleted_at.is_(None),
+            )
+        )
+        data_notice = build_data_notice(
+            organisation_name=candidate.organisation.name,
+            retention_days=retention,
+            has_interview=True,
+        )
+    if context is not None and candidate.step is not None:
+        notice = await attempt_service.get_notice(session, context, candidate.step.id)
+        monitoring_notice = None if notice.accepted else notice.notice
+    is_accepted = candidate.invitation.consent_version == CONSENT_VERSION
+    return ConsentRead(
+        is_needed=not is_accepted
+        or data_notice is not None
+        or monitoring_notice is not None,
+        version=CONSENT_VERSION,
+        notice=build_consent_notice(mode),
+        data_notice=data_notice,
+        monitoring_notice=monitoring_notice,
+    )
+
+
+async def accept_consent(
+    session: AsyncSession, candidate: VoiceCandidate, data: ConsentCreate
+) -> None:
+    """Save the agreement. Without it no session, and so no recording, can start."""
+    if data.version != CONSENT_VERSION:
+        raise VoiceConflictError(VoiceMessage.CONSENT_CHANGED, "consent_changed")
+    context = _campaign_context(candidate)
+    if context is not None and candidate.step is not None:
+        if data.monitoring_version is not None:
+            await attempt_service.accept_notice(
+                session, context, candidate.step.id, data.monitoring_version
+            )
+        await portal_service.accept_data_notice(session, context)
+    now = datetime.now(UTC)
+    application = await session.scalar(
+        select(Application)
+        .where(
+            Application.id == candidate.application.id,
+            Application.withdrawn_at.is_(None),
+            Application.deleted_at.is_(None),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    invitation = await session.get(
+        InterviewInvitation, candidate.invitation.id, populate_existing=True
+    )
+    if application is None or invitation is None or invitation.revoked_at is not None:
+        raise NoInvitationError
+    if application.data_notice_accepted_at is None:
+        application.data_notice_accepted_at = now
+        application.mark_updated(None)
+    if invitation.consent_version != CONSENT_VERSION:
+        invitation.consent_at = now
+        invitation.consent_version = CONSENT_VERSION
+        invitation.consent_recording = _get_recording_mode(invitation, application)
+        invitation.mark_updated(None)
+        record_event(
+            session,
+            action=AuditAction.CONSENTED,
+            entity_type="application",
+            entity_id=application.id,
+            organisation_id=application.organisation_id,
+            actor_label=CANDIDATE_ACTOR,
+            after={
+                "invitation_id": invitation.id,
+                "version": CONSENT_VERSION,
+                "recording": invitation.consent_recording,
+            },
+        )
+    await session.commit()
+
+
+# Joining
+
+
+async def join(session: AsyncSession, candidate: VoiceCandidate) -> JoinDetails:
+    """Create the session on the first join, and give back the same one after that."""
+    if candidate.invitation.consent_version != CONSENT_VERSION:
+        raise VoiceConflictError(VoiceMessage.CONSENT_NEEDED, "consent_needed")
+    voice, is_new = await _find_or_create(session, candidate)
+    now = datetime.now(UTC)
+    session_id, room = voice.id, voice.room
+    needs_agent = voice.lease_expires_at is None or voice.lease_expires_at < now
+    # Ends the transaction, so none is open while LiveKit is called
+    await session.commit()
+    if needs_agent:
+        await livekit_client.open_room_with_agent(
+            room, json.dumps({"interview_id": session_id})
+        )
+    return JoinDetails(
+        session_id=session_id,
+        url=livekit_settings.LIVEKIT_URL,
+        token=livekit_client.create_join_token(room, f"candidate-{session_id}"),
+        is_new=is_new,
+    )
+
+
+async def _find_or_create(
+    session: AsyncSession, candidate: VoiceCandidate
+) -> tuple[VoiceSession, bool]:
+    application = candidate.application
+    latest = await _find_current(session, candidate.invitation)
+    if latest is not None:
+        voice, attempt = latest
+        if voice.status in RUNNING_STATUSES:
+            return voice, False
+        if attempt.state in (AttemptState.OPEN, AttemptState.DROPPED):
+            return await _revive(session, voice.id), False
+        if attempt.state == AttemptState.NEEDS_TEAM:
+            raise VoiceConflictError(VoiceMessage.STOPPED, "stopped")
+    window = await interview_service.get_window(session, application.id)
+    times = _get_times(candidate.invitation, application, candidate.step, window)
+    now = datetime.now(UTC)
+    state = _find_state(times, latest, now)
+    if state == InvitationState.UPCOMING:
+        raise VoiceConflictError(VoiceMessage.TOO_EARLY, "too_early")
+    if state == InvitationState.FINISHED:
+        raise VoiceConflictError(VoiceMessage.FINISHED, "finished")
+    if state is None:
+        raise VoiceConflictError(VoiceMessage.NOT_OPEN, "not_open")
+
+    context = _campaign_context(candidate)
+    if context is not None and candidate.step is not None:
+        attempt, _, is_new = await attempt_service.start_attempt(
+            session, context, candidate.step.id, AttemptMode.VOICE
+        )
+        if not is_new:
+            return await _get_running(session, attempt), False
+        if attempt.mode == AttemptMode.TEXT:
+            raise VoiceConflictError(VoiceMessage.TEXT_ONLY, "text_only")
+    else:
+        attempt, is_new = await _start_direct(session, candidate, times, now)
+        if not is_new:
+            return await _get_running(session, attempt), False
+    voice = await _create_session(session, candidate, attempt, times)
+    return voice, True
+
+
+async def _get_running(session: AsyncSession, attempt: Attempt) -> VoiceSession:
+    """The session of an attempt that another request started a moment ago."""
+    voice = await session.scalar(
+        select(VoiceSession).where(
+            VoiceSession.attempt_id == attempt.id, VoiceSession.deleted_at.is_(None)
+        )
+    )
+    if voice is None:
+        raise VoiceConflictError(VoiceMessage.STARTED_IN_WRITING, "started_in_writing")
+    return voice
+
+
+async def _revive(session: AsyncSession, session_id: str) -> VoiceSession:
+    """The team let the candidate go on, so the next agent uses the saved state."""
+    voice = await session.get(
+        VoiceSession, session_id, with_for_update=True, populate_existing=True
+    )
+    if voice is None:
+        raise NotFoundError
+    if voice.status not in RUNNING_STATUSES:
+        voice.status = SessionStatus.READY
+        voice.end_reason = None
+        voice.ended_at = None
+        voice.lease_expires_at = None
+        voice.evaluation_status = EvaluationStatus.NONE
+        voice.mark_updated(None)
+        attempt = await session.get(Attempt, voice.attempt_id, with_for_update=True)
+        if attempt is not None:
+            # Gives back the time that passed while they waited for the team
+            now = datetime.now(UTC)
+            attempt.deadline_at = now + (attempt.deadline_at - attempt.last_seen_at)
+            attempt.last_seen_at = now
+            attempt.state = AttemptState.OPEN
+            attempt.dropped_at = None
+            attempt.mark_updated(None)
+    return voice
+
+
+async def _start_direct(
+    session: AsyncSession, candidate: VoiceCandidate, times: _Times, now: datetime
+) -> tuple[Attempt, bool]:
+    """Start an interview that belongs to no campaign. It uses a credit like others."""
+    application = await session.scalar(
+        select(Application)
+        .where(
+            Application.id == candidate.application.id,
+            Application.withdrawn_at.is_(None),
+            Application.deleted_at.is_(None),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if application is None:
+        raise NoInvitationError
+    if application.stage in FINAL_STAGES or application.on_hold:
+        raise VoiceConflictError(VoiceMessage.NOT_OPEN, "not_open")
+    if application.text_only:
+        raise VoiceConflictError(VoiceMessage.TEXT_ONLY, "text_only")
+    # Again under the lock: a double click sends two requests
+    running = await session.scalar(
+        select(Attempt).where(
+            Attempt.application_id == application.id,
+            Attempt.state != AttemptState.SUBMITTED,
+            Attempt.deleted_at.is_(None),
+        )
+    )
+    if running is not None:
+        return running, False
+    last_number = await session.scalar(
+        select(func.max(Attempt.number)).where(
+            Attempt.application_id == application.id, Attempt.deleted_at.is_(None)
+        )
+    )
+    if not await billing_service.can_start_interview(
+        session, application.organisation_id, application.id
+    ):
+        raise VoiceConflictError(VoiceMessage.NO_CREDITS, "no_credits")
+    attempt = Attempt(
+        id=generate_id(),
+        application_id=application.id,
+        step_id=None,
+        number=(last_number or 0) + 1,
+        state=AttemptState.OPEN,
+        mode=AttemptMode.VOICE,
+        started_at=now,
+        deadline_at=now + timedelta(minutes=times.minutes),
+        last_seen_at=now,
+        warnings_explained=True,
+    )
+    attempt.mark_created(None)
+    session.add(attempt)
+    await session.flush()
+    await billing_service.use_credit(
+        session, application.organisation_id, application.id
+    )
+    record_event(
+        session,
+        action=STEP_STARTED_ACTION,
+        entity_type="application",
+        entity_id=application.id,
+        organisation_id=application.organisation_id,
+        actor_label=CANDIDATE_ACTOR,
+        after={"attempt_id": attempt.id, "number": attempt.number},
+    )
+    return attempt, True
+
+
+async def _create_session(
+    session: AsyncSession, candidate: VoiceCandidate, attempt: Attempt, times: _Times
+) -> VoiceSession:
+    session_id = generate_id()
+    mode = _get_recording_mode(candidate.invitation, candidate.application)
+    plan = await plan_service.build_plan(
+        session,
+        candidate.application,
+        PlanRequest(
+            interview_id=session_id,
+            minutes=times.minutes,
+            recording=mode,
+            questions=[
+                OwnQuestion(
+                    text=question["text"],
+                    skill=question["skill"],
+                    asked_by=question["asked_by"],
+                    is_practical=question["is_practical"],
+                )
+                for question in candidate.invitation.questions
+            ],
+        ),
+    )
+    values = plan.model_dump(mode="json")
+    voice = VoiceSession(
+        id=session_id,
+        organisation_id=candidate.application.organisation_id,
+        application_id=candidate.application.id,
+        attempt_id=attempt.id,
+        invitation_id=candidate.invitation.id,
+        room=f"interview-{session_id}",
+        status=SessionStatus.READY,
+        plan=values,
+        plan_hash=hashlib.sha256(
+            json.dumps(values, sort_keys=True).encode()
+        ).hexdigest(),
+        contract_version=plan.contract_version,
+        recording_mode=mode,
+        lease_epoch=0,
+        checkpoint_sequence=0,
+        evaluation_status=EvaluationStatus.NONE,
+    )
+    voice.mark_created(None)
+    session.add(voice)
+    await session.flush()
+    return voice
+
+
+# During and after the call, for the candidate
+
+
+def _names(voice: VoiceSession) -> dict[str, str]:
+    return {agent["agent_id"]: agent["display_name"] for agent in voice.plan["agents"]}
+
+
+async def _list_turns(session: AsyncSession, attempt_id: str) -> list[InterviewTurn]:
+    rows = await session.scalars(
+        select(InterviewTurn)
+        .where(
+            InterviewTurn.attempt_id == attempt_id, InterviewTurn.deleted_at.is_(None)
+        )
+        .order_by(InterviewTurn.position)
+    )
+    return list(rows)
+
+
+async def _list_chat(session: AsyncSession, session_id: str) -> list[ChatRead]:
+    rows = await session.scalars(
+        select(ChatMessage)
+        .where(ChatMessage.session_id == session_id, ChatMessage.deleted_at.is_(None))
+        .order_by(ChatMessage.sent_at, ChatMessage.id)
+    )
+    return [
+        ChatRead(
+            id=row.id,
+            sender=row.sender,
+            name=row.agent_name,
+            text=row.body,
+            is_code=row.is_code,
+            question_id=row.turn_id,
+            sent_at=row.sent_at,
+        )
+        for row in rows
+    ]
+
+
+async def read_state(session: AsyncSession, candidate: VoiceCandidate) -> SessionState:
+    """To show the call again after a reload. It has no marks and no expected points."""
+    now = datetime.now(UTC)
+    latest = await _find_latest_session(session, candidate.application.id)
+    if latest is None:
+        return SessionState(
+            session_id=None,
+            status=None,
+            end_reason=None,
+            is_saved=False,
+            questions=[],
+            chat=[],
+            server_now=now,
+        )
+    voice, attempt = latest
+    names = _names(voice)
+    return SessionState(
+        session_id=voice.id,
+        status=SessionStatus(voice.status),
+        end_reason=voice.end_reason,
+        is_saved=attempt.state == AttemptState.SUBMITTED,
+        questions=[
+            CandidateQuestionRead(
+                id=turn.id,
+                asked_by=names.get(turn.agent_id or "", ""),
+                text=turn.body,
+                is_answered=turn.answered_at is not None,
+            )
+            for turn in await _list_turns(session, attempt.id)
+        ],
+        chat=await _list_chat(session, voice.id),
+        server_now=now,
+    )
+
+
+async def save_browser_events(
+    session: AsyncSession, candidate: VoiceCandidate, data: BrowserEvents
+) -> None:
+    """Keep what the page noticed. It never changes the interview or a mark."""
+    latest = await _find_latest_session(session, candidate.application.id)
+    if latest is None or latest[0].status not in RUNNING_STATUSES:
+        return
+    voice = latest[0]
+    count = await session.scalar(
+        select(func.count())
+        .select_from(InterviewEvent)
+        .where(InterviewEvent.session_id == voice.id)
+    )
+    if (count or 0) + len(data.events) > MAX_EVENTS_PER_SESSION:
+        return
+    now = datetime.now(UTC)
+    rows = []
+    for event in data.events:
+        # Choosing a window to share always leaves the page for a moment
+        is_expected = event.is_sharing and event.kind != BrowserEvent.FULLSCREEN_LEFT
+        is_integrity = event.kind in INTEGRITY_EVENTS and not is_expected
+        rows.append(
+            {
+                "id": event.id,
+                "session_id": voice.id,
+                "type": "integrity" if is_integrity else "control",
+                "category": event.kind,
+                "detail": (
+                    f"For {event.seconds} seconds." if event.seconds is not None else ""
+                ),
+                # A wrong clock on their computer must not move it out of the interview
+                "happened_at": min(max(event.at, voice.created_at), now),
+            }
+        )
+    await session.execute(
+        insert(InterviewEvent)
+        .values(rows)
+        .on_conflict_do_nothing(index_elements=["id"])
     )
     await session.commit()
-    expires_at = datetime.now(UTC) + AUDIO_LINK_LIFETIME
-    return RecordingLink(
-        url=await storage_client.create_audio_link(row.recording_key),
-        expires_at=expires_at,
+
+
+async def end_by_candidate(session: AsyncSession, candidate: VoiceCandidate) -> None:
+    """The candidate leaves for good. The answers so far count. Safe to repeat."""
+    latest = await _find_latest_session(session, candidate.application.id)
+    if latest is None:
+        raise NotFoundError
+    voice = await lock_session(session, latest[0].id)
+    if voice is None or voice.status not in RUNNING_STATUSES:
+        return
+    room = voice.room
+    await end_session(
+        session,
+        voice,
+        status=SessionStatus.FINISHED,
+        end_reason=live_contract.EndReason.CANDIDATE_ENDED,
+    )
+    await session.commit()
+    await close_room(room)
+
+
+async def close_room(room: str) -> None:
+    """LiveKit also closes an empty room by itself, so a failure here is no problem."""
+    try:
+        await livekit_client.close_room(room)
+    except AppError as exc:
+        logger.warning("Room not closed: %s", type(exc).__name__)
+
+
+# Ending. The agent, the candidate and the worker all use this
+
+
+async def lock_session(session: AsyncSession, session_id: str) -> VoiceSession | None:
+    return await session.scalar(
+        select(VoiceSession)
+        .where(VoiceSession.id == session_id, VoiceSession.deleted_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
 
-async def start_fixture_session() -> VoiceSessionRead:
-    """Run the agent's sample interview in a room of its own. Nothing is read or saved."""
-    room = f"{ROOM_PREFIX}{FIXTURE_INTERVIEW}-{generate_id()}"
-    return await _open_voice_session(FIXTURE_INTERVIEW, room)
+# The candidate cannot help these, so a person decides how it goes on
+_NEEDS_TEAM = frozenset(
+    {
+        live_contract.EndReason.ERROR,
+        live_contract.EndReason.CANDIDATE_LEFT,
+        live_contract.EndReason.NO_SHOW,
+    }
+)
+
+
+async def end_session(
+    session: AsyncSession, voice: VoiceSession, *, status: str, end_reason: str
+) -> None:
+    """End a locked session once. Technical problems never look like a finished one."""
+    if voice.status not in RUNNING_STATUSES:
+        return
+    now = datetime.now(UTC)
+    if end_reason in _NEEDS_TEAM and status == SessionStatus.FINISHED:
+        status = SessionStatus.FAILED
+    voice.status = status
+    voice.end_reason = end_reason
+    voice.ended_at = now
+    voice.lease_expires_at = None
+    voice.mark_updated(None)
+    await recording_service.request_stop(session, voice.id)
+    attempt = await session.get(
+        Attempt, voice.attempt_id, with_for_update=True, populate_existing=True
+    )
+    if attempt is None:
+        raise NotFoundError
+    if status != SessionStatus.FINISHED:
+        if attempt.state != AttemptState.SUBMITTED:
+            attempt_service.stop_session(attempt)
+        return
+
+    await _reconcile_answers(session, voice)
+    if attempt.state != AttemptState.SUBMITTED:
+        submitted_by = (
+            SubmittedBy.TIME
+            if end_reason == live_contract.EndReason.TIME_UP
+            else SubmittedBy.CANDIDATE
+        )
+        step = await session.get(CampaignStep, attempt.step_id or "")
+        if step is not None:
+            await attempt_service.finish_attempt(session, attempt, step, submitted_by)
+        else:
+            application = await session.get(Application, voice.application_id)
+            if application is None:
+                raise NotFoundError
+            _submit_direct(session, application, attempt, submitted_by)
+    await queue_evaluation(session, voice, actor_id=None)
+
+
+def _submit_direct(
+    session: AsyncSession,
+    application: Application,
+    attempt: Attempt,
+    submitted_by: SubmittedBy,
+) -> None:
+    """Without a campaign there are no weights, so no marks: only the assessment."""
+    attempt.state = AttemptState.SUBMITTED
+    attempt.submitted_at = datetime.now(UTC)
+    attempt.submitted_by = submitted_by
+    attempt.mark_updated(None)
+    record_event(
+        session,
+        action=STEP_SUBMITTED_ACTION,
+        entity_type="application",
+        entity_id=application.id,
+        organisation_id=application.organisation_id,
+        actor_label=(
+            CANDIDATE_ACTOR if submitted_by == SubmittedBy.CANDIDATE else SYSTEM_ACTOR
+        ),
+        after={"attempt_id": attempt.id, "submitted_by": submitted_by},
+    )
+
+
+async def _reconcile_answers(session: AsyncSession, voice: VoiceSession) -> None:
+    """Fill an answer that was lost from the transcript, then close open questions."""
+    await session.flush()
+    said: dict[str, list[str]] = {}
+    lines = await session.scalars(
+        select(TranscriptLine)
+        .where(
+            TranscriptLine.session_id == voice.id,
+            TranscriptLine.speaker == "candidate",
+            TranscriptLine.turn_id.is_not(None),
+            TranscriptLine.deleted_at.is_(None),
+        )
+        .order_by(TranscriptLine.started_at)
+    )
+    for line in lines:
+        said.setdefault(line.turn_id or "", []).append(line.body)
+    now = datetime.now(UTC)
+    for turn in await _list_turns(session, voice.attempt_id):
+        if turn.answered_at is not None or turn.status == "unanswered":
+            continue
+        turn.answer = " ".join(said.get(turn.id, []))
+        turn.answered_at = now
+        turn.status = "answered" if turn.answer else "unanswered"
+        turn.mark_updated(None)
+    await session.flush()
+
+
+async def queue_evaluation(
+    session: AsyncSession, voice: VoiceSession, *, actor_id: str | None
+) -> None:
+    voice.evaluation_status = EvaluationStatus.PROCESSING
+    voice.mark_updated(actor_id)
+    await add_job(
+        session,
+        kind=EVALUATE_JOB,
+        subject_type=SESSION_SUBJECT,
+        subject_id=voice.id,
+        organisation_id=voice.organisation_id,
+        actor_id=actor_id,
+    )
+
+
+# Results, for the hiring team
+
+
+async def _get_session(
+    session: AsyncSession,
+    context: AuthContext,
+    session_id: str,
+    *,
+    for_update: bool = False,
+) -> VoiceSession:
+    query = select(VoiceSession).where(
+        VoiceSession.id == session_id,
+        VoiceSession.organisation_id == context.organisation_id,
+        VoiceSession.deleted_at.is_(None),
+    )
+    if for_update:
+        query = query.with_for_update()
+    voice = await session.scalar(query)
+    if voice is None:
+        raise NotFoundError
+    # Also checks that the candidate is assigned to this person
+    await candidate_service.get_application(session, context, voice.application_id)
+    return voice
+
+
+async def list_sessions(
+    session: AsyncSession, context: AuthContext, application_id: str
+) -> SessionList:
+    await candidate_service.get_application(session, context, application_id)
+    rows = await session.scalars(
+        select(VoiceSession)
+        .where(
+            VoiceSession.application_id == application_id,
+            VoiceSession.organisation_id == context.organisation_id,
+            VoiceSession.deleted_at.is_(None),
+        )
+        .order_by(VoiceSession.created_at)
+    )
+    return SessionList(items=[SessionRead.model_validate(row) for row in rows])
+
+
+async def read_transcript(
+    session: AsyncSession, context: AuthContext, session_id: str
+) -> TranscriptRead:
+    voice = await _get_session(session, context, session_id)
+    names = _names(voice)
+    lines = await session.scalars(
+        select(TranscriptLine)
+        .where(
+            TranscriptLine.session_id == voice.id, TranscriptLine.deleted_at.is_(None)
+        )
+        .order_by(TranscriptLine.started_at, TranscriptLine.seq)
+    )
+    result = TranscriptRead(
+        session=SessionRead.model_validate(voice),
+        questions=[
+            QuestionRead(
+                id=turn.id,
+                position=turn.position,
+                parent_id=turn.parent_id,
+                asked_by=names.get(turn.agent_id or "", ""),
+                origin=turn.origin,
+                skill=turn.skill_name,
+                text=turn.body,
+                answer=turn.answer,
+                status=turn.status,
+                asked_at=turn.asked_at,
+                answered_at=turn.answered_at,
+            )
+            for turn in await _list_turns(session, voice.attempt_id)
+        ],
+        lines=[
+            TranscriptLineRead(
+                id=line.id,
+                speaker=line.speaker,
+                name=line.agent_name,
+                text=line.body,
+                was_interrupted=line.was_interrupted,
+                started_at=line.started_at,
+                ended_at=line.ended_at,
+            )
+            for line in lines
+        ],
+        chat=await _list_chat(session, voice.id),
+    )
+    record_event(
+        session,
+        action=AuditAction.TRANSCRIPT_OPENED,
+        entity_type="application",
+        entity_id=voice.application_id,
+        organisation_id=voice.organisation_id,
+        actor_id=context.user.id,
+        actor_label=context.user.name,
+        after={"session_id": voice.id},
+    )
+    await session.commit()
+    return result
+
+
+async def list_events(
+    session: AsyncSession, context: AuthContext, session_id: str
+) -> EventList:
+    voice = await _get_session(session, context, session_id)
+    rows = await session.scalars(
+        select(InterviewEvent)
+        .where(
+            InterviewEvent.session_id == voice.id, InterviewEvent.deleted_at.is_(None)
+        )
+        .order_by(InterviewEvent.happened_at, InterviewEvent.id)
+    )
+    return EventList(items=[EventRead.model_validate(row) for row in rows])
+
+
+async def review_event(
+    session: AsyncSession,
+    context: AuthContext,
+    session_id: str,
+    event_id: str,
+    data: EventReview,
+) -> EventRead:
+    """Keep what a person concluded. It changes no mark and no stage."""
+    voice = await _get_session(session, context, session_id)
+    event = await session.scalar(
+        select(InterviewEvent)
+        .where(
+            InterviewEvent.id == event_id,
+            InterviewEvent.session_id == voice.id,
+            InterviewEvent.type == "integrity",
+            InterviewEvent.deleted_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if event is None:
+        raise NotFoundError
+    event.review = data.review
+    event.review_note = data.note or None
+    event.reviewed_by = context.user.id
+    event.reviewed_at = datetime.now(UTC)
+    event.mark_updated(context.user.id)
+    record_event(
+        session,
+        action=AuditAction.EVENT_REVIEWED,
+        entity_type="application",
+        entity_id=voice.application_id,
+        organisation_id=voice.organisation_id,
+        actor_id=context.user.id,
+        actor_label=context.user.name,
+        after={"event_id": event.id, "review": data.review},
+    )
+    await session.commit()
+    return EventRead.model_validate(event)
+
+
+async def read_evaluation(
+    session: AsyncSession, context: AuthContext, session_id: str
+) -> EvaluationResult:
+    voice = await _get_session(session, context, session_id)
+    application = await candidate_service.get_application(
+        session, context, voice.application_id
+    )
+    if not await report_service.can_see_marks(session, context, application):
+        # They rate first, so the AI does not influence them
+        return EvaluationResult(
+            status=EvaluationStatus(voice.evaluation_status),
+            evaluation=None,
+            marks_hidden=True,
+        )
+    evaluation = None
+    if voice.evaluation_status == EvaluationStatus.READY:
+        evaluation = await session.scalar(
+            select(InterviewEvaluation).where(
+                InterviewEvaluation.session_id == voice.id,
+                InterviewEvaluation.deleted_at.is_(None),
+            )
+        )
+    return EvaluationResult(
+        status=EvaluationStatus(voice.evaluation_status),
+        evaluation=EvaluationRead.model_validate(evaluation) if evaluation else None,
+    )
+
+
+async def request_evaluation(
+    session: AsyncSession, context: AuthContext, session_id: str
+) -> EvaluationResult:
+    """Assess again, or assess the answers of an interview that broke off."""
+    voice = await _get_session(session, context, session_id, for_update=True)
+    if voice.status in RUNNING_STATUSES:
+        raise VoiceConflictError(VoiceMessage.NOT_ENDED, "not_ended")
+    await queue_evaluation(session, voice, actor_id=context.user.id)
+    await session.commit()
+    return EvaluationResult(status=EvaluationStatus.PROCESSING, evaluation=None)
+
+
+async def list_errors(session: AsyncSession, session_id: str) -> ErrorList:
+    """Only for platform admins. The rows hold no words of the candidate."""
+    rows = await session.scalars(
+        select(InterviewError)
+        .where(
+            InterviewError.session_id == session_id, InterviewError.deleted_at.is_(None)
+        )
+        .order_by(InterviewError.happened_at)
+        .limit(500)
+    )
+    return ErrorList(items=[ErrorRead.model_validate(row) for row in rows])
+
+
+async def set_evaluation_failed(session: AsyncSession, session_id: str) -> None:
+    await session.execute(
+        update(VoiceSession)
+        .where(
+            VoiceSession.id == session_id,
+            VoiceSession.evaluation_status == EvaluationStatus.PROCESSING,
+        )
+        .values(evaluation_status=EvaluationStatus.FAILED, updated_by=None)
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()

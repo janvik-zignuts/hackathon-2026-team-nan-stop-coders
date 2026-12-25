@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { Building2Icon, SearchXIcon, SendIcon, XIcon } from 'lucide-react';
+import { Building2Icon, PencilIcon, SearchXIcon, SendIcon, XIcon } from 'lucide-react';
 
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
@@ -11,6 +11,7 @@ import { STATUS_DISPLAY } from '../status';
 import type { Organisation } from '../types';
 
 type Actions = {
+  onEdit: (organisation: Organisation) => void;
   onResendInvite: (organisation: Organisation) => void;
   onCancelInvite: (organisation: Organisation) => void;
 };
@@ -64,17 +65,23 @@ const getColumns = (actions?: Actions): DataTableColumn<Organisation>[] => [
     id: 'actions',
     header: 'Actions',
     align: 'end',
-    cell: (organisation) =>
-      organisation.status === 'invited' && (
-        <RowActions>
-          <RowAction icon={<SendIcon />} onClick={() => actions?.onResendInvite(organisation)}>
-            Resend invite <span className="sr-only">to {organisation.name}</span>
-          </RowAction>
-          <RowAction icon={<XIcon />} isDanger onClick={() => actions?.onCancelInvite(organisation)}>
-            Cancel invite <span className="sr-only">to {organisation.name}</span>
-          </RowAction>
-        </RowActions>
-      ),
+    cell: (organisation) => (
+      <RowActions>
+        <RowAction icon={<PencilIcon />} onClick={() => actions?.onEdit(organisation)}>
+          Edit <span className="sr-only">{organisation.name}</span>
+        </RowAction>
+        {organisation.status === 'invited' && (
+          <>
+            <RowAction icon={<SendIcon />} onClick={() => actions?.onResendInvite(organisation)}>
+              Resend invite <span className="sr-only">to {organisation.name}</span>
+            </RowAction>
+            <RowAction icon={<XIcon />} isDanger onClick={() => actions?.onCancelInvite(organisation)}>
+              Cancel invite <span className="sr-only">to {organisation.name}</span>
+            </RowAction>
+          </>
+        )}
+      </RowActions>
+    ),
     skeleton: <RowActionsSkeleton />,
   },
 ];
@@ -92,6 +99,7 @@ export type OrganisationsTableViewProps = Actions & {
 export function OrganisationsTableView({
   organisations,
   isFiltered,
+  onEdit,
   onResendInvite,
   onCancelInvite,
   ...tableProps
@@ -100,7 +108,7 @@ export function OrganisationsTableView({
     <DataTable
       {...tableProps}
       caption="Organisations"
-      columns={getColumns({ onResendInvite, onCancelInvite })}
+      columns={getColumns({ onEdit, onResendInvite, onCancelInvite })}
       data={organisations}
       getRowId={(organisation) => organisation.id}
       emptyState={

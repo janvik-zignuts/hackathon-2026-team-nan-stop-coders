@@ -18,6 +18,15 @@ export const urls = {
     PREVIEW: '/invites/preview',
     ACCEPT: '/invites/accept',
   },
+  /** The candidate's voice interview. A cookie identifies the candidate; there is no login. */
+  INTERVIEW: {
+    OPEN: '/public/interview-invitations/open',
+    INFO: '/candidate/voice-interview',
+    CONSENT: '/candidate/voice-interview/consent',
+    SESSION: '/candidate/voice-interview/session',
+    EVENTS: '/candidate/voice-interview/events',
+    END: '/candidate/voice-interview/end',
+  },
   ORGANISATION: {
     REGISTER: '/organisations/register',
     /** The organisation of the signed-in user. */

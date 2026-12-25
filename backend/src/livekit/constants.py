@@ -1,4 +1,5 @@
 from datetime import timedelta
+from enum import StrEnum
 
 # For all requests together. Shorter than the frontend's 15 seconds, so it gets our error
 START_TIMEOUT_SECONDS = 12
@@ -8,14 +9,31 @@ TOKEN_LIFETIME = timedelta(minutes=10)
 
 # The room waits as long as a token works. After that, joining would open an empty room
 EMPTY_TIMEOUT_SECONDS = int(TOKEN_LIFETIME.total_seconds())
-# Longer than the 60 seconds that the agent waits for a candidate to come back
-DEPARTURE_TIMEOUT_SECONDS = 90
-# The candidate, the agent, and one spare place while someone reconnects
-MAX_PARTICIPANTS = 3
+# Longer than the agent waits for a candidate to come back (REJOIN_TIMEOUT_S), so that a
+# short loss of the connection never ends the room
+DEPARTURE_TIMEOUT_SECONDS = 210
+# The candidate, the agent, the recorder, and one spare place while someone reconnects
+MAX_PARTICIPANTS = 4
 
 MICROPHONE = "microphone"
+CAMERA = "camera"
+SCREEN_SHARE = "screen_share"
+SCREEN_SHARE_AUDIO = "screen_share_audio"
+
+# LiveKit signs each webhook with a short-lived token. An event older than this is refused
+WEBHOOK_MAX_AGE = timedelta(minutes=10)
+
+
+class EgressState(StrEnum):
+    STARTING = "starting"
+    ACTIVE = "active"
+    ENDING = "ending"
+    COMPLETE = "complete"
+    FAILED = "failed"
+    LIMIT_REACHED = "limit_reached"
 
 
 class LiveKitMessage:
     NOT_CONFIGURED = "Voice calls are not configured on this server."
     UNAVAILABLE = "The voice call could not be started. Please try again."
+    WEBHOOK_NOT_VALID = "The webhook signature is not valid."

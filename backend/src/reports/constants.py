@@ -66,6 +66,7 @@ class AnswerSource(StrEnum):
     FOLLOW_UP = "follow_up"
     OWN_ANSWER = "own_answer"
     AI_LIVE = "ai_live"
+    TEAM = "team"
 
 
 SOURCE_TEXTS = {
@@ -74,6 +75,7 @@ SOURCE_TEXTS = {
     AnswerSource.FOLLOW_UP: "Follow-up",
     AnswerSource.OWN_ANSWER: "Own test answer",
     AnswerSource.AI_LIVE: "Made up by AI in the call",
+    AnswerSource.TEAM: "Added by the team",
 }
 
 

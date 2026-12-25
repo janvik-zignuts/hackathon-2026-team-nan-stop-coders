@@ -227,11 +227,6 @@ class InterviewSetup(BaseModel):
         description="Share of questions about the candidate's own resume. The rest are "
         "the must-ask questions, the same for everyone"
     )
-    record_audio: bool = Field(
-        default=False,
-        description="Ask candidates if the voice call may be recorded. Who says no "
-        "takes the same interview without a recording",
-    )
 
     @field_validator("interviewers")
     @classmethod

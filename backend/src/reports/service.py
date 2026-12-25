@@ -130,6 +130,7 @@ from src.reports.utils import (
     write_csv,
 )
 from src.reviews.models import Decision, Rating, StepLeftOut, TeamNote
+from voice_agent.contract import QuestionOrigin
 
 MAIN_TURNS = (TurnKind.QUESTION, TurnKind.OWN_ANSWER)
 
@@ -1441,10 +1442,12 @@ async def get_application_detail(
     row = (
         await session.execute(
             select(Campaign, Candidate, Job)
-            .join(Candidate, Candidate.id == application.candidate_id)
-            .join(Job, Job.id == application.job_id)
+            .select_from(Application)
+            .join(Campaign, Campaign.id == Application.campaign_id)
+            .join(Candidate, Candidate.id == Application.candidate_id)
+            .join(Job, Job.id == Application.job_id)
             .where(
-                Campaign.id == application.campaign_id,
+                Application.id == application.id,
                 Campaign.organisation_id == context.organisation_id,
                 Campaign.deleted_at.is_(None),
                 Candidate.deleted_at.is_(None),
@@ -1673,7 +1676,9 @@ def _find_source(turn: InterviewTurn) -> AnswerSource:
     if turn.candidate_question_id is not None:
         return AnswerSource.RESUME
     if turn.question_id is None:
-        return AnswerSource.AI_LIVE
+        # The team can add questions to the invitation of one person
+        is_from_team = turn.origin == QuestionOrigin.PREDEFINED
+        return AnswerSource.TEAM if is_from_team else AnswerSource.AI_LIVE
     return AnswerSource.MUST_ASK
 
 
@@ -1838,6 +1843,8 @@ async def get_answers(
                 not_asked=not_asked.get(attempt.id, []),
             )
             for attempt in attempts
+            # Without a campaign there is no step. Those answers are in the transcript
+            if attempt.step_id is not None
         ],
     )
     audit_service.record_event(

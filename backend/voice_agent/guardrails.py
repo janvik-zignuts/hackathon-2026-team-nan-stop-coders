@@ -149,9 +149,7 @@ def _addressed_agent(text: str, agents: Sequence[PlanAgent]) -> str | None:
     return None
 
 
-_SOUNDS = frozenset(
-    "hmm hm mm mhm mmhmm uh um umm uhh ah aah er erm oh".split()
-)
+_SOUNDS = frozenset("hmm hm mm mhm mmhmm uh um umm uhh ah aah er erm oh".split())
 _FILLER_WORDS = _SOUNDS | frozenset(
     [
         "okay",

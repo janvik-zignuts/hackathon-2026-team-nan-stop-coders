@@ -30,6 +30,7 @@ from src.attempts.constants import (
 from src.attempts.exceptions import (
     AttemptFinishedError,
     ExplanationRefusedError,
+    HeldByVoiceError,
     InvalidFieldError,
     ModeNotAvailableError,
     NotATestError,
@@ -79,6 +80,7 @@ from src.questions import service as question_service
 from src.questions.constants import QuestionType
 from src.questions.models import TestQuestion
 from src.reviews.models import StepLeftOut
+from src.voice_interviews.models import VoiceSession
 
 ANSWER_TYPES = {
     QuestionType.CHOICE: ChoiceAnswer,
@@ -145,6 +147,17 @@ async def _load_attempt(
     if row is None:
         raise NotFoundError
     return row[0], row[1]
+
+
+async def check_not_by_voice(session: AsyncSession, attempt: Attempt) -> None:
+    """Refuse a change while the AI interviewers hold this interview in a live call."""
+    held = await session.scalar(
+        select(VoiceSession.id).where(
+            VoiceSession.attempt_id == attempt.id, VoiceSession.deleted_at.is_(None)
+        )
+    )
+    if held is not None:
+        raise HeldByVoiceError
 
 
 def is_time_up(attempt: Attempt, now: datetime) -> bool:
@@ -942,6 +955,8 @@ async def save_contact(
     )
     now = datetime.now(UTC)
     if step.kind == StepKind.INTERVIEW:
+        if attempt.state != AttemptState.SUBMITTED:
+            await check_not_by_voice(session, attempt)
         note_contact(attempt, now)
     elif attempt.state != AttemptState.SUBMITTED:
         # The clock of a test never pauses
@@ -964,6 +979,7 @@ async def change_mode(
     )
     if attempt.state == AttemptState.SUBMITTED:
         raise AttemptFinishedError
+    await check_not_by_voice(session, attempt)
     if mode == AttemptMode.VOICE and (
         candidate.application.text_only or step.kind == StepKind.TEST
     ):
@@ -984,6 +1000,7 @@ async def submit_attempt(
     )
     now = datetime.now(UTC)
     if attempt.state != AttemptState.SUBMITTED:
+        await check_not_by_voice(session, attempt)
         is_late = step.kind == StepKind.TEST and is_time_up(attempt, now)
         if step.kind == StepKind.INTERVIEW:
             note_contact(attempt, now)

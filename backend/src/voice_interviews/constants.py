@@ -1,157 +1,189 @@
+from datetime import timedelta
 from enum import StrEnum
 
-from src.campaigns.constants import InterviewerVoice
 
-
-class InterviewStatus(StrEnum):
-    SCHEDULED = "scheduled"
+class SessionStatus(StrEnum):
+    # The candidate has a room, but no interviewer has started yet
+    READY = "ready"
     LIVE = "live"
-    COMPLETED = "completed"
+    FINISHED = "finished"
+    # Stopped by a technical problem. A person decides how it goes on
     FAILED = "failed"
+    NO_SHOW = "no_show"
 
 
-ENDED_STATUSES = (InterviewStatus.COMPLETED, InterviewStatus.FAILED)
+RUNNING_STATUSES = (SessionStatus.READY, SessionStatus.LIVE)
 
 
-class CompletionStatus(StrEnum):
-    COMPLETED = "completed"
-    FAILED = "failed"
+class RecordingMode(StrEnum):
+    """The same values as in the live contract."""
+
+    OFF = "off"
+    AUDIO = "audio"
+    VIDEO = "video"
 
 
-class EndReason(StrEnum):
-    COMPLETED = "completed"
-    TIME_UP = "time_up"
-    ABUSIVE = "abusive"
-    CANDIDATE_LEFT = "candidate_left"
-    CANDIDATE_PAUSED = "candidate_paused"
-    CANDIDATE_ENDED = "candidate_ended"
-    ERROR = "error"
-
-
-class PlanItemStatus(StrEnum):
-    """What the agent can report. An item starts as pending, but never goes back to it."""
-
-    ASKED = "asked"
-    SKIPPED = "skipped"
-
-
-class Mode(StrEnum):
-    PRACTICE = "practice"
-    HIRING = "hiring"
-
-
-class HintPolicy(StrEnum):
+class EvaluationStatus(StrEnum):
     NONE = "none"
-    REPHRASE = "rephrase"
-    ONE_NUDGE = "one_nudge"
-
-
-class RoleType(StrEnum):
-    HR = "hr"
-    TECHNICAL = "technical"
-    MANAGER = "manager"
-    CULTURE = "culture"
-    DOMAIN_EXPERT = "domain_expert"
-
-
-class RoundType(StrEnum):
-    CONVERSATION = "conversation"
-    CODING = "coding"
-
-
-class Difficulty(StrEnum):
-    EASY = "easy"
-    MEDIUM = "medium"
-    HARD = "hard"
-
-
-class PlanSourceType(StrEnum):
-    BANK = "bank"
-    RESUME = "resume"
-    JD = "jd"
-
-
-class QuestionSource(StrEnum):
-    BANK = "bank"
-    RESUME = "resume"
-    JD = "jd"
-    FOLLOW_UP = "follow_up"
-    PROBE = "probe"
-
-
-class Speaker(StrEnum):
-    CANDIDATE = "candidate"
-    AGENT = "agent"
-
-
-class EventType(StrEnum):
-    GUARDRAIL = "guardrail"
-    SYSTEM = "system"
-
-
-class RecordingStatus(StrEnum):
-    RECORDING = "recording"
+    PROCESSING = "processing"
     READY = "ready"
     FAILED = "failed"
-    REMOVED = "removed"
 
 
-RECORDING_KEY = "recordings/{organisation_id}/{interview_id}.mp4"
-# Recordings checked or deleted in one round of the worker
-RECORDINGS_BATCH = 20
+class ReviewResult(StrEnum):
+    CONCERN = "concern"
+    NO_PROBLEM = "no_problem"
+    NOT_SURE = "not_sure"
+
+
+class InvitationState(StrEnum):
+    UPCOMING = "upcoming"
+    OPEN = "open"
+    # The interview goes on, so they can join again
+    RUNNING = "running"
+    STOPPED = "stopped"
+    FINISHED = "finished"
+
+
+class BrowserEvent(StrEnum):
+    """What the page notices. It can never see the whole computer."""
+
+    PAGE_HIDDEN = "page_hidden"
+    PAGE_VISIBLE = "page_visible"
+    WINDOW_BLURRED = "window_blurred"
+    FULLSCREEN_LEFT = "fullscreen_left"
+    CONNECTION_LOST = "connection_lost"
+    CONNECTION_BACK = "connection_back"
+    MICROPHONE_BLOCKED = "microphone_blocked"
+    CAMERA_BLOCKED = "camera_blocked"
+    DEVICE_REMOVED = "device_removed"
+    SHARE_STARTED = "screen_share_started"
+    SHARE_STOPPED = "screen_share_stopped"
+
+
+# Worth a look by a person. The others only explain what happened in the call
+INTEGRITY_EVENTS = frozenset(
+    {
+        BrowserEvent.PAGE_HIDDEN,
+        BrowserEvent.WINDOW_BLURRED,
+        BrowserEvent.FULLSCREEN_LEFT,
+    }
+)
+
+# No 0, O, 1, I or L, because people read the code from an email and type it
+CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+CODE_LENGTH = 6
+CODE_TRIES = 5
+INVITATION_PATH = "/interview/"
+
+# Holds the invitation, so the cookie of a replaced one stops working
+INTERVIEW_COOKIE = "voice_interview"
+CONSENT_VERSION = 1
+# How early the waiting room opens before the interview time
+EARLY_ARRIVAL = timedelta(minutes=30)
+MIN_MINUTES = 5
+MAX_MINUTES = 90
+DEFAULT_MINUTES = 30
+MAX_WINDOW = timedelta(days=60)
+MAX_OWN_QUESTIONS = 10
+MAX_EVENTS_PER_REQUEST = 50
+MAX_EVENTS_PER_SESSION = 1000
+
+# After a crash, another agent process goes on with the interview for this long
+LEASE_SECONDS = 30
+# Agents for one interview. After this many, something is wrong with it
+MAX_CLAIMS = 6
+RECOVERY_WINDOW = timedelta(minutes=10)
+# A room that was opened, but that no interviewer ever joined
+START_LIMIT = timedelta(minutes=15)
+
+OPEN_LIMIT = 30
+SESSION_LIMIT = 120
+
+EVALUATE_JOB = "evaluate_interview"
+REMOVED_REASON = "data_deleted"
+SESSION_SUBJECT = "voice_session"
+SWEEP_BATCH = 100
+
+EVALUATION_FEATURE = "interview_evaluation"
+EVALUATION_PROMPT_VERSION = "1"
+EVALUATION_INSTRUCTIONS = """\
+You assess the transcript of a job interview for a person who makes the decision.
+
+- Judge only what the candidate said about the question and the skill. Never judge \
+accent, grammar, voice, appearance, emotion, confidence, hesitation or any personal \
+characteristic.
+- `level` is strong, adequate, limited or not_shown. Use not_shown when there is no \
+answer, and say so in `missing`.
+- Every level except not_shown needs `evidence`: an exact quote from the answer, copied \
+word for word. Without a quote, use not_shown.
+- A question can come without expected points. Then judge how concrete and relevant the \
+answer is for the skill, and never invent an answer key.
+- When the answer was not in English, was cut off, or could not be heard, say that in \
+`limitations` instead of guessing.
+- `used_hint` is given to you. Mention it neutrally in `reason`; it is not a fault.
+- Never write that the candidate cheated or lied, and never recommend to hire or reject.
+- `summary` is at most five plain sentences in English about what was shown and what is \
+still open."""
 
 
 class AuditAction(StrEnum):
-    STARTED = "interview.started"
-    ENDED = "interview.ended"
-    TRANSCRIPT_OPENED = "application.transcript_opened"
-    RECORDING_OPENED = "application.recording_opened"
+    INVITED = "application.voice_interview_invited"
+    REVOKED = "application.voice_interview_revoked"
+    CONSENTED = "application.voice_interview_consented"
+    NO_SHOW = "application.voice_interview_no_show"
+    TRANSCRIPT_OPENED = "application.voice_interview_opened"
+    EVENT_REVIEWED = "application.integrity_event_reviewed"
 
 
-PLAN_INVALID_CATEGORY = "plan_invalid"
-# Enough to find the problem, without a very long event
-MAX_PLAN_ERRORS = 10
+class VoiceMessage:
+    INVITED = "Interview invitation created. Copy the link or the code now."
+    INVITATIONS_FETCHED = "Interview invitation fetched successfully."
+    REVOKED = "Interview invitation withdrawn."
+    OPENED = "Welcome."
+    FETCHED = "Interview fetched successfully."
+    CONSENT_SAVED = "Your agreement is saved."
+    READY = "Your interview room is ready."
+    EVENTS_SAVED = "Saved."
+    ENDED = "Your interview has ended."
+    TRANSCRIPT = "Transcript fetched successfully."
+    EVENTS = "Interview events fetched successfully."
+    EVENT_REVIEWED = "Review saved."
+    EVALUATION = "Evaluation fetched successfully."
+    ERRORS = "Technical errors fetched successfully."
 
-ROOM_PREFIX = "interview-"
-# The agent uses its own sample plan when it gets this instead of an interview ID
-FIXTURE_INTERVIEW = "fixture"
-# Always the same, so a refreshed page replaces its old connection
-CANDIDATE_IDENTITY = "candidate"
-
-
-# Joining with less time than this left would only hear the greeting
-MIN_CALL_SECONDS = 60
-ANSWER_LIMIT_SECONDS = 150
-# When the agent offers to repeat the question, and when it moves on
-SILENCE_PROMPT_SECONDS = (12, 30)
-VOICE_IDS = {
-    InterviewerVoice.PRIYA: "flux-priya-en",
-    InterviewerVoice.ROHAN: "flux-rohan-en",
-    InterviewerVoice.FLORENCE: "flux-florence-en",
-}
-PLAN_LANGUAGE = "en"
-
-
-class InterviewMessage:
-    PLAN_FETCHED = "Interview plan fetched. The interview is live."
-    QUESTION_SAVED = "Question saved."
-    ANSWER_SAVED = "Answer saved."
-    PLAN_ITEM_SAVED = "Plan item saved."
-    TURNS_SAVED = "Transcript saved."
-    EVENT_SAVED = "Event saved."
-    ENDED = "The interview has ended."
-    TRANSCRIPT_FETCHED = "Transcript fetched successfully."
-    RECORDING_READY = "Recording ready."
-    RECORDING_NOT_READY = "The recording is not ready yet. Try again in a moment."
-    NO_RECORDING = "There is no recording of this call."
-    VOICE_SESSION_READY = "The voice session is ready."
-
-    INTERVIEW_NOT_FOUND = "The interview was not found."
-    QUESTION_NOT_FOUND = "The question was not found in this interview."
-    PLAN_ITEM_NOT_FOUND = "The plan item was not found in this interview."
-    PLAN_INVALID = "The interview plan is missing or not valid."
-    ALREADY_ENDED = "The interview has already ended."
-    TIME_IS_UP = "The time for this interview is over. Please submit it."
-    ALL_ANSWERED = "You have answered every question. Please submit the interview."
-    ID_IN_USE = "This ID already belongs to another interview."
-    UNKNOWN_REFERENCE = "The {name} does not belong to this interview."
+    CODE_NOT_VALID = (
+        "We could not find this invitation. Check the code, or use the link you "
+        "received."
+    )
+    EXPIRED = "This invitation has expired. Please contact the company."
+    WITHDRAWN = "This invitation was withdrawn. Please contact the company."
+    NO_INVITATION = "Open your interview link again."
+    CONSENT_NEEDED = "Please read and accept the interview notice first."
+    CONSENT_CHANGED = "The notice has changed. Please read it again."
+    TOO_EARLY = "Your interview has not opened yet. Please come back at your time."
+    NOT_OPEN = "This interview is not open. Please contact the company."
+    FINISHED = "This interview is already finished."
+    STOPPED = (
+        "This interview stopped because of a technical problem. The company will tell "
+        "you what happens next. This is not counted against you."
+    )
+    TEXT_ONLY = "This interview is answered in writing. Open your personal page."
+    NO_CREDITS = "This interview cannot start yet. Please contact the company."
+    TIME_NEEDED = "Offer an interview time for this candidate first."
+    OWN_TIME = "This candidate's time is set on the interview time screen."
+    TIMES_REQUIRED = "Choose when the interview starts and ends."
+    WRONG_ORDER = "The end must be after the start and in the future."
+    TOO_LONG = "The interview can be open for at most 60 days."
+    NOT_IN_INTERVIEW = "This candidate is not in the interview stage."
+    CLOSED = "This application is closed."
+    NO_STEP = "There is no AI interview in this campaign."
+    RUNNING = "The interview is going on, so its invitation cannot change."
+    NO_SKILLS = "Add at least one skill to the job first."
+    PLAN_NOT_VALID = "The interview could not be prepared. Please contact the company."
+    STARTED_IN_WRITING = (
+        "You already started this interview on your personal page. Please finish it "
+        "there."
+    )
+    UNKNOWN_SKILL = "Choose a skill of this job for each question."
+    NOT_ENDED = "The assessment starts when the interview has ended."

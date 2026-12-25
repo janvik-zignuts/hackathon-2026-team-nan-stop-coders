@@ -1,7 +1,7 @@
 """add templates, interview setup, resume questions and recommendations
 
 Revision ID: a7e3c5d91b48
-Revises: d8b4f1c72e60
+Revises: c5e1a8d4f7b2
 Create Date: 2026-12-25 23:30:00.000000
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "a7e3c5d91b48"
-down_revision = "d8b4f1c72e60"
+down_revision = "c5e1a8d4f7b2"
 branch_labels = None
 depends_on = None
 

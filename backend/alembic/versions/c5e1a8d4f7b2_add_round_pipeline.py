@@ -8,7 +8,7 @@ The downgrade only works while every job has at most one test and one interview,
 other kind of round.
 
 Revision ID: c5e1a8d4f7b2
-Revises: f2c7a9e4b6d8
+Revises: b7d4e1f9a2c6
 Create Date: 2026-12-25 23:59:30.000000
 
 """
@@ -20,7 +20,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "c5e1a8d4f7b2"
-down_revision = "f2c7a9e4b6d8"
+down_revision = "b7d4e1f9a2c6"
 branch_labels = None
 depends_on = None
 

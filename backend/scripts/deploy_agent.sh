@@ -15,13 +15,13 @@ settings=(
   FLUX_STT_MODEL FLUX_EOT_THRESHOLD FLUX_EOT_TIMEOUT_MS FLUX_EAGER_EOT_THRESHOLD
   TTS_VOICE_DEFAULT_HR TTS_VOICE_DEFAULT_TECHNICAL TTS_VOICE_DEFAULT_MANAGER
   INTERRUPTION_MIN_DURATION_S INTERRUPTION_MIN_WORDS REJOIN_TIMEOUT_S NOISE_LIMIT_S
-  UNCLEAR_SPEECH_S
+  UNCLEAR_SPEECH_S SCREEN_READING_MODEL SCREEN_READS_MAX
 )
 
 # With SKIP_API_KEYS=true, you give these to LiveKit yourself:
 #   lk agent update-secrets --secrets-file FILE voice_agent
 if [ "${SKIP_API_KEYS:-false}" != "true" ]; then
-  settings+=(DEEPGRAM_API_KEY OPEN_AI_KEY)
+  settings+=(DEEPGRAM_API_KEY OPEN_AI_API_KEY OPEN_AI_KEY)
 fi
 
 command -v lk >/dev/null || { echo "Install the LiveKit CLI: brew install livekit-cli" >&2; exit 1; }

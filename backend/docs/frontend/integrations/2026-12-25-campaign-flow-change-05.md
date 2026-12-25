@@ -4,7 +4,7 @@
 - **Status:** implemented on `feat/voice-interview-rounds`; not merged or deployed; static checks only, not run
 - **Changes:** [change 04](2026-12-25-campaign-flow-change-04.md)
 - **Before use:** run `alembic upgrade head`, and restart the API and the worker.
-- **Rules:** [templates.md](../../backend/logic/templates.md), [round-pipeline.md](../../backend/logic/round-pipeline.md), [campaign-flow.md](../../backend/logic/campaign-flow.md), [voice-interview.md](../../backend/logic/voice-interview.md)
+- **Rules:** [templates.md](../../backend/logic/templates.md), [round-pipeline.md](../../backend/logic/round-pipeline.md), [campaign-flow.md](../../backend/logic/campaign-flow.md), [voice-interviews.md](../../backend/logic/voice-interviews.md)
 
 Every answer has the usual `{status_code, message, data}`. Errors: 401 not logged in, 403 no permission, 404 not in your organisation, 409 not possible now, 422 `data.errors`. Exact fields are in `/docs`.
 

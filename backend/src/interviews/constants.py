@@ -80,24 +80,9 @@ class AuditAction:
     QUESTIONS_PREPARED = "application.resume_questions_prepared"
     QUESTION_CHANGED = "application.resume_question_changed"
     QUESTION_REMOVED = "application.resume_question_removed"
-    RECORDING_ANSWERED = "application.recording_answered"
-
-
-# Raise the version with every change of the text
-RECORDING_NOTICE_VERSION = 1
-RECORDING_NOTICE = (
-    "May we record the sound of this interview? Only the hiring team can listen to it, "
-    "to check your answers. It is deleted after {days} days, or earlier if you ask. If "
-    "you say no, you take the same interview without a recording. Your choice does not "
-    "change your result."
-)
-DEFAULT_RECORDING_DAYS = 90
 
 
 class InterviewMessage:
-    RECORDING_SAVED = "Your choice is saved."
-    RECORDING_NOT_ASKED = "This interview is not recorded."
-    RECORDING_TEXT_CHANGED = "The text has changed. Please read it again."
     FETCHED = "Interview fetched successfully."
     ANSWER_SAVED = "Answer saved successfully."
     WINDOW_FETCHED = "Interview time fetched successfully."

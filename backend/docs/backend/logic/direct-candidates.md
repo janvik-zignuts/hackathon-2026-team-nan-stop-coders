@@ -35,6 +35,7 @@ Nothing sends a message. The invite is sent when HR sets the interview time.
 - The application stays `NORMAL` and gets `campaign_id` and `campaign_job_id`. Its job can no longer change.
 - The next step is `move_forward` with an interview time. This sends the invite.
 - Before this, a `NORMAL` application has no steps, and messages give 409.
+- There is a second way: a [voice invitation](voice-interviews.md) without a template. It asks about the job's skills and gives an assessment, but no marks. Someone who has one of these cannot also get an interview from a template.
 
 ## Known limits
 

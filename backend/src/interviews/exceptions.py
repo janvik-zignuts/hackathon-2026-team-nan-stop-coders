@@ -46,13 +46,3 @@ class WindowNotAllowedError(AppError):
 
     status_code = status.HTTP_409_CONFLICT
     message = InterviewMessage.NOT_IN_INTERVIEW
-
-
-class RecordingNotAskedError(AppError):
-    status_code = status.HTTP_409_CONFLICT
-    message = InterviewMessage.RECORDING_NOT_ASKED
-
-
-class RecordingTextChangedError(AppError):
-    status_code = status.HTTP_409_CONFLICT
-    message = InterviewMessage.RECORDING_TEXT_CHANGED

@@ -30,14 +30,11 @@ from src.candidates.constants import MatchStatus, Stage
 from src.candidates.models import Application, Resume
 from src.exceptions import NotFoundError
 from src.interviews.constants import (
-    DEFAULT_RECORDING_DAYS,
     EXPERT_ROLES,
     OWN_ANSWER_FOLLOW_UP,
     OWN_ANSWER_QUESTION,
     OWN_ANSWER_QUOTE_LENGTH,
     PREPARE_QUESTIONS_JOB,
-    RECORDING_NOTICE,
-    RECORDING_NOTICE_VERSION,
     AuditAction,
     InterviewMessage,
     QuestionsStatus,
@@ -50,8 +47,6 @@ from src.interviews.exceptions import (
     NotCurrentTurnError,
     QuestionsLockedError,
     QuestionsNotPossibleError,
-    RecordingNotAskedError,
-    RecordingTextChangedError,
     RequestIdUsedError,
     WindowNotAllowedError,
 )
@@ -59,8 +54,6 @@ from src.interviews.models import CandidateQuestion, InterviewTurn, InterviewWin
 from src.interviews.schemas import (
     InterviewProgress,
     InterviewRead,
-    RecordingAnswer,
-    RecordingChoice,
     ResumeQuestionRead,
     ResumeQuestions,
     ResumeQuestionUpdate,
@@ -81,7 +74,6 @@ from src.interviews.utils import (
 )
 from src.messages import service as message_service
 from src.messages.constants import MessageTemplate
-from src.organisations.models import OrganisationSettings
 from src.questions import service as question_service
 from src.questions.constants import Difficulty, InterviewerRole, QuestionType
 from src.questions.models import TestQuestion
@@ -174,7 +166,7 @@ async def _plan_own_answer(
     return None
 
 
-async def _build_plan(
+async def build_question_plan(
     session: AsyncSession, application: Application
 ) -> list[PlannedQuestion]:
     """The part of each interviewer, one after the other.
@@ -349,159 +341,10 @@ async def start_interview(
     """Ask the first question of a new attempt. The caller commits."""
     # A new attempt gets its ID here
     await session.flush()
-    plan = await _build_plan(session, candidate.application)
+    plan = await build_question_plan(session, candidate.application)
     if not plan:
         raise NoInterviewQuestionsError
     await _add_question(session, attempt, plan[0], position=0)
-
-
-# Used by the voice interview. It asks the same questions and saves the same turns
-
-
-async def list_open_questions(
-    session: AsyncSession, application: Application, attempt_id: str
-) -> list[PlannedQuestion]:
-    """The planned questions that were not answered or skipped yet, in order."""
-    done = {
-        _question_key(turn)
-        for turn in await _list_turns(session, attempt_id)
-        if turn.kind != TurnKind.FOLLOW_UP and turn.answered_at is not None
-    }
-    plan = await _build_plan(session, application)
-    return [planned for planned in plan if planned.key not in done]
-
-
-async def add_spoken_question(
-    session: AsyncSession,
-    attempt: Attempt,
-    application: Application,
-    *,
-    key: str,
-    asked_at: datetime,
-) -> str | None:
-    """Save that a planned question was asked aloud. Returns the ID of its turn.
-
-    Load the attempt with a lock. The caller commits.
-    """
-    turns = await _list_turns(session, attempt.id)
-    # It can be there already: on screen, or from a call that was cut off
-    turn = next(
-        (
-            turn
-            for turn in turns
-            if turn.kind != TurnKind.FOLLOW_UP and _question_key(turn) == key
-        ),
-        None,
-    )
-    if turn is None:
-        plan = await _build_plan(session, application)
-        planned = next((planned for planned in plan if planned.key == key), None)
-        if planned is None:
-            return None
-        position = turns[-1].position + 1 if turns else 0
-        turn = await _add_question(session, attempt, planned, position)
-        turn.asked_at = asked_at
-    elif turn.answered_at is not None:
-        # Answered by typing in the meantime. That answer stays
-        return None
-    _skip_unanswered(turns, turn, asked_at)
-    return turn.id
-
-
-async def add_spoken_follow_up(
-    session: AsyncSession,
-    attempt: Attempt,
-    parent_id: str,
-    *,
-    body: str,
-    asked_at: datetime,
-) -> str | None:
-    """Save a follow-up that was asked aloud. Returns the ID of its turn."""
-    turns = await _list_turns(session, attempt.id)
-    parent = next((turn for turn in turns if turn.id == parent_id), None)
-    if parent is None:
-        return None
-    turn = await _add_follow_up(session, parent, body)
-    turn.asked_at = asked_at
-    _skip_unanswered(turns, turn, asked_at)
-    return turn.id
-
-
-async def list_extra_question_roles(session: AsyncSession, attempt_id: str) -> set[str]:
-    """Interviewers who already asked the question that AI made up."""
-    return {
-        turn.asked_by
-        for turn in await _list_turns(session, attempt_id)
-        if turn.kind == TurnKind.QUESTION and not _question_key(turn)
-    }
-
-
-async def add_extra_question(
-    session: AsyncSession,
-    attempt: Attempt,
-    *,
-    asked_by: InterviewerRole,
-    skill_id: str,
-    body: str,
-    asked_at: datetime,
-) -> str:
-    """Save a question that AI made up in the call. It is marked like the others."""
-    turns = await _list_turns(session, attempt.id)
-    planned = PlannedQuestion(
-        asked_by=asked_by,
-        kind=TurnKind.QUESTION,
-        skill_id=skill_id,
-        body=body,
-        follow_up="",
-    )
-    position = turns[-1].position + 1 if turns else 0
-    turn = await _add_question(session, attempt, planned, position)
-    turn.asked_at = asked_at
-    _skip_unanswered(turns, turn, asked_at)
-    return turn.id
-
-
-def _skip_unanswered(
-    turns: Sequence[InterviewTurn], current: InterviewTurn, now: datetime
-) -> None:
-    """The interviewer moved on, so only the newest question can still be open."""
-    for turn in turns:
-        if turn.id != current.id and turn.answered_at is None:
-            turn.answered_at = now
-            turn.mark_updated(None)
-
-
-async def save_spoken_answer(
-    session: AsyncSession, turn_id: str, text: str, answered_at: datetime
-) -> None:
-    """Save what was said. A longer version of the same answer replaces it."""
-    turn = await session.scalar(
-        select(InterviewTurn).where(
-            InterviewTurn.id == turn_id, InterviewTurn.deleted_at.is_(None)
-        )
-    )
-    if turn is not None:
-        turn.answer = text
-        turn.answered_at = answered_at
-        turn.mark_updated(None)
-
-
-async def continue_in_text(
-    session: AsyncSession, candidate: CandidateContext, attempt_id: str
-) -> None:
-    """Put the next question on screen when a voice call left none open. Commits."""
-    attempt, _ = await _lock_interview(session, candidate, attempt_id)
-    turns = await _list_turns(session, attempt.id)
-    if attempt.state == AttemptState.SUBMITTED or any(
-        turn.answered_at is None for turn in turns
-    ):
-        return
-    plan = await _build_plan(session, candidate.application)
-    time_left = attempt.deadline_at - datetime.now(UTC)
-    if planned := _find_next_question(turns, plan, time_left):
-        position = turns[-1].position + 1 if turns else 0
-        await _add_question(session, attempt, planned, position)
-        await session.commit()
 
 
 async def _lock_interview(
@@ -519,13 +362,13 @@ async def get_interview(
     session: AsyncSession, candidate: CandidateContext, attempt_id: str
 ) -> InterviewRead:
     """Everything needed to join again. It counts as contact with the candidate."""
-    attempt, step = await _lock_interview(session, candidate, attempt_id)
+    attempt, _ = await _lock_interview(session, candidate, attempt_id)
     now = datetime.now(UTC)
     if attempt.state != AttemptState.SUBMITTED:
+        await attempt_service.check_not_by_voice(session, attempt)
         attempt_service.note_contact(attempt, now)
     turns = await _list_turns(session, attempt.id)
-    plan = await _build_plan(session, candidate.application)
-    recording = await _read_recording_choice(session, candidate, attempt, step)
+    plan = await build_question_plan(session, candidate.application)
     await session.commit()
 
     current = None
@@ -549,67 +392,7 @@ async def get_interview(
         ],
         current=TurnQuestion.model_validate(current) if current else None,
         progress=_measure_progress(turns, plan),
-        recording=recording,
     )
-
-
-async def _read_recording_choice(
-    session: AsyncSession,
-    candidate: CandidateContext,
-    attempt: Attempt,
-    step: CampaignStep,
-) -> RecordingChoice | None:
-    if (
-        not round_utils.read_interview_setup(step).record_audio
-        or candidate.application.text_only
-    ):
-        return None
-    days = await session.scalar(
-        select(OrganisationSettings.retention_days).where(
-            OrganisationSettings.organisation_id
-            == candidate.application.organisation_id,
-            OrganisationSettings.deleted_at.is_(None),
-        )
-    )
-    return RecordingChoice(
-        text=RECORDING_NOTICE.format(days=days or DEFAULT_RECORDING_DAYS),
-        version=RECORDING_NOTICE_VERSION,
-        allowed=attempt.recording_allowed,
-    )
-
-
-async def save_recording_choice(
-    session: AsyncSession,
-    candidate: CandidateContext,
-    attempt_id: str,
-    data: RecordingAnswer,
-) -> RecordingChoice:
-    """Save whether the call may be recorded. The candidate can change it. Commits."""
-    attempt, step = await _lock_interview(session, candidate, attempt_id)
-    if attempt.state == AttemptState.SUBMITTED:
-        raise InterviewFinishedError
-    if data.version != RECORDING_NOTICE_VERSION:
-        raise RecordingTextChangedError
-    if not round_utils.read_interview_setup(step).record_audio:
-        raise RecordingNotAskedError
-    attempt.recording_allowed = data.allowed
-    attempt.recording_answered_at = datetime.now(UTC)
-    attempt.recording_notice_version = data.version
-    attempt.mark_updated(None)
-    record_event(
-        session,
-        action=AuditAction.RECORDING_ANSWERED,
-        entity_type="application",
-        entity_id=candidate.application.id,
-        organisation_id=candidate.application.organisation_id,
-        actor_label="candidate",
-        after={"allowed": data.allowed, "version": data.version},
-    )
-    choice = await _read_recording_choice(session, candidate, attempt, step)
-    await session.commit()
-    if choice is None:
-        raise RecordingNotAskedError
-    return choice
 
 
 async def answer_turn(
@@ -624,6 +407,7 @@ async def answer_turn(
     The attempt stays locked, so two sends of one answer cannot both add a question.
     """
     attempt, step = await _lock_interview(session, candidate, attempt_id)
+    await attempt_service.check_not_by_voice(session, attempt)
     turns = await _list_turns(session, attempt.id)
     turn = next((turn for turn in turns if turn.id == turn_id), None)
     if turn is None:
@@ -634,7 +418,7 @@ async def answer_turn(
     if earlier is not None:
         if earlier.id != turn.id:
             raise RequestIdUsedError
-        plan = await _build_plan(session, candidate.application)
+        plan = await build_question_plan(session, candidate.application)
         until_next = turns[: turns.index(turn) + 2]
         return _build_result(
             attempt,
@@ -658,7 +442,7 @@ async def answer_turn(
     turn.request_id = data.request_id
     turn.mark_updated(None)
 
-    plan = await _build_plan(session, candidate.application)
+    plan = await build_question_plan(session, candidate.application)
     next_turn = None
     # After the deadline the current question is finished and no new one is asked
     if not attempt_service.is_time_up(attempt, now):

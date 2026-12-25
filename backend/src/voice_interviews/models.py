@@ -2,16 +2,13 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
-    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
-    ForeignKeyConstraint,
     Index,
     Integer,
     String,
     Text,
-    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -19,277 +16,366 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from src.models import ID_LENGTH, AuditedBase
 
-# Saves None as an empty column instead of the JSON value null
-NullableJSONB = JSONB(none_as_null=True)  # type: ignore[no-untyped-call]
 
+class InterviewInvitation(AuditedBase):
+    """Lets one person join their voice interview, with or without a campaign."""
 
-class Interview(AuditedBase):
-    """One live interview of one candidate."""
-
-    __tablename__ = "interview"
+    __tablename__ = "interview_invitation"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('scheduled', 'live', 'completed', 'failed')",
-            name="ck_interview_status_allowed",
+            "recording_mode IN ('off', 'audio', 'video')",
+            name="ck_interview_invitation_recording_mode_allowed",
         ),
         CheckConstraint(
-            "end_reason IN ('completed', 'time_up', 'abusive', 'candidate_left', "
-            "'candidate_paused', 'candidate_ended', 'error')",
-            name="ck_interview_end_reason_allowed",
+            "minutes BETWEEN 5 AND 90", name="ck_interview_invitation_minutes"
         ),
-        CheckConstraint(
-            "recording_status IN ('recording', 'ready', 'failed', 'removed')",
-            name="ck_interview_recording_status_allowed",
+        CheckConstraint("ends_at > starts_at", name="ck_interview_invitation_order"),
+        # A code can be used again after its invitation was withdrawn
+        Index(
+            "uq_interview_invitation_code_hash",
+            "code_hash",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL AND deleted_at IS NULL"),
         ),
         Index(
-            "ix_interview_recording_key",
-            "recording_key",
-            postgresql_where=text("recording_key IS NOT NULL"),
+            "uq_interview_invitation_application_id",
+            "application_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL AND deleted_at IS NULL"),
         ),
-        Index("ix_interview_organisation_id_status", "organisation_id", "status"),
-        # Scoring looks for ended interviews of every organisation
-        Index("ix_interview_status_ended_at", "status", "ended_at"),
-        {"comment": "Live interviews, one row for each candidate call"},
+        {"comment": "Invitations to a voice interview; only hashes are saved"},
+    )
+
+    application_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), ForeignKey("application.id"), comment="Whose"
+    )
+    step_id: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("campaign_step.id"),
+        index=True,
+        comment="Interview step of the campaign. Empty without a campaign",
+    )
+    token_hash: Mapped[str] = mapped_column(
+        String(200), unique=True, comment="Hash of the link's token"
+    )
+    code_hash: Mapped[str] = mapped_column(
+        String(64), comment="Keyed hash of the code people can type"
+    )
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), comment="From")
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), comment="Until")
+    time_zone: Mapped[str] = mapped_column(
+        String(64), server_default=text("'Asia/Kolkata'"), comment="IANA timezone"
+    )
+    minutes: Mapped[int] = mapped_column(Integer, comment="Time limit, 5 to 90")
+    recording_mode: Mapped[str] = mapped_column(
+        String(10), server_default=text("'audio'"), comment="off / audio / video"
+    )
+    questions: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        server_default=text("'[]'::jsonb"),
+        comment="Questions the team added: [{text, skill, asked_by, is_practical}]",
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="Withdrawn or replaced"
+    )
+    no_show_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="The time passed and nobody joined"
+    )
+    consent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="Agreed to the AI interview and its recording"
+    )
+    consent_version: Mapped[int | None] = mapped_column(
+        Integer, comment="Version of the notice they agreed to"
+    )
+    consent_recording: Mapped[str | None] = mapped_column(
+        String(10), comment="Recording they agreed to: off / audio / video"
+    )
+
+
+class VoiceSession(AuditedBase):
+    """The live call of one attempt, and the state needed to go on after a crash."""
+
+    __tablename__ = "voice_session"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ready', 'live', 'finished', 'failed', 'no_show')",
+            name="ck_voice_session_status_allowed",
+        ),
+        CheckConstraint(
+            "evaluation_status IN ('none', 'processing', 'ready', 'failed')",
+            name="ck_voice_session_evaluation_status_allowed",
+        ),
+        Index("ix_voice_session_status_lease_expires_at", "status", "lease_expires_at"),
+        Index("ix_voice_session_organisation_id_status", "organisation_id", "status"),
+        {"comment": "Live calls of voice interviews"},
     )
 
     organisation_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), ForeignKey("organisation.id"), comment="The organisation"
+        String(ID_LENGTH), ForeignKey("organisation.id"), comment="Owner organisation"
     )
-    attempt_id: Mapped[str | None] = mapped_column(
+    application_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), ForeignKey("application.id"), index=True, comment="Whose"
+    )
+    attempt_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), ForeignKey("attempt.id"), unique=True, comment="Try"
+    )
+    invitation_id: Mapped[str] = mapped_column(
         String(ID_LENGTH),
-        ForeignKey("attempt.id"),
+        ForeignKey("interview_invitation.id"),
         index=True,
-        comment="The candidate's try at the interview round. A lost call can add a row",
+        comment="Invitation it was started with",
+    )
+    room: Mapped[str] = mapped_column(
+        String(100), unique=True, comment="LiveKit room name"
     )
     status: Mapped[str] = mapped_column(
         String(20),
-        server_default=text("'scheduled'"),
-        comment="scheduled / live / completed / failed",
-    )
-    live_plan: Mapped[dict[str, Any] | None] = mapped_column(
-        NullableJSONB,
-        comment="What the voice agent reads; empty until the plan is built. No answer keys",
-    )
-    started_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), comment="When the agent first read the plan"
-    )
-    ended_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), comment="When the call ended"
+        server_default=text("'ready'"),
+        comment="ready / live / finished / failed / no_show",
     )
     end_reason: Mapped[str | None] = mapped_column(
+        String(30), comment="Why it ended, as in the live contract"
+    )
+    plan: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, comment="Live plan at the start. It never changes and has no answer keys"
+    )
+    plan_hash: Mapped[str] = mapped_column(
+        String(64), comment="SHA-256 of the plan, to show that it did not change"
+    )
+    contract_version: Mapped[int] = mapped_column(
+        Integer, comment="Version of the live contract the plan follows"
+    )
+    recording_mode: Mapped[str] = mapped_column(
+        String(10), server_default=text("'off'"), comment="What they agreed to"
+    )
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="When an interviewer first took over"
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="When it ended"
+    )
+    candidate_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="Latest moment the candidate was in the room"
+    )
+    lease_worker: Mapped[str | None] = mapped_column(
+        String(100), comment="Agent process that runs the interview"
+    )
+    lease_epoch: Mapped[int] = mapped_column(
+        Integer,
+        server_default=text("0"),
+        comment="Goes up with each new owner, so an old one cannot write",
+    )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="Without a heartbeat, another may take over"
+    )
+    checkpoint: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), comment="Latest state of the interview"
+    )
+    checkpoint_sequence: Mapped[int] = mapped_column(
+        Integer, server_default=text("0"), comment="Goes up within one epoch"
+    )
+    checkpoint_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="When the state was saved"
+    )
+    latency: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), comment="Reply times, for technical people"
+    )
+    evaluation_status: Mapped[str] = mapped_column(
         String(20),
-        comment="completed / time_up / abusive / candidate_left / candidate_paused / candidate_ended / error",
-    )
-    latency_summary: Mapped[dict[str, Any] | None] = mapped_column(
-        NullableJSONB, comment="How fast the agent answered, in milliseconds"
-    )
-    recording_status: Mapped[str | None] = mapped_column(
-        String(20),
-        comment="recording / ready / failed / removed. Empty: not recorded",
-    )
-    recording_id: Mapped[str | None] = mapped_column(
-        String(100), comment="ID of the recording at LiveKit"
-    )
-    recording_key: Mapped[str | None] = mapped_column(
-        String(300), comment="Name in storage. Empty again once the file is deleted"
-    )
-    recording_started_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), comment="Second 0 of the recording"
-    )
-    recording_seconds: Mapped[int | None] = mapped_column(
-        Integer, comment="Length of the recording"
-    )
-
-    # Filled by the plan builder. Its tables do not exist yet, so there are no foreign keys
-    template_id: Mapped[str | None] = mapped_column(
-        String(ID_LENGTH), comment="Interview template"
-    )
-    template_version: Mapped[int | None] = mapped_column(
-        Integer, comment="Template version used"
-    )
-    template_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
-        NullableJSONB, comment="Template at the time; never sent to the agent"
-    )
-    resume_doc_id: Mapped[str | None] = mapped_column(
-        String(ID_LENGTH), comment="Candidate's resume"
-    )
-    jd_text: Mapped[str | None] = mapped_column(Text, comment="Job description")
-    candidate_name: Mapped[str | None] = mapped_column(String(200), comment="Full name")
-    candidate_email: Mapped[str | None] = mapped_column(
-        String(200), comment="Never sent to the agent"
-    )
-    link_token_hash: Mapped[str | None] = mapped_column(
-        String(200), unique=True, comment="Hash of the candidate link's token"
-    )
-    link_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), comment="Candidate link stops working after this"
+        server_default=text("'none'"),
+        comment="none / processing / ready / failed",
     )
 
 
-class InterviewPlanItem(AuditedBase):
-    """Progress of one planned question; its text stays in the live plan."""
-
-    __tablename__ = "interview_plan_item"
-    __table_args__ = (
-        # The ID in the plan is unique only inside its interview
-        UniqueConstraint(
-            "interview_id",
-            "plan_item_id",
-            name="uq_interview_plan_item_interview_id_plan_item_id",
-        ),
-        CheckConstraint(
-            "status IN ('pending', 'asked', 'skipped')",
-            name="ck_interview_plan_item_status_allowed",
-        ),
-        {"comment": "Which planned questions were asked; created when a call starts"},
-    )
-
-    interview_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), ForeignKey("interview.id"), comment="The interview"
-    )
-    plan_item_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), comment="The item's ID in the live plan"
-    )
-    round_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), comment="The item's round in the live plan"
-    )
-    ord: Mapped[int] = mapped_column(Integer, comment="Position in the round")
-    status: Mapped[str] = mapped_column(
-        String(20),
-        server_default=text("'pending'"),
-        comment="pending / asked / skipped",
+def _session_id() -> Mapped[str]:
+    return mapped_column(
+        String(ID_LENGTH), ForeignKey("voice_session.id"), comment="Interview"
     )
 
 
-class VoiceQuestion(AuditedBase):
-    """One question the agent asked, with its answer. The agent creates the ID."""
-
-    __tablename__ = "voice_question"
-    __table_args__ = (
-        # The foreign keys below include the interview, so a question can never point at
-        # a record of another interview
-        UniqueConstraint(
-            "id", "interview_id", name="uq_voice_question_id_interview_id"
-        ),
-        ForeignKeyConstraint(
-            ["parent_question_id", "interview_id"],
-            ["voice_question.id", "voice_question.interview_id"],
-            name="fk_voice_question_parent_question_id",
-        ),
-        ForeignKeyConstraint(
-            ["interview_id", "plan_item_id"],
-            ["interview_plan_item.interview_id", "interview_plan_item.plan_item_id"],
-            name="fk_voice_question_plan_item_id",
-        ),
-        CheckConstraint(
-            "source IN ('bank', 'resume', 'jd', 'follow_up', 'probe')",
-            name="ck_voice_question_source_allowed",
-        ),
-        CheckConstraint(
-            "difficulty IN ('easy', 'medium', 'hard')",
-            name="ck_voice_question_difficulty_allowed",
-        ),
-        Index("ix_voice_question_interview_id_asked_at", "interview_id", "asked_at"),
-        Index(
-            "ix_voice_question_interview_id_plan_item_id",
-            "interview_id",
-            "plan_item_id",
-        ),
-        {"comment": "Questions and answers of a call; used for scoring"},
-    )
-
-    interview_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), ForeignKey("interview.id"), comment="The interview"
-    )
-    round_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), comment="Round in the live plan"
-    )
-    agent_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), comment="Interviewer in the live plan who asked it"
-    )
-    plan_item_id: Mapped[str | None] = mapped_column(
-        String(ID_LENGTH), comment="Planned item; empty for live questions"
-    )
-    parent_question_id: Mapped[str | None] = mapped_column(
-        String(ID_LENGTH), index=True, comment="Question that this one follows up on"
-    )
-    source: Mapped[str] = mapped_column(
-        String(20), comment="bank / resume / jd / follow_up / probe"
-    )
-    text: Mapped[str] = mapped_column(Text, comment="The question as asked")
-    skill: Mapped[str | None] = mapped_column(Text, comment="Skill it checks")
-    difficulty: Mapped[str | None] = mapped_column(
-        String(20), comment="easy / medium / hard"
-    )
-    asked_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), comment="When it was asked"
-    )
-    answer_text: Mapped[str | None] = mapped_column(
-        Text, comment="Full answer; empty (null) while not answered"
-    )
-    answered_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), comment="End of the last part of the answer"
-    )
-    turn_id: Mapped[str | None] = mapped_column(
-        String(ID_LENGTH),
-        ForeignKey("interview_turn.id"),
-        index=True,
-        comment="The same question in the interview round, which is what gets marked",
+def _turn_id(comment: str) -> Mapped[str | None]:
+    return mapped_column(
+        String(ID_LENGTH), ForeignKey("interview_turn.id"), index=True, comment=comment
     )
 
 
-class TranscriptTurn(AuditedBase):
-    """One thing that was said in a call. The agent creates the ID."""
+class TranscriptLine(AuditedBase):
+    """What was said, by anyone, in order."""
 
-    __tablename__ = "transcript_turn"
+    __tablename__ = "interview_transcript"
     __table_args__ = (
         CheckConstraint(
             "speaker IN ('candidate', 'agent')",
-            name="ck_transcript_turn_speaker_allowed",
+            name="ck_interview_transcript_speaker_allowed",
         ),
-        # Not unique: an agent that restarts counts from the beginning again
-        Index("ix_transcript_turn_interview_id_seq", "interview_id", "seq"),
-        {"comment": "Everything that was said in a call"},
+        Index(
+            "ix_interview_transcript_session_id_started_at", "session_id", "started_at"
+        ),
+        {"comment": "Spoken words of voice interviews"},
     )
 
-    interview_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), ForeignKey("interview.id"), comment="The interview"
-    )
-    seq: Mapped[int] = mapped_column(Integer, comment="Order in the call")
+    session_id: Mapped[str] = _session_id()
+    seq: Mapped[int] = mapped_column(Integer, comment="Order inside one agent process")
     speaker: Mapped[str] = mapped_column(String(20), comment="candidate / agent")
-    agent_id: Mapped[str | None] = mapped_column(
-        String(ID_LENGTH), comment="Interviewer in the live plan"
+    agent_name: Mapped[str] = mapped_column(
+        String(120), server_default=text("''"), comment="Which interviewer spoke"
     )
-    text: Mapped[str] = mapped_column(Text, comment="What was said")
-    interrupted: Mapped[bool] = mapped_column(
-        Boolean, comment="The candidate spoke over the agent; text is what was heard"
+    turn_id: Mapped[str | None] = _turn_id("Question that was open")
+    body: Mapped[str] = mapped_column(Text, comment="The words")
+    was_interrupted: Mapped[bool] = mapped_column(
+        server_default=text("false"), comment="Someone spoke over it"
     )
     started_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), comment="Start of speech"
+        DateTime(timezone=True), comment="When it began"
     )
     ended_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), comment="End of speech"
+        DateTime(timezone=True), comment="When it ended"
     )
 
 
 class InterviewEvent(AuditedBase):
-    """A guardrail or system event of an interview. The agent creates the ID."""
+    """Something that happened in the call. Never a reason to change a mark."""
 
     __tablename__ = "interview_event"
     __table_args__ = (
         CheckConstraint(
-            "type IN ('guardrail', 'system')", name="ck_interview_event_type_allowed"
+            "review IN ('concern', 'no_problem', 'not_sure')",
+            name="ck_interview_event_review_allowed",
         ),
-        Index("ix_interview_event_interview_id_at", "interview_id", "at"),
-        {"comment": "Guardrail and system events of an interview"},
+        Index("ix_interview_event_session_id_type", "session_id", "type"),
+        {"comment": "Events of voice interviews"},
     )
 
-    interview_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), ForeignKey("interview.id"), comment="The interview"
+    session_id: Mapped[str] = _session_id()
+    type: Mapped[str] = mapped_column(
+        String(20),
+        comment="guardrail / system / control / integrity / language / hint / evidence",
     )
-    type: Mapped[str] = mapped_column(String(20), comment="guardrail / system")
-    category: Mapped[str] = mapped_column(Text, comment="Such as plan_invalid")
-    detail: Mapped[str] = mapped_column(Text, comment="Short explanation")
-    at: Mapped[datetime] = mapped_column(
+    category: Mapped[str] = mapped_column(String(60), comment="What happened")
+    detail: Mapped[str] = mapped_column(
+        Text, server_default=text("''"), comment="A short explanation"
+    )
+    turn_id: Mapped[str | None] = _turn_id("Question that was open")
+    happened_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), comment="When it happened"
+    )
+    confidence: Mapped[int | None] = mapped_column(
+        Integer, comment="0 to 100, only for automatic analysis"
+    )
+    review: Mapped[str | None] = mapped_column(
+        String(20), comment="concern / no_problem / not_sure, set by a person"
+    )
+    review_note: Mapped[str | None] = mapped_column(Text, comment="Words of the person")
+    reviewed_by: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH), ForeignKey("app_user.id"), index=True, comment="Who looked"
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="When they looked"
+    )
+
+
+class ChatMessage(AuditedBase):
+    """One message of the interview chat. Its ID comes from the sender."""
+
+    __tablename__ = "interview_chat_message"
+    __table_args__ = (
+        CheckConstraint(
+            "sender IN ('candidate', 'agent')",
+            name="ck_interview_chat_message_sender_allowed",
+        ),
+        Index("ix_interview_chat_message_session_id_sent_at", "session_id", "sent_at"),
+        {"comment": "Chat of voice interviews. Code in it is never run"},
+    )
+
+    session_id: Mapped[str] = _session_id()
+    sender: Mapped[str] = mapped_column(String(20), comment="candidate / agent")
+    agent_name: Mapped[str] = mapped_column(
+        String(120), server_default=text("''"), comment="Which interviewer wrote"
+    )
+    turn_id: Mapped[str | None] = _turn_id("Question it belongs to")
+    body: Mapped[str] = mapped_column(Text, comment="Plain text, never shown as HTML")
+    is_code: Mapped[bool] = mapped_column(
+        server_default=text("false"), comment="Shown in a fixed-width font"
+    )
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), comment="When it was sent"
+    )
+
+
+class InterviewError(AuditedBase):
+    """A technical problem. Only platform admins can read it."""
+
+    __tablename__ = "interview_error"
+    __table_args__ = (
+        Index("ix_interview_error_created_at", "created_at"),
+        {"comment": "Technical problems of voice interviews, without secrets"},
+    )
+
+    session_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("voice_session.id"),
+        index=True,
+        comment="Interview",
+    )
+    component: Mapped[str] = mapped_column(String(60), comment="Part that failed")
+    operation: Mapped[str] = mapped_column(String(100), comment="What it was doing")
+    error_type: Mapped[str] = mapped_column(String(100), comment="Kind of error")
+    message: Mapped[str] = mapped_column(
+        Text, server_default=text("''"), comment="Safe text, never candidate words"
+    )
+    stack: Mapped[str] = mapped_column(
+        Text, server_default=text("''"), comment="Files and lines only"
+    )
+    details: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        server_default=text("'{}'::jsonb"),
+        comment="correlation_id, agent_id, question_id",
+    )
+    retries: Mapped[int] = mapped_column(
+        Integer, server_default=text("0"), comment="How often it was tried again"
+    )
+    is_recovered: Mapped[bool] = mapped_column(
+        server_default=text("false"), comment="Whether the interview went on"
+    )
+    happened_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), comment="When it happened"
+    )
+
+
+class InterviewEvaluation(AuditedBase):
+    """An AI assessment with evidence. A person makes the decision."""
+
+    __tablename__ = "interview_evaluation"
+    __table_args__ = ({"comment": "Assessments of voice interviews, with evidence"},)
+
+    session_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("voice_session.id"),
+        unique=True,
+        comment="One assessment for each interview",
+    )
+    summary: Mapped[str] = mapped_column(
+        Text, server_default=text("''"), comment="What was shown and what is open"
+    )
+    questions: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        server_default=text("'[]'::jsonb"),
+        comment="[{turn_id, level, evidence, reason, missing}]",
+    )
+    skills: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        server_default=text("'[]'::jsonb"),
+        comment="[{skill, level, evidence, reason}]",
+    )
+    limitations: Mapped[list[str]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb"), comment="What it could not judge"
+    )
+    hints_used: Mapped[int] = mapped_column(
+        Integer, server_default=text("0"), comment="Hints the interviewers gave"
+    )
+    unanswered: Mapped[int] = mapped_column(
+        Integer, server_default=text("0"), comment="Questions without an answer"
+    )
+    prompt_version: Mapped[str] = mapped_column(
+        String(20), comment="Version of the instructions"
     )

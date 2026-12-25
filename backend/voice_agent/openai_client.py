@@ -38,7 +38,7 @@ def create_openai_client(api_key: str, timeline: Timeline) -> AsyncOpenAI:
                 max_keepalive_connections=20,
                 keepalive_expiry=KEEP_ALIVE_S,
             ),
-            event_hooks={"request": [on_request], "response": [on_response]}
+            event_hooks={"request": [on_request], "response": [on_response]},
         ),
     )
 

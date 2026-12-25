@@ -7,7 +7,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from voice_agent.contract import RoleType
@@ -33,7 +33,11 @@ class AgentSettings(BaseSettings):
     # a local agent does not take the calls of the deployed one
     LIVEKIT_AGENT_NAME: str = "verviq-interviewer"
     DEEPGRAM_API_KEY: SecretStr = SecretStr("")
-    OPEN_AI_KEY: SecretStr = SecretStr("")
+    # The API uses the first name, and older files of the agent the second
+    OPEN_AI_KEY: SecretStr = Field(
+        default=SecretStr(""),
+        validation_alias=AliasChoices("OPEN_AI_API_KEY", "OPEN_AI_KEY"),
+    )
 
     OPENAI_MODEL_LIVE: str = "gpt-5.4-mini"
     # How long to wait for the model after the end of a turn. Then the local check and
@@ -41,8 +45,13 @@ class AgentSettings(BaseSettings):
     TURN_TIMEOUT_MS: int = Field(default=2500, gt=0)
     PROBE_TIMEOUT_MS: int = Field(default=4000, gt=0)
 
+    # A model that can read pictures. Empty means that nobody reads the shared screen
+    SCREEN_READING_MODEL: str = ""
+    # Each reading is a paid request
+    SCREEN_READS_MAX: int = Field(default=10, ge=0, le=50)
+
     FLUX_STT_MODEL: str = "flux-general-en"
-    # Lower ends a turn sooner, but can cut off a pause to think. See `tune_turns`
+    # Lower ends a turn sooner, but can cut off a pause to think.
     FLUX_EOT_THRESHOLD: float = Field(default=0.7, ge=0.5, le=0.9)
     # The turn ends after this much silence, whatever the threshold says
     FLUX_EOT_TIMEOUT_MS: int = Field(default=4000, ge=500, le=10000)
@@ -57,7 +66,9 @@ class AgentSettings(BaseSettings):
     # Shorter sounds than this ("hmm", a cough) do not interrupt the agent
     INTERRUPTION_MIN_DURATION_S: float = Field(default=0.6, ge=0)
     INTERRUPTION_MIN_WORDS: int = Field(default=2, ge=0)
-    REJOIN_TIMEOUT_S: float = Field(default=60, gt=0)
+    # Must be shorter than the time LiveKit keeps the room without the candidate, which is
+    # `DEPARTURE_TIMEOUT_SECONDS` of the API
+    REJOIN_TIMEOUT_S: float = Field(default=180, gt=0)
     # Steady noise without words counts as silence after this long
     NOISE_LIMIT_S: float = Field(default=60, gt=0)
 
@@ -69,7 +80,8 @@ class AgentSettings(BaseSettings):
     INTERNAL_SERVICE_TOKEN: SecretStr = SecretStr("")
     PLAN_SOURCE: PlanSourceKind = PlanSourceKind.HTTP
     RECORDER: RecorderKind = RecorderKind.HTTP
-    # Local records, and records the backend did not accept
+    # Local records, and records that still have to be sent. Use a disk that survives a
+    # restart
     RECORDER_DIR: str = ".interview-records"
     # Also print the timeline, for a server whose files are lost
     TIMELINE_TO_LOG: bool = False
@@ -90,7 +102,7 @@ class AgentSettings(BaseSettings):
             "LIVEKIT_API_KEY": self.LIVEKIT_API_KEY,
             "LIVEKIT_API_SECRET": self.LIVEKIT_API_SECRET.get_secret_value(),
             "DEEPGRAM_API_KEY": self.DEEPGRAM_API_KEY.get_secret_value(),
-            "OPEN_AI_KEY": self.OPEN_AI_KEY.get_secret_value(),
+            "OPEN_AI_API_KEY": self.OPEN_AI_KEY.get_secret_value(),
         }
         # Text editors turn hyphens into long dashes, which no key contains
         return [

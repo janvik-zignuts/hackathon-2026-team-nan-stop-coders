@@ -73,6 +73,22 @@ class Attempt(AuditedBase):
             unique=True,
             postgresql_where=text("state <> 'submitted' AND deleted_at IS NULL"),
         ),
+        # The two indexes above do not cover rows without a step
+        Index(
+            "uq_attempt_application_id_direct_number",
+            "application_id",
+            "number",
+            unique=True,
+            postgresql_where=text("step_id IS NULL AND deleted_at IS NULL"),
+        ),
+        Index(
+            "uq_attempt_application_id_direct_unfinished",
+            "application_id",
+            unique=True,
+            postgresql_where=text(
+                "step_id IS NULL AND state <> 'submitted' AND deleted_at IS NULL"
+            ),
+        ),
         Index("ix_attempt_state_deadline_at", "state", "deadline_at"),
         {"comment": "One try at one step"},
     )
@@ -80,8 +96,14 @@ class Attempt(AuditedBase):
     application_id: Mapped[str] = mapped_column(
         String(ID_LENGTH), ForeignKey("application.id"), comment="Whose"
     )
+    # Typed as always set, because everything about campaigns joins the step. Only the
+    # voice interview of a person without a campaign has none
     step_id: Mapped[str] = mapped_column(
-        String(ID_LENGTH), ForeignKey("campaign_step.id"), index=True, comment="Step"
+        String(ID_LENGTH),
+        ForeignKey("campaign_step.id"),
+        nullable=True,
+        index=True,
+        comment="Step. Empty for an interview without a campaign",
     )
     number: Mapped[int] = mapped_column(
         Integer, server_default=text("1"), comment="1 for the first try"
@@ -119,15 +141,6 @@ class Attempt(AuditedBase):
     warnings_explained: Mapped[bool] = mapped_column(
         server_default=text("false"),
         comment="The candidate finished or skipped the explanations",
-    )
-    recording_allowed: Mapped[bool | None] = mapped_column(
-        comment="Whether the voice call may be recorded. Empty: not answered"
-    )
-    recording_answered_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), comment="When the candidate chose"
-    )
-    recording_notice_version: Mapped[int | None] = mapped_column(
-        Integer, comment="Version of the text they read"
     )
 
 
