@@ -46,6 +46,7 @@ from src.candidates.constants import CandidateSource
 from src.group_discussions.schemas import DiscussionSetup
 from src.jobs.constants import MAX_CAMPAIGN_JOBS
 from src.jobs.schemas import CampaignJobInput, CampaignJobRead, JobBrief, JobCount
+from src.proctoring.schemas import ProctoringSetup
 from src.questions.constants import InterviewerRole
 from src.schemas import IdStr
 
@@ -230,6 +231,11 @@ class InterviewSetup(BaseModel):
         default=None,
         description="A group discussion with AI participants, held first in the same "
         "call. Null: none",
+    )
+    proctoring: ProctoringSetup | None = Field(
+        default=None,
+        description="Camera checks. `is_enabled` is only how the box on an invitation "
+        "starts; the invitation decides. Null: off",
     )
 
     @field_validator("interviewers")

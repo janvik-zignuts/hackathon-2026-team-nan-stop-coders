@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -79,6 +80,10 @@ class InterviewInvitation(AuditedBase):
         JSONB(none_as_null=True),
         comment="Setup of the group discussion with its topic, copied when it was sent",
     )
+    proctoring: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        comment="{is_enabled, settings} of the camera checks, copied when it was sent",
+    )
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), comment="Withdrawn or replaced"
     )
@@ -93,6 +98,9 @@ class InterviewInvitation(AuditedBase):
     )
     consent_recording: Mapped[str | None] = mapped_column(
         String(10), comment="Recording they agreed to: off / audio / video"
+    )
+    consent_proctoring: Mapped[bool | None] = mapped_column(
+        Boolean, comment="Their answer about camera checks. Empty: not asked"
     )
 
 

@@ -218,3 +218,45 @@ python -m voice_agent.report agent.log
 - `compare_models.py` and most files in `tests/` were written for the older agent and do not match the current code yet.
 - Speech recognition is English only, so Hinglish can be written down wrongly.
 - The Docker image runs only the API. The agent needs its own process and is not deployed yet.
+
+## Proctor worker
+
+Looks at the candidate's camera when HR ticked "Enable proctoring" and the candidate agreed. Rules, limits and tuning: [camera checks and live view](docs/backend/logic/proctoring.md).
+
+It is a process of its own in `proctor_worker/`, so it cannot slow down the voice agent. It joins the room as an unseen normal participant, not as a LiveKit agent, and never opens the database. It needs a host with a steady processor; it cannot run on the LiveKit agent deployment.
+
+**Settings:** `REDIS_URL` for the API, `scripts.worker` and this worker, all with the same Redis. The worker also needs `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `INTERNAL_SERVICE_TOKEN` and `BACKEND_INTERNAL_URL`. The `PROCTOR_*` values in `.env.example` are optional.
+
+**With Docker**, which also makes the models. The first build downloads PyTorch, so it takes a while:
+
+```bash
+docker build -f proctor_worker/Dockerfile -t verviq-proctor .
+docker run --env-file .env verviq-proctor
+```
+
+**On your computer**, in an environment of its own, because its packages are large:
+
+```bash
+python3.12 -m venv .venv-proctor
+.venv-proctor/bin/pip install -r requirements-proctor.txt
+.venv-proctor/bin/python -m proctor_worker.main
+```
+
+The two models have to be in `proctor_worker/models/`. Git ignores them. To make them:
+
+```bash
+.venv-proctor/bin/python -m proctor_worker.fetch_face_model
+python3.12 -m venv .venv-export
+.venv-export/bin/pip install -r proctor_worker/requirements-export.txt
+.venv-export/bin/python proctor_worker/export_detector.py proctor_worker/models
+```
+
+**Try it on a video** without LiveKit, Redis or the API. It prints each event and the time of each stage:
+
+```bash
+.venv-proctor/bin/python -m proctor_worker.replay clip.mp4 --save pictures
+```
+
+**Capacity:** `PROCTOR_MAX_SESSIONS_PER_WORKER` interviews for each process, 4 by default. Start more processes for more. When the log shows an average near 330 ms, lower it or raise `PROCTOR_OBJECTS_EVERY`.
+
+**Licences:** RF-DETR Nano and MediaPipe are Apache-2.0. Do not replace the detector with Ultralytics YOLO without a paid licence: it is AGPL-3.0.

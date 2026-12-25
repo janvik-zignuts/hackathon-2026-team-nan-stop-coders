@@ -23,9 +23,11 @@ from src.files import models as files_models  # noqa: F401
 from src.gd_evaluations import models as gd_evaluations_models  # noqa: F401
 from src.interviews import models as interviews_models  # noqa: F401
 from src.jobs import models as jobs_models  # noqa: F401
+from src.live_view import models as live_view_models  # noqa: F401
 from src.messages import models as messages_models  # noqa: F401
 from src.models import Base
 from src.organisations import models as organisations_models  # noqa: F401
+from src.proctoring import models as proctoring_models  # noqa: F401
 from src.projects import models as projects_models  # noqa: F401
 from src.questions import models as questions_models  # noqa: F401
 from src.recordings import models as recordings_models  # noqa: F401
