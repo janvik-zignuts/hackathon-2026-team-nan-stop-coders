@@ -136,8 +136,8 @@ async def confirm_online_payment(
     summary="Receive events from Razorpay",
     description=(
         "Only for Razorpay, never for the frontend. The signature of the raw body is "
-        "the only credential. Uses `payment.captured` and `refund.processed`; other "
-        "events are accepted and ignored."
+        "the only credential. Uses `payment.captured`, `payment.failed` and "
+        "`refund.processed`; other events are accepted and ignored."
     ),
     responses=error_responses({400: RazorpayMessage.WEBHOOK_NOT_VALID}),
 )

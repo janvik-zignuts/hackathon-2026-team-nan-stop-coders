@@ -2,7 +2,22 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, and_, func, not_, or_, select, true
+from sqlalchemy import (
+    ColumnElement,
+    Date,
+    and_,
+    cast,
+    exists,
+    func,
+    literal,
+    not_,
+    null,
+    or_,
+    select,
+    true,
+    union_all,
+)
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +41,7 @@ from src.billing.constants import (
     OrderTerms,
     PackStatus,
     PaymentMethod,
+    PaymentResult,
     PaymentStatus,
 )
 from src.billing.exceptions import (
@@ -49,6 +65,7 @@ from src.billing.models import (
     BillingOrder,
     BillingProfile,
     CreditTransaction,
+    FailedPayment,
     Invoice,
     OrganisationPlan,
     Payment,
@@ -1404,6 +1421,37 @@ async def record_online_payment(
     return organisation, _read_admin_order(order, organisation.name)
 
 
+async def record_failed_payment(session: AsyncSession, failed: RazorpayPayment) -> None:
+    """Keep it for the payment list. The order stays open. The caller commits."""
+    if failed.order_id is None:
+        return
+    order = await session.scalar(
+        select(BillingOrder).where(
+            BillingOrder.razorpay_order_id == failed.order_id,
+            BillingOrder.deleted_at.is_(None),
+        )
+    )
+    if order is None:
+        # The Razorpay account can also be used by other apps
+        return
+    await session.execute(
+        insert(FailedPayment)
+        .values(
+            id=generate_id(),
+            organisation_id=order.organisation_id,
+            order_id=order.id,
+            amount_minor=failed.amount,
+            currency=failed.currency,
+            reference=failed.id,
+            note=f"Tried online ({failed.method})" if failed.method else "Tried online",
+            reason=failed.error_description or "",
+            failed_at=datetime.fromtimestamp(failed.created_at, UTC),
+        )
+        # Razorpay can report the same payment again
+        .on_conflict_do_nothing(index_elements=["reference"])
+    )
+
+
 def _record_unmatched(
     session: AsyncSession, order: BillingOrder, paid: RazorpayPayment
 ) -> None:
@@ -1581,7 +1629,8 @@ def _read_payment(
         reference=payment.reference,
         paid_on=payment.paid_on,
         note=payment.note,
-        status=PaymentStatus(payment.status),
+        # A refund does not change that the money arrived
+        status=PaymentResult.RECEIVED,
         refund_minor=payment.refund_minor,
         refund_reference=payment.refund_reference,
         refund_reason=payment.refund_reason,
@@ -1594,31 +1643,83 @@ async def list_payments(
     session: AsyncSession,
     *,
     organisation_id: str | None,
-    status: PaymentStatus | None,
+    status: PaymentResult | None,
     search: str | None,
     page: PaginationParams,
 ) -> tuple[list[PaymentRead], int]:
+    """Money that arrived, and online payments that failed. Nothing else."""
+    received = select(
+        Payment.id,
+        Payment.organisation_id,
+        Payment.order_id,
+        Payment.amount_minor,
+        Payment.currency,
+        Payment.method,
+        Payment.reference,
+        Payment.paid_on,
+        Payment.note,
+        literal(PaymentResult.RECEIVED.value).label("status"),
+        null().label("failure_reason"),
+        Payment.refund_minor,
+        Payment.refund_reference,
+        Payment.refund_reason,
+        Payment.refunded_at,
+        Payment.created_at,
+    ).where(Payment.deleted_at.is_(None))
+    failed = select(
+        FailedPayment.id,
+        FailedPayment.organisation_id,
+        FailedPayment.order_id,
+        FailedPayment.amount_minor,
+        FailedPayment.currency,
+        literal(PaymentMethod.RAZORPAY.value).label("method"),
+        FailedPayment.reference,
+        cast(func.timezone(BUSINESS_TIMEZONE, FailedPayment.failed_at), Date).label(
+            "paid_on"
+        ),
+        FailedPayment.note,
+        literal(PaymentResult.FAILED.value).label("status"),
+        FailedPayment.reason.label("failure_reason"),
+        literal(0).label("refund_minor"),
+        null().label("refund_reference"),
+        null().label("refund_reason"),
+        null().label("refunded_at"),
+        FailedPayment.failed_at.label("created_at"),
+    ).where(
+        FailedPayment.deleted_at.is_(None),
+        # A bank can still confirm a payment that failed at first
+        ~exists().where(
+            Payment.method == PaymentMethod.RAZORPAY,
+            Payment.reference == FailedPayment.reference,
+            Payment.deleted_at.is_(None),
+        ),
+    )
+    entry = union_all(received, failed).subquery("entry")
     query = (
-        select(Payment, BillingOrder, Organisation.name.label("organisation_name"))
-        .join(BillingOrder, BillingOrder.id == Payment.order_id)
-        .join(Organisation, Organisation.id == Payment.organisation_id)
-        .where(Payment.deleted_at.is_(None))
-        .order_by(Payment.paid_on.desc(), Payment.created_at.desc(), Payment.id)
+        select(
+            entry,
+            BillingOrder.reference.label("order_reference"),
+            BillingOrder.plan_name,
+            Organisation.name.label("organisation_name"),
+        )
+        .join(BillingOrder, BillingOrder.id == entry.c.order_id)
+        .join(Organisation, Organisation.id == entry.c.organisation_id)
+        .order_by(entry.c.paid_on.desc(), entry.c.created_at.desc(), entry.c.id)
     )
     if organisation_id is not None:
-        query = query.where(Payment.organisation_id == organisation_id)
+        query = query.where(entry.c.organisation_id == organisation_id)
     if status is not None:
-        query = query.where(Payment.status == status)
+        query = query.where(entry.c.status == status)
     if search:
         query = query.where(
             or_(
-                Payment.reference.icontains(search, autoescape=True),
+                entry.c.reference.icontains(search, autoescape=True),
                 BillingOrder.reference.icontains(search, autoescape=True),
                 Organisation.name.icontains(search, autoescape=True),
             )
         )
     rows, total = await fetch_page(session, query, page)
-    return [_read_payment(payment, order, name) for payment, order, name in rows], total
+    return [PaymentRead.model_validate(dict(row._mapping)) for row in rows], total
 
 
 # Billing details and invoices

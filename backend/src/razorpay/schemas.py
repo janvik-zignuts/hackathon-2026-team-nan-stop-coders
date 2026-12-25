@@ -13,6 +13,8 @@ class RazorpayPayment(BaseModel):
     currency: str
     status: str
     method: str = ""
+    # Why it failed, in words for the customer
+    error_description: str | None = None
     created_at: int
 
 

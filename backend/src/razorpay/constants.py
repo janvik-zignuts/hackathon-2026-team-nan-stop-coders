@@ -19,6 +19,7 @@ class RazorpayStatus(StrEnum):
 
 class WebhookEventName(StrEnum):
     PAYMENT_CAPTURED = "payment.captured"
+    PAYMENT_FAILED = "payment.failed"
     REFUND_PROCESSED = "refund.processed"
 
 

@@ -70,6 +70,13 @@ class PaymentStatus(StrEnum):
     REFUNDED = "refunded"
 
 
+class PaymentResult(StrEnum):
+    """What the payment list shows. A payment that was refunded later did arrive."""
+
+    RECEIVED = "received"
+    FAILED = "failed"
+
+
 class CreditKind(StrEnum):
     ADDED = "added"
     USED = "used"

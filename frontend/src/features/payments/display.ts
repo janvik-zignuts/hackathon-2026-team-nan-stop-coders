@@ -11,8 +11,8 @@ export const ORDER_STATUS_DISPLAY = {
 } as const satisfies Record<OrderStatus, { label: string; variant: string }>;
 
 export const PAYMENT_STATUS_DISPLAY = {
-  received: { label: 'Received', variant: 'success' },
-  refunded: { label: 'Refunded', variant: 'secondary' },
+  received: { label: 'Successful', variant: 'success' },
+  failed: { label: 'Failed', variant: 'destructive' },
 } as const satisfies Record<PaymentStatus, { label: string; variant: string }>;
 
 export const ORDER_TERMS: Record<OrderTerms, string> = {

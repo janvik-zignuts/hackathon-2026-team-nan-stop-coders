@@ -117,6 +117,11 @@ async def handle_webhook(session: AsyncSession, body: bytes, signature: str) -> 
         await _save(
             session, RazorpayPayment.model_validate(event.payload["payment"]["entity"])
         )
+    elif event.event == WebhookEventName.PAYMENT_FAILED:
+        await billing_service.record_failed_payment(
+            session, RazorpayPayment.model_validate(event.payload["payment"]["entity"])
+        )
+        await session.commit()
     elif event.event == WebhookEventName.REFUND_PROCESSED:
         await billing_service.record_online_refund(
             session, RazorpayRefund.model_validate(event.payload["refund"]["entity"])
