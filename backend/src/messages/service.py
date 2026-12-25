@@ -44,6 +44,7 @@ from src.messages.exceptions import (
     CandidateWithdrawnError,
     MessageBeingSentError,
     MessageNotResendableError,
+    NoCampaignError,
 )
 from src.messages.models import Message
 from src.messages.schemas import (
@@ -169,6 +170,8 @@ async def _render(
     template: MessageTemplate,
     values: dict[str, str],
 ) -> tuple[str, str]:
+    if application.campaign_id is None:
+        raise NoCampaignError
     campaign_name, organisation_name, job_title = (
         await session.execute(
             select(Campaign.name, Organisation.name, Job.title)
@@ -192,7 +195,7 @@ async def _render(
         meeting = MEETING_PARAGRAPH.format(meeting_url=values["meeting_url"])
     parts = {
         "first_name": first_name(application.name),
-        # One person can have an application for several jobs of the same campaign
+        # The job title tells the person which position of the campaign they applied for
         "campaign": campaign_name
         if job_title in ("", campaign_name)
         else f"{job_title} ({campaign_name})",
@@ -347,6 +350,8 @@ async def create_link(
     )
     if application.withdrawn_at is not None:
         raise CandidateWithdrawnError
+    if application.campaign_id is None:
+        raise NoCampaignError
     campaign = await session.get_one(Campaign, application.campaign_id)
     url, expires_at = await create_personal_link(
         session,

@@ -85,6 +85,7 @@ from src.candidates import service as candidate_service
 from src.candidates.constants import (
     MAX_RESUME_SIZE,
     CandidateSource,
+    CandidateType,
     Stage,
 )
 from src.candidates.exceptions import ResumeNotSupportedError, ResumeTooLargeError
@@ -310,7 +311,11 @@ async def apply(
         actor_id=None,
     )
     if not is_new:
-        await _queue_new_link(session, application)
+        # Their application in this campaign, or one in progress elsewhere. The answer
+        # is the same either way, so nobody learns where this email applied. A direct
+        # application has no candidate page yet, so it gets no link
+        if application.type == CandidateType.CAMPAIGN:
+            await _queue_new_link(session, application)
         await session.commit()
         return ApplyResult(status=ApplyStatus.CHECK_EMAIL, resume_saved=None), None
 

@@ -15,6 +15,7 @@ from src.campaigns import models as campaigns_models  # noqa: F401
 from src.candidate_portal import models as candidate_portal_models  # noqa: F401
 from src.candidates import models as candidates_models  # noqa: F401
 from src.config import settings
+from src.direct_candidates import models as direct_candidates_models  # noqa: F401
 from src.files import models as files_models  # noqa: F401
 from src.interviews import models as interviews_models  # noqa: F401
 from src.jobs import models as jobs_models  # noqa: F401

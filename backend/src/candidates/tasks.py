@@ -35,6 +35,7 @@ from src.candidates.utils import (
 )
 from src.database import async_session_factory
 from src.files.models import FileAsset
+from src.jobs import service as job_service
 from src.storage import client as storage_client
 
 logger = logging.getLogger(__name__)
@@ -101,9 +102,18 @@ async def _load(job: BackgroundJob) -> ResumeToMatch | None:
         if row is None:
             return None
         resume, file, application, candidate = row
-        skills = await campaign_service.list_job_skills(
-            session, application.campaign_job_id
-        )
+        if application.campaign_job_id is None:
+            # Added without a campaign: the job's own skills
+            skills = await job_service.list_skills_to_match(
+                session, application.organisation_id, application.job_id
+            )
+        else:
+            skills = [
+                SkillToMatch(id=skill.id, name=skill.name, weight=skill.weight)
+                for skill in await campaign_service.list_job_skills(
+                    session, application.campaign_job_id
+                )
+            ]
         return ResumeToMatch(
             file_id=file.id,
             storage_key=file.storage_key,
@@ -112,10 +122,7 @@ async def _load(job: BackgroundJob) -> ResumeToMatch | None:
             names=[application.name, candidate.name],
             email=candidate.email,
             phone=application.phone,
-            skills=[
-                SkillToMatch(id=skill.id, name=skill.name, weight=skill.weight)
-                for skill in skills
-            ],
+            skills=skills,
         )
 
 
@@ -173,6 +180,7 @@ async def _ask_ai(
         feature=RESUME_MATCH_FEATURE,
         prompt_version=RESUME_MATCH_PROMPT_VERSION,
         organisation_id=job.organisation_id,
+        model=ai_settings.extraction_model,
     )
     return check_quotes(skills, answer.skills, resume_text)
 
