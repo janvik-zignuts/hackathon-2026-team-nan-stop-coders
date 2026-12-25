@@ -76,12 +76,13 @@ from src.exceptions import NotFoundError
 from src.interviews.constants import TurnKind
 from src.interviews.models import InterviewTurn, InterviewWindow
 from src.models import generate_id
+from src.proctoring import utils as proctoring_utils
 from src.questions import service as question_service
 from src.questions.constants import QuestionType
 from src.questions.models import TestQuestion
 from src.reviews.models import StepLeftOut
 from src.rounds.constants import RUNNABLE_KINDS
-from src.voice_interviews.models import VoiceSession
+from src.voice_interviews.models import InterviewInvitation, VoiceSession
 from src.work_tasks.models import WorkFile, WorkSubmission
 
 ANSWER_TYPES = {
@@ -421,17 +422,42 @@ async def _has_accepted_notice(
     return row is not None
 
 
-def _build_notice(
-    candidate: CandidateContext, step: CampaignStep, *, accepted: bool
+async def _has_camera_checks(session: AsyncSession, application: Application) -> bool:
+    """Whether the current invitation of this person asks about camera checks."""
+    invitation = await session.scalar(
+        select(InterviewInvitation).where(
+            InterviewInvitation.application_id == application.id,
+            InterviewInvitation.revoked_at.is_(None),
+            InterviewInvitation.deleted_at.is_(None),
+        )
+    )
+    if invitation is None:
+        return False
+    checks = proctoring_utils.find_setup(invitation, application)
+    return checks is not None and checks.can_ask
+
+
+async def _build_notice(
+    session: AsyncSession,
+    candidate: CandidateContext,
+    step: CampaignStep,
+    *,
+    accepted: bool,
 ) -> StepNotice:
     monitoring = get_monitoring(candidate.application, step)
+    has_camera_checks = step.kind == StepKind.INTERVIEW and await _has_camera_checks(
+        session, candidate.application
+    )
     return StepNotice(
         step_id=step.id,
         kind=StepKind(step.kind),
         version=step.notice_version,
         monitoring=monitoring,
         notice=build_monitoring_notice(
-            kind=StepKind(step.kind), monitoring=monitoring, version=step.notice_version
+            kind=StepKind(step.kind),
+            monitoring=monitoring,
+            version=step.notice_version,
+            has_camera_checks=has_camera_checks,
         ),
         accepted=accepted,
     )
@@ -442,7 +468,7 @@ async def get_notice(
 ) -> StepNotice:
     step = await _get_step(session, candidate, step_id)
     accepted = await _has_accepted_notice(session, candidate.application.id, step)
-    return _build_notice(candidate, step, accepted=accepted)
+    return await _build_notice(session, candidate, step, accepted=accepted)
 
 
 async def accept_notice(
@@ -466,7 +492,7 @@ async def accept_notice(
         )
     )
     await session.commit()
-    return _build_notice(candidate, step, accepted=True)
+    return await _build_notice(session, candidate, step, accepted=True)
 
 
 # Start

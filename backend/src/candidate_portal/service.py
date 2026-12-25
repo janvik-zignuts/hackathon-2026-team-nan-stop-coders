@@ -124,6 +124,7 @@ from src.models import AuditedBase, generate_id
 from src.organisations.constants import OrganisationStatus
 from src.organisations.models import Organisation, OrganisationSettings
 from src.pagination import PaginatedData, PaginationParams
+from src.proctoring.models import ProctoringEvent, ProctoringSession
 from src.projects.models import ProjectRun
 from src.recordings import service as recording_service
 from src.recordings.models import InterviewRecording
@@ -1150,6 +1151,9 @@ async def _remove_voice_interviews(
         (ChatMessage, {"body": ""}),
         (InterviewEvent, {"detail": "", "review_note": None}),
         (InterviewError, {"message": "", "stack": ""}),
+        (ProctoringSession, {"scan_result": None}),
+        # The worker deletes a picture as soon as its time is over
+        (ProctoringEvent, {"details": {}, "review_note": None, "expires_at": now}),
         (
             InterviewEvaluation,
             {"summary": "", "questions": [], "skills": [], "limitations": []},

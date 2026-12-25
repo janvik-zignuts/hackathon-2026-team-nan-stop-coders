@@ -3,5 +3,6 @@
 -r requirements-agent.txt
 pytest==9.2.0
 pytest-asyncio==1.5.0
+fakeredis==2.42.0
 ruff==0.17.8
 mypy==2.5.0

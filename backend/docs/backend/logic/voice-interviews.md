@@ -15,7 +15,7 @@ A voice interview is a way to do an attempt (`attempt.mode = voice`), next to th
 
 ## From invitation to result
 
-1. **Invitation.** Creates a link and a code of 6 characters. Only hashes are stored. A new invitation ends the earlier one.
+1. **Invitation.** Creates a link and a code of 6 characters. Only hashes are stored. Both are derived from the invitation's ID and `SECRET_KEY`, so people with `candidates.update` can read them again while the invitation is usable. After a change of `SECRET_KEY`, or for an invitation made before this, they cannot be shown again. A new invitation ends the earlier one.
 2. **Consent.** Nothing starts and nothing is recorded before the candidate agreed to the current notice. A setting that changes later never records more than they agreed to.
 3. **Join.** Creates the session, builds and checks the plan, uses a credit and sends one agent to the LiveKit room.
 4. **Call.** The agent claims the session and saves everything as [records](../../verviq-live-interview-contract.md).
@@ -73,7 +73,7 @@ Without a campaign there are no sections: one panel of three interviewers asks a
 
 ## Jobs and regular work
 
-The existing worker (`python -m scripts.worker`) runs all of it. No Redis is used: jobs are rows in `background_job`, with one unfinished job for each piece of work, 3 tries and a time limit of 5 minutes.
+The existing worker (`python -m scripts.worker`) runs all of it. Jobs do not use Redis; only [camera checks](proctoring.md) do. They are rows in `background_job`, with one unfinished job for each piece of work, 3 tries and a time limit of 5 minutes.
 
 | Job | Work |
 |---|---|
@@ -82,11 +82,12 @@ The existing worker (`python -m scripts.worker`) runs all of it. No Redis is use
 | `stop_recording` | Ends the recording at the provider |
 | `process_recording` | FFmpeg, private upload, deletes the original. The last try keeps the original, so it can always be played |
 | `analyse_speakers` | Optional second-voice note |
-| Regular | Stale sessions, no-shows, recordings without news, expired recordings |
+| `upload_evidence` | Pictures of [camera checks](proctoring.md) |
+| Regular | Stale sessions, no-shows, recordings without news, expired recordings and pictures, late interviewers after a scan, silent viewers |
 
 ## Run it
 
-Four processes, each deployed alone:
+Four processes, each deployed alone. [Camera checks](proctoring.md) need a fifth, see the README:
 
 ```bash
 alembic upgrade head
