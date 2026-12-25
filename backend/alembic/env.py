@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_engine_from_config
 
 from alembic import context
 from src.ai import models as ai_models  # noqa: F401
+from src.ai_interviewers import models as ai_interviewers_models  # noqa: F401
 from src.attempts import models as attempts_models  # noqa: F401
 from src.audit import models as audit_models  # noqa: F401
 from src.auth import models as auth_models  # noqa: F401
@@ -16,6 +17,7 @@ from src.candidate_portal import models as candidate_portal_models  # noqa: F401
 from src.candidates import models as candidates_models  # noqa: F401
 from src.config import settings
 from src.direct_candidates import models as direct_candidates_models  # noqa: F401
+from src.discussion_topics import models as discussion_topics_models  # noqa: F401
 from src.files import models as files_models  # noqa: F401
 from src.interviews import models as interviews_models  # noqa: F401
 from src.jobs import models as jobs_models  # noqa: F401

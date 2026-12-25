@@ -64,7 +64,6 @@ from src.attempts.schemas import (
 from src.audit.service import SYSTEM_ACTOR, record_event
 from src.background_jobs.service import add_job
 from src.billing import service as billing_service
-from src.billing.constants import PlanLimit
 from src.campaigns import service as campaign_service
 from src.campaigns.constants import CampaignStatus, Monitoring, StepKind
 from src.campaigns.models import Campaign, CampaignJob, CampaignStep
@@ -498,6 +497,10 @@ async def start_attempt(
         second_try.mark_updated(None)
     if step.kind == StepKind.INTERVIEW:
         await _clear_time_request(session, application.id)
+        if last_number is None:
+            await billing_service.use_credit(
+                session, application.organisation_id, application.id
+            )
     if link.scoring_locked_at is None:
         # From now on everyone who applies for this job gets the same questions
         link.scoring_locked_at = now
@@ -622,32 +625,12 @@ async def _find_start_problem(
         )
         if open_window is None:
             return StartProblem.INTERVIEW_NOT_OPEN
-        # Someone who already had an interview is counted, so another try is free
-        if not has_finished and not await _has_interview_left(
-            session, application.organisation_id
+        # Another try of someone who already used a credit is free
+        if not has_finished and not await billing_service.can_start_interview(
+            session, application.organisation_id, application.id
         ):
             return StartProblem.INTERVIEW_LIMIT_REACHED
     return None
-
-
-async def _has_interview_left(session: AsyncSession, organisation_id: str) -> bool:
-    """Whether the organisation's plan allows an interview with one more candidate."""
-    limit = await billing_service.lock_limit(
-        session, organisation_id, PlanLimit.INTERVIEWS
-    )
-    if limit is None:
-        return True
-    # Deleted ones count too, so deleting a candidate does not give an interview back
-    used = await session.scalar(
-        select(func.count(Attempt.application_id.distinct()))
-        .join(Application, Application.id == Attempt.application_id)
-        .join(CampaignStep, CampaignStep.id == Attempt.step_id)
-        .where(
-            Application.organisation_id == organisation_id,
-            CampaignStep.kind == StepKind.INTERVIEW,
-        )
-    )
-    return (used or 0) < limit
 
 
 # Read

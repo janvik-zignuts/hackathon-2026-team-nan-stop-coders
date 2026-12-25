@@ -451,6 +451,16 @@ async def send_password_reset(email: str) -> None:
         logger.error("Password reset email failed: %s", type(exc).__name__)
 
 
+async def send_reset_to(session: AsyncSession, email: str) -> bool:
+    """For a platform admin, who needs to know if the email went out. Commits."""
+    token = await _create_reset_token(session, email)
+    if token is None:
+        return False
+    return await email_service.send_password_reset(
+        to=email, link=build_link(RESET_LINK_PATH, token)
+    )
+
+
 async def _create_reset_token(session: AsyncSession, email: str) -> str | None:
     # Locked, so requests at the same moment cannot send more than one email
     user = await session.scalar(

@@ -1,10 +1,32 @@
-from sqlalchemy import Select, and_, or_, select
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import Select, and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from src.audit import service as audit_service
+from src.audit.models import AuditEvent
 from src.auth import service as auth_service
-from src.auth.models import AppUser
+from src.auth.models import AppUser, UserSession
 from src.billing import service as billing_service
+from src.billing.constants import (
+    BUSINESS_TIMEZONE,
+    CURRENCY,
+    CreditKind,
+    OrderStatus,
+    OrderTerms,
+    PackStatus,
+    PaymentStatus,
+)
+from src.billing.models import (
+    BillingOrder,
+    CreditTransaction,
+    OrganisationPlan,
+    Payment,
+)
+from src.billing.schemas import PaymentCreate, PlanGrant
+from src.billing.utils import today
 from src.exceptions import NotFoundError
 from src.organisations import service as organisation_service
 from src.organisations.constants import (
@@ -16,19 +38,41 @@ from src.organisations.constants import (
 from src.organisations.exceptions import StatusChangeError
 from src.organisations.models import (
     Membership,
+    MembershipRole,
     Organisation,
+    OrganisationRole,
     OrganisationStatusEvent,
     TeamInvite,
 )
 from src.organisations.schemas import InviteLink, OrganisationDetailsUpdate
-from src.pagination import MAX_PAGE_SIZE, PaginationParams
+from src.pagination import MAX_PAGE_SIZE, PaginationParams, fetch_page
+from src.payments import service as payment_service
+from src.platform_admin.constants import (
+    ENDING_SOON,
+    UserStatus,
+)
+from src.platform_admin.constants import AuditAction as UserAction
+from src.platform_admin.exceptions import (
+    AlreadyActiveError,
+    AlreadyInactiveError,
+    OwnAccountError,
+    ResetNotSentError,
+)
 from src.platform_admin.schemas import (
+    AuditEventRead,
+    OrganisationCounts,
     OrganisationDetail,
     OrganisationInvite,
     OrganisationListItem,
     OrganisationModuleRead,
     OwnerRead,
+    PaymentRecorded,
+    PlanGiven,
+    PlatformOverview,
     StatusEventRead,
+    UserDetail,
+    UserItem,
+    UserOrganisation,
 )
 
 
@@ -86,7 +130,7 @@ async def list_organisations(
                 AppUser.email.icontains(search, autoescape=True),
             )
         )
-    rows, total = await organisation_service.fetch_page(session, query, page)
+    rows, total = await fetch_page(session, query, page)
     return [_list_item(organisation, owner) for organisation, owner in rows], total
 
 
@@ -127,6 +171,7 @@ async def get_organisation(
         website=organisation.website,
         phone=organisation.phone,
         email=organisation.email,
+        credits_left=await billing_service.count_credits(session, organisation_id),
         plan=await billing_service.get_plan(session, organisation_id),
         invited_email=invite.email if invite else None,
         invited_name=invite.name if invite else None,
@@ -224,6 +269,7 @@ async def invite_organisation(
         phone=data.admin.phone,
         role=admin_role,
     )
+    await billing_service.give_plan(session, actor, organisation.id, data.plan)
     await session.commit()
     link = await organisation_service.email_invite(
         link,
@@ -237,33 +283,17 @@ async def invite_organisation(
 async def renew_owner_invite(
     session: AsyncSession, actor: AppUser, organisation_id: str
 ) -> InviteLink:
-    # Locked in the same order as when an invite is accepted
-    invite = await session.scalar(
-        select(TeamInvite)
-        .join(Organisation, Organisation.id == TeamInvite.organisation_id)
-        .where(
-            TeamInvite.organisation_id == organisation_id,
-            TeamInvite.status == InviteStatus.PENDING,
-            TeamInvite.deleted_at.is_(None),
-            Organisation.status == OrganisationStatus.INVITED,
-            Organisation.deleted_at.is_(None),
+    try:
+        link, email, organisation_name = await organisation_service.renew_owner_invite(
+            session, organisation_id, actor=actor
         )
-        .with_for_update(of=[TeamInvite.id, Organisation.id], key_share=True)
-    )
-    if invite is None:
+    except NotFoundError:
         # Tells a missing organisation (404) apart from one with another status (409)
         await _lock_organisation(session, organisation_id)
-        raise NotFoundError
-    link = organisation_service.renew(session, invite, actor=actor)
-    organisation_name = await session.scalar(
-        select(Organisation.name).where(Organisation.id == organisation_id)
-    )
+        raise
     await session.commit()
     return await organisation_service.email_invite(
-        link,
-        to=invite.email,
-        organisation_name=organisation_name or "your organisation",
-        is_owner=True,
+        link, to=email, organisation_name=organisation_name, is_owner=True
     )
 
 
@@ -386,7 +416,368 @@ async def remove(session: AsyncSession, actor: AppUser, organisation_id: str) ->
     )
     for membership in memberships:
         membership.mark_deleted(actor.id)
+    await billing_service.cancel_open_orders(session, organisation_id, actor=actor)
     organisation_service.remove_organisation(
         session, organisation, open_invites, actor=actor
     )
     await session.commit()
+
+
+# Plans and payments. The rest of billing is in src/billing
+
+
+async def give_plan(
+    session: AsyncSession, actor: AppUser, organisation_id: str, grant: PlanGrant
+) -> PlanGiven:
+    order = await billing_service.give_plan(session, actor, organisation_id, grant)
+    order_id = order.id if order else None
+    await session.commit()
+    organisation = await get_organisation(session, organisation_id)
+    email_sent = None
+    if organisation.status == OrganisationStatus.INVITED:
+        # A company that registered with an unpaid plan has no such link yet
+        link = await renew_owner_invite(session, actor, organisation_id)
+        email_sent = link.email_sent
+    return PlanGiven(
+        order=await billing_service.get_order(session, order_id) if order_id else None,
+        email_sent=email_sent,
+        organisation=organisation,
+    )
+
+
+async def record_payment(
+    session: AsyncSession, actor: AppUser, order_id: str, data: PaymentCreate
+) -> PaymentRecorded:
+    """Confirm a payment and tell the customer.
+
+    A company that registered itself gets the link to set a password only now.
+    """
+    organisation, order = await billing_service.record_payment(
+        session, actor, order_id, data
+    )
+    await session.commit()
+    sent, link = await payment_service.tell_customer(
+        session,
+        organisation,
+        order,
+        amount_minor=data.amount_minor or order.total_minor,
+        actor=actor,
+    )
+    return PaymentRecorded(order=order, email_sent=sent, set_password_link=link)
+
+
+# Users
+
+
+def _select_users() -> Select[Any]:
+    last_login = (
+        select(func.max(UserSession.created_at))
+        .where(UserSession.user_id == AppUser.id)
+        .correlate(AppUser)
+        .scalar_subquery()
+    )
+    return (
+        select(
+            AppUser,
+            Membership.is_owner.label("is_owner"),
+            Membership.status.label("member_status"),
+            Organisation.id.label("organisation_id"),
+            Organisation.name.label("organisation_name"),
+            last_login.label("last_login_at"),
+        )
+        .outerjoin(
+            Membership,
+            and_(Membership.user_id == AppUser.id, Membership.deleted_at.is_(None)),
+        )
+        .outerjoin(
+            Organisation,
+            and_(
+                Organisation.id == Membership.organisation_id,
+                Organisation.deleted_at.is_(None),
+            ),
+        )
+        .where(AppUser.deleted_at.is_(None))
+    )
+
+
+def _read_user(row: Any) -> UserItem:
+    user, is_owner, member_status, organisation_id, organisation_name, last_login = row
+    return UserItem(
+        id=user.id,
+        name=user.name,
+        email=user.email,
+        phone=user.phone,
+        is_active=user.is_active,
+        is_platform_admin=user.is_platform_admin,
+        organisation=(
+            UserOrganisation(
+                id=organisation_id,
+                name=organisation_name,
+                is_owner=is_owner,
+                member_status=member_status,
+            )
+            if organisation_id
+            else None
+        ),
+        last_login_at=last_login,
+        created_at=user.created_at,
+    )
+
+
+async def list_users(
+    session: AsyncSession,
+    *,
+    status: UserStatus | None,
+    organisation_id: str | None,
+    search: str | None,
+    page: PaginationParams,
+) -> tuple[list[UserItem], int]:
+    query = _select_users().order_by(AppUser.created_at.desc(), AppUser.id)
+    if status is not None:
+        query = query.where(AppUser.is_active.is_(status == UserStatus.ACTIVE))
+    if organisation_id is not None:
+        query = query.where(Organisation.id == organisation_id)
+    if search:
+        query = query.where(
+            or_(
+                AppUser.name.icontains(search, autoescape=True),
+                AppUser.email.icontains(search, autoescape=True),
+                Organisation.name.icontains(search, autoescape=True),
+            )
+        )
+    rows, total = await fetch_page(session, query, page)
+    return [_read_user(row) for row in rows], total
+
+
+async def get_user(session: AsyncSession, user_id: str) -> UserDetail:
+    row = (
+        await session.execute(_select_users().where(AppUser.id == user_id).limit(1))
+    ).first()
+    if row is None:
+        raise NotFoundError
+    item = _read_user(row)
+    roles: list[str] = []
+    if item.organisation is not None:
+        roles = list(
+            await session.scalars(
+                select(OrganisationRole.name)
+                .join(MembershipRole, MembershipRole.role_id == OrganisationRole.id)
+                .join(Membership, Membership.id == MembershipRole.membership_id)
+                .where(
+                    Membership.user_id == user_id,
+                    Membership.organisation_id == item.organisation.id,
+                    Membership.deleted_at.is_(None),
+                    MembershipRole.deleted_at.is_(None),
+                    OrganisationRole.deleted_at.is_(None),
+                )
+                .order_by(OrganisationRole.name)
+            )
+        )
+    return UserDetail(
+        **item.model_dump(), roles=roles, locked_until=row[0].locked_until
+    )
+
+
+async def set_user_active(
+    session: AsyncSession, actor: AppUser, user_id: str, *, is_active: bool
+) -> UserDetail:
+    """Switch an account on or off. Off logs the person out everywhere at once."""
+    user = await session.scalar(
+        select(AppUser)
+        .where(AppUser.id == user_id, AppUser.deleted_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if user is None:
+        raise NotFoundError
+    if user.id == actor.id and not is_active:
+        raise OwnAccountError
+    if user.is_active == is_active:
+        raise AlreadyActiveError if is_active else AlreadyInactiveError
+    user.is_active = is_active
+    user.mark_updated(actor.id)
+    if not is_active:
+        await auth_service.revoke_sessions(session, user.id, actor_id=actor.id)
+    await _record_user_event(
+        session,
+        actor,
+        user,
+        UserAction.USER_ACTIVATED if is_active else UserAction.USER_DEACTIVATED,
+    )
+    await session.commit()
+    return await get_user(session, user_id)
+
+
+async def send_user_reset(session: AsyncSession, actor: AppUser, user_id: str) -> None:
+    user = await session.scalar(
+        select(AppUser).where(AppUser.id == user_id, AppUser.deleted_at.is_(None))
+    )
+    if user is None:
+        raise NotFoundError
+    if not await auth_service.send_reset_to(session, user.email):
+        raise ResetNotSentError
+    await _record_user_event(session, actor, user, UserAction.USER_RESET_SENT)
+    await session.commit()
+
+
+async def _record_user_event(
+    session: AsyncSession, actor: AppUser, user: AppUser, action: UserAction
+) -> None:
+    organisation_id = await session.scalar(
+        select(Membership.organisation_id)
+        .where(Membership.user_id == user.id, Membership.deleted_at.is_(None))
+        .limit(1)
+    )
+    audit_service.record_event(
+        session,
+        action=action,
+        entity_type=AppUser.__tablename__,
+        entity_id=user.id,
+        organisation_id=organisation_id,
+        actor_id=actor.id,
+        actor_label=actor.name,
+        after={"name": user.name},
+    )
+
+
+# Overview
+
+
+async def read_overview(session: AsyncSession) -> PlatformOverview:
+    now = datetime.now(UTC)
+    day = today()
+    month_start = day.replace(day=1)
+    # The refund day is a time in UTC, so it is compared as a day in India
+    refund_day = func.date(func.timezone(BUSINESS_TIMEZONE, Payment.refunded_at))
+
+    statuses = await session.execute(
+        select(Organisation.status, func.count())
+        .where(Organisation.deleted_at.is_(None))
+        .group_by(Organisation.status)
+    )
+    received, received_month, refunded_month = (
+        await session.execute(
+            select(
+                func.coalesce(func.sum(Payment.amount_minor - Payment.refund_minor), 0),
+                func.coalesce(
+                    func.sum(
+                        case((Payment.paid_on >= month_start, Payment.amount_minor))
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(case((refund_day >= month_start, Payment.refund_minor))), 0
+                ),
+            ).where(Payment.deleted_at.is_(None))
+        )
+    ).one()
+    is_overdue = and_(
+        BillingOrder.terms == OrderTerms.PAY_LATER, BillingOrder.due_on < day
+    )
+    waiting, overdue, to_check = (
+        await session.execute(
+            select(
+                func.count(),
+                func.count(case((is_overdue, 1))),
+                func.count(BillingOrder.payment_reported_at),
+            ).where(
+                BillingOrder.status == OrderStatus.AWAITING_PAYMENT,
+                BillingOrder.deleted_at.is_(None),
+            )
+        )
+    ).one()
+    credits_sold = await session.scalar(
+        select(func.coalesce(func.sum(BillingOrder.credits), 0))
+        .join(Payment, Payment.order_id == BillingOrder.id)
+        .where(
+            Payment.status == PaymentStatus.RECEIVED,
+            Payment.deleted_at.is_(None),
+            BillingOrder.deleted_at.is_(None),
+        )
+    )
+    credits_used = await session.scalar(
+        select(func.count()).where(
+            CreditTransaction.kind == CreditKind.USED,
+            CreditTransaction.deleted_at.is_(None),
+        )
+    )
+    ending = await session.scalar(
+        select(func.count(OrganisationPlan.organisation_id.distinct()))
+        .join(Organisation, Organisation.id == OrganisationPlan.organisation_id)
+        .where(
+            Organisation.deleted_at.is_(None),
+            OrganisationPlan.status == PackStatus.ACTIVE,
+            OrganisationPlan.deleted_at.is_(None),
+            OrganisationPlan.credits_left > 0,
+            OrganisationPlan.ends_at > now,
+            OrganisationPlan.ends_at <= now + ENDING_SOON,
+        )
+    )
+    users = await session.scalar(
+        select(func.count()).where(
+            AppUser.is_active,
+            AppUser.is_platform_admin.is_(False),
+            AppUser.deleted_at.is_(None),
+        )
+    )
+    return PlatformOverview(
+        organisations=OrganisationCounts(
+            **{status: number for status, number in statuses}
+        ),
+        users=users or 0,
+        revenue_this_month_minor=received_month - refunded_month,
+        revenue_total_minor=received,
+        currency=CURRENCY,
+        credits_sold=credits_sold or 0,
+        credits_used=credits_used or 0,
+        payments_to_check=to_check,
+        orders_awaiting_payment=waiting - overdue,
+        orders_overdue=overdue,
+        organisations_ending_soon=ending or 0,
+    )
+
+
+# Audit log
+
+
+async def list_audit_events(
+    session: AsyncSession,
+    *,
+    organisation_id: str | None,
+    action: str | None,
+    actor_id: str | None,
+    entity_id: str | None,
+    page: PaginationParams,
+) -> tuple[list[AuditEventRead], int]:
+    query = (
+        select(AuditEvent, Organisation.name.label("organisation_name"))
+        .outerjoin(Organisation, Organisation.id == AuditEvent.organisation_id)
+        .where(AuditEvent.deleted_at.is_(None))
+        .order_by(AuditEvent.created_at.desc(), AuditEvent.id)
+    )
+    if organisation_id is not None:
+        query = query.where(AuditEvent.organisation_id == organisation_id)
+    if action:
+        # `payment` finds every action about payments
+        query = query.where(AuditEvent.action.startswith(action, autoescape=True))
+    if actor_id is not None:
+        query = query.where(AuditEvent.actor_id == actor_id)
+    if entity_id is not None:
+        query = query.where(AuditEvent.entity_id == entity_id)
+    rows, total = await fetch_page(session, query, page)
+    items = [
+        AuditEventRead(
+            id=event.id,
+            action=event.action,
+            actor_name=event.actor_label,
+            organisation_id=event.organisation_id,
+            organisation_name=organisation_name,
+            entity_type=event.entity_type,
+            entity_id=event.entity_id,
+            before=event.before,
+            after=event.after,
+            created_at=event.created_at,
+        )
+        for event, organisation_name in rows
+    ]
+    return items, total

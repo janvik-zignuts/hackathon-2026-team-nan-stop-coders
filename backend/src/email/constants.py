@@ -4,6 +4,8 @@ TIMEOUT_SECONDS = 8.0
 
 FALLBACK_SENDER_NAME = "Verviq"
 
+BILLING_PATH = "/billing"
+
 # Only an HTML body: Brevo accepts one kind of body for each email.
 # The address is also shown as text, for apps that block links
 EMAIL_BODY = """\
