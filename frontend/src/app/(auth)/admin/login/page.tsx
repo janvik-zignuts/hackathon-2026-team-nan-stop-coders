@@ -1,19 +1,20 @@
 import type { Metadata } from 'next';
 
-import { LoginCard } from '@/features/auth/components/loginCard';
+import { TextLink } from '@/components/textLink';
+import { LoginView } from '@/features/auth/components/loginView';
 import { LOGIN_PATHS } from '@/lib/rbac/routes';
-import { demoLogins } from '@/mocks/data/demoLogins';
 
-export const metadata: Metadata = { title: 'Super admin login' };
+export const metadata: Metadata = { title: 'Super admin log in' };
 
 export default function AdminLoginPage() {
   return (
-    <LoginCard
-      accountType="super_admin"
-      title="Super admin login"
-      description="For the Verviq AI platform administrator only."
-      defaultValues={process.env.NEXT_PUBLIC_API_MOCKING === 'true' ? demoLogins.super_admin : undefined}
-      alternative={{ href: LOGIN_PATHS.organisation, label: 'Organisation login' }}
-    />
+    <LoginView
+      title="Log in to the admin panel"
+      description="For the Verviq AI super admin only."
+    >
+      <p className="text-muted-foreground">
+        Not the super admin? <TextLink href={LOGIN_PATHS.organisation}>Go to the organisation log in</TextLink>
+      </p>
+    </LoginView>
   );
 }

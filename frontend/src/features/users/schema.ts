@@ -1,9 +1,9 @@
 import * as z from 'zod';
 
-export const userSchema = z.object({
-  name: z.string().min(1, 'Enter a name.'),
-  email: z.email('Enter a valid email.'),
+export const inviteMemberSchema = z.object({
+  email: z.email('Enter a valid email.').max(200, 'Use 200 characters or fewer.'),
+  role_id: z.string().min(1, 'Choose a role.'),
 });
 
-export type UserInput = z.infer<typeof userSchema>;
-export const userFields = userSchema.keyof().options;
+export type InviteMemberInput = z.infer<typeof inviteMemberSchema>;
+export const inviteMemberFields = inviteMemberSchema.keyof().options;

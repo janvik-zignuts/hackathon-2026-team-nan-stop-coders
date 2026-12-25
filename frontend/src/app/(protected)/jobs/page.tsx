@@ -16,7 +16,7 @@ export default function JobsPage() {
         title="Jobs"
         description="Open roles in your organisation."
         actions={
-          <Can permissions={['jobs:create']}>
+          <Can permissions={['campaigns.create']}>
             <Button size="lg" nativeButton={false} render={<Link href="/jobs/new" />}>
               New job
             </Button>

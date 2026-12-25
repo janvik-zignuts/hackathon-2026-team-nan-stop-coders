@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 
 import { AppShell } from '@/components/layout/appShell';
 import { useAuth } from '@/lib/auth/useAuth';
-import { ROLE_LABELS } from '@/lib/rbac/roles';
+import { getAccountType, getRoleLabel } from '@/lib/rbac/roles';
 import { getNavItems } from '@/lib/rbac/routes';
 
 import { LogoutButton } from './logoutButton';
@@ -31,9 +31,9 @@ export function AuthenticatedShell({ children }: { children: ReactNode }) {
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm">
             {session.user.name}
-            <span className="text-muted-foreground"> · {ROLE_LABELS[session.role]}</span>
+            <span className="text-muted-foreground"> · {getRoleLabel(session)}</span>
           </p>
-          <LogoutButton accountType={session.account_type} variant="outline" size="lg" />
+          <LogoutButton accountType={getAccountType(session)} variant="outline" />
         </div>
       }
     >

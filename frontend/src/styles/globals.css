@@ -3,28 +3,48 @@
 @import 'shadcn/tailwind.css';
 
 @custom-variant dark (&:is(.dark *));
+/* Phones on their side: too short for decoration above a form. */
+@custom-variant short (@media (max-height: 32rem));
 
 /* Tokens from design.md, section 4, on the shadcn variable names. Light mode only for now. */
 :root {
   color-scheme: light;
-  --background: #f8f7f3;
-  --foreground: #24344d;
+  --background: #ffffff;
+  --foreground: #10302d;
   --card: #ffffff;
-  --card-foreground: #24344d;
+  --card-foreground: #10302d;
   --popover: #ffffff;
-  --popover-foreground: #24344d;
-  --primary: #365d91;
+  --popover-foreground: #10302d;
+  --primary: #0b6b63;
+  --primary-hover: #08544e;
   --primary-foreground: #ffffff;
-  --secondary: #f4e3c5;
-  --secondary-foreground: #24344d;
-  --muted: #f8f7f3;
-  --muted-foreground: #526174;
-  --accent: #dce9f5;
-  --accent-foreground: #24344d;
-  --destructive: #b91c1c;
-  --border: #dddcd6;
-  --input: #8291a3;
-  --ring: #365d91;
+  --secondary: #d9f1ec;
+  --secondary-foreground: #10302d;
+  --muted: #e8f5f2;
+  --muted-foreground: #456360;
+  --accent: #e8f5f2;
+  --accent-foreground: #10302d;
+  --sun: #ffd45e;
+  --sun-hover: #f5c53f;
+  --sun-soft: #ffe9a8;
+  --sun-foreground: #3d2c00;
+  --coral: #ff9d7a;
+  --coral-soft: #ffdccf;
+  --logo-accent: #f5b91f;
+  /* Status colours: the plain name is the background, -foreground is its text. */
+  --success: #dcf2e3;
+  --success-foreground: #17603a;
+  --warning: #ffeec4;
+  --warning-foreground: #7d4600;
+  --danger: #fce9e6;
+  --danger-foreground: #b3261e;
+  --destructive: #b3261e;
+  --destructive-foreground: #ffffff;
+  --border: #cde3df;
+  --input: #668783;
+  --ring: #0b6b63;
+  /* Read by the toasts in components/ui/sonner.tsx. */
+  --radius: 16px;
 }
 
 .dark {
@@ -56,6 +76,7 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -63,24 +84,78 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-sun: var(--sun);
+  --color-sun-hover: var(--sun-hover);
+  --color-sun-soft: var(--sun-soft);
+  --color-sun-foreground: var(--sun-foreground);
+  --color-coral: var(--coral);
+  --color-coral-soft: var(--coral-soft);
+  --color-logo-accent: var(--logo-accent);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 6px;
-  --radius-xl: 8px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 28px;
+  --radius-2xl: 28px;
   --font-sans: var(--font-ui), system-ui, sans-serif;
-  --font-heading: var(--font-editorial), Georgia, serif;
+  --font-heading: var(--font-ui), system-ui, sans-serif;
+  /* The design uses only 400, 700 and 800. */
+  --font-weight-medium: 700;
+  --font-weight-semibold: 700;
+  --text-display-sm: 1.625rem;
+  --text-display-sm--line-height: 1.1;
+  --text-display-sm--letter-spacing: -0.02em;
+  --text-display: 2.75rem;
+  --text-display--line-height: 1.1;
+  --text-display--letter-spacing: -0.02em;
+  --animate-logo-bar: logo-bar 0.8s cubic-bezier(0.3, 1.5, 0.5, 1) backwards;
+
+  /* Each bar starts level with the others and moves to its place in the V. */
+  @keyframes logo-bar {
+    from {
+      transform: translateY(var(--logo-bar-start, 0)) scaleY(0.3);
+    }
+  }
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
 
   body {
     @apply bg-background text-foreground;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-heading font-extrabold text-balance;
+  }
+
+  h1 {
+    @apply text-3xl leading-[1.15] tracking-[-0.02em] md:text-4xl md:leading-[1.15];
+  }
+
+  h2 {
+    @apply text-[1.375rem] leading-tight md:text-2xl md:leading-tight;
+  }
+
+  h3 {
+    @apply text-xl leading-[1.3];
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2;
   }
 }

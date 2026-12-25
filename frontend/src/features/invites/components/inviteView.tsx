@@ -45,7 +45,7 @@ export function InviteView(props: InviteViewProps) {
     const { title, description } = PROBLEMS[props.status];
     return (
       <div role="alert" className="flex flex-col items-start gap-4">
-        <h1 className="font-heading text-4xl leading-tight font-medium">{title}</h1>
+        <h1>{title}</h1>
         <p className="text-muted-foreground">{description}</p>
         {props.status === 'failed' && (
           <Button type="button" size="lg" onClick={props.onRetry}>
@@ -60,7 +60,7 @@ export function InviteView(props: InviteViewProps) {
   return (
     <>
       <div className="space-y-2">
-        <h1 className="font-heading text-4xl leading-tight font-medium">Welcome, {invite.candidate_name}</h1>
+        <h1>Welcome, {invite.candidate_name}</h1>
         <p className="text-muted-foreground">
           {invite.organisation_name} has invited you to interview for {invite.job_title}.
         </p>

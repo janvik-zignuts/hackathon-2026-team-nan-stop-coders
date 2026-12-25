@@ -1,13 +1,19 @@
-/** Which of the two logins an account uses. */
+import type { Session } from '@/lib/auth/types';
+
+/** Which of the two workspaces an account opens. */
 export type AccountType = 'super_admin' | 'organisation';
 
-/** Candidates are not here: they join by invite link and have no account. */
-export type Role = 'super_admin' | 'org_admin' | 'recruiter' | 'reviewer' | 'team_member';
+/**
+ * The backend's starter roles. A role that an organisation creates itself has no code.
+ * Candidates are not here: they join by invite link and have no account.
+ */
+export type RoleCode = 'organisation_admin' | 'recruiter';
 
-export const ROLE_LABELS: Record<Role, string> = {
-  super_admin: 'Super admin',
-  org_admin: 'Organisation admin',
-  recruiter: 'Recruiter',
-  reviewer: 'Reviewer',
-  team_member: 'Team member',
-};
+export const getAccountType = (session: Session): AccountType =>
+  session.user.is_platform_admin ? 'super_admin' : 'organisation';
+
+/** Role names come from the backend, because an organisation can create its own roles. */
+export function getRoleLabel(session: Session): string {
+  if (session.user.is_platform_admin) return 'Super admin';
+  return session.roles.map(({ name }) => name).join(', ') || 'No role';
+}

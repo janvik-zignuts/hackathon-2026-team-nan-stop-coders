@@ -1,28 +1,32 @@
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-import type { User } from '../types';
+import type { Member } from '../types';
 
 export type UsersTableViewProps = {
-  users: User[] | undefined;
+  members: Member[] | undefined;
   isPending: boolean;
   isRefreshing?: boolean;
   error?: { message: string } | null;
   onRetry?: () => void;
-  /** Omit to hide the action. */
-  onEdit?: (user: User) => void;
-  /** Omit to hide the action. */
-  onDelete?: (user: User) => void;
+  /** Omit to hide the actions. */
+  actions?: {
+    /** False for the owner and for yourself. */
+    isAllowed: (member: Member) => boolean;
+    onToggleStatus: (member: Member) => void;
+    onRemove: (member: Member) => void;
+    isBusy: boolean;
+  };
 };
 
 export function UsersTableView({
-  users,
+  members,
   isPending,
   isRefreshing = false,
   error,
   onRetry,
-  onEdit,
-  onDelete,
+  actions,
 }: UsersTableViewProps) {
   if (isPending) return <p role="status">Loading users…</p>;
 
@@ -39,9 +43,7 @@ export function UsersTableView({
     );
   }
 
-  if (!users?.length) return <p>No users yet.</p>;
-
-  const hasActions = !!onEdit || !!onDelete;
+  if (!members?.length) return <p>No users yet.</p>;
 
   return (
     <Table aria-busy={isRefreshing}>
@@ -50,25 +52,39 @@ export function UsersTableView({
         <TableRow>
           <TableHead>Name</TableHead>
           <TableHead>Email</TableHead>
-          {hasActions && <TableHead className="text-right">Actions</TableHead>}
+          <TableHead>Role</TableHead>
+          <TableHead>Status</TableHead>
+          {actions && <TableHead className="text-right">Actions</TableHead>}
         </TableRow>
       </TableHeader>
       <TableBody>
-        {users.map((user) => (
-          <TableRow key={user.id}>
-            <TableCell>{user.name}</TableCell>
-            <TableCell>{user.email}</TableCell>
-            {hasActions && (
+        {members.map((member) => (
+          <TableRow key={member.id}>
+            <TableCell>{member.name}</TableCell>
+            <TableCell>{member.email}</TableCell>
+            <TableCell>{member.roles.map(({ name }) => name).join(', ')}</TableCell>
+            <TableCell>
+              <Badge variant={member.status === 'active' ? 'success' : 'secondary'}>
+                {member.status === 'active' ? 'Active' : 'Inactive'}
+              </Badge>
+            </TableCell>
+            {actions && (
               <TableCell className="text-right">
-                {onEdit && (
-                  <Button type="button" variant="ghost" size="sm" onClick={() => onEdit(user)}>
-                    Edit
-                  </Button>
-                )}
-                {onDelete && (
-                  <Button type="button" variant="ghost" size="sm" onClick={() => onDelete(user)}>
-                    Delete
-                  </Button>
+                {actions.isAllowed(member) && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={actions.isBusy}
+                      onClick={() => actions.onToggleStatus(member)}
+                    >
+                      {member.status === 'active' ? 'Deactivate' : 'Activate'}
+                    </Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => actions.onRemove(member)}>
+                      Remove
+                    </Button>
+                  </>
                 )}
               </TableCell>
             )}

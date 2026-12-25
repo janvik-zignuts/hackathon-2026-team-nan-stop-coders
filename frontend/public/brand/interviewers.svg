@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="speaking" viewBox="0 0 400 230">
+  <!-- Moves only when opened as interviewers.svg#speaking, so the page can leave it still for reduced motion. -->
+  <style>
+    .voice{transform-box:fill-box;transform-origin:center}
+    #speaking:target .voice{animation:beat .45s ease-in-out 6 alternate}
+    @keyframes beat{to{transform:scale(1.1)}}
+  </style>
+  <rect x="150" y="4" width="100" height="42" rx="21" fill="#ffd45e"/>
+  <path d="M192 44h20l-14 14z" fill="#ffd45e"/>
+  <g class="voice" fill="#3d2c00">
+    <rect x="176" y="18" width="5" height="14" rx="2.5"/>
+    <rect x="186" y="13" width="5" height="24" rx="2.5"/>
+    <rect x="196" y="10" width="5" height="30" rx="2.5"/>
+    <rect x="206" y="14" width="5" height="22" rx="2.5"/>
+    <rect x="216" y="19" width="5" height="12" rx="2.5"/>
+  </g>
+  <circle cx="70" cy="122" r="54" fill="#ffdccf"/>
+  <svg x="16" y="62" width="108" height="118" viewBox="0 0 120 124">
+    <path d="M31 66c0-26 10-42 29-42s29 16 29 42v24q-29 10-58 0z" fill="#3a231c"/>
+    <path d="M14 124c2-24 18-33 46-33s44 9 46 33z" fill="#0b6b63"/>
+    <rect x="51" y="74" width="18" height="24" rx="9" fill="#b0714e"/>
+    <ellipse cx="60" cy="58" rx="21" ry="24" fill="#cc8f68"/>
+    <path d="M37 56c0-18 10-28 24-28 13 0 21 10 21 26-12-1-20-6-25-14-4 9-11 14-20 16z" fill="#3a231c"/>
+    <g fill="#10302d"><circle cx="52" cy="58" r="2.6"/><circle cx="68" cy="58" r="2.6"/></g>
+    <path d="M53 69q7 6 14 0" fill="none" stroke="#7a2e1f" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="39" cy="68" r="3" fill="#ffd45e"/>
+    <circle cx="81" cy="68" r="3" fill="#ffd45e"/>
+  </svg>
+  <circle cx="200" cy="122" r="54" fill="#d9f1ec"/>
+  <svg x="146" y="62" width="108" height="118" viewBox="0 0 120 124">
+    <path d="M14 124c2-24 18-33 46-33s44 9 46 33z" fill="#ff9d7a"/>
+    <rect x="51" y="74" width="18" height="24" rx="9" fill="#8a5637"/>
+    <ellipse cx="60" cy="58" rx="21" ry="24" fill="#a96d48"/>
+    <path d="M38 62c1 16 9 22 22 22s21-6 22-22c-4 6-8 5-22 5s-18 1-22-5z" fill="#241713"/>
+    <path d="M37 54c-2-18 9-28 24-28 16 0 24 10 22 28-3-8-6-12-12-12-8 0-10 2-18 1-8-1-13 3-16 11z" fill="#241713"/>
+    <g fill="#10302d"><circle cx="52" cy="58" r="2.6"/><circle cx="68" cy="58" r="2.6"/></g>
+    <g fill="none" stroke="#10302d" stroke-width="2.4"><circle cx="51" cy="58" r="7.5"/><circle cx="69" cy="58" r="7.5"/><path d="M58.5 57h3"/></g>
+    <path d="M54 73q6 4 12 0" fill="none" stroke="#f3c7b4" stroke-width="2.6" stroke-linecap="round"/>
+  </svg>
+  <circle cx="330" cy="122" r="54" fill="#ffe9a8"/>
+  <svg x="276" y="62" width="108" height="118" viewBox="0 0 120 124">
+    <circle cx="60" cy="22" r="11" fill="#8d9a98"/>
+    <path d="M14 124c2-24 18-33 46-33s44 9 46 33z" fill="#10302d"/>
+    <path d="M47 92h26l-13 26z" fill="#fff"/>
+    <rect x="51" y="74" width="18" height="24" rx="9" fill="#c98b66"/>
+    <ellipse cx="60" cy="58" rx="21" ry="24" fill="#e2ab86"/>
+    <path d="M37 60c-2-20 8-32 23-32s25 12 23 32c-3-12-9-19-23-19s-20 7-23 19z" fill="#8d9a98"/>
+    <g fill="#10302d"><circle cx="52" cy="58" r="2.6"/><circle cx="68" cy="58" r="2.6"/></g>
+    <path d="M53 69q7 6 14 0" fill="none" stroke="#7a2e1f" stroke-width="2.6" stroke-linecap="round"/>
+  </svg>
+  <path d="M0 230c0-40 30-60 60-60h280c30 0 60 20 60 60z" fill="#08544e"/>
+  <g fill="#d9f1ec">
+    <rect x="44" y="184" width="54" height="8" rx="4"/>
+    <rect x="173" y="184" width="54" height="8" rx="4"/>
+    <rect x="302" y="184" width="54" height="8" rx="4"/>
+  </g>
+</svg>

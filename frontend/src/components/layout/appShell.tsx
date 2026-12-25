@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
+import { Logo } from '@/components/logo';
 import { cn } from '@/lib/utils';
 
 type AppShellProps = {
@@ -24,9 +25,9 @@ export function AppShell({ context, navItems, currentHref, account, children }: 
         Skip to content
       </a>
       <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b bg-card px-4 py-3 md:px-6">
-        <p>
-          <span className="font-heading text-xl font-medium">Verviq AI</span>
-          <span className="ms-3 text-sm text-muted-foreground">{context}</span>
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <Logo />
+          <span className="text-sm text-muted-foreground">{context}</span>
         </p>
         {account}
       </header>
@@ -41,8 +42,8 @@ export function AppShell({ context, navItems, currentHref, account, children }: 
                     href={href}
                     aria-current={isCurrent ? 'page' : undefined}
                     className={cn(
-                      'block rounded-md border-s-2 border-transparent px-3 py-2.5 hover:bg-muted',
-                      isCurrent && 'border-primary bg-accent font-semibold text-accent-foreground',
+                      'flex min-h-11 items-center rounded-full px-4 font-bold transition-colors',
+                      isCurrent ? 'bg-sun-soft text-sun-foreground' : 'hover:bg-muted',
                     )}
                   >
                     {label}

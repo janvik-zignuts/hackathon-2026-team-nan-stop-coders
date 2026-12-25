@@ -3,11 +3,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { userQueries } from '../usersQueries';
 import { usersService } from '../usersService';
 
-// One hook for each API action: useMutation to write, useQuery to read.
-export function useCreateUser() {
+export function useRemoveMember() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: usersService.create,
+    mutationFn: usersService.remove,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: userQueries.lists() }),
   });
 }
