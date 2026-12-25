@@ -119,6 +119,8 @@ async def get_organisation(
     modules = await organisation_service.list_modules(session, organisation_id)
     return OrganisationDetail(
         **_list_item(organisation, owner).model_dump(),
+        website=organisation.website,
+        phone=organisation.phone,
         invited_email=invited_email,
         members=members,
         modules=[
@@ -191,8 +193,7 @@ async def invite_organisation(
 ) -> tuple[str, InviteLink]:
     organisation, admin_role = await organisation_service.create_organisation(
         session,
-        name=data.organisation_name,
-        industry=data.industry,
+        details=data,
         status=OrganisationStatus.INVITED,
         join_method=JoinMethod.PLATFORM_INVITE,
         module_codes=data.modules,
@@ -217,6 +218,12 @@ async def invite_organisation(
         role=admin_role,
     )
     await session.commit()
+    link = await organisation_service.email_invite(
+        link,
+        to=data.owner_email,
+        organisation_name=organisation.name,
+        is_owner=True,
+    )
     return organisation.id, link
 
 
@@ -241,8 +248,16 @@ async def renew_owner_invite(
         await _lock_organisation(session, organisation_id)
         raise NotFoundError
     link = organisation_service.renew(session, invite, actor=actor)
+    organisation_name = await session.scalar(
+        select(Organisation.name).where(Organisation.id == organisation_id)
+    )
     await session.commit()
-    return link
+    return await organisation_service.email_invite(
+        link,
+        to=invite.email,
+        organisation_name=organisation_name or "your organisation",
+        is_owner=True,
+    )
 
 
 async def approve(
@@ -333,3 +348,60 @@ async def transfer_ownership(
         session, organisation_id, member_id, actor=actor
     )
     return await get_organisation(session, organisation_id)
+
+
+async def remove(session: AsyncSession, actor: AppUser, organisation_id: str) -> None:
+    """Remove a company that never became active, and free its email.
+
+    Its roles, settings and modules stay: they can only be reached through it.
+    """
+    # Invites first, in the same order as when an invite is accepted
+    invites = await session.scalars(
+        select(TeamInvite)
+        .join(Organisation, Organisation.id == TeamInvite.organisation_id)
+        .where(
+            TeamInvite.organisation_id == organisation_id,
+            TeamInvite.status == InviteStatus.PENDING,
+            TeamInvite.deleted_at.is_(None),
+            Organisation.status == OrganisationStatus.INVITED,
+        )
+        .with_for_update(of=[TeamInvite.id, Organisation.id], key_share=True)
+    )
+    open_invites = list(invites)
+    organisation = await _lock_organisation(
+        session,
+        organisation_id,
+        OrganisationStatus.PENDING,
+        OrganisationStatus.REJECTED,
+        OrganisationStatus.INVITED,
+    )
+    for invite in open_invites:
+        invite.status = InviteStatus.CANCELLED
+        invite.mark_updated(actor.id)
+
+    # Only the person who sent the request: nobody else can join before approval.
+    # Registering always creates a new account, so it has no other organisation
+    rows = await session.execute(
+        select(Membership, AppUser)
+        .join(AppUser, AppUser.id == Membership.user_id)
+        .where(
+            Membership.organisation_id == organisation_id,
+            Membership.deleted_at.is_(None),
+            AppUser.deleted_at.is_(None),
+        )
+        .with_for_update()
+    )
+    for membership, user in rows.all():
+        membership.mark_deleted(actor.id)
+        user.mark_deleted(actor.id)
+        await auth_service.revoke_sessions(session, user.id, actor_id=actor.id)
+    organisation.mark_deleted(actor.id)
+    organisation_service.record_change(
+        session,
+        actor=actor,
+        organisation_id=organisation.id,
+        action=AuditAction.ORGANISATION_REMOVED,
+        entity=organisation,
+        before={"name": organisation.name, "status": organisation.status},
+    )
+    await session.commit()

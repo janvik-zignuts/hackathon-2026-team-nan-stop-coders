@@ -344,9 +344,9 @@ async def list_invites(
     operation_id="create_invite",
     summary="Invite a person",
     description=(
-        "Requires the `team.invite` permission. Returns a link that works once, lasts 7"
-        " days and is shown only now. No email is sent. You cannot give access that you"
-        " do not have."
+        "Requires the `team.invite` permission. Emails a link that works once and lasts"
+        " 7 days, and returns it once. If `email_sent` is false the invite is still "
+        "valid: copy the link or renew it. You cannot give access that you do not have."
     ),
     responses=error_responses(
         {
@@ -363,9 +363,12 @@ async def create_invite(
 ) -> ApiResponse[InviteLink]:
     try:
         link = await service.create_invite(session, context, data)
-        return success(
-            OrganisationMessage.INVITE_CREATED, link, status.HTTP_201_CREATED
+        message = (
+            OrganisationMessage.INVITE_CREATED
+            if link.email_sent
+            else OrganisationMessage.INVITE_CREATED_NO_EMAIL
         )
+        return success(message, link, status.HTTP_201_CREATED)
     except Exception as exc:
         raise_api_error(exc)
 
@@ -375,8 +378,8 @@ async def create_invite(
     operation_id="renew_invite",
     summary="Get a new invite link",
     description=(
-        "Requires the `team.invite` permission. For a lost or expired link. The old "
-        "link stops working."
+        "Requires the `team.invite` permission. For a lost or expired link. Emails and "
+        "returns a new link; the old link stops working."
     ),
     responses=error_responses(
         {
@@ -393,7 +396,12 @@ async def renew_invite(
 ) -> ApiResponse[InviteLink]:
     try:
         link = await service.renew_invite(session, context, invite_id)
-        return success(OrganisationMessage.INVITE_RENEWED, link)
+        message = (
+            OrganisationMessage.INVITE_RENEWED
+            if link.email_sent
+            else OrganisationMessage.INVITE_RENEWED_NO_EMAIL
+        )
+        return success(message, link)
     except Exception as exc:
         raise_api_error(exc)
 

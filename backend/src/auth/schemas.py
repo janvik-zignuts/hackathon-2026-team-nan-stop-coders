@@ -45,6 +45,8 @@ NewPassword = Annotated[
         }
     ),
 ]
+# The token from an invite or reset link
+LinkToken = Annotated[SecretStr, Field(min_length=20, max_length=200)]
 ExistingPassword = Annotated[
     SecretStr, Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
 ]
@@ -60,6 +62,15 @@ class LoginRequest(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     current_password: ExistingPassword
+    new_password: NewPassword
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailAddress
+
+
+class ResetPasswordRequest(BaseModel):
+    token: LinkToken
     new_password: NewPassword
 
 

@@ -66,6 +66,7 @@ RECRUITER_PERMISSIONS = frozenset(
 
 class AuditAction(StrEnum):
     ORGANISATION_REGISTERED = "organisation.registered"
+    ORGANISATION_REMOVED = "organisation.removed"
     ORGANISATION_INVITED = "organisation.invited"
     ORGANISATION_STATUS_CHANGED = "organisation.status_changed"
     ORGANISATION_MODULES_CHANGED = "organisation.modules_changed"
@@ -93,8 +94,14 @@ class OrganisationMessage:
     MEMBER_UPDATED = "Member updated successfully."
     MEMBER_REMOVED = "Member removed successfully."
     INVITES_LISTED = "Invites fetched successfully."
-    INVITE_CREATED = "Invite created. Copy the link now; it is shown only once."
-    INVITE_RENEWED = "New link created. The old link no longer works."
+    INVITE_CREATED = "Invite sent by email. You can also copy the link now."
+    INVITE_CREATED_NO_EMAIL = (
+        "Invite created, but the email was not sent. Copy the link now or renew it."
+    )
+    INVITE_RENEWED = "New link sent by email. The old link no longer works."
+    INVITE_RENEWED_NO_EMAIL = (
+        "New link created, but the email was not sent. Copy the link now or renew it."
+    )
     INVITE_CANCELLED = "Invite cancelled successfully."
     ROLES_LISTED = "Roles fetched successfully."
     ACCESS_OPTIONS_LISTED = "Access options fetched successfully."

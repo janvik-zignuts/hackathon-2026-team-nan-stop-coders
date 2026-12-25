@@ -12,8 +12,12 @@ from src.auth.constants import (
     LOCK_DURATION,
     MAX_FAILED_LOGINS,
     REFRESH_REUSE_ALLOWANCE,
+    RESET_INTERVAL,
+    RESET_LIFETIME,
+    RESET_LINK_PATH,
     AuditAction,
     AuthMessage,
+    OneTimeTokenKind,
     TokenType,
 )
 from src.auth.exceptions import (
@@ -23,14 +27,17 @@ from src.auth.exceptions import (
     InvalidCredentialsError,
     NoOrganisationError,
     OrganisationUnavailableError,
+    ResetNotValidError,
     SessionEndedError,
     WrongCurrentPasswordError,
 )
-from src.auth.models import AppUser, UserSession
+from src.auth.models import AppUser, OneTimeToken, UserSession
 from src.auth.schemas import PlatformAdminCreate
 from src.auth.utils import (
     SessionTokens,
     access_expiry,
+    build_link,
+    create_link_token,
     create_token,
     hash_password,
     hash_token,
@@ -38,6 +45,8 @@ from src.auth.utils import (
     verify_password,
 )
 from src.config import settings
+from src.database import async_session_factory
+from src.email import service as email_service
 from src.exceptions import AppError, PermissionDeniedError, UnauthorizedError
 from src.models import generate_id
 from src.organisations.constants import MembershipStatus, OrganisationStatus
@@ -377,6 +386,130 @@ async def change_password(
         entity_type=AppUser.__tablename__,
         entity_id=user.id,
         organisation_id=context.organisation.id if context.organisation else None,
+        actor_id=user.id,
+        actor_label=user.name,
+    )
+    await session.commit()
+
+
+# Forgotten password
+
+
+async def send_password_reset(email: str) -> None:
+    """Email a reset link if the account exists. Runs after the reply was sent.
+
+    It opens its own session, because the request's session is closed by then.
+    """
+    try:
+        async with async_session_factory() as session:
+            token = await _create_reset_token(session, email)
+        # The session is closed first, so no connection waits for the email service
+        if token is not None:
+            await email_service.send_password_reset(
+                to=email, link=build_link(RESET_LINK_PATH, token)
+            )
+    except Exception as exc:
+        # Nobody is waiting for an answer. Only the type: the text may hold personal data
+        logger.error("Password reset email failed: %s", type(exc).__name__)
+
+
+async def _create_reset_token(session: AsyncSession, email: str) -> str | None:
+    # Locked, so requests at the same moment cannot send more than one email
+    user = await session.scalar(
+        select(AppUser)
+        .where(func.lower(AppUser.email) == email, AppUser.deleted_at.is_(None))
+        .with_for_update()
+    )
+    if user is None:
+        return None
+    # Replaced and used links count too, so deleted rows are not left out
+    recent = await session.scalar(
+        select(OneTimeToken.id)
+        .where(
+            OneTimeToken.user_id == user.id,
+            OneTimeToken.kind == OneTimeTokenKind.PASSWORD_RESET,
+            OneTimeToken.created_at > datetime.now(UTC) - RESET_INTERVAL,
+        )
+        .limit(1)
+    )
+    if recent is not None:
+        return None
+
+    open_tokens = await session.scalars(
+        select(OneTimeToken).where(
+            OneTimeToken.user_id == user.id,
+            OneTimeToken.kind == OneTimeTokenKind.PASSWORD_RESET,
+            OneTimeToken.used_at.is_(None),
+            OneTimeToken.deleted_at.is_(None),
+        )
+    )
+    for old in open_tokens:
+        old.mark_deleted(None)
+    token = create_link_token()
+    # No actor: anyone can ask for a reset, so it may not be the account's owner
+    row = OneTimeToken(
+        user_id=user.id,
+        kind=OneTimeTokenKind.PASSWORD_RESET,
+        token_hash=hash_token(token),
+        expires_at=datetime.now(UTC) + RESET_LIFETIME,
+    )
+    row.mark_created(None)
+    session.add(row)
+    await session.commit()
+    return token
+
+
+async def reset_password(session: AsyncSession, token: str, new_password: str) -> None:
+    token_hash = hash_token(token)
+    # The user is locked before the token, in the same order as when a link is created
+    user = await session.scalar(
+        select(AppUser)
+        .where(
+            AppUser.id.in_(
+                select(OneTimeToken.user_id).where(
+                    OneTimeToken.token_hash == token_hash
+                )
+            ),
+            AppUser.deleted_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if user is None:
+        raise ResetNotValidError
+    row = await session.scalar(
+        select(OneTimeToken)
+        .where(
+            OneTimeToken.token_hash == token_hash,
+            OneTimeToken.kind == OneTimeTokenKind.PASSWORD_RESET,
+            OneTimeToken.used_at.is_(None),
+            OneTimeToken.deleted_at.is_(None),
+            OneTimeToken.expires_at > datetime.now(UTC),
+        )
+        .with_for_update()
+    )
+    if row is None:
+        raise ResetNotValidError
+
+    row.used_at = datetime.now(UTC)
+    row.mark_updated(user.id)
+    # Only the password and the lock change: an inactive account stays inactive
+    user.password_hash = await hash_password(new_password)
+    user.failed_login_count = 0
+    user.locked_until = None
+    user.mark_updated(user.id)
+    await revoke_sessions(session, user.id, actor_id=user.id)
+    organisation_id = await session.scalar(
+        select(Membership.organisation_id)
+        .where(Membership.user_id == user.id, Membership.deleted_at.is_(None))
+        .order_by(Membership.created_at)
+        .limit(1)
+    )
+    audit_service.record_event(
+        session,
+        action=AuditAction.PASSWORD_RESET,
+        entity_type=AppUser.__tablename__,
+        entity_id=user.id,
+        organisation_id=organisation_id,
         actor_id=user.id,
         actor_label=user.name,
     )

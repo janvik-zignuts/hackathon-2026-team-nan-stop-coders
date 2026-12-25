@@ -46,6 +46,10 @@ class EmailInUseError(AppError):
     message = AuthMessage.EMAIL_IN_USE
 
 
+class ResetNotValidError(AppError):
+    message = AuthMessage.RESET_NOT_VALID
+
+
 class SessionEndedError(UnauthorizedError):
     """The refresh token no longer works, so the user has to log in again."""
 

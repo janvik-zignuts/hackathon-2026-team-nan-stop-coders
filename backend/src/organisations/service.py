@@ -18,11 +18,13 @@ from src.auth.exceptions import (
 from src.auth.models import AppUser
 from src.auth.schemas import RoleSummary
 from src.auth.service import AuthContext
-from src.auth.utils import hash_token
+from src.auth.utils import build_link, create_link_token, hash_token
+from src.email import service as email_service
 from src.exceptions import NotFoundError, PermissionDeniedError
 from src.models import AuditedBase, generate_id
 from src.organisations.constants import (
     INVITE_LIFETIME,
+    INVITE_LINK_PATH,
     RECRUITER_PERMISSIONS,
     AuditAction,
     InviteStatus,
@@ -74,6 +76,7 @@ from src.organisations.schemas import (
     InviteRead,
     MemberRead,
     ModuleOption,
+    OrganisationDetails,
     OrganisationRead,
     OrganisationUpdate,
     PermissionOption,
@@ -82,7 +85,7 @@ from src.organisations.schemas import (
     RoleRead,
     RoleUpdate,
 )
-from src.organisations.utils import build_invite_link, slugify
+from src.organisations.utils import slugify
 from src.pagination import PaginationParams
 
 # Shared helpers
@@ -267,8 +270,7 @@ async def _admin_role(session: AsyncSession, organisation_id: str) -> Organisati
 async def create_organisation(
     session: AsyncSession,
     *,
-    name: str,
-    industry: str,
+    details: OrganisationDetails,
     status: OrganisationStatus,
     join_method: JoinMethod,
     module_codes: Collection[str],
@@ -284,7 +286,7 @@ async def create_organisation(
     if not permissions:
         raise NotSetUpError
 
-    slug = slugify(name)
+    slug = slugify(details.organisation_name)
     slug_taken = await session.scalar(
         select(Organisation.id).where(
             func.lower(Organisation.slug) == slug, Organisation.deleted_at.is_(None)
@@ -295,9 +297,11 @@ async def create_organisation(
 
     organisation = Organisation(
         id=generate_id(),
-        name=name,
+        name=details.organisation_name,
         slug=slug,
-        industry=industry,
+        industry=details.industry,
+        website=details.website,
+        phone=details.phone,
         status=status,
         join_method=join_method,
     )
@@ -497,8 +501,7 @@ async def register(session: AsyncSession, data: RegisterRequest) -> None:
     # The platform admin picks the modules when approving
     organisation, admin_role = await create_organisation(
         session,
-        name=data.organisation_name,
-        industry=data.industry,
+        details=data,
         status=OrganisationStatus.PENDING,
         join_method=JoinMethod.REQUEST,
         module_codes=[],
@@ -542,14 +545,27 @@ async def _belongs_to_organisation(session: AsyncSession, user_id: str) -> bool:
 
 
 def _renew_token(invite: TeamInvite) -> InviteLink:
-    token = secrets.token_urlsafe(32)
+    token = create_link_token()
     invite.token_hash = hash_token(token)
     invite.expires_at = datetime.now(UTC) + INVITE_LIFETIME
     return InviteLink(
         invite_id=invite.id,
-        invite_link=build_invite_link(token),
+        invite_link=build_link(INVITE_LINK_PATH, token),
         expires_at=invite.expires_at,
     )
+
+
+async def email_invite(
+    link: InviteLink, *, to: str, organisation_name: str, is_owner: bool
+) -> InviteLink:
+    """Email a saved invite. Call it after the commit: a failed email keeps the invite."""
+    sent = await email_service.send_invite(
+        to=to,
+        organisation_name=organisation_name,
+        link=link.invite_link,
+        is_owner=is_owner,
+    )
+    return link.model_copy(update={"email_sent": sent})
 
 
 async def add_invite(
@@ -630,7 +646,20 @@ async def create_invite(
         disabled_module_ids=disabled,
     )
     await session.commit()
-    return link
+    return await _email_team_invite(context, link, to=data.email)
+
+
+async def _email_team_invite(
+    context: AuthContext, link: InviteLink, *, to: str
+) -> InviteLink:
+    if context.organisation is None:
+        raise PermissionDeniedError
+    return await email_invite(
+        link,
+        to=to,
+        organisation_name=context.organisation.name,
+        is_owner=False,
+    )
 
 
 async def _get_pending_invite(
@@ -659,7 +688,7 @@ async def renew_invite(
     await _check_can_give(session, context, [invite.role_id], invite.disabled_modules)
     link = renew(session, invite, actor=context.user)
     await session.commit()
-    return link
+    return await _email_team_invite(context, link, to=invite.email)
 
 
 async def cancel_invite(
@@ -1385,6 +1414,8 @@ def _organisation_read(
         name=organisation.name,
         slug=organisation.slug,
         industry=organisation.industry,
+        website=organisation.website,
+        phone=organisation.phone,
         brand_colour=organisation.brand_colour,
         timezone=settings.timezone,
         locale=settings.locale,

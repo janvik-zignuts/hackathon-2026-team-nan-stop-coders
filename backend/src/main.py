@@ -12,6 +12,7 @@ from src.auth.router import router as auth_router
 from src.config import settings
 from src.constants import ResponseMessage
 from src.database import check_database_connection, engine
+from src.email import client as email_client
 from src.exceptions import (
     AppError,
     app_error_handler,
@@ -29,6 +30,7 @@ logging.basicConfig(level=logging.INFO)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     yield
+    await email_client.close()
     await engine.dispose()
 
 

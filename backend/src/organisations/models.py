@@ -48,6 +48,10 @@ class Organisation(AuditedBase):
     industry: Mapped[str] = mapped_column(
         String(200), server_default=text("''"), comment="Type of business"
     )
+    website: Mapped[str | None] = mapped_column(String(200), comment="Company website")
+    phone: Mapped[str | None] = mapped_column(
+        String(40), comment="Company phone number"
+    )
     status: Mapped[str] = mapped_column(
         String(20),
         server_default=text("'pending'"),
