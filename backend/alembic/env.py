@@ -5,11 +5,22 @@ from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import AsyncEngine, async_engine_from_config
 
+from src.ai_usage import models as ai_usage_models  # noqa: F401
+from src.assessments import models as assessments_models  # noqa: F401
+from src.audit import models as audit_models  # noqa: F401
+from src.auth import models as auth_models  # noqa: F401
+from src.background_jobs import models as background_jobs_models  # noqa: F401
+from src.billing import models as billing_models  # noqa: F401
+from src.campaigns import models as campaigns_models  # noqa: F401
+from src.candidate_access import models as candidate_access_models  # noqa: F401
+from src.candidates import models as candidates_models  # noqa: F401
 from src.config import settings
+from src.files import models as files_models  # noqa: F401
+from src.group_discussions import models as group_discussions_models  # noqa: F401
+from src.interviews import models as interviews_models  # noqa: F401
 from src.models import Base
-
-# Import each domain's models here so Alembic sees them in Base.metadata, e.g.:
-# from src.auth import models as auth_models  # noqa: F401
+from src.organisations import models as organisations_models  # noqa: F401
+from src.reports import models as reports_models  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
@@ -17,6 +28,7 @@ config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
+# A new domain needs its models imported above, or Alembic cannot see its tables
 target_metadata = Base.metadata
 
 
