@@ -1,0 +1,455 @@
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.attempts.constants import (
+    AttemptMode,
+    AttemptState,
+    MarkedBy,
+    SubmittedBy,
+    WarningReview,
+    WarningType,
+)
+from src.campaigns.constants import CampaignStatus, StepKind
+from src.candidate_portal.constants import HelpStatus, HelpType
+from src.candidates.constants import (
+    CandidateSource,
+    CandidateType,
+    RuleResult,
+    Stage,
+)
+from src.interviews.constants import TurnKind
+from src.jobs.schemas import JobBrief
+from src.questions.constants import InterviewerRole, QuestionType
+from src.reports.constants import (
+    ActionCode,
+    ActionOwner,
+    RequestKind,
+    ScoreStatus,
+    SkillGroup,
+)
+from src.reviews.constants import DecisionOutcome
+
+MARKS_HIDDEN = (
+    "True for an interviewer who has not rated yet: show `Rate first, then see the AI "
+    "scores`"
+)
+
+APPLICATION_TYPE = "`CAMPAIGN`: applied inside a campaign. `NORMAL`: without one"
+APPLICATION_SOURCE = "Where this application came from"
+CANDIDATE_TYPE = "How the person was first added. Later applications do not change it"
+CANDIDATE_SOURCE = "Where the person first came from. It does not change either"
+
+
+class StepScore(BaseModel):
+    step_id: str
+    kind: StepKind
+    score: int | None = Field(
+        description="0 to 100. Null while the step is not finished or needs a mark"
+    )
+    below_pass_mark: bool = Field(description="Only a label; it never moves anyone")
+
+
+class SkillScore(BaseModel):
+    skill_id: str
+    name: str
+    score: int | None = Field(
+        description="0 to 100. Null without answers, or while one needs a mark"
+    )
+
+
+class ScoreSummary(BaseModel):
+    status: ScoreStatus = Field(
+        description="`incomplete`: a step is not finished or an answer has no mark"
+    )
+    total: int | None = Field(description="0 to 100, only when `status` is `complete`")
+    steps: list[StepScore] = Field(description="Without the steps that were left out")
+    skills: list[SkillScore]
+    below_pass_mark: list[str] = Field(
+        description="Kinds of the steps below their pass mark, such as `test`"
+    )
+
+
+class NextAction(BaseModel):
+    code: ActionCode
+    text: str = Field(description="Ready to show, such as `Check 2 warnings`")
+    who: ActionOwner = Field(description="Who has to act")
+
+
+class ApplicationItem(BaseModel):
+    id: str
+    name: str
+    email: str
+    job: JobBrief = Field(description="The job they applied for")
+    applied_at: datetime
+    type: CandidateType = Field(description=APPLICATION_TYPE)
+    source: CandidateSource = Field(description=APPLICATION_SOURCE)
+    candidate_type: CandidateType = Field(description=CANDIDATE_TYPE)
+    candidate_source: CandidateSource = Field(description=CANDIDATE_SOURCE)
+    stage: Stage
+    on_hold: bool
+    version: int = Field(description="Send it back with a decision")
+    rule_result: RuleResult
+    withdrawn: bool = Field(description="Personal data was removed on request")
+    has_resume: bool
+    resume_match_score: int | None = Field(
+        description="0 to 100, not part of the score. Always null for interviewers"
+    )
+    score: ScoreSummary | None = Field(description="Null when `marks_hidden` is true")
+    marks_hidden: bool = Field(description=MARKS_HIDDEN)
+    warnings_to_check: int
+    next_action: NextAction
+
+
+class BoardColumn(BaseModel):
+    stage: Stage
+    total: int = Field(description="Everyone in this stage")
+    items: list[ApplicationItem] = Field(description="The newest, at most 200")
+
+
+class Board(BaseModel):
+    columns: list[BoardColumn] = Field(
+        description="In order. A step the campaign does not have has no column"
+    )
+
+
+class RuleRead(BaseModel):
+    result: RuleResult
+    reasons: list[dict[str, Any]] = Field(
+        description="`{rule, result, expected, actual}` for rules not met or unknown"
+    )
+    override_reason: str | None = Field(
+        description="Why a person accepted them anyway; null when nobody did"
+    )
+    override_by: str | None = Field(description="Name of that person")
+
+
+class Support(BaseModel):
+    extra_time: bool = Field(description="Minutes x 1.5")
+    text_only: bool = Field(description="No voice")
+    camera_off: bool = Field(description="No camera checks")
+
+
+class StepResult(BaseModel):
+    """One line of `Why this score`."""
+
+    step_id: str
+    kind: StepKind
+    minutes: int
+    weight: int = Field(description="Share of the overall score in percent")
+    pass_mark: int
+    score: int | None = Field(description="Null when hidden, not finished or unmarked")
+    below_pass_mark: bool = Field(description="False while marks are hidden")
+    finished: bool
+    answers_to_mark: int = Field(description="Answers of the counted try without mark")
+    left_out: bool = Field(description="True: this step does not count")
+    left_out_reason: str | None = Field(description="Null for interviewers")
+    left_out_by: str | None
+    left_out_at: datetime | None
+
+
+class SkillFinding(BaseModel):
+    skill_id: str
+    name: str
+    weight: int
+    score: int | None
+    group: SkillGroup | None = Field(
+        description="`strength`: 80 or more. `worth_exploring`: below 60, or a step is "
+        "finished and there is no answer for this skill"
+    )
+    no_evidence: bool = Field(description="No answer for this skill counts yet")
+    quote: str | None = Field(description="Best exact words from an answer")
+    attempt_id: str | None = Field(description="Where the quote comes from")
+    question_id: str | None = Field(description="Test question of the quote")
+    turn_id: str | None = Field(description="Interview question of the quote")
+    question: str | None = Field(description="Text of that question")
+
+
+class AttemptRead(BaseModel):
+    id: str
+    step_id: str
+    step_kind: StepKind
+    number: int = Field(description="1 for the first try")
+    state: AttemptState
+    mode: AttemptMode
+    started_at: datetime
+    deadline_at: datetime
+    submitted_at: datetime | None
+    submitted_by: SubmittedBy | None
+    counted: bool = Field(description="The latest finished try, used for the score")
+
+
+class TeamRequest(BaseModel):
+    kind: RequestKind
+    id: str | None = Field(
+        description="ID of the help request, attempt or deletion request to act on. "
+        "Null for the two about the interview time"
+    )
+    is_open: bool = Field(description="False: already answered, shown for reference")
+    created_at: datetime
+    help_type: HelpType | None = None
+    help_status: HelpStatus | None = None
+    note: str = Field(default="", description="The candidate's words")
+    reply: str = Field(default="", description="The team's answer")
+    meeting_url: str | None = None
+    step_kind: StepKind | None = None
+
+
+class WindowRead(BaseModel):
+    starts_at: datetime
+    ends_at: datetime
+    time_zone: str
+    missed: bool = Field(description="The time passed without the interview")
+
+
+class SecondTryRead(BaseModel):
+    step_id: str
+    step_kind: StepKind
+    offered_by: str | None = Field(description="Name")
+    offered_at: datetime
+
+
+class StepRef(BaseModel):
+    id: str
+    kind: StepKind
+
+
+class AllowedActions(BaseModel):
+    can_decide: bool = Field(description="Move, hold, select or reject")
+    can_rate: bool = Field(
+        description="Assigned, a step is finished, not rated yet and nobody decided"
+    )
+    can_change_marks: bool
+    can_update: bool = Field(
+        description="Set a time, leave a step out, offer a second try, answer requests"
+    )
+    can_complete_deletion: bool = Field(description="Owner, with an open request")
+    next_step: StepRef | None = Field(
+        description="What `move_forward` opens; null when no step is left"
+    )
+
+
+class ApplicationDetail(BaseModel):
+    id: str
+    campaign_id: str
+    campaign_name: str
+    campaign_status: CampaignStatus
+    job: JobBrief = Field(description="The job they applied for")
+    name: str
+    email: str
+    phone: str
+    degree: str
+    graduation_year: int | None
+    marks_percent: float | None
+    experience_years: float | None
+    location: str
+    type: CandidateType = Field(description=APPLICATION_TYPE)
+    source: CandidateSource = Field(description=APPLICATION_SOURCE)
+    candidate_type: CandidateType = Field(description=CANDIDATE_TYPE)
+    candidate_source: CandidateSource = Field(description=CANDIDATE_SOURCE)
+    applied_at: datetime
+    data_notice_accepted_at: datetime | None = Field(
+        description="Null for an uploaded person who has not accepted it yet"
+    )
+    withdrawn_at: datetime | None = Field(description="Personal data was removed")
+    stage: Stage
+    on_hold: bool
+    version: int = Field(description="Send it back with a decision")
+    rule: RuleRead
+    support: Support | None = Field(description="Approved help. Null for interviewers")
+    next_action: NextAction
+    marks_hidden: bool = Field(description=MARKS_HIDDEN)
+    score: ScoreSummary | None = Field(description="Null when `marks_hidden` is true")
+    steps: list[StepResult] = Field(description="`Why this score`, also left-out steps")
+    skills: list[SkillFinding] = Field(description="Empty when `marks_hidden` is true")
+    warnings_to_check: int
+    attempts: list[AttemptRead] = Field(description="Every try, oldest first")
+    requests: list[TeamRequest] = Field(
+        description="For the top of the page, open ones first. Empty for interviewers"
+    )
+    window: WindowRead | None = Field(description="When they can join the interview")
+    second_tries: list[SecondTryRead] = Field(description="Offered and not used yet")
+    allowed: AllowedActions
+    previous_id: str | None = Field(description="The next newer candidate")
+    next_id: str | None = Field(description="The next older candidate")
+
+
+class MarkRead(BaseModel):
+    id: str
+    score: int | None = Field(description="Null: a person must mark this answer")
+    marked_by: MarkedBy
+    is_ai_suggestion: bool
+    reason: str
+    quote: str = Field(description="Exact words from the answer")
+    first_score: int | None = Field(description="Value before a person changed it")
+    first_marked_by: MarkedBy | None
+    changed_by: str | None = Field(description="Name")
+    changed_at: datetime | None
+
+
+class TestAnswerRead(BaseModel):
+    __test__ = False
+
+    question_id: str
+    type: QuestionType
+    skill_id: str
+    body: str
+    marks: int = Field(description="Weight inside the test")
+    options: list[str]
+    correct_option: int | None = Field(
+        description="Index in `options`. Null when `marks_hidden` is true"
+    )
+    expected_points: list[str]
+    answer: dict[str, Any] | None = Field(
+        description='`{"option": 1}`, `{"text": ""}` or `{"language": "", "code": ""}`;'
+        " null when left empty"
+    )
+    saved_at: datetime | None
+    mark: MarkRead | None = Field(description="Null when hidden or not finished")
+
+
+class TurnRead(BaseModel):
+    id: str
+    position: int
+    asked_by: InterviewerRole
+    kind: TurnKind
+    parent_id: str | None = Field(description="follow_up: the question it belongs to")
+    test_question_id: str | None = Field(
+        description="own_answer: the test question it is about"
+    )
+    skill_id: str
+    body: str
+    expected_points: list[str]
+    answer: str = Field(description="Empty when skipped")
+    asked_at: datetime
+    answered_at: datetime | None
+    mark: MarkRead | None = Field(
+        description="Null when hidden or not finished. A follow-up never has one: it is "
+        "marked together with its question"
+    )
+
+
+class AttemptAnswers(BaseModel):
+    attempt: AttemptRead
+    test_answers: list[TestAnswerRead] = Field(description="Empty for an interview")
+    turns: list[TurnRead] = Field(description="Empty for a test")
+
+
+class ApplicationAnswers(BaseModel):
+    marks_hidden: bool = Field(description=MARKS_HIDDEN)
+    attempts: list[AttemptAnswers] = Field(description="Every try, oldest first")
+
+
+class WarningRead(BaseModel):
+    id: str
+    attempt_id: str
+    attempt_number: int
+    step_kind: StepKind
+    type: WarningType
+    happened_at: datetime
+    seconds: int | None = Field(description="How long, when known")
+    characters: int | None = Field(description="How many were copied or pasted")
+    place: str = Field(description="Such as `Question 3`")
+    explanation: str | None = Field(description="The candidate's words")
+    review: WarningReview | None = Field(description="Null until someone checked it")
+    review_note: str | None
+    reviewed_by: str | None = Field(description="Name")
+    reviewed_at: datetime | None
+
+
+class WarningList(BaseModel):
+    items: list[WarningRead] = Field(description="Oldest first, from every try")
+    to_check: int
+
+
+class SkillLevel(BaseModel):
+    skill_id: str
+    name: str
+    ai_score: int | None = Field(description="0 to 100. Null when `marks_hidden`")
+    ai_level: int | None = Field(
+        description="`ai_score` / 20 rounded, 1 to 5, to compare with the ratings"
+    )
+
+
+class SkillRating(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    skill_id: str
+    value: int = Field(description="1 to 5")
+    note: str
+
+
+class PersonRatings(BaseModel):
+    user_id: str
+    name: str | None = Field(description="Null when the person left the platform")
+    rated_at: datetime
+    ratings: list[SkillRating]
+
+
+class ApplicationRatings(BaseModel):
+    marks_hidden: bool = Field(description=MARKS_HIDDEN)
+    has_rated: bool = Field(description="Whether the signed-in person has rated")
+    can_rate: bool
+    skills: list[SkillLevel]
+    people: list[PersonRatings] = Field(
+        description="Empty for an interviewer who has not rated yet"
+    )
+
+
+class NoteRead(BaseModel):
+    id: str
+    body: str
+    author_id: str
+    author: str | None = Field(description="Name")
+    created_at: datetime
+
+
+class DecisionRead(BaseModel):
+    id: str
+    outcome: DecisionOutcome
+    reason: str = Field(description="Never shown to the candidate")
+    from_stage: Stage
+    to_stage: Stage
+    unchecked_warnings: int = Field(description="Open warnings at that moment")
+    decided_by: str | None = Field(description="Name")
+    created_at: datetime
+
+
+class HistoryItem(BaseModel):
+    id: str
+    action: str = Field(description="Code, such as `application.answers_opened`")
+    label: str = Field(description="Ready to show, such as `Answers opened`")
+    actor: str = Field(description="Name at the time, or `system` / `candidate`")
+    created_at: datetime
+    before: dict[str, Any] | None = Field(description="Old values, when saved")
+    after: dict[str, Any] | None = Field(description="New values, when saved")
+
+
+class CampaignExport(BaseModel):
+    filename: str
+    content: str = Field(
+        description="CSV text. Save it as a UTF-8 file in the browser. Cells that a "
+        "spreadsheet could run as a formula start with `'`"
+    )
+    rows: int
+    truncated: bool = Field(description="True: only the newest 5,000 are included")
+
+
+class HomeAction(BaseModel):
+    application_id: str
+    campaign_id: str
+    campaign_name: str
+    job_title: str
+    name: str
+    stage: Stage
+    on_hold: bool
+    applied_at: datetime
+    next_action: NextAction
+
+
+class HomeActions(BaseModel):
+    items: list[HomeAction] = Field(
+        description="At most 50, the most urgent kind first, then the oldest"
+    )
+    total: int = Field(description="Everyone who needs this person")

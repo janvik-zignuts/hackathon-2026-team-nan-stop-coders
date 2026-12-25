@@ -1,21 +1,21 @@
-import { queryOptions, skipToken } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 
-import { usersService } from './usersService';
+import { usersService, type MemberListParams } from './usersService';
 
 export const userQueries = {
   all: () => ['users'] as const,
   lists: () => [...userQueries.all(), 'list'] as const,
 
-  list: () =>
+  list: (params: MemberListParams) =>
     queryOptions({
-      queryKey: userQueries.lists(),
-      queryFn: ({ signal }) => usersService.list({ signal }),
+      queryKey: [...userQueries.lists(), params],
+      queryFn: ({ signal }) => usersService.list(params, { signal }),
+      placeholderData: keepPreviousData,
     }),
 
-  // null means nothing is selected yet, so no request is sent.
-  detail: (id: string | null) =>
+  roles: () =>
     queryOptions({
-      queryKey: [...userQueries.all(), 'detail', id],
-      queryFn: id === null ? skipToken : ({ signal }) => usersService.get(id, { signal }),
+      queryKey: [...userQueries.all(), 'roles'],
+      queryFn: ({ signal }) => usersService.roles({ signal }),
     }),
 };

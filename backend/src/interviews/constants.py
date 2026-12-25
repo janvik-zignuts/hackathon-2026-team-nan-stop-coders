@@ -1,122 +1,69 @@
+from datetime import timedelta
 from enum import StrEnum
 
-
-class InterviewStatus(StrEnum):
-    SCHEDULED = "scheduled"
-    LIVE = "live"
-    COMPLETED = "completed"
-    FAILED = "failed"
+# Open access without a test: the interview can start at once, for this long
+OPEN_INTERVIEW_WINDOW = timedelta(days=3)
 
 
-ENDED_STATUSES = (InterviewStatus.COMPLETED, InterviewStatus.FAILED)
-
-
-class CompletionStatus(StrEnum):
-    COMPLETED = "completed"
-    FAILED = "failed"
-
-
-class EndReason(StrEnum):
-    COMPLETED = "completed"
-    TIME_UP = "time_up"
-    ABUSIVE = "abusive"
-    CANDIDATE_LEFT = "candidate_left"
-    CANDIDATE_PAUSED = "candidate_paused"
-    CANDIDATE_ENDED = "candidate_ended"
-    ERROR = "error"
-
-
-class PlanItemStatus(StrEnum):
-    """What the agent can report. An item starts as pending, but never goes back to it."""
-
-    ASKED = "asked"
-    SKIPPED = "skipped"
-
-
-class Mode(StrEnum):
-    PRACTICE = "practice"
-    HIRING = "hiring"
-
-
-class HintPolicy(StrEnum):
-    NONE = "none"
-    REPHRASE = "rephrase"
-    ONE_NUDGE = "one_nudge"
-
-
-class RoleType(StrEnum):
-    HR = "hr"
-    TECHNICAL = "technical"
-    MANAGER = "manager"
-    CULTURE = "culture"
-    DOMAIN_EXPERT = "domain_expert"
-
-
-class RoundType(StrEnum):
-    CONVERSATION = "conversation"
-    CODING = "coding"
-
-
-class Difficulty(StrEnum):
-    EASY = "easy"
-    MEDIUM = "medium"
-    HARD = "hard"
-
-
-class PlanSourceType(StrEnum):
-    BANK = "bank"
-    RESUME = "resume"
-    JD = "jd"
-
-
-class QuestionSource(StrEnum):
-    BANK = "bank"
-    RESUME = "resume"
-    JD = "jd"
+class TurnKind(StrEnum):
+    QUESTION = "question"
     FOLLOW_UP = "follow_up"
-    PROBE = "probe"
+    OWN_ANSWER = "own_answer"
 
 
-class Speaker(StrEnum):
-    CANDIDATE = "candidate"
-    AGENT = "agent"
+MAX_HR_QUESTIONS = 2
+MAX_DOMAIN_QUESTIONS = 3
+MANAGER_QUESTIONS = 1
+# When the candidate has no test answer to ask about
+MANAGER_QUESTIONS_WITHOUT_OWN_ANSWER = 2
+# A shorter answer gets the follow-up question
+SHORT_ANSWER_WORDS = 14
+MAX_ANSWER_LENGTH = 10_000
+
+OWN_ANSWER_QUOTE_LENGTH = 200
+OWN_ANSWER_QUESTION = (
+    "This question is about your own test answer. Everyone who gave a written answer "
+    "gets one, so it is not a sign of a problem. You wrote: “{quote}” Please "
+    "explain this in your own words. Why did you answer this way?"
+)
+OWN_ANSWER_FOLLOW_UP = "Can you say a little more about how you came to this answer?"
+
+MAX_WINDOW_LENGTH = timedelta(days=60)
+MAX_MESSAGE_LENGTH = 5_000
 
 
-class EventType(StrEnum):
-    GUARDRAIL = "guardrail"
-    SYSTEM = "system"
+class WindowState(StrEnum):
+    UPCOMING = "upcoming"
+    OPEN = "open"
+    PASSED = "passed"
 
 
-class AuditAction(StrEnum):
-    STARTED = "interview.started"
-    ENDED = "interview.ended"
-
-
-PLAN_INVALID_CATEGORY = "plan_invalid"
-# Enough to find the problem, without a very long event
-MAX_PLAN_ERRORS = 10
-
-ROOM_PREFIX = "interview-"
-# The agent uses its own sample plan when it gets this instead of an interview ID
-FIXTURE_INTERVIEW = "fixture"
-# Always the same, so a refreshed page replaces its old connection
-CANDIDATE_IDENTITY = "candidate"
+class AuditAction:
+    WINDOW_CHANGED = "application.interview_window_changed"
 
 
 class InterviewMessage:
-    PLAN_FETCHED = "Interview plan fetched. The interview is live."
-    QUESTION_SAVED = "Question saved."
-    ANSWER_SAVED = "Answer saved."
-    PLAN_ITEM_SAVED = "Plan item saved."
-    TURNS_SAVED = "Transcript saved."
-    EVENT_SAVED = "Event saved."
-    ENDED = "The interview has ended."
-    VOICE_SESSION_READY = "The voice session is ready."
+    FETCHED = "Interview fetched successfully."
+    ANSWER_SAVED = "Answer saved successfully."
+    WINDOW_FETCHED = "Interview time fetched successfully."
+    WINDOW_SAVED = "Interview time saved successfully."
 
-    INTERVIEW_NOT_FOUND = "The interview was not found."
-    QUESTION_NOT_FOUND = "The question was not found in this interview."
-    PLAN_ITEM_NOT_FOUND = "The plan item was not found in this interview."
-    PLAN_INVALID = "The interview plan is missing or not valid."
-    ALREADY_ENDED = "The interview has already ended."
-    ID_IN_USE = "This ID already belongs to another interview."
-    UNKNOWN_REFERENCE = "The {name} does not belong to this interview."
+    NO_QUESTIONS = "This interview has no questions yet. Please contact the company."
+    FINISHED = "This interview is already finished."
+    NEEDS_TEAM = (
+        "Your interview stopped because the connection was lost for too long. The "
+        "company will tell you what happens next. This is not counted against you."
+    )
+    NOT_CURRENT_TURN = (
+        "This question is already answered. Load the interview again to continue."
+    )
+    REQUEST_ID_USED = "This request ID was already used for another question."
+
+    CAMPAIGN_CLOSED = "This campaign is closed, so no interview can start."
+    WITHDRAWN = "This person asked to delete their data, so no time can be offered."
+    NOT_IN_INTERVIEW = "This candidate is not in the interview stage."
+    NO_INTERVIEW_STEP = "There is no AI interview for this candidate."
+    UNFINISHED_ATTEMPT = (
+        "This candidate has already started. Let them continue, or offer a second try."
+    )
+    ALREADY_DONE = "This candidate has finished the interview. Offer a second try."

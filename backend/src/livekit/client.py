@@ -2,21 +2,35 @@
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from weakref import WeakValueDictionary
 
 import aiohttp
+from google.protobuf.json_format import ParseError
 
 from livekit import api
 from src.livekit.config import livekit_settings
 from src.livekit.constants import (
+    CAMERA,
     DEPARTURE_TIMEOUT_SECONDS,
     EMPTY_TIMEOUT_SECONDS,
     MAX_PARTICIPANTS,
     MICROPHONE,
+    SCREEN_SHARE,
+    SCREEN_SHARE_AUDIO,
     START_TIMEOUT_SECONDS,
     TOKEN_LIFETIME,
+    WEBHOOK_MAX_AGE,
+    EgressState,
 )
-from src.livekit.exceptions import LiveKitNotConfiguredError, LiveKitUnavailableError
+from src.livekit.exceptions import (
+    LiveKitNotConfiguredError,
+    LiveKitUnavailableError,
+    LiveKitWebhookNotValidError,
+)
+from src.livekit.schemas import EgressReport, RoomWebhook, S3Target
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +63,10 @@ def _get_api() -> api.LiveKitAPI:
 
 
 def _is_active(dispatch: api.AgentDispatch) -> bool:
-    if dispatch.agent_name != livekit_settings.LIVEKIT_AGENT_NAME or dispatch.state.deleted_at:
+    if (
+        dispatch.agent_name != livekit_settings.LIVEKIT_AGENT_NAME
+        or dispatch.state.deleted_at
+    ):
         return False
     jobs = dispatch.state.jobs
     # No job yet means that the agent is still being called
@@ -59,45 +76,175 @@ def _is_active(dispatch: api.AgentDispatch) -> bool:
     )
 
 
+@asynccontextmanager
+async def _calling() -> AsyncIterator[None]:
+    """Limit the time of a call and translate its errors."""
+    try:
+        async with asyncio.timeout(START_TIMEOUT_SECONDS):
+            yield
+    except (api.ServerError, aiohttp.ClientError, TimeoutError) as exc:
+        reason = exc.code if isinstance(exc, api.ServerError) else type(exc).__name__
+        logger.warning("LiveKit request failed: %s", reason)
+        raise LiveKitUnavailableError from exc
+
+
 async def open_room_with_agent(room: str, metadata: str) -> None:
     """Create the room, or reuse it, and make sure that exactly one agent is sent to it."""
     livekit = _get_api()
     lock = _room_locks.setdefault(room, asyncio.Lock())
-    async with lock:
-        try:
-            async with asyncio.timeout(START_TIMEOUT_SECONDS):
-                # LiveKit returns the existing room when the name is already in use
-                await livekit.room.create_room(
-                    api.CreateRoomRequest(
-                        name=room,
-                        empty_timeout=EMPTY_TIMEOUT_SECONDS,
-                        departure_timeout=DEPARTURE_TIMEOUT_SECONDS,
-                        max_participants=MAX_PARTICIPANTS,
-                    )
-                )
-                dispatches = await livekit.agent_dispatch.list_dispatch(room)
-                if any(_is_active(dispatch) for dispatch in dispatches):
-                    return
-                await livekit.agent_dispatch.create_dispatch(
-                    api.CreateAgentDispatchRequest(
-                        agent_name=livekit_settings.LIVEKIT_AGENT_NAME,
-                        room=room,
-                        metadata=metadata,
-                        # A restarted agent would begin the interview again. It could also
-                        # come back after we already sent a new one
-                        restart_policy=api.JobRestartPolicy.JRP_NEVER,
-                    )
-                )
-        except (api.ServerError, aiohttp.ClientError, TimeoutError) as exc:
-            reason = (
-                exc.code if isinstance(exc, api.ServerError) else type(exc).__name__
+    async with lock, _calling():
+        # LiveKit returns the existing room when the name is already in use
+        await livekit.room.create_room(
+            api.CreateRoomRequest(
+                name=room,
+                empty_timeout=EMPTY_TIMEOUT_SECONDS,
+                departure_timeout=DEPARTURE_TIMEOUT_SECONDS,
+                max_participants=MAX_PARTICIPANTS,
             )
-            logger.warning("LiveKit request failed: %s", reason)
-            raise LiveKitUnavailableError from exc
+        )
+        dispatches = await livekit.agent_dispatch.list_dispatch(room)
+        if any(_is_active(dispatch) for dispatch in dispatches):
+            return
+        await livekit.agent_dispatch.create_dispatch(
+            api.CreateAgentDispatchRequest(
+                agent_name=livekit_settings.LIVEKIT_AGENT_NAME,
+                room=room,
+                metadata=metadata,
+                # After a crash we send a new one ourselves, once its lease has ended.
+                # A second one from LiveKit would only be refused
+                restart_policy=api.JobRestartPolicy.JRP_NEVER,
+            )
+        )
+
+
+def _to_time(nanoseconds: int) -> datetime | None:
+    return datetime.fromtimestamp(nanoseconds / 1e9, UTC) if nanoseconds else None
+
+
+_EGRESS_STATES = {
+    api.EgressStatus.EGRESS_STARTING: EgressState.STARTING,
+    api.EgressStatus.EGRESS_ACTIVE: EgressState.ACTIVE,
+    api.EgressStatus.EGRESS_ENDING: EgressState.ENDING,
+    api.EgressStatus.EGRESS_COMPLETE: EgressState.COMPLETE,
+    api.EgressStatus.EGRESS_FAILED: EgressState.FAILED,
+    api.EgressStatus.EGRESS_ABORTED: EgressState.FAILED,
+    api.EgressStatus.EGRESS_LIMIT_REACHED: EgressState.LIMIT_REACHED,
+}
+
+
+def _read_egress(info: api.EgressInfo) -> EgressReport:
+    file = info.file_results[0] if info.file_results else None
+    return EgressReport(
+        provider_id=info.egress_id,
+        room=info.room_name,
+        state=_EGRESS_STATES.get(info.status, EgressState.FAILED),
+        key=file.filename if file else None,
+        duration_ms=file.duration // 1_000_000 if file else None,
+        size=file.size if file else None,
+        started_at=_to_time(info.started_at),
+        ended_at=_to_time(info.ended_at),
+    )
+
+
+async def start_recording(
+    room: str,
+    *,
+    key: str,
+    is_video: bool,
+    video_height: int,
+    video_kbps: int,
+    target: S3Target,
+) -> EgressReport:
+    """Record the whole room, so the candidate and every interviewer are in one file.
+
+    LiveKit writes the file itself, to S3-compatible storage. It has no Cloudinary
+    output.
+    """
+    livekit = _get_api()
+    output = api.EncodedFileOutput(
+        file_type=api.EncodedFileType.MP4 if is_video else api.EncodedFileType.OGG,
+        filepath=key,
+        # The manifest would be a second file that nobody deletes
+        disable_manifest=True,
+        s3=api.S3Upload(
+            access_key=target.access_key,
+            secret=target.secret,
+            region=target.region,
+            endpoint=target.endpoint,
+            bucket=target.bucket,
+            force_path_style=True,
+        ),
+    )
+    request = api.RoomCompositeEgressRequest(
+        room_name=room,
+        # The shared screen is large when there is one, with the camera beside it
+        layout="speaker",
+        audio_only=not is_video,
+        file_outputs=[output],
+    )
+    if is_video:
+        request.advanced.CopyFrom(
+            api.EncodingOptions(
+                width=round(video_height * 16 / 9 / 2) * 2,
+                height=video_height,
+                framerate=15,
+                video_bitrate=video_kbps,
+                audio_bitrate=64,
+            )
+        )
+    async with _calling():
+        return _read_egress(await livekit.egress.start_room_composite_egress(request))
+
+
+async def stop_recording(provider_id: str) -> None:
+    livekit = _get_api()
+    async with _calling():
+        await livekit.egress.stop_egress(api.StopEgressRequest(egress_id=provider_id))
+
+
+async def get_recording(provider_id: str) -> EgressReport | None:
+    livekit = _get_api()
+    async with _calling():
+        found = await livekit.egress.list_egress(
+            api.ListEgressRequest(egress_id=provider_id)
+        )
+    return _read_egress(found.items[0]) if found.items else None
+
+
+async def close_room(room: str) -> None:
+    livekit = _get_api()
+    async with _calling():
+        await livekit.room.delete_room(api.DeleteRoomRequest(room=room))
+
+
+def read_webhook(body: bytes, authorization: str) -> RoomWebhook:
+    """Check the signature, the hash of the body and the age, then read the event."""
+    _check_configured()
+    verifier = api.TokenVerifier(
+        livekit_settings.LIVEKIT_API_KEY,
+        livekit_settings.LIVEKIT_API_SECRET.get_secret_value(),
+    )
+    try:
+        event = api.WebhookReceiver(verifier).receive(body.decode(), authorization)
+    except ParseError as exc:
+        raise LiveKitWebhookNotValidError from exc
+    except Exception as exc:
+        # The SDK raises a plain Exception when the hash does not match
+        logger.warning("LiveKit webhook refused: %s", type(exc).__name__)
+        raise LiveKitWebhookNotValidError from exc
+    sent_at = datetime.fromtimestamp(event.created_at, UTC)
+    if abs(datetime.now(UTC) - sent_at) > WEBHOOK_MAX_AGE:
+        raise LiveKitWebhookNotValidError
+    has_egress = event.HasField("egress_info")
+    return RoomWebhook(
+        event=event.event,
+        room=event.room.name,
+        egress=_read_egress(event.egress_info) if has_egress else None,
+    )
 
 
 def create_join_token(room: str, identity: str) -> str:
-    """Let one person join this room, speak, listen and ask to end the call."""
+    """Let one person join this room, speak, listen, share and write."""
     _check_configured()
     return (
         api.AccessToken(
@@ -111,9 +258,14 @@ def create_join_token(room: str, identity: str) -> str:
                 room_join=True,
                 room=room,
                 can_publish=True,
-                can_publish_sources=[MICROPHONE],
+                can_publish_sources=[
+                    MICROPHONE,
+                    CAMERA,
+                    SCREEN_SHARE,
+                    SCREEN_SHARE_AUDIO,
+                ],
                 can_subscribe=True,
-                # Only for the end_interview message. The agent ignores all other data
+                # Chat and page events. The agent checks each one, and trusts none for state
                 can_publish_data=True,
                 can_update_own_metadata=False,
             )

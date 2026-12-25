@@ -1,0 +1,29 @@
+import type { InterviewerRole } from './types';
+
+export const ROLE_LABELS: Record<InterviewerRole, string> = {
+  hr: 'HR interviewer',
+  domain: 'Field expert',
+  manager: 'Management',
+};
+
+/** 65 seconds is "1:05"; more than an hour is "1:02:05". */
+export function formatDuration(seconds: number): string {
+  const left = Math.max(0, Math.round(seconds));
+  const parts = [Math.floor(left / 60) % 60, left % 60].map((part) => String(part).padStart(2, '0'));
+  const hours = Math.floor(left / 3600);
+  return hours > 0 ? `${hours}:${parts.join(':')}` : parts.join(':').replace(/^0/, '');
+}
+
+export const formatMoment = (value: string, timeZone: string) =>
+  new Intl.DateTimeFormat('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone,
+    timeZoneName: 'short',
+  }).format(new Date(value));
+
+export const formatTime = (value: string) =>
+  new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }).format(new Date(value));

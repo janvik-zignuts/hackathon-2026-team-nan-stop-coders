@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
+import { Logo } from '@/components/logo';
 import { InviteSection } from '@/features/invites/components/inviteSection';
 
 export const metadata: Metadata = {
@@ -12,8 +13,8 @@ export const metadata: Metadata = {
 
 export default function InvitePage({ params }: PageProps<'/invite/[token]'>) {
   return (
-    <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center gap-6 p-4">
-      <p className="font-heading text-xl font-medium">Verviq AI</p>
+    <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center gap-6 px-5 py-8">
+      <Logo />
       <Suspense
         fallback={
           <p role="status" className="text-muted-foreground">

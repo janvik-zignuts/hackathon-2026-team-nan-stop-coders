@@ -1,30 +1,81 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
+@import './navIcons.css';
 
 @custom-variant dark (&:is(.dark *));
+/* Phones on their side: too short for decoration above a form. */
+@custom-variant short (@media (max-height: 32rem));
 
 /* Tokens from design.md, section 4, on the shadcn variable names. Light mode only for now. */
 :root {
   color-scheme: light;
-  --background: #f8f7f3;
-  --foreground: #24344d;
+  --background: #ffffff;
+  --foreground: #10302d;
   --card: #ffffff;
-  --card-foreground: #24344d;
+  --card-foreground: #10302d;
   --popover: #ffffff;
-  --popover-foreground: #24344d;
-  --primary: #365d91;
+  --popover-foreground: #10302d;
+  --primary: #0b6b63;
+  --primary-hover: #08544e;
   --primary-foreground: #ffffff;
-  --secondary: #f4e3c5;
-  --secondary-foreground: #24344d;
-  --muted: #f8f7f3;
-  --muted-foreground: #526174;
-  --accent: #dce9f5;
-  --accent-foreground: #24344d;
-  --destructive: #b91c1c;
-  --border: #dddcd6;
-  --input: #8291a3;
-  --ring: #365d91;
+  --secondary: #d9f1ec;
+  --secondary-foreground: #10302d;
+  --muted: #e8f5f2;
+  --muted-foreground: #456360;
+  /* The dark code viewer. Its text is primary-foreground. */
+  --code: #10302d;
+  --code-header: #1b433e;
+  --code-keyword: #ffd45e;
+  --code-string: #ffb59a;
+  --code-function: #9fe3d6;
+  --code-comment: #a9c4bf;
+  --code-line: #9dbab5;
+  /* A control that cannot be used: grey, so that it never looks like a soft green button. */
+  --disabled: #eceeee;
+  --disabled-foreground: #5c6362;
+  --disabled-border: #d3d7d7;
+  --accent: #e8f5f2;
+  --accent-foreground: #10302d;
+  --sun: #ffd45e;
+  --sun-hover: #f5c53f;
+  --sun-soft: #ffe9a8;
+  --sun-foreground: #3d2c00;
+  --coral: #ff9d7a;
+  --coral-soft: #ffdccf;
+  --logo-accent: #f5b91f;
+  /* Status colours: the plain name is the background, -foreground is its text. */
+  --success: #dcf2e3;
+  --success-foreground: #17603a;
+  --warning: #ffeec4;
+  --warning-foreground: #7d4600;
+  --danger: #fce9e6;
+  --danger-foreground: #b3261e;
+  --destructive: #b3261e;
+  --destructive-foreground: #ffffff;
+  --border: #cde3df;
+  --input: #668783;
+  --ring: #0b6b63;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #10302d;
+  --sidebar-accent: #e8f5f2;
+  --sidebar-accent-foreground: #10302d;
+  --sidebar-border: #cde3df;
+  --sidebar-ring: #0b6b63;
+  /* Skin, hair and mouths of the three AI interviewers. Only for features/landing/components/interviewer.tsx. */
+  --art-anaya-hair: #3a231c;
+  --art-anaya-skin: #cc8f68;
+  --art-anaya-neck: #b0714e;
+  --art-kabir-hair: #241713;
+  --art-kabir-skin: #a96d48;
+  --art-kabir-neck: #8a5637;
+  --art-ritu-hair: #8d9a98;
+  --art-ritu-skin: #e2ab86;
+  --art-ritu-neck: #c98b66;
+  --art-mouth: #7a2e1f;
+  --art-mouth-light: #f3c7b4;
+  /* Read by the toasts in components/ui/sonner.tsx. */
+  --radius: 16px;
 }
 
 .dark {
@@ -56,31 +107,388 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-code: var(--code);
+  --color-code-header: var(--code-header);
+  --color-code-keyword: var(--code-keyword);
+  --color-code-string: var(--code-string);
+  --color-code-function: var(--code-function);
+  --color-code-comment: var(--code-comment);
+  --color-code-line: var(--code-line);
+  --color-disabled: var(--disabled);
+  --color-disabled-foreground: var(--disabled-foreground);
+  --color-disabled-border: var(--disabled-border);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-sun: var(--sun);
+  --color-sun-hover: var(--sun-hover);
+  --color-sun-soft: var(--sun-soft);
+  --color-sun-foreground: var(--sun-foreground);
+  --color-coral: var(--coral);
+  --color-coral-soft: var(--coral-soft);
+  --color-logo-accent: var(--logo-accent);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 6px;
-  --radius-xl: 8px;
+  /* Where the wide layout of the workspace starts: more padding, and record cards become table rows. */
+  --breakpoint-panel: 51.25rem;
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 28px;
+  --radius-2xl: 28px;
   --font-sans: var(--font-ui), system-ui, sans-serif;
-  --font-heading: var(--font-editorial), Georgia, serif;
+  --font-heading: var(--font-ui), system-ui, sans-serif;
+  /* The design uses only 400, 700 and 800. */
+  --font-weight-medium: 700;
+  --font-weight-semibold: 700;
+  --text-display-sm: 1.625rem;
+  --text-display-sm--line-height: 1.1;
+  --text-display-sm--letter-spacing: -0.02em;
+  --text-display: 2.75rem;
+  --text-display--line-height: 1.1;
+  --text-display--letter-spacing: -0.02em;
+  --animate-progress: progress 1.1s ease-in-out infinite;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  /* Landing page only: the main title and the section titles. */
+  --text-hero-sm: 2.5rem;
+  --text-hero-sm--line-height: 1.06;
+  --text-hero-sm--letter-spacing: -0.03em;
+  --text-hero: 3.75rem;
+  --text-hero--line-height: 1.06;
+  --text-hero--letter-spacing: -0.03em;
+  --text-section-sm: 1.875rem;
+  --text-section-sm--line-height: 1.12;
+  --text-section-sm--letter-spacing: -0.02em;
+  --text-section: 2.5rem;
+  --text-section--line-height: 1.12;
+  --text-section--letter-spacing: -0.02em;
+  --animate-voice: voice 1.4s ease-in-out infinite alternate;
+  --animate-mouth: mouth 0.5s ease-in-out infinite alternate;
+  --animate-take-seat: take-seat 0.9s cubic-bezier(0.3, 1.3, 0.5, 1) backwards;
+  --animate-logo-bar: logo-bar 0.8s cubic-bezier(0.3, 1.5, 0.5, 1) backwards;
+  --animate-logo-wave: logo-say 0.6s ease-in-out infinite alternate;
+  --animate-logo-say: logo-say 0.5s ease-in-out 6 alternate;
+  --animate-logo-idle: logo-say 1.4s ease-in-out infinite alternate;
+
+  @keyframes progress {
+    from {
+      transform: translateX(-100%);
+    }
+
+    to {
+      transform: translateX(250%);
+    }
+  }
+
+  @keyframes shimmer {
+    from {
+      background-position: 200% 0;
+    }
+
+    to {
+      background-position: -200% 0;
+    }
+  }
+
+  /* The header logo: the bars rise, then keep talking. */
+  --animate-logo-live: logo-bar 0.8s cubic-bezier(0.3, 1.5, 0.5, 1) backwards,
+  logo-say 0.9s ease-in-out infinite alternate;
+  /* The hero: the interviewers take turns, 3 seconds each. */
+  --animate-turn-bubble: turn-bubble 9s ease-in-out infinite;
+  --animate-turn-speak: turn-speak 9s linear infinite;
+  --animate-turn-quiet: turn-quiet 9s linear infinite;
+
+  /* The interview room of the landing page. */
+  --animate-turn-timer: turn-timer 6s linear forwards;
+  --animate-sound-ring: sound-ring 2s ease-out infinite;
+  --animate-breathe: breathe 3.6s ease-in-out infinite alternate;
+  --animate-float: float 3s ease-in-out infinite alternate;
+  --animate-dot: dot 0.6s ease-in-out infinite alternate;
+  --animate-step: step 6s ease-in-out infinite;
+  --animate-step-glow: step-glow 6s linear infinite;
+  --animate-step-fill: step-fill 6s linear infinite;
+  --animate-ring-fill: ring-fill 3s ease-in-out infinite alternate;
+  --animate-nudge: nudge 0.8s ease-in-out infinite alternate;
+  --animate-arc-lift: arc-lift 6s linear infinite;
+  --animate-blink-step: blink-step 2.4s ease-in-out infinite;
+  --animate-highlight: highlight 4s ease-in-out infinite;
+
+  @keyframes arc-lift {
+
+    0%,
+    32% {
+      stroke-width: 38px;
+    }
+
+    36%,
+    97% {
+      stroke-width: 26px;
+    }
+  }
+
+  /* A light runs along the filled parts of a score. */
+  @keyframes blink-step {
+    20% {
+      opacity: 0.55;
+    }
+
+    40% {
+      opacity: 1;
+    }
+  }
+
+  /* A marker pen goes over the words, again and again. */
+  @keyframes highlight {
+    0% {
+      background-size: 0% 100%;
+    }
+
+    40%,
+    100% {
+      background-size: 100% 100%;
+    }
+  }
+
+  @keyframes step-glow {
+
+    0%,
+    32% {
+      border-color: var(--primary);
+    }
+
+    36%,
+    97% {
+      border-color: transparent;
+    }
+  }
+
+  @keyframes step-fill {
+    0% {
+      transform: scaleX(0);
+    }
+
+    32% {
+      transform: scaleX(1);
+    }
+
+    34%,
+    100% {
+      transform: scaleX(0);
+    }
+  }
+
+  @keyframes ring-fill {
+    from {
+      stroke-dasharray: 12 100;
+    }
+  }
+
+  @keyframes nudge {
+    from {
+      translate: 0 -50%;
+    }
+
+    to {
+      translate: 5px -50%;
+    }
+  }
+
+  @keyframes turn-timer {
+    from {
+      transform: scaleX(0);
+    }
+  }
+
+  @keyframes sound-ring {
+    from {
+      opacity: 0.9;
+    }
+
+    to {
+      opacity: 0;
+      transform: scale(1.45);
+    }
+  }
+
+  @keyframes breathe {
+    to {
+      transform: translateY(-4px) scale(1.03);
+    }
+  }
+
+  @keyframes float {
+    to {
+      transform: translateY(-10px);
+    }
+  }
+
+  @keyframes dot {
+    to {
+      opacity: 0.35;
+      transform: translateY(-4px);
+    }
+  }
+
+  @keyframes step {
+
+    0%,
+    33%,
+    100% {
+      transform: scale(1);
+    }
+
+    16% {
+      transform: scale(1.18);
+    }
+  }
+
+  /* Middle seat, right seat, left seat. The seats are 130 units apart. */
+  @keyframes turn-bubble {
+
+    0%,
+    29%,
+    100% {
+      transform: translateX(0);
+    }
+
+    33%,
+    62% {
+      transform: translateX(130px);
+    }
+
+    66%,
+    95% {
+      transform: translateX(-130px);
+    }
+  }
+
+  @keyframes turn-speak {
+
+    0%,
+    32% {
+      opacity: 1;
+    }
+
+    33.4%,
+    99% {
+      opacity: 0;
+    }
+  }
+
+  @keyframes turn-quiet {
+
+    0%,
+    32% {
+      opacity: 0;
+    }
+
+    33.4%,
+    99% {
+      opacity: 1;
+    }
+  }
+
+  @keyframes voice {
+    to {
+      transform: scaleY(0.4);
+    }
+  }
+
+  @keyframes mouth {
+    from {
+      transform: scaleY(0.35);
+    }
+  }
+
+  /* An interviewer comes up from behind the table. */
+  @keyframes take-seat {
+    from {
+      transform: translateY(124px);
+    }
+  }
+
+  @keyframes logo-say {
+    to {
+      transform: scaleY(0.5);
+    }
+  }
+
+  /* Each bar starts level with the others and moves to its place in the V. */
+  @keyframes logo-bar {
+    from {
+      transform: translateY(var(--logo-bar-start, 0)) scaleY(0.3);
+    }
+  }
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
 
   body {
     @apply bg-background text-foreground;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-heading font-extrabold text-balance;
+  }
+
+  h1 {
+    @apply text-3xl leading-[1.15] tracking-[-0.02em] md:text-4xl md:leading-[1.15];
+  }
+
+  h2 {
+    @apply text-[1.375rem] leading-tight md:text-2xl md:leading-tight;
+  }
+
+  h3 {
+    @apply text-xl leading-[1.3];
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2;
+  }
+
+  /* Tailwind leaves buttons with the arrow cursor. The design uses a pointer on anything clickable. */
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  [role='checkbox']:not([data-disabled]) {
+    cursor: pointer;
+  }
+}
+
+/* On paper: no menu, and blocks that wait for their entrance (lib/motion) are shown. */
+@media print {
+  [data-slot='sidebar'] {
+    display: none;
+  }
+
+  [data-reveal] {
+    opacity: 1 !important;
+    transform: none !important;
+    stroke-dashoffset: 0 !important;
   }
 }

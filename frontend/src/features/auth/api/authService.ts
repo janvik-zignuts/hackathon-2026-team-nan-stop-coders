@@ -1,12 +1,32 @@
 import { api } from '@/lib/api/client';
 import { urls } from '@/lib/api/urls';
 import type { Session } from '@/lib/auth/types';
-import type { AccountType } from '@/lib/rbac/roles';
 
-import type { LoginInput } from '../schema';
+import type { ForgotPasswordInput, LoginInput, ProfileInput, RegisterInput } from '../schema';
+import type { InvitePreview, LoginPortal, OrganisationRegistered } from '../types';
+
+type RequestOptions = { signal?: AbortSignal };
+type AcceptInviteBody = { token: string; name?: string; password: string };
 
 // One function for each endpoint. Reading the session is in `lib/auth`, because every feature needs it.
 export const authService = {
-  login: (body: LoginInput & { account_type: AccountType }) => api.post<Session>(urls.AUTH.LOGIN, body),
+  login: (body: LoginInput & { portal: LoginPortal }) => api.post<Session>(urls.AUTH.LOGIN, body),
   logout: () => api.post<void>(urls.AUTH.LOGOUT),
+  /** Every device, this one included. */
+  logoutAll: () => api.post<void>(urls.AUTH.LOGOUT_ALL),
+  /** Keeps this login and ends the others. */
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    api.post<void>(urls.AUTH.CHANGE_PASSWORD, body),
+  updateProfile: (body: ProfileInput) => api.patch<Session>(urls.AUTH.ME, body),
+  /** Succeeds whether or not the email has an account. */
+  forgotPassword: (body: ForgotPasswordInput) => api.post<void>(urls.AUTH.FORGOT_PASSWORD, body),
+  /** Logs out every device, including this browser. It does not log the person in. */
+  resetPassword: (body: { token: string; new_password: string }) => api.post<void>(urls.AUTH.RESET_PASSWORD, body),
+  /** The organisation is active as soon as its admin sets a password with the returned link. */
+  registerOrganisation: (body: RegisterInput) => api.post<OrganisationRegistered>(urls.ORGANISATION.REGISTER, body),
+  previewInvite: (token: string, options?: RequestOptions) =>
+    api.post<InvitePreview>(urls.INVITES.PREVIEW, { token }, options),
+  /** Uses up the invite. It does not log the person in. */
+  acceptInvite: (body: AcceptInviteBody) => api.post<void>(urls.INVITES.ACCEPT, body),
+  renameOrganisation: (name: string) => api.patch<void>(urls.ORGANISATION.CURRENT, { name }),
 };

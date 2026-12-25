@@ -4,7 +4,7 @@ from collections.abc import Collection, Iterable
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Select, and_, exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,18 +19,21 @@ from src.auth.models import AppUser
 from src.auth.schemas import RoleSummary
 from src.auth.service import AuthContext
 from src.auth.utils import build_link, create_link_token, hash_token
+from src.billing import service as billing_service
+from src.billing.schemas import PlanRead
 from src.email import service as email_service
 from src.exceptions import NotFoundError, PermissionDeniedError
 from src.models import AuditedBase, generate_id
 from src.organisations.constants import (
     INVITE_LIFETIME,
     INVITE_LINK_PATH,
-    RECRUITER_PERMISSIONS,
+    STARTER_ROLES,
     AuditAction,
     InviteStatus,
     JoinMethod,
     MembershipStatus,
     OrganisationStatus,
+    RegistrationStep,
     RoleCode,
 )
 from src.organisations.exceptions import (
@@ -45,7 +48,9 @@ from src.organisations.exceptions import (
     NameRequiredError,
     NewOwnerError,
     NotSetUpError,
+    OwnerAlreadyInvitedError,
     OwnerProtectedError,
+    RegistrationPaidError,
     RoleInUseError,
     RoleNameInUseError,
     StarterRoleError,
@@ -79,6 +84,7 @@ from src.organisations.schemas import (
     ModuleOption,
     OrganisationDetails,
     OrganisationRead,
+    OrganisationRegistered,
     OrganisationUpdate,
     PermissionOption,
     RegisterRequest,
@@ -87,7 +93,7 @@ from src.organisations.schemas import (
     RoleUpdate,
 )
 from src.organisations.utils import slugify
-from src.pagination import PaginationParams
+from src.pagination import PaginationParams, fetch_page
 
 # Shared helpers
 
@@ -95,37 +101,25 @@ from src.pagination import PaginationParams
 def record_change(
     session: AsyncSession,
     *,
-    actor: AppUser,
+    actor: AppUser | None,
     organisation_id: str,
     action: AuditAction,
     entity: AuditedBase,
     before: dict[str, Any] | None = None,
     after: dict[str, Any] | None = None,
 ) -> None:
+    """The actor is None only when a company registers, before anyone has an account."""
     audit_service.record_event(
         session,
         action=action,
         entity_type=entity.__tablename__,
         entity_id=entity.id,
         organisation_id=organisation_id,
-        actor_id=actor.id,
-        actor_label=actor.name,
+        actor_id=actor.id if actor else None,
+        actor_label=actor.name if actor else audit_service.SYSTEM_ACTOR,
         before=before,
         after=after,
     )
-
-
-async def fetch_page(
-    session: AsyncSession, query: Select[Any], page: PaginationParams
-) -> tuple[list[Any], int]:
-    """Return one page of rows, and the number of rows on all pages."""
-    total = await session.scalar(
-        select(func.count()).select_from(query.order_by(None).subquery())
-    )
-    rows = await session.execute(
-        query.limit(page.page_size).offset((page.page - 1) * page.page_size)
-    )
-    return list(rows), total or 0
 
 
 async def list_modules(
@@ -282,12 +276,13 @@ async def create_organisation(
     session: AsyncSession,
     *,
     details: OrganisationDetails,
-    status: OrganisationStatus,
     join_method: JoinMethod,
     module_codes: Collection[str],
-    actor_id: str,
+    actor_id: str | None,
 ) -> tuple[Organisation, OrganisationRole]:
     """Add an organisation with its settings, starter roles and modules.
+
+    It stays `invited` until its owner sets a password. Its credits start then too.
 
     Returns it with its organisation admin role. The caller commits.
     """
@@ -297,7 +292,7 @@ async def create_organisation(
     if not permissions:
         raise NotSetUpError
 
-    slug = slugify(details.organisation_name)
+    slug = slugify(details.name)
     slug_taken = await session.scalar(
         select(Organisation.id).where(
             func.lower(Organisation.slug) == slug, Organisation.deleted_at.is_(None)
@@ -308,12 +303,13 @@ async def create_organisation(
 
     organisation = Organisation(
         id=generate_id(),
-        name=details.organisation_name,
+        name=details.name,
         slug=slug,
         industry=details.industry,
         website=details.website,
         phone=details.phone,
-        status=status,
+        email=details.email,
+        status=OrganisationStatus.INVITED,
         join_method=join_method,
     )
     organisation.mark_created(actor_id)
@@ -335,27 +331,27 @@ async def create_organisation(
         description="Manages the team, roles and settings",
         is_system=True,
     )
-    recruiter_role = OrganisationRole(
-        id=generate_id(),
-        organisation_id=organisation.id,
-        code=RoleCode.RECRUITER,
-        name="Recruiter",
-        description="Runs hiring and can view settings, without access to the team",
-        is_system=True,
-    )
-    admin_role.mark_created(actor_id)
-    recruiter_role.mark_created(actor_id)
-    session.add_all([settings, admin_role, recruiter_role])
+    granted = [(admin_role, permissions)]
+    for code, name, description, codes in STARTER_ROLES:
+        role = OrganisationRole(
+            id=generate_id(),
+            organisation_id=organisation.id,
+            code=code,
+            name=name,
+            description=description,
+            is_system=True,
+        )
+        granted.append((role, [p for p in permissions if p.code in codes]))
+    for role, _ in granted:
+        role.mark_created(actor_id)
+    session.add_all([settings, *(role for role, _ in granted)])
     # Roles must exist in the database before their permissions
     await session.flush()
 
-    recruiter_permissions = [p for p in permissions if p.code in RECRUITER_PERMISSIONS]
-    for role, granted in (
-        (admin_role, permissions),
-        (recruiter_role, recruiter_permissions),
-    ):
-        _add_role_permissions(session, role, granted, actor_id=actor_id)
+    for role, role_permissions in granted:
+        _add_role_permissions(session, role, role_permissions, actor_id=actor_id)
     await set_modules(session, organisation.id, module_codes, actor_id=actor_id)
+    record_status(session, organisation, from_status=None, actor_id=actor_id)
     return organisation, admin_role
 
 
@@ -364,7 +360,7 @@ def _add_role_permissions(
     role: OrganisationRole,
     permissions: Iterable[Permission],
     *,
-    actor_id: str,
+    actor_id: str | None,
     membership_id: str | None = None,
 ) -> None:
     for permission in permissions:
@@ -383,7 +379,7 @@ async def set_modules(
     organisation_id: str,
     codes: Collection[str],
     *,
-    actor_id: str,
+    actor_id: str | None,
 ) -> None:
     """Switch on exactly these modules. Core modules are always on. The caller commits."""
     await _find_modules(session, codes)
@@ -501,40 +497,141 @@ def _disable_module(
     session.add(row)
 
 
-async def register(session: AsyncSession, data: RegisterRequest) -> None:
-    """A company asks to join. Everything is saved together, or nothing is."""
-    user = await auth_service.add_user(
-        session,
-        name=data.name,
-        email=data.email,
-        password=data.password.get_secret_value(),
+async def register(
+    session: AsyncSession, data: RegisterRequest
+) -> OrganisationRegistered:
+    """A company joins by itself. It becomes active when its admin sets a password.
+
+    With a paid plan it pays first: the link to set a password follows the payment.
+    """
+    admin = data.admin
+    await _clear_unfinished_registration(session, admin.email)
+    modules = await session.scalars(
+        select(AccessModule.code).where(AccessModule.deleted_at.is_(None))
     )
-    # The platform admin picks the modules when approving
     organisation, admin_role = await create_organisation(
         session,
-        details=data,
-        status=OrganisationStatus.PENDING,
+        details=data.organisation,
         join_method=JoinMethod.REQUEST,
-        module_codes=[],
-        actor_id=user.id,
+        module_codes=list(modules),
+        actor_id=None,
     )
-    await _add_member(
-        session,
-        organisation_id=organisation.id,
-        user_id=user.id,
-        role_id=admin_role.id,
-        is_owner=True,
-    )
-    record_status(session, organisation, from_status=None, actor_id=None)
     record_change(
         session,
-        actor=user,
+        actor=None,
         organisation_id=organisation.id,
         action=AuditAction.ORGANISATION_REGISTERED,
         entity=organisation,
         after={"name": organisation.name, "status": organisation.status},
     )
+    link = await add_invite(
+        session,
+        actor=None,
+        organisation_id=organisation.id,
+        email=admin.email,
+        name=admin.name,
+        phone=admin.phone,
+        role=admin_role,
+    )
+    checkout = await billing_service.add_registration_order(
+        session, organisation.id, data.plan_code
+    )
     await session.commit()
+    if checkout is not None:
+        # The invite keeps the admin's details, but nobody gets its link yet
+        order, checkout_link = checkout
+        sent = await email_service.send_checkout_link(
+            to=admin.email,
+            organisation_name=organisation.name,
+            plan_name=order.plan_name,
+            link=checkout_link,
+        )
+        return OrganisationRegistered(
+            next_step=RegistrationStep.PAY,
+            checkout_link=checkout_link,
+            order=order,
+            email_sent=sent,
+        )
+    link = await email_invite(
+        link, to=admin.email, organisation_name=organisation.name, is_owner=True
+    )
+    return OrganisationRegistered(
+        next_step=RegistrationStep.SET_PASSWORD,
+        set_password_link=link.invite_link,
+        expires_at=link.expires_at,
+        email_sent=link.email_sent,
+    )
+
+
+async def switch_registration_to_free(
+    session: AsyncSession, token: str
+) -> OrganisationRegistered:
+    """A company that did not pay uses the free plan, and can set a password now."""
+    organisation_id = await billing_service.cancel_checkout(session, token)
+    link, email, organisation_name = await renew_owner_invite(
+        session, organisation_id, actor=None
+    )
+    await session.commit()
+    link = await email_invite(
+        link, to=email, organisation_name=organisation_name, is_owner=True
+    )
+    return OrganisationRegistered(
+        next_step=RegistrationStep.SET_PASSWORD,
+        set_password_link=link.invite_link,
+        expires_at=link.expires_at,
+        email_sent=link.email_sent,
+    )
+
+
+async def _clear_unfinished_registration(session: AsyncSession, email: str) -> None:
+    """Let a person who never set a password register again, for example after a typo."""
+    # One at a time for each email, so a double click cannot leave two organisations
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(email))))
+    rows = await session.execute(
+        select(TeamInvite, Organisation)
+        .join(Organisation, Organisation.id == TeamInvite.organisation_id)
+        .where(
+            func.lower(TeamInvite.email) == email,
+            TeamInvite.status == InviteStatus.PENDING,
+            TeamInvite.deleted_at.is_(None),
+            Organisation.status == OrganisationStatus.INVITED,
+            Organisation.deleted_at.is_(None),
+        )
+        .with_for_update(of=[TeamInvite.id, Organisation.id], key_share=True)
+    )
+    for invite, organisation in rows.all():
+        if organisation.join_method == JoinMethod.PLATFORM_INVITE:
+            raise OwnerAlreadyInvitedError
+        if await billing_service.has_payment(session, organisation.id):
+            raise RegistrationPaidError
+        await billing_service.cancel_open_orders(session, organisation.id, actor=None)
+        remove_organisation(session, organisation, [invite], actor=None)
+
+
+def remove_organisation(
+    session: AsyncSession,
+    organisation: Organisation,
+    open_invites: Iterable[TeamInvite],
+    *,
+    actor: AppUser | None,
+) -> None:
+    """Soft-delete an organisation and its open invites. The caller locks and commits.
+
+    Its roles, settings, jobs and candidates stay: they can only be reached through it.
+    """
+    actor_id = actor.id if actor else None
+    for invite in open_invites:
+        invite.status = InviteStatus.CANCELLED
+        invite.mark_updated(actor_id)
+    organisation.mark_deleted(actor_id)
+    record_change(
+        session,
+        actor=actor,
+        organisation_id=organisation.id,
+        action=AuditAction.ORGANISATION_REMOVED,
+        entity=organisation,
+        before={"name": organisation.name, "status": organisation.status},
+    )
 
 
 # Invites. Creating and renewing are also used by platform_admin
@@ -582,10 +679,12 @@ async def email_invite(
 async def add_invite(
     session: AsyncSession,
     *,
-    actor: AppUser,
+    actor: AppUser | None,
     organisation_id: str,
     email: str,
     role: OrganisationRole,
+    name: str | None = None,
+    phone: str | None = None,
     disabled_module_ids: Collection[str] = (),
 ) -> InviteLink:
     """Add an invite to the caller's transaction. The caller commits."""
@@ -603,13 +702,15 @@ async def add_invite(
         id=generate_id(),
         organisation_id=organisation_id,
         email=email,
+        name=name,
+        phone=phone,
         role_id=role.id,
         disabled_modules=sorted(disabled_module_ids),
         status=InviteStatus.PENDING,
-        invited_by=actor.id,
+        invited_by=actor.id if actor else None,
     )
     link = _renew_token(invite)
-    invite.mark_created(actor.id)
+    invite.mark_created(actor.id if actor else None)
     session.add(invite)
     try:
         await session.flush()
@@ -627,10 +728,12 @@ async def add_invite(
     return link
 
 
-def renew(session: AsyncSession, invite: TeamInvite, *, actor: AppUser) -> InviteLink:
+def renew(
+    session: AsyncSession, invite: TeamInvite, *, actor: AppUser | None
+) -> InviteLink:
     """Replace the link of a pending invite. The caller locks it and commits."""
     link = _renew_token(invite)
-    invite.mark_updated(actor.id)
+    invite.mark_updated(actor.id if actor else None)
     record_change(
         session,
         actor=actor,
@@ -640,6 +743,35 @@ def renew(session: AsyncSession, invite: TeamInvite, *, actor: AppUser) -> Invit
         after={"email": invite.email},
     )
     return link
+
+
+async def renew_owner_invite(
+    session: AsyncSession, organisation_id: str, *, actor: AppUser | None
+) -> tuple[InviteLink, str, str]:
+    """A new link for the owner of an organisation that nobody has joined yet.
+
+    Returns it with the owner's email and the organisation's name. The caller commits
+    and then sends it.
+    """
+    # Locked in the same order as when an invite is accepted
+    row = (
+        await session.execute(
+            select(TeamInvite, Organisation.name)
+            .join(Organisation, Organisation.id == TeamInvite.organisation_id)
+            .where(
+                TeamInvite.organisation_id == organisation_id,
+                TeamInvite.status == InviteStatus.PENDING,
+                TeamInvite.deleted_at.is_(None),
+                Organisation.status == OrganisationStatus.INVITED,
+                Organisation.deleted_at.is_(None),
+            )
+            .with_for_update(of=[TeamInvite.id, Organisation.id], key_share=True)
+        )
+    ).first()
+    if row is None:
+        raise NotFoundError
+    invite, organisation_name = row
+    return renew(session, invite, actor=actor), invite.email, organisation_name
 
 
 async def create_invite(
@@ -819,6 +951,7 @@ async def preview_invite(session: AsyncSession, token: str) -> InvitePreview:
     return InvitePreview(
         organisation_name=organisation.name,
         email=invite.email,
+        name=invite.name,
         role_name=role.name,
         is_owner=organisation.status == OrganisationStatus.INVITED,
         has_account=account is not None,
@@ -833,11 +966,16 @@ async def accept_invite(session: AsyncSession, data: InviteAcceptRequest) -> Non
     password = data.password.get_secret_value()
     user = await _find_account(session, invite.email)
     if user is None:
-        if data.name is None:
+        name = data.name or invite.name
+        if name is None:
             raise NameRequiredError
         try:
             user = await auth_service.add_user(
-                session, name=data.name, email=invite.email, password=password
+                session,
+                name=name,
+                email=invite.email,
+                password=password,
+                phone=invite.phone,
             )
         except EmailInUseError as exc:
             # The same email registered a moment ago
@@ -849,6 +987,9 @@ async def accept_invite(session: AsyncSession, data: InviteAcceptRequest) -> Non
             raise AccountInactiveError
         # Wrong passwords count towards the same lock as login
         await auth_service.check_password(session, user, password, WrongPasswordError())
+        if invite.phone and user.phone is None:
+            user.phone = invite.phone
+            user.mark_updated(user.id)
 
     is_owner = organisation.status == OrganisationStatus.INVITED
     membership = await _add_member(
@@ -865,6 +1006,7 @@ async def accept_invite(session: AsyncSession, data: InviteAcceptRequest) -> Non
     invite.mark_updated(user.id)
     if is_owner:
         change_status(session, organisation, OrganisationStatus.ACTIVE, actor=user)
+        await billing_service.start_credits(session, organisation.id, actor_id=user.id)
     record_change(
         session,
         actor=user,
@@ -1416,11 +1558,14 @@ async def get_organisation(
     session: AsyncSession, context: AuthContext
 ) -> OrganisationRead:
     organisation, settings = await _load_organisation(session, context, lock=False)
-    return _organisation_read(organisation, settings)
+    plan = await billing_service.get_plan(session, organisation.id)
+    return _organisation_read(organisation, settings, plan)
 
 
 def _organisation_read(
-    organisation: Organisation, settings: OrganisationSettings
+    organisation: Organisation,
+    settings: OrganisationSettings,
+    plan: PlanRead | None,
 ) -> OrganisationRead:
     return OrganisationRead(
         id=organisation.id,
@@ -1429,6 +1574,8 @@ def _organisation_read(
         industry=organisation.industry,
         website=organisation.website,
         phone=organisation.phone,
+        email=organisation.email,
+        plan=plan,
         brand_colour=organisation.brand_colour,
         timezone=settings.timezone,
         locale=settings.locale,
@@ -1465,9 +1612,10 @@ async def update_organisation(
     session: AsyncSession, context: AuthContext, data: OrganisationUpdate
 ) -> OrganisationRead:
     organisation, settings = await _load_organisation(session, context, lock=True)
+    plan = await billing_service.get_plan(session, organisation.id)
     changes = data.model_dump(exclude_unset=True)
     if changes:
-        before = _organisation_read(organisation, settings).model_dump(
+        before = _organisation_read(organisation, settings, plan).model_dump(
             include=set(changes)
         )
         for name, value in changes.items():
@@ -1488,7 +1636,7 @@ async def update_organisation(
             after=changes,
         )
         await session.commit()
-    return _organisation_read(organisation, settings)
+    return _organisation_read(organisation, settings, plan)
 
 
 async def transfer_ownership(

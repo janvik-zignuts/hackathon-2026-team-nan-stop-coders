@@ -1,5 +1,7 @@
 # Live voice interview: initial note
 
+> **Replaced** by the [voice interview note](2026-12-25-voice-interview-initial.md). `POST /dev/voice-session` no longer exists. Kept as history.
+
 - **Date:** 2026-12-25
 - **Status:** the development API is implemented on `feat/voice-agent`, not merged or deployed. The candidate API is **pending**. See [what is ready](#what-is-ready)
 - **Base path:** `<API_ORIGIN>/api/v1`

@@ -15,25 +15,38 @@ export const LOGIN_PATHS: Record<AccountType, string> = {
   organisation: '/login',
 };
 
+export const ACCOUNT_PATHS: Record<AccountType, string> = {
+  super_admin: '/admin/account',
+  organisation: '/account',
+};
+
 export const NOT_AUTHORIZED_PATH = '/not-authorized';
 
 /**
  * Every protected route. A page inside a guarded layout with no rule here is refused,
  * so forgetting to add one cannot expose it.
  * Everything for the super admin lives under /admin. Only its login page, /admin/login, is public.
+ * The super admin has no modules or permissions, so those rules check only the account type.
  */
 export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/admin', accountType: 'super_admin' },
-  { path: '/admin/organisations', accountType: 'super_admin', permissions: ['organisations:read'] },
-  { path: '/admin/users', accountType: 'super_admin', permissions: ['platform_users:read'] },
+  { path: '/admin/organisations', accountType: 'super_admin' },
+  { path: '/admin/users', accountType: 'super_admin' },
+  // The account pages are reached from the name in the sidebar, so they are not in the menu.
+  { path: '/admin/account', accountType: 'super_admin' },
 
+  { path: '/account', accountType: 'organisation' },
   { path: '/dashboard', accountType: 'organisation', module: 'dashboard' },
-  { path: '/jobs', accountType: 'organisation', module: 'jobs' },
-  { path: '/jobs/new', accountType: 'organisation', permissions: ['jobs:create'] },
+  { path: '/positions', accountType: 'organisation', module: 'campaigns' },
+  { path: '/positions/new', accountType: 'organisation', permissions: ['campaigns.create'] },
+  // Pages below a candidate have the ID in the middle, so the edit page adds its permission itself.
   { path: '/candidates', accountType: 'organisation', module: 'candidates' },
+  { path: '/candidates/new', accountType: 'organisation', permissions: ['candidates.create'] },
+  { path: '/templates', accountType: 'organisation', module: 'templates' },
+  { path: '/discussions', accountType: 'organisation', module: 'group_discussions' },
   { path: '/reports', accountType: 'organisation', module: 'reports' },
-  { path: '/users', accountType: 'organisation', permissions: ['users:read'] },
-  { path: '/settings', accountType: 'organisation', roles: ['org_admin'], module: 'settings' },
+  { path: '/compare', accountType: 'organisation', module: 'reports' },
+  { path: '/organisation', accountType: 'organisation', permissions: ['settings.read'] },
 ];
 
 /** Shown in this order, after removing the ones the user cannot open. */
@@ -42,12 +55,22 @@ const NAV_ITEMS = [
   { href: '/admin/organisations', label: 'Organisations' },
   { href: '/admin/users', label: 'Users' },
   { href: '/dashboard', label: 'Dashboard' },
-  { href: '/jobs', label: 'Jobs' },
-  { href: '/candidates', label: 'Candidates' },
-  { href: '/reports', label: 'Reports' },
-  { href: '/users', label: 'Users' },
-  { href: '/settings', label: 'Settings' },
-] as const;
+  { href: '/positions', label: 'Positions' },
+  { href: '/candidates', label: 'Candidates', alsoCovers: ['/reports'] },
+  { href: '/templates', label: 'Templates' },
+  { href: '/discussions', label: 'Discussions' },
+  { href: '/compare', label: 'Compare' },
+  { href: '/organisation', label: 'Organisation' },
+] as const satisfies readonly NavItem[];
+
+type NavItem = {
+  href: string;
+  label: string;
+  /** Pages without a menu entry of their own that belong under this one. */
+  alsoCovers?: readonly string[];
+};
+
+export type NavHref = (typeof NAV_ITEMS)[number]['href'];
 
 const covers = (rulePath: string, pathname: string) => pathname === rulePath || pathname.startsWith(`${rulePath}/`);
 
@@ -63,7 +86,8 @@ export function canAccessPath(session: Session | null, pathname: string): boolea
   return !!rule && canAccess(session, rule);
 }
 
-export const getNavItems = (session: Session | null) => NAV_ITEMS.filter((item) => canAccessPath(session, item.href));
+export const getNavItems = (session: Session | null): (NavItem & { href: NavHref })[] =>
+  NAV_ITEMS.filter((item) => canAccessPath(session, item.href));
 
 /** The first page this user can open, or null when their role has no page at all. */
 export const getHomePath = (session: Session): string | null => getNavItems(session)[0]?.href ?? null;

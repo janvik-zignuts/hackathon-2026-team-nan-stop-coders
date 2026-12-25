@@ -21,6 +21,13 @@ PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_LENGTH = 128
 
 
+class LoginPortal(StrEnum):
+    """The login page a person uses."""
+
+    PLATFORM = "platform"
+    ORGANISATION = "organisation"
+
+
 class TokenType(StrEnum):
     ACCESS = "access"
     REFRESH = "refresh"
@@ -50,14 +57,15 @@ class AuthMessage:
     PROFILE_UPDATED = "Profile updated successfully."
 
     INVALID_CREDENTIALS = "Incorrect email or password."
+    USE_ADMIN_LOGIN = "Please use the admin login page."
+    USE_ORGANISATION_LOGIN = "Please use the organisation login page."
     WRONG_CURRENT_PASSWORD = "The current password is incorrect."
     ACCOUNT_LOCKED = "Too many wrong passwords. Please try again in 15 minutes."
     ACCOUNT_INACTIVE = "Your account is inactive. Please contact your administrator."
     NO_ORGANISATION = "Your account does not belong to an organisation."
-    ORGANISATION_PENDING = "Your organisation is waiting for approval."
-    ORGANISATION_REJECTED = "Your organisation's request was not approved."
     ORGANISATION_INACTIVE = "Your organisation is not active."
     SESSION_ENDED = "Your session has ended. Please log in again."
     ORIGIN_NOT_ALLOWED = "Requests from this address are not allowed."
     RESET_NOT_VALID = "This reset link is not valid any more. Please ask for a new one."
+    PASSWORD_REUSED = "Choose a password that is different from your current one."
     EMAIL_IN_USE = "This email is already in use."

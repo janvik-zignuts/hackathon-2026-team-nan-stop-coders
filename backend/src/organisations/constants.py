@@ -8,16 +8,22 @@ INVITE_LINK_PATH = "/join#token="
 
 
 class OrganisationStatus(StrEnum):
-    PENDING = "pending"
+    # The owner has not set a password yet
     INVITED = "invited"
     ACTIVE = "active"
     INACTIVE = "inactive"
-    REJECTED = "rejected"
 
 
 class JoinMethod(StrEnum):
     REQUEST = "request"
     PLATFORM_INVITE = "platform_invite"
+
+
+class RegistrationStep(StrEnum):
+    """What a company does next after it registers."""
+
+    SET_PASSWORD = "set_password"
+    PAY = "pay"
 
 
 class MembershipStatus(StrEnum):
@@ -36,9 +42,11 @@ class InviteStatus(StrEnum):
 class RoleCode(StrEnum):
     ORGANISATION_ADMIN = "organisation_admin"
     RECRUITER = "recruiter"
+    INTERVIEWER = "interviewer"
+    VIEWER = "viewer"
 
 
-# The organisation admin gets every permission, so only the recruiter needs a list
+# The organisation admin gets every permission, so only the other roles need a list
 RECRUITER_PERMISSIONS = frozenset(
     {
         "dashboard.read",
@@ -51,6 +59,7 @@ RECRUITER_PERMISSIONS = frozenset(
         "candidates.update",
         "candidates.delete",
         "candidates.invite",
+        "candidates.review",
         "templates.read",
         "templates.create",
         "templates.update",
@@ -66,6 +75,32 @@ RECRUITER_PERMISSIONS = frozenset(
         "reports.decide",
         "settings.read",
     }
+)
+# `candidates.review` opens only the campaigns the person is assigned to
+INTERVIEWER_PERMISSIONS = frozenset({"dashboard.read", "candidates.review"})
+# Campaigns and their counts, without any candidate
+VIEWER_PERMISSIONS = frozenset({"dashboard.read", "campaigns.read"})
+
+# (code, name, description, permissions) for the roles below the organisation admin
+STARTER_ROLES = (
+    (
+        RoleCode.RECRUITER,
+        "Recruiter",
+        "Runs hiring and can view settings, without access to the team",
+        RECRUITER_PERMISSIONS,
+    ),
+    (
+        RoleCode.INTERVIEWER,
+        "Interviewer",
+        "Rates the candidates of assigned campaigns",
+        INTERVIEWER_PERMISSIONS,
+    ),
+    (
+        RoleCode.VIEWER,
+        "Viewer",
+        "Sees campaigns and progress, without candidate details",
+        VIEWER_PERMISSIONS,
+    ),
 )
 
 
@@ -92,7 +127,9 @@ class AuditAction(StrEnum):
 
 
 class OrganisationMessage:
-    REGISTERED = "Your request was sent and is waiting for approval."
+    REGISTERED = "Your organisation is registered. Set your password to continue."
+    REGISTERED_PAY = "Your organisation is registered. Please pay to continue."
+    SWITCHED_TO_FREE = "You are on the Free plan. Set your password to continue."
     INVITE_VALID = "This invite is valid."
     INVITE_ACCEPTED = "Invite accepted. You can now log in."
     MEMBERS_LISTED = "Members fetched successfully."
@@ -126,6 +163,13 @@ class OrganisationMessage:
     INVITE_NOT_PENDING = "Only an invite that was not accepted or cancelled can change."
     ALREADY_IN_ORGANISATION = "This email already belongs to an organisation."
     ALREADY_INVITED = "This email already has an invite. Renew it to get a new link."
+    OWNER_ALREADY_INVITED = (
+        "Verviq already invited this email. Please use the link in that email."
+    )
+    REGISTRATION_PAID = (
+        "You have already registered and paid. Please use the link we emailed you, or "
+        "contact Verviq."
+    )
     NAME_REQUIRED = "Please enter your name."
     WRONG_PASSWORD = "This email already has an account. Enter its existing password."
     OWNER_PROTECTED = "The owner's access cannot be changed. Transfer ownership first."

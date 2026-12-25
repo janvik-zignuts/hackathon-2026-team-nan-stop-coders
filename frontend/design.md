@@ -1,189 +1,230 @@
-# Interview Platform — Global Design System
+# Verviq AI — Design System
 
-Version 1.0 · Implementation specification
+Version 2.0 · Matches the "Verviq AI" design artifact, version `1798191410-5892` (2026-12-25)
 
 ## 1. Purpose and scope
 
-Build a calm, editorial interview workspace: warm ivory, muted academic blue, wheat accents, restrained pastel feedback, crisp alignment and modest corners. This is a product UI, not a decorative landing page. Apply this specification to candidate and interviewer dashboards, scheduling, live interviews, questions, feedback, reports, settings and all empty/error/loading states.
+This file describes the design in the **Verviq AI design artifact** (link in `CLAUDE.md`, "Sources of truth"). The artifact decides how a screen looks. This file holds what the artifact cannot show: tokens, component rules, states and accessibility.
 
-Target WCAG 2.2 Level AA for complete pages and processes. This document is a design and engineering contract, not a certification. Validate actual rendered screens and flows with assistive technology and users. WCAG is normative; the WAI ARIA APG is informative. References at the end.
+- Read the artifact's current version before any UI work. If it differs from this file, follow the artifact and update this file in the same change.
+- Match the artifact's layout, wording, colours and hierarchy. Fluid layouts and accessible behaviour matter more than copying exact pixels.
+- Its "Common components" page lists the shared components with their variants. Look there before you build a new one.
+- One wording differs on purpose: the artifact says "Jobs", the product says "Positions". "Job description" stays, as the name of the document.
+- The artifact has two sizes for each screen: web at 1440px and phone at 390px. Every width between them, and down to 320px, must work too.
+
+The look is friendly and calm: white canvas, one deep teal for actions, warm yellow and coral for emphasis, rounded shapes and clear type. This is a product UI for organisations, the super admin and candidates.
+
+Target WCAG 2.2 Level AA for complete pages and processes. This document is a design and engineering contract, not a certification.
 
 ## 2. Design principles
 
-- Quiet neutral surfaces; blue for primary actions; wheat for occasional emphasis. Do not use pastel text on white.
-- Use typography, spacing and alignment for hierarchy; no default gradients, glow, glass, oversized pills or decorative shadows.
+- White surfaces. Teal means "you can act on this". Yellow marks the current place or a highlight. Coral is decoration only.
+- Build hierarchy with type size, weight and space. No gradients, glow, glass or decorative shadows.
+- One main action for each view. Everything else is outline, soft or ghost.
 - Use semantic HTML first. Preserve browser zoom, text selection and familiar keyboard behavior.
-- Keep status meaning consistent. Pair color with text and an icon; never color alone.
-- All examples assume light mode. Do not enable a dark theme until separately tokenized and audited.
+- Keep status meaning consistent. Pair color with text; never use color alone.
+- Light mode only. Do not enable a dark theme until it is separately tokenized and audited.
 
 ## 3. Typography
 
-Use exactly two families: **Source Sans 3** for interface and **Newsreader** for editorial headings and interview questions. Self-host licensed WOFF2 variable fonts if possible; retain license notices. Load only needed subsets and weights, with font-display: swap. Fallbacks: system sans and Georgia. Test fallback layout and non-Latin scripts; add script-appropriate fallback fonts as needed (not extra brand fonts).
+One family: **Nunito**, loaded with `next/font` in `src/app/layout.tsx`. Three weights: 400 for text, 700 for labels, links and emphasis, 800 for headings and buttons. `globals.css` maps Tailwind's `font-medium` and `font-semibold` to 700, so nothing in between appears.
 
-| Role | Family | Size / line height | Weight |
-|---|---|---|---|
-| Display | Newsreader | 3rem / 1.1 | 500 |
-| Page title (h1) | Newsreader | 2.25rem / 1.2 | 500 |
-| Section (h2) | Newsreader | 1.75rem / 1.25 | 500 |
-| Subsection (h3) | Source Sans 3 | 1.375rem / 1.3 | 600 |
-| Card title | Source Sans 3 | 1.125rem / 1.4 | 600 |
-| Body | Source Sans 3 | 1rem / 1.5 | 400 |
-| Label / button | Source Sans 3 | 0.9375rem / 1.4 | 600 |
-| Supporting | Source Sans 3 | 0.875rem / 1.5 | 400 |
-| Caption | Source Sans 3 | 0.8125rem / 1.5 | 400 |
-| Interview question | Newsreader | 1.75rem / 1.35 | 500 |
+| Role                   | Phone           | Web            | Weight    | How                               |
+| ---------------------- | --------------- | -------------- | --------- | --------------------------------- |
+| Display (brand panel)  | 1.625rem / 1.1  | 2.75rem / 1.1  | 800       | `text-display-sm lg:text-display` |
+| Landing title | 2.5rem / 1.06 | 3.75rem / 1.06 | 800 | `text-hero-sm md:text-hero` |
+| Landing section title | 1.875rem / 1.12 | 2.5rem / 1.12 | 800 | `text-section-sm md:text-section` |
+| Page title (`h1`)      | 1.875rem / 1.15 | 2.25rem / 1.15 | 800       | plain `<h1>`                      |
+| Section (`h2`)         | 1.375rem / 1.25 | 1.5rem / 1.25  | 800       | plain `<h2>`                      |
+| Subsection (`h3`)      | 1.25rem / 1.3   | 1.25rem / 1.3  | 800       | plain `<h3>`                      |
+| Large text             | 1.125rem / 1.5  | 1.125rem / 1.5 | 400       | `text-lg`                         |
+| Body                   | 1rem / 1.5      | 1rem / 1.5     | 400       | default                           |
+| Label                  | 1rem / 1.5      | 1rem / 1.5     | 700       | `FieldLabel`                      |
+| Button                 | 1rem / 1.2      | 1rem / 1.2     | 800       | `Button`                          |
+| Supporting text, badge | 0.875rem / 1.5  | 0.875rem / 1.5 | 400 / 700 | `text-sm`                         |
 
-Use sentence case, normal letter spacing and left alignment for prose. Use font-variant-numeric: tabular-nums for timers and scores. Keep reading lines around 45–75 characters where practical. Use one logical h1 per page and ordered heading levels; visual styles need not dictate semantic levels. Avoid fixed-height text containers, ellipsis for essential content, and tiny text for critical instructions. Allow user text spacing overrides and 200% text resize. Scale headings down modestly on small screens.
+Display and `h1` use -0.02em letter spacing. The landing title uses -0.03em. Headings are styled by element in `globals.css`, so do not repeat size classes on them, except on the landing page.
+
+Use sentence case and left alignment for prose. Use `tabular-nums` for timers, scores and money. Keep reading lines around 45–75 characters. Use one logical `h1` per page and ordered heading levels. Never go below 14px. Avoid fixed-height text containers and ellipsis for essential content. Allow user text spacing overrides and 200% text resize.
 
 ## 4. Color tokens and contrast
 
-| Token | Hex | Purpose |
-|---|---|---|
-| primary | #365D91 | Primary actions, links |
-| primary-hover | #294B78 | Hover/active |
-| primary-soft | #DCE9F5 | Selected surfaces, info |
-| wheat | #F4E3C5 | Warm accent surface |
-| background | #F8F7F3 | App canvas |
-| surface | #FFFFFF | Cards, fields |
-| text | #24344D | Main text |
-| text-muted | #526174 | Secondary text |
-| border | #DDDCD6 | Decorative separators only |
-| border-control | #8291A3 | Essential control edges on white; verify on other surfaces |
-| success-bg / text | #E4EFE5 / #166534 | Completed, saved |
-| warning-bg / text | #FBEDD5 / #92400E | Pending, attention |
-| danger-bg / text | #F9E5E5 / #B91C1C | Failed, destructive |
-| info-bg / text | #DCE9F5 / #365D91 | Informational |
+Tokens live in `src/styles/globals.css`. In components use the Tailwind class, such as `bg-primary` or `text-muted-foreground`. Never write a hex value in a component.
+
+| Token               | Hex                               | CSS variable                                                | Name in the artifact                   | Purpose                                                         |
+| ------------------- | --------------------------------- | ----------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------- |
+| primary             | #0B6B63                           | `--primary`, `--ring`                                       | `--primary`                            | Main actions, links, focus, brand panel                         |
+| primary-hover       | #08544E                           | `--primary-hover`                                           | `--pressed`                            | Hover and active on primary                                     |
+| background, surface | #FFFFFF                           | `--background`, `--card`, `--popover`                       | `--bg`                                 | Canvas, cards, fields, menus                                    |
+| text                | #10302D                           | `--foreground`                                              | `--fg`                                 | Main text                                                       |
+| text-muted          | #456360                           | `--muted-foreground`                                        | `--mfg`                                | Secondary text, placeholders                                    |
+| muted               | #E8F5F2                           | `--muted`, `--accent`                                       | `--muted`                              | Quiet panels, hover rows, neutral badges                        |
+| disabled            | #ECEEEE / #5C6362, border #D3D7D7 | `--disabled` / `--disabled-foreground`, `--disabled-border` | none                                   | Disabled buttons                                                |
+| mint                | #D9F1EC                           | `--secondary`                                               | `--mint`                               | Soft buttons, selected options, mint cards                      |
+| border              | #CDE3DF                           | `--border`                                                  | `--border`                             | Decorative separators and card edges only                       |
+| border-control      | #668783                           | `--input`                                                   | `--input`                              | Edges of fields, checkboxes and outline buttons                 |
+| sun                 | #FFD45E                           | `--sun`                                                     | `--sun`                                | Highlight button, avatar initials, art                          |
+| sun-hover           | #F5C53F                           | `--sun-hover`                                               | `--sun-pressed`                        | Hover on sun                                                    |
+| sun-soft            | #FFE9A8                           | `--sun-soft`                                                | `--sun-soft`                           | Current menu item, highlight card and badge                     |
+| sun-foreground      | #3D2C00                           | `--sun-foreground`                                          | `--sun-fg`                             | Text on any sun colour                                          |
+| coral, coral-soft   | #FF9D7A, #FFDCCF                  | `--coral`, `--coral-soft`                                   | the same                               | Decoration and tinted cards; text on coral-soft is `foreground` |
+| success             | #DCF2E3 / #17603A                 | `--success` / `--success-foreground`                        | `--success-soft` / `--success`         | Completed, valid                                                |
+| warning             | #FFEEC4 / #7D4600                 | `--warning` / `--warning-foreground`                        | `--warning-soft` / `--warning`         | Pending, needs attention                                        |
+| danger              | #FCE9E6 / #B3261E                 | `--danger` / `--danger-foreground`                          | `--destructive-soft` / `--destructive` | Failed, rejected, error messages                                |
+| destructive         | #B3261E                           | `--destructive`                                             | `--destructive`                        | Destructive buttons, field errors                               |
+| logo-accent         | #F5B91F                           | `--logo-accent`                                             | none                                   | Middle bar of the logo on white only                            |
+| code, code-header | #10302D, #1B433E | `--code`, `--code-header` | `--ed` | Dark code viewer and its header; plain code is white |
+| code-keyword, -string, -function, -comment, -line | #FFD45E, #FFB59A, #9FE3D6, #A9C4BF, #9DBAB5 | `--code-…` | `.ck`, `.cs`, `.cf`, `.cc`, `.ln` | Parts of the code and its line numbers. Only on `code` |
+
+The `--art-*` variables in `globals.css` hold the skin, hair and mouth colours of the three interviewers. Use them only in that illustration.
+
+For status colours, the plain name is the background and `-foreground` is its text.
 
 ### Contrast acceptance
 
-WCAG 1.4.3: normal text >=4.5:1; large text >=3:1 (24 CSS px regular or 18.67 CSS px bold). 1.4.11: essential non-text indicators and boundaries >=3:1 against adjacent colors. AAA normal text >=7:1, large text >=4.5:1; AAA is not the project-wide target. Disabled controls have contrast exceptions but should remain legible. Decorative borders need not meet 3:1 if not needed to identify the component.
+WCAG 1.4.3: normal text >=4.5:1; large text >=3:1 (24 CSS px regular or 18.67 CSS px bold). 1.4.11: essential non-text indicators and boundaries >=3:1 against adjacent colors.
 
-Calculated with WCAG sRGB relative luminance; rounded to two decimals, pass/fail uses unrounded values. Ratios are for these exact opaque pairs only.
+Calculated with WCAG sRGB relative luminance, rounded to two decimals. Ratios are for these exact opaque pairs only.
 
-| Foreground | Background | Ratio |
-|---|---|---:|
-| #FFFFFF | #365D91 | 6.71 |
-| #FFFFFF | #294B78 | 8.85 |
-| #24344D | #F4E3C5 | 9.94 |
-| #24344D | #DCE9F5 | 10.17 |
-| #526174 | #F8F7F3 | 5.90 |
-| #526174 | #FFFFFF | 6.32 |
-| #166534 | #E4EFE5 | 6.04 |
-| #92400E | #FBEDD5 | 6.14 |
-| #B91C1C | #F9E5E5 | 5.35 |
-| #365D91 | #DCE9F5 | 5.43 |
-| #8291A3 | #FFFFFF | 3.22 |
+| Foreground             | Background            | Ratio |
+| ---------------------- | --------------------- | ----: |
+| #FFFFFF                | #0B6B63 primary       |  6.37 |
+| #FFFFFF                | #08544E primary-hover |  8.79 |
+| #10302D text           | #FFFFFF               | 14.16 |
+| #10302D text           | #E8F5F2 muted         | 12.66 |
+| #10302D text           | #D9F1EC mint          | 11.97 |
+| #10302D text           | #FFDCCF coral-soft    | 11.05 |
+| #456360 text-muted     | #FFFFFF               |  6.55 |
+| #456360 text-muted     | #E8F5F2 muted         |  5.85 |
+| #0B6B63 primary        | #E8F5F2 muted         |  5.69 |
+| #0B6B63 primary        | #D9F1EC mint          |  5.38 |
+| #3D2C00 sun-foreground | #FFD45E sun           |  9.52 |
+| #3D2C00 sun-foreground | #FFE9A8 sun-soft      | 11.21 |
+| #17603A                | #DCF2E3 success       |  6.44 |
+| #7D4600                | #FFEEC4 warning       |  6.65 |
+| #B3261E                | #FCE9E6 danger        |  5.58 |
+| #B3261E destructive    | #FFFFFF               |  6.54 |
+| #668783 border-control | #FFFFFF               |  3.92 |
+| #668783 border-control | #E8F5F2 muted         |  3.50 |
+| #FFFFFF | #10302D code | 14.16 |
+| #FFD45E code-keyword | #10302D code | 10.00 |
+| #FFB59A code-string | #10302D code | 8.31 |
+| #9FE3D6 code-function | #10302D code | 9.73 |
+| #A9C4BF code-comment | #10302D code | 7.65 |
+| #9DBAB5 code-line | #10302D code | 6.83 |
 
-Never use white text on wheat or pastel surfaces. Do not use light status colors for text. Test all hover, focus, selected, error, disabled, overlay and translucent states in context; do not assume the token name guarantees contrast. Use a stronger border on tinted surfaces if needed. Links in prose are underlined. Color is not the only indicator of links, selection or errors.
+Never put white text on sun, coral, mint or a status background. `border` (1.34 on white) may never be the only edge of a control. Links in prose are underlined. Color is not the only indicator of links, selection or errors.
 
 ## 5. CSS foundation
 
-```css
-:root {
-  color-scheme: light;
-  --font-ui: "Source Sans 3", system-ui, sans-serif;
-  --font-editorial: "Newsreader", Georgia, serif;
-  --color-primary: #365D91;
-  --color-primary-hover: #294B78;
-  --color-primary-soft: #DCE9F5;
-  --color-on-primary: #FFFFFF;
-  --color-wheat: #F4E3C5;
-  --color-bg: #F8F7F3;
-  --color-surface: #FFFFFF;
-  --color-text: #24344D;
-  --color-text-muted: #526174;
-  --color-border: #DDDCD6;
-  --color-border-control: #8291A3;
-  --color-success-bg: #E4EFE5;
-  --color-success-text: #166534;
-  --color-warning-bg: #FBEDD5;
-  --color-warning-text: #92400E;
-  --color-danger-bg: #F9E5E5;
-  --color-danger-text: #B91C1C;
-  --color-info-bg: #DCE9F5;
-  --color-info-text: #365D91;
-  --color-focus: #365D91;
-  --radius-input: 4px;
-  --radius-button: 6px;
-  --radius-card: 8px;
-  --radius-dialog: 10px;
-  --space-1: 0.25rem;
-  --space-2: 0.5rem;
-  --space-3: 0.75rem;
-  --space-4: 1rem;
-  --space-6: 1.5rem;
-  --space-8: 2rem;
-  --space-12: 3rem;
-  --space-16: 4rem;
-}
-*, *::before, *::after { box-sizing: border-box; }
-body {
-  margin: 0;
-  font-family: var(--font-ui);
-  font-size: 1rem;
-  line-height: 1.5;
-  color: var(--color-text);
-  background: var(--color-bg);
-}
-button, input, select, textarea { font: inherit; }
-a { color: var(--color-primary); text-decoration: underline; }
-:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 3px;
-}
-h1, h2 { font-family: var(--font-editorial); font-weight: 500; }
-h1 { font-size: 2.25rem; line-height: 1.2; }
-h2 { font-size: 1.75rem; line-height: 1.25; }
-h3 { font-size: 1.375rem; line-height: 1.3; font-weight: 600; }
-.numeric { font-variant-numeric: tabular-nums; }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
-@media (forced-colors: active) {
-  :focus-visible { outline: 2px solid Highlight; }
-  button, input, select, textarea { border: 1px solid ButtonText; }
-}
-```
+`src/styles/globals.css` is the only place for tokens. It maps them to the shadcn variable names and to Tailwind with `@theme`. Extend it there; do not add a second token file.
 
-Use focus rings with a contrasting separation/halo on dark or colored surfaces; test clipping and sticky headers. The sample is a starting point, not a complete component library. Use semantic tokens in components, not raw hex values. Map to the existing CSS tooling rather than introducing a new framework.
+- Focus: a 2px `ring` outline with a 2px offset on every focusable element. On teal, use white (`outline-primary-foreground`).
+- Motion: keep it short and purposeful. Everything stops within 5 seconds, except the speaking wave and the landing page's header logo, hero interviewers and interview room, which loop with no pause button. All animation is off with `prefers-reduced-motion`.
+- Scrolling: Lenis smooths the mouse wheel on every page (`src/providers/smoothScroll.tsx`). Touch and keyboard scrolling stay native. Dialogs, menus and areas that scroll by themselves keep their own.
+- Entrances: GSAP, through `src/lib/motion`. `AppShell` fades in each block of a page once, as it comes into view, so a screen needs no animation code. Add `REVEAL_GROUP` to a layout whose children should follow one another. `ProgressBar` grows, `ScoreRing` draws itself and `HeroBand` has its own entrance.
+- Switching a filter: about a third of a second. The highlight of `FilterPills` slides to the new choice, and position cards glide to their new place (`useFlip`).
+- Use CSS transitions for hover and state changes. Never hide something for an entrance without `useAnimateInView` or `useRevealOnScroll`: they handle reduced motion and printing.
+- Landing page: content rises into place once as it scrolls into view, and each picture plays once. Everything is visible without JavaScript and with reduced motion.
+- The logo's bars rise once when it appears, and bounce when the pointer is over it. On the full-page loader (`BrandLoader`) they move until the page is ready. In the landing header and footer (`isLive`) they keep moving.
+- Landing "Pick a field": the interviewers take turns every 6 seconds. The turn waits while the pointer or keyboard focus is in the room. The speaker has sound rings and a voice wave, the others breathe and show listening dots, and the field picture floats. With reduced motion nothing moves and nobody takes turns by itself. The selected field stays in place. Under the room, three step cards light up in turn, 2 seconds each.
+- Landing rounds: a wheel of the score weights and three round cards light up in turn, 2 seconds each.
+- Landing report: on teal. A light runs along the score blocks, the key words of the quote are marked again and again, and the three decisions pulse in turn.
+- Landing candidates: six white cards on sun, icons float. Plans: the fitting plan is filled teal and stays in place; every plan has a register button. Questions: each is its own card, the open one has a teal edge; a floating picture sits under the title.
+- Landing end: the closing call is a teal card on white with the interviewers, and the footer is light, so they read as two blocks. A floating back-to-top button appears after 400px, whose solid arrow fills with the accent colour from the bottom up as the page is read and a "Back to top" tooltip.
+- Landing hero: the speech bubble moves between the three interviewers every 3 seconds, and the one who has it talks. The auth illustration's voice bars pulse for under 3 seconds.
+- Test forced colors: controls keep a visible border.
 
 ## 6. Layout and geometry
 
-- Spacing: 4, 8, 12, 16, 24, 32, 48, 64px equivalent. Card padding 16–24px; section gaps 24–32px.
-- Inputs 4px radius; buttons 6px; cards 8px; dialogs 10px; badges 4px. Avatars may be circular.
-- 1px borders; shadows only for elevation (menus/dialogs), subtle and consistent.
-- Mobile-first layout: single column by default; expand navigation and panels when content fits. Use fluid widths and max-widths; do not depend on device names.
-- Desktop workspace: navigation, main content and optional contextual panel. On narrow screens collapse navigation and stack panels in logical reading order. Avoid CSS reordering that disagrees with keyboard order.
-- Support 320 CSS px width and 400% zoom/reflow without loss or two-dimensional scrolling, except content genuinely requiring two dimensions (e.g. data tables). Keep table scrolling local and keyboard accessible.
+- Spacing: 4, 8, 12, 16, 24, 32, 48, 64px. Card padding 24px (20px on phones). Section gaps 32px (24px on phones). Form field gap 24px; label to field 6px.
+- Radii: chip 8px (`rounded-sm`), menu item 12px (`rounded-md`), field, note and menu 16px (`rounded-lg`), card and dialog 28px (`rounded-xl`). Buttons, pills, badges and menu links are fully round (`rounded-full`).
+- Heights: button 44px, field 48px, checkbox 24px in a 44px row.
+- 1px borders. Shadows only on menus, popovers and dialogs.
+- Mobile first: one column by default. Add columns when the content fits, not for a device name.
+- Workspace: a 264px side menu and the main area, at most 1232px wide. Below 768px the side menu becomes a drawer, opened from a top bar. An organisation's credits show above the account in the menu, and in the top bar on phones.
+- From 820px (the `panel:` breakpoint) workspace screens get more padding and wider columns.
+- A main column with a side column (`SplitLayout`) stacks below 1024px, because the side menu already takes 264px.
+- **Auth pages** (`src/features/auth/components/authLayout.tsx`): brand panel and form side by side from 1024px. Below that, a short brand panel sits above the form. The form is at most 440px wide. The illustration hides on very short screens, so the form stays in reach.
+- **Landing page** (`src/features/landing/`): at most 1240px wide, 40px at the sides (20px on phones), 92px above and below each section (56px on phones). The menu becomes a Menu button below 1024px.
+- Dashboard: "Candidates by status" and a block of three `StatPanel` widgets (two side by side, the completion rate across both) sit in one row of equal height, and stack when the main area is narrower than 896px (`@container`). This differs from the artifact, whose three stacked cards leave a gap under the status card.
+- Support 320 CSS px width and 400% zoom without loss or two-dimensional scrolling, except for data tables. Keep table scrolling local and keyboard accessible.
 - Use logical CSS properties for RTL readiness; test long names, translated strings and large text.
 
 ## 7. Component contracts
 
+### Brand
+
+Use `Logo` from `src/components/logo.tsx`: `tone="default"` on white, `tone="onPrimary"` on teal. Never redraw it or change its colours. The name is always "Verviq AI".
+
 ### Buttons and links
-Primary: blue with white text; hover deep blue. Secondary: white with control border and ink text; wheat for occasional accent actions. Destructive: danger text or solid danger with white text (verify all states). Use native buttons for actions and anchors for navigation. Explicit type=button for non-submit actions. Icon-only buttons need accessible names and visible tooltips on hover AND focus. Avoid nested interactive elements. Aim for 44x44 CSS px targets; WCAG 2.5.8 AA minimum is 24x24 CSS px or qualifying spacing/exceptions. Do not rely on hover.
+
+`Button` variants match the artifact: `default` (teal), `sun` (highlight, at most one in a view), `outline`, `secondary` (mint), `ghost`, `destructive`, `link`. The default height is 44px; use `sm` only inside tables and toolbars. In a form on a page, the submit button is full width; in a pop-up it sits in the footer beside Cancel. While it works, show its pending label and block a second submit.
+Use native buttons for actions and anchors for navigation. Explicit type=button for non-submit actions. Icon-only buttons need accessible names and visible tooltips on hover AND focus. Avoid nested interactive elements. Aim for 44x44 CSS px targets; the WCAG 2.5.8 AA minimum is 24x24 CSS px. Do not rely on hover.
+
+A disabled button is grey (`disabled` tokens) in every variant, including while it works; `ghost` and `link` stay without a background. Grey differs from the artifact, which draws disabled buttons in `muted`.
+A row action that takes something away uses the `outline-destructive` variant.
+
+### Badges, notes and cards
+
+Badge: round, 14px bold; `secondary` is neutral, `success`, `warning` and `danger` carry status, `sun` highlights. `Note` (`src/components/note.tsx`): a `muted` box with a 16px radius for side information. Card: white with a border, or a `secondary`, `sun-soft`, `coral-soft` or `muted` fill without one.
 
 ### Forms
-Use visible labels linked to controls; placeholders are examples, not labels. Use native input types, autocomplete and inputmode where appropriate. Group related fields with fieldset/legend. Indicate required fields in text and programmatically. Provide concise instructions before input. On validation, retain entered values, identify errors in text, associate with aria-describedby and aria-invalid, and focus an error summary on failed submission when useful. Avoid validation on every keystroke. Provide correction suggestions. Handle server errors, duplicate submissions, pending state and retries; do not disable submit without explaining why.
+
+Shared controls, so that no feature builds its own:
+
+- Text input: `TextInput` (`src/components/textInput.tsx`). Props for `label`, `hideLabel`, `description`, `error`, `startIcon`, `endAction`, and `value` with `onValueChange` and `debounceMs` (300 for a search). A controlled `type="search"` field has its own animated "Clear search" button, which empties it at once. In a react-hook-form form use `TextField` (`components/form/textField.tsx`), which is built on it.
+- Dropdown: `SelectField` (`src/components/selectField.tsx`). Props for `label`, `options`, `value`, `onValueChange`, `placeholder`, `error`. One choice by default; with `multiple`, the value is a list. The menu opens below the field, as wide as the field, with 44px rows, and marks the chosen ones with a tick.
+
+Use visible labels linked to controls; placeholders are examples, not labels. Use native input types, autocomplete and inputmode where appropriate. Group related fields with fieldset/legend. Set `required` on every required field: its label then shows a red star (`FieldLabel`, hidden from screen readers, which hear "required" from the field). An optional field has a plain label. Provide concise instructions before input. On validation, retain entered values, identify errors in text, associate with aria-describedby and aria-invalid, and move focus to the first field with an error. Fields validate on change, on blur and on submit (`mode: 'all'`). Provide correction suggestions. Handle server errors, duplicate submissions, pending state and retries; do not disable submit without explaining why.
+Password fields always have an eye button inside the field that shows and hides the password. A new password has 8 to 128 characters, the API's limits, with a line of small text under the field that counts down to it and turns into a green tick. Never block paste or password managers.
+
+### Buttons and submitting
+
+Buttons and checkboxes use the pointer cursor, and the not-allowed cursor when disabled. While a form submits, its fields and buttons are disabled: wrap them in `FormFields` (`components/form/formFields.tsx`).
 
 ### Navigation
-Use header, nav, main and footer landmarks; label multiple navs. Provide skip-to-content link. Indicate current page with aria-current=page and a non-color cue. Use descriptive link names. On client-side navigation update document title and manage focus to main heading or equivalent. Mobile menu has an accessible name, expanded state, Escape dismissal and focus return.
+
+Use header, nav, main and footer landmarks; label multiple navs. Provide skip-to-content link. Indicate the current page with aria-current=page and a filled `sun-soft` pill. Use descriptive link names. The main menu is `AppSidebar` (`components/layout/appSidebar.tsx`): a floating panel 264px wide, 12px from the edges with 28px corners, which collapses to icons with tooltips (remembered, also ⌘B or Ctrl+B) and opens as a drawer below 768px. It holds the logo, the organisation name or role, the menu and the account, in place of a top header. This floating style differs from the artifact's flat sidebar. The sidebar logo's bars move continuously, an agreed exception to the 5 second motion rule, and stay still under reduced motion. Each menu entry has a 20px Lucide icon before its label, hidden from assistive technology (`features/auth/components/navIcons.ts`). Its parts animate once, in under 1.5 seconds, on hover and keyboard focus (on touch screens, when its page is current), for example windows lighting up or chart bars drawing (`styles/navIcons.css`). Nothing loops, and icons stay still under reduced motion. On client-side navigation update document title and manage focus to main heading or equivalent. Mobile menu has an accessible name, expanded state, Escape dismissal and focus return.
+
+### Waiting and result screens
+A screen that is only waiting, or only reporting a result, is centred: a `StatusArt` graphic (`src/components/statusArt.tsx`), a heading, one line of text, then a `LinearProgress` while waiting or the actions after. After 5 seconds of waiting, say that it is taking longer than usual.
 
 ### Dialogs and overlays
+
+Pop-ups use `Modal` (`src/components/modal.tsx`): `title`, `description`, `icon`, `size` (`sm`, `md`, `lg`), `showCloseButton` and `closeOnOutsideClick` (off), with the content as children. Actions go in `ModalFooter`, `ModalCancel` first: side by side at the end, stacked on a phone. Pass `isBusy` while saving, which keeps the pop-up open. Cross, Cancel and Escape never validate a field; `Modal` handles this, so a form does nothing. To ask before an action use `ConfirmDialog`. Close and Cancel are outlined buttons. The backdrop is 40% black with a light blur; pop-ups slide up with a fade in 250ms and slide down in 200ms, with no animation under reduced motion, and keep their content while leaving.
 Prefer native dialog with showModal() or a tested accessible primitive. Provide accessible title, initial focus appropriate to content, contained tab order, Escape close where appropriate, visible close/cancel, inert background and focus restoration. For destructive confirmation focus the safe action first; name the item and consequence. Avoid nested dialogs. Tooltips are supplemental, dismissible, hoverable and persistent while needed; never hide essential instructions in them.
 
 ### Tabs, menus and disclosures
-Use native details for simple disclosures where appropriate. For true tabs use tablist/tab/tabpanel, selected state, roving focus and arrow-key behavior per APG. Use menu semantics only for application menus with the full keyboard model; ordinary navigation is a list of links. Prefer native select for simple selection. Follow APG combobox pattern for searchable selection; test keyboard, empty results, loading and screen readers.
+
+Use native details for simple disclosures where appropriate. For true tabs use tablist/tab/tabpanel, selected state, roving focus and arrow-key behavior per APG. Use menu semantics only for application menus with the full keyboard model; ordinary navigation is a list of links. Use `SelectField` for selection (see Forms). Follow APG combobox pattern for searchable selection; test keyboard, empty results, loading and screen readers.
 
 ### Feedback and status
-Success, warning, danger and info use semantic background/text pairs. Include icon plus text, not color alone. Use role=status or polite live regions for non-urgent asynchronous updates; reserve role=alert for urgent messages. Do not announce every keystroke or timer tick. Toasts must not be the sole location of critical information; provide persistent errors and a dismiss control. Loading skeletons are decorative and hidden from assistive tech; expose loading state with aria-busy and a concise status. Respect reduced motion.
+
+Success, warning, danger and info use semantic background/text pairs. Include icon plus text, not color alone. Use role=status or polite live regions for non-urgent asynchronous updates; reserve role=alert for urgent messages. Do not announce every keystroke or timer tick. Toasts must not be the sole location of critical information; provide persistent errors and a dismiss control. Show a toast only with `notify` (`src/lib/notify.ts`): `success`, `info`, `warning` or `danger`. Each has its status colours, an icon and a close button; warnings and dangers stay for 8 seconds. Do not import `toast` from `sonner` in a feature. Loading skeletons are decorative and hidden from assistive tech; expose loading state with aria-busy and a concise status. Respect reduced motion.
 
 ### Tables and charts
+
+Build every data table with `DataTable` (`src/components/dataTable.tsx`): pass columns and data. It holds the look, the shimmer rows and the error and empty states, so a feature does not write table markup.
+The first load shows shimmer rows. A later search, filter or page change keeps the current rows, dimmed, under a `LinearProgress` bar (`src/components/linearProgress.tsx`). `EmptyState` is centred, with an icon that hints at what is missing.
+Row actions sit in a last column headed "Actions", built with `RowActions` and `RowAction` (`src/components/rowActions.tsx`): outlined buttons with an icon and a text label, red for an action that takes something away.
 Use semantic table, caption and scoped headers. Sort controls are buttons with aria-sort on the sorted header. Provide accessible names for row actions. Keep mobile tables scrollable or provide equivalent labeled cards; preserve all data. Charts need a text summary and accessible data table, distinct markers/labels and sufficient contrast; do not rely on color alone.
+
+### Shared components for the workspace
+
+Named after the artifact's "Common components" page, in `src/components/`:
+
+| Need | Component |
+|---|---|
+| Page title, teal opening | `PageHeader` (`backLink` for the page above), `HeroBand` |
+| Card, one large number | `Panel` (`tone`: default, mint, sun, coral, muted), `StatPanel` |
+| Progress and scores | `ProgressBar`, `BarList`, `ScoreRing`, `LevelBars`, `Steps` |
+| Choices | `FilterPills`, `PillButton`, `OptionCard`, `PercentStepper`, `SelectBox` |
+| Text pieces | `Chip`, `Initials`, `KeyValueList`, `LineList` |
+| Rows of data | `DataTable`, `RowActions` |
+| Upload | `FileDrop` |
+| Loading, error, empty | `AsyncContent`, `EmptyState` |
+| Pictures | `Illustration`, with its files in `public/illustrations` |
 
 ## 8. Interview-specific flows and edge cases
 
@@ -217,15 +258,13 @@ Adapt to the existing framework; do not create duplicate systems.
 
 ```text
 src/
-  styles/
-    tokens.css        # semantic variables
-    typography.css    # font faces and text styles
-    globals.css       # reset, focus, accessibility utilities
+  styles/globals.css    # tokens, heading styles, keyframes
   components/
-    ui/               # button, input, dialog, alert, badge, table
-    patterns/         # form field, empty state, page header
-  tests/
-    accessibility/    # component and journey checks
+    ui/                 # shadcn primitives: button, input, badge, dialog, table
+    form/               # text field, password field, submit button, form error
+    layout/             # app shell
+    logo.tsx            # and other shared components
+  features/<name>/      # screens built from the shared components
 ```
 
 Component API should expose variants, sizes, disabled/loading states, accessible labels and native attributes. Prefer composition over page-specific overrides. Document states and examples in a component catalog. Keep one source of truth for tokens; review changes with contrast tests.
@@ -250,5 +289,4 @@ Component API should expose variants, sizes, disabled/loading states, accessible
 - [Keyboard interface practices](https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/)
 - [Modal dialog pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)
 - [Reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html)
-- [Source Sans 3](https://fonts.google.com/specimen/Source+Sans+3)
-- [Newsreader](https://fonts.google.com/specimen/Newsreader)
+- [Nunito](https://fonts.google.com/specimen/Nunito)

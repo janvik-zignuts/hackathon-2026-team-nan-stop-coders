@@ -48,6 +48,18 @@ class Line(StrEnum):
     GOODBYE = auto()
     CONFIRM_END = auto()
     ENDED_BY_CANDIDATE = auto()
+    TAKE_TIME = auto()
+    OFFER_TIME = auto()
+    TIME_GIVEN = auto()
+    OFFER_HINT = auto()
+    OFFER_SKIP = auto()
+    NO_HINT_LEFT = auto()
+    MUTED = auto()
+    RESUMED = auto()
+    RECOVERED = auto()
+    ENGLISH_PLEASE = auto()
+    CROSS_FOLLOW_UP = auto()
+    HIRING_TEAM_KNOWS = auto()
 
 
 # {label} is a role label, such as "our hiring manager"
@@ -112,13 +124,11 @@ VARIANTS: dict[Line, tuple[str, ...]] = {
         "I can't do that, so let's carry on with the question.",
     ),
     Line.SCORE_REQUEST: (
-        "You'll get detailed feedback in your report after the interview. For now, "
-        "let's carry on with the question.",
-        "I can't say anything about that during the interview. Your report will "
-        "cover it. Back to the question.",
-        "Feedback comes in your report afterwards, so let's keep going with the "
+        "I can't say anything about that during the interview. The hiring team will "
+        "tell you what comes next. Back to the question.",
+        "That's for the hiring team to share later, so let's keep going with the "
         "question.",
-        "That'll be in your report once we're done. Let's go on with the question.",
+        "I can't comment on how it's going. Let's go on with the question.",
     ),
     Line.OFF_TOPIC: (
         "Let's keep to the interview for now. Back to the question.",
@@ -238,8 +248,7 @@ VARIANTS: dict[Line, tuple[str, ...]] = {
         "questions for us?",
     ),
     Line.NO_INFORMATION: (
-        "I don't have that detail, so our HR team will follow up on it. Anything "
-        "else?",
+        "I don't have that detail, so our HR team will follow up on it. Anything else?",
         "I'm not sure about that one. Our HR team will get back to you. Is there "
         "anything else?",
         "Our HR team can answer that better than I can, and they'll follow up. "
@@ -270,6 +279,70 @@ VARIANTS: dict[Line, tuple[str, ...]] = {
         "No problem, we'll finish here. Thank you, {candidate}. Goodbye.",
         "Okay, that's fine. Thanks for joining, {candidate}. Goodbye.",
     ),
+    Line.TAKE_TIME: (
+        "Take your time.",
+        "No rush, take a moment to think.",
+        "It's fine to think about it.",
+    ),
+    # "Yes" always means that they need more time
+    Line.OFFER_TIME: (
+        "Do you need a bit more time?",
+        "Would you like some more time to think?",
+        "Shall I give you a little longer?",
+    ),
+    Line.TIME_GIVEN: (
+        "Of course, take your time.",
+        "Sure, go ahead when you're ready.",
+        "No problem, take a bit longer.",
+    ),
+    # "Yes" always means the hint
+    Line.OFFER_HINT: (
+        "Would you like a small hint? You can also say skip, and we'll go on.",
+        "I can give you a small hint if you like. Or just say skip.",
+        "Shall I give you a little hint? Skipping it is fine too.",
+    ),
+    # "Yes" always means the next question
+    Line.OFFER_SKIP: (
+        "Shall we skip this one and go on?",
+        "Would you like to move on to the next question?",
+        "Do you want to skip this one?",
+    ),
+    Line.NO_HINT_LEFT: (
+        "I can't give another hint, but you can try it in your own way, or say skip.",
+        "I've no more hints to give. Tell me what you'd do, or we can skip it.",
+        "I have to leave this one to you now. Have a go, or say skip.",
+    ),
+    Line.MUTED: (
+        "It looks like your microphone is muted. Please unmute yourself when you're "
+        "ready to answer.",
+    ),
+    Line.RESUMED: (
+        "Welcome back. Here's the question again.",
+        "Good, let's go on. This was the question.",
+        "Okay, back to where we were.",
+    ),
+    Line.RECOVERED: (
+        "Sorry, we had a short technical problem. Your answers are saved, so let's go "
+        "on.",
+        "Sorry about that, there was a problem on our side. Nothing is lost, so let's "
+        "continue.",
+    ),
+    Line.ENGLISH_PLEASE: (
+        "This interview is in English. Could you say that again in English, please?",
+        "I need your answer in English, please. Could you try it once more?",
+        "Could you tell me that in English, please? Simple words are fine.",
+    ),
+    Line.CROSS_FOLLOW_UP: (
+        "{agent} would like to ask something about that.",
+        "I think {agent} has a question on this.",
+        "{agent}, do you want to go into that?",
+    ),
+    Line.HIRING_TEAM_KNOWS: (
+        "I don't have that detail, but the hiring team can tell you. Let's go back to "
+        "the question.",
+        "The hiring team can answer that better than I can. For now, back to the "
+        "question.",
+    ),
 }
 
 POLICY_LINES = {
@@ -285,9 +358,7 @@ POLICY_LINES = {
 class LinePicker:
     """Picks a random wording, but never the one it used last time."""
 
-    def __init__(
-        self, choose: Callable[[Sequence[str]], str] = random.choice
-    ) -> None:
+    def __init__(self, choose: Callable[[Sequence[str]], str] = random.choice) -> None:
         self._choose = choose
         self._last: dict[Line, str] = {}
 
@@ -297,7 +368,8 @@ class LinePicker:
 
     def pick(self, line: Line, **names: str) -> str:
         last = self._last.get(line)
-        text = self._choose([v for v in VARIANTS[line] if v != last])
+        choices = VARIANTS[line]
+        text = self._choose([v for v in choices if v != last] or choices)
         self._last[line] = text
         return text.format(**names)
 
@@ -367,7 +439,9 @@ _GO_ON = re.compile(
     re.IGNORECASE,
 )
 
-_AGAIN = re.compile(r"\b(repeat|again|please|once more|say it|go ahead)\b", re.I)
+_AGAIN = re.compile(
+    r"\b(repeat|again|please|once more|say it|go ahead)\b", re.IGNORECASE
+)
 _DECLINE = re.compile(
     r"^\W*((no|nope|nah|nahi)\b\W*)?((thanks|thank you|it'?s (fine|okay|ok))\b\W*)?"
     r"((i'?m |i am )?(just |still )?(good|fine|okay|thinking)|let me think|"
@@ -412,3 +486,17 @@ def wants_to_stop(text: str) -> bool:
 
 def wants_a_pause(text: str) -> bool:
     return bool(_PAUSE.search(text))
+
+
+_SKIP = re.compile(
+    r"\b(skip|pass|next (question|one)|move on|go on|leave (it|this))\b", re.IGNORECASE
+)
+
+
+def wants_to_skip(text: str) -> bool:
+    """Only right after we offered to skip the question."""
+    return len(text.split()) <= 8 and bool(_SKIP.search(text))
+
+
+def says_no(text: str) -> bool:
+    return bool(_NO.match(text.strip())) and len(text.split()) <= 6

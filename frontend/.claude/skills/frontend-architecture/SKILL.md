@@ -6,7 +6,8 @@ description: >-
   debugging UI code, even for small changes: pages, components, custom hooks,
   API services, TanStack Query queries and mutations, forms, filters and URL
   search params, client state, login and access control in the UI, styling,
-  design system, accessibility, performance and frontend tests. Also use when a
+  design system, animation with GSAP, smooth scrolling with Lenis,
+  accessibility, performance and frontend tests. Also use when a
   prompt asks for a whole module (UI, components and API integration) or several
   modules, to split the work across parallel agents.
   Not for backend-only, database or infrastructure work.
@@ -67,6 +68,9 @@ Name files and folders in **camelCase** (`itemListView.tsx`), and components and
 | Dialog open, input focus, hover | `useState` or `useReducer` |
 | Form with several fields | React Hook Form and Zod, shared through `FormProvider` |
 | Form with two or more steps | One `useForm` in one `FormProvider` around all steps; step number in the URL |
+| Hover, press, or a simple entrance on page load | CSS transition or keyframes |
+| Scroll-linked, staggered or sequenced animation | GSAP through `useGSAP` |
+| Smooth page scrolling | The one Lenis instance in `providers/` |
 | Theme and other rarely changing shared values | Context |
 | Often-changing state shared by distant components | zustand, only when it is not URL or server data |
 | Content that is the same for everyone | Static, or `use cache` with `cacheLife` |
@@ -91,6 +95,8 @@ Each prevents a failure that is hard to spot in review.
 - Import Zod as `import * as z from "zod"`. The named import adds far more JavaScript.
 - No `any`, no unexplained `as`, no `useMemo`, `useCallback` or `memo` without a measured or stated reason.
 - Add a dependency only when it beats the platform and installed packages. Say why.
+- Never hide content in CSS or markup for an animation to show later. Hide it from JavaScript, only when motion is allowed, so it stays visible without JavaScript or with reduced motion.
+- One Lenis instance for the whole app. Do not also set `scroll-behavior: smooth`.
 - Do not refactor unrelated code or another owner's files.
 
 ## References
@@ -105,6 +111,7 @@ Each prevents a failure that is hard to spot in review.
 | `references/auth-security.md` | Login, sessions, roles, protected pages, tokens, CSRF |
 | `references/forms.md` | Any form, multi-step form or validation |
 | `references/ui-accessibility.md` | Styling, tokens, dialogs, tables, accessibility |
+| `references/animation.md` | GSAP, ScrollTrigger, Lenis, scroll effects, any motion beyond a hover |
 | `references/performance.md` | Slow pages, bundle size, images, fonts, scripts |
 | `references/testing-tooling.md` | Tests, lint, CI, versions, creating the app |
 | `references/parallel-work.md` | A large module, or several modules in one request |

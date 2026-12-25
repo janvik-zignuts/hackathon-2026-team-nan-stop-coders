@@ -1,357 +1,587 @@
-import json
-import logging
+import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
 
-from pydantic import ValidationError
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import service as audit_service
+from src.attempts import service as attempt_service
+from src.attempts.constants import (
+    EXTRA_TIME_FACTOR,
+    AttemptMode,
+    AttemptState,
+    SubmittedBy,
+)
+from src.attempts.models import Attempt, SecondTry, TestAnswer
+from src.audit.service import record_event
+from src.auth.service import AuthContext
+from src.campaigns.constants import CampaignStatus, StepKind
+from src.campaigns.models import Campaign, CampaignStep
+from src.candidate_portal.dependencies import CandidateContext
+from src.candidates import service as candidate_service
+from src.candidates.constants import Stage
+from src.candidates.models import Application
+from src.exceptions import NotFoundError
 from src.interviews.constants import (
-    CANDIDATE_IDENTITY,
-    ENDED_STATUSES,
-    FIXTURE_INTERVIEW,
-    MAX_PLAN_ERRORS,
-    PLAN_INVALID_CATEGORY,
-    ROOM_PREFIX,
+    MANAGER_QUESTIONS,
+    MANAGER_QUESTIONS_WITHOUT_OWN_ANSWER,
+    MAX_DOMAIN_QUESTIONS,
+    MAX_HR_QUESTIONS,
+    OWN_ANSWER_FOLLOW_UP,
+    OWN_ANSWER_QUESTION,
+    OWN_ANSWER_QUOTE_LENGTH,
     AuditAction,
-    EventType,
-    InterviewStatus,
+    InterviewMessage,
+    TurnKind,
 )
 from src.interviews.exceptions import (
-    IdInUseError,
-    InterviewEndedError,
-    InterviewNotFoundError,
-    PlanInvalidError,
-    PlanItemNotFoundError,
-    QuestionNotFoundError,
-    UnknownReferenceError,
+    InterviewFinishedError,
+    InterviewStoppedError,
+    NoInterviewQuestionsError,
+    NotCurrentTurnError,
+    RequestIdUsedError,
+    WindowNotAllowedError,
 )
-from src.interviews.models import (
-    Interview,
-    InterviewEvent,
-    InterviewPlanItem,
-    InterviewQuestion,
-    TranscriptTurn,
-)
+from src.interviews.models import InterviewTurn, InterviewWindow
 from src.interviews.schemas import (
-    AnswerUpdate,
-    EventCreate,
-    InterviewComplete,
-    LivePlan,
-    PlanItemUpdate,
-    QuestionCreate,
-    TurnCreate,
-    VoiceSessionRead,
+    InterviewProgress,
+    InterviewRead,
+    TurnAnswerRequest,
+    TurnAnswerResult,
+    TurnQuestion,
+    TurnRead,
+    WindowRead,
+    WindowResult,
+    WindowSaved,
+    WindowUpdate,
 )
-from src.livekit import client as livekit_client
-from src.livekit.config import livekit_settings
-from src.models import generate_id
+from src.interviews.utils import is_short_answer, shorten_quote, window_state
+from src.messages import service as message_service
+from src.messages.constants import MessageTemplate
+from src.questions import service as question_service
+from src.questions.constants import InterviewerRole, QuestionType
+from src.questions.models import TestQuestion
+from src.reviews.models import StepLeftOut
 
-logger = logging.getLogger(__name__)
-
-# The agent retries its writes, so each one gives the same result when it is repeated.
-# Writes are also accepted after the interview has ended, because a retry can be late
-
-
-async def _get_interview(
-    session: AsyncSession, interview_id: str, *, lock: bool = False
-) -> Interview:
-    query = select(Interview).where(
-        Interview.id == interview_id, Interview.deleted_at.is_(None)
-    )
-    if lock:
-        query = query.with_for_update()
-    interview = await session.scalar(query)
-    if interview is None:
-        raise InterviewNotFoundError
-    return interview
+# The question plan. It is never saved: questions are locked once someone starts, so
+# the same rows give the same plan at every turn
 
 
-async def _insert_once(
-    session: AsyncSession,
-    model: type[InterviewQuestion | TranscriptTurn | InterviewEvent],
-    interview_id: str,
-    rows: Sequence[dict[str, Any]],
-) -> None:
-    """Insert rows whose IDs the agent created, and skip the ones that are already saved."""
-    if not rows:
-        return
-    await session.execute(
-        insert(model).on_conflict_do_nothing(index_elements=["id"]), rows
-    )
-    other = await session.scalar(
-        select(model.id)
+@dataclass(frozen=True)
+class PlannedQuestion:
+    asked_by: str
+    kind: TurnKind
+    skill_id: str
+    body: str
+    follow_up: str
+    question_id: str | None = None
+    test_question_id: str | None = None
+
+
+async def _plan_own_answer(
+    session: AsyncSession, application_id: str
+) -> PlannedQuestion | None:
+    """Ask about the first written or case answer of the latest finished test."""
+    latest_test = (
+        select(Attempt.id)
+        .join(CampaignStep, CampaignStep.id == Attempt.step_id)
         .where(
-            model.id.in_([row["id"] for row in rows]),
-            model.interview_id != interview_id,
+            Attempt.application_id == application_id,
+            Attempt.state == AttemptState.SUBMITTED,
+            Attempt.deleted_at.is_(None),
+            CampaignStep.kind == StepKind.TEST,
+            CampaignStep.deleted_at.is_(None),
         )
+        .order_by(Attempt.number.desc())
         .limit(1)
+        .scalar_subquery()
     )
-    if other is not None:
-        raise IdInUseError
-
-
-# The live plan
-
-
-def _read_plan(interview: Interview) -> tuple[LivePlan | None, str]:
-    """Return the plan, or None and the problems. They never include values from the plan."""
-    if interview.live_plan is None:
-        return None, "The plan is missing."
-    try:
-        plan = LivePlan.model_validate(interview.live_plan)
-    except ValidationError as exc:
-        errors = exc.errors(
-            include_url=False, include_context=False, include_input=False
+    rows = await session.execute(
+        select(TestAnswer.value, TestQuestion.id, TestQuestion.skill_id)
+        .join(TestQuestion, TestQuestion.id == TestAnswer.question_id)
+        .where(
+            TestAnswer.attempt_id == latest_test,
+            TestAnswer.deleted_at.is_(None),
+            TestQuestion.type.in_([QuestionType.WRITTEN, QuestionType.CASE]),
+            TestQuestion.deleted_at.is_(None),
         )
-        problems = [
-            f"{'.'.join(str(part) for part in error['loc']) or 'plan'}: {error['msg']}"
-            for error in errors[:MAX_PLAN_ERRORS]
+        .order_by(TestQuestion.position, TestQuestion.created_at, TestQuestion.id)
+    )
+    for value, question_id, skill_id in rows:
+        answer = value.get("text") if isinstance(value, dict) else None
+        if isinstance(answer, str) and answer.strip():
+            return PlannedQuestion(
+                asked_by=InterviewerRole.DOMAIN,
+                kind=TurnKind.OWN_ANSWER,
+                skill_id=skill_id,
+                body=OWN_ANSWER_QUESTION.format(
+                    quote=shorten_quote(answer, OWN_ANSWER_QUOTE_LENGTH)
+                ),
+                follow_up=OWN_ANSWER_FOLLOW_UP,
+                test_question_id=question_id,
+            )
+    return None
+
+
+async def build_question_plan(
+    session: AsyncSession, application: Application
+) -> list[PlannedQuestion]:
+    """HR, then domain, then the candidate's own answer, then the manager."""
+    questions = await question_service.list_interview_questions(
+        session, application.campaign_job_id
+    )
+    own_answer = await _plan_own_answer(session, application.id)
+
+    def pick(role: InterviewerRole, limit: int) -> list[PlannedQuestion]:
+        chosen = [question for question in questions if question.asked_by == role]
+        return [
+            PlannedQuestion(
+                asked_by=question.asked_by,
+                kind=TurnKind.QUESTION,
+                skill_id=question.skill_id,
+                body=question.body,
+                follow_up=question.follow_up,
+                question_id=question.id,
+            )
+            for question in chosen[:limit]
         ]
-        return None, "; ".join(problems)
-    if plan.interview_id != interview.id:
-        return None, "interview_id: Does not match the interview."
-    return plan, ""
+
+    return [
+        *pick(InterviewerRole.HR, MAX_HR_QUESTIONS),
+        *pick(InterviewerRole.DOMAIN, MAX_DOMAIN_QUESTIONS),
+        *([own_answer] if own_answer else []),
+        *pick(
+            InterviewerRole.MANAGER,
+            MANAGER_QUESTIONS if own_answer else MANAGER_QUESTIONS_WITHOUT_OWN_ANSWER,
+        ),
+    ]
 
 
-async def _record_invalid_plan(
-    session: AsyncSession, interview: Interview, detail: str
-) -> None:
-    # The interview is locked, so a repeated request cannot add the same event twice
-    known = await session.scalar(
-        select(InterviewEvent.id)
+def _find_follow_up(turn: InterviewTurn, plan: Sequence[PlannedQuestion]) -> str | None:
+    """The follow-up to ask after this answer, if any. A follow-up never gets one."""
+    if turn.kind == TurnKind.FOLLOW_UP or not turn.answer:
+        return None
+    is_short = is_short_answer(turn.answer)
+    if turn.kind == TurnKind.OWN_ANSWER:
+        return OWN_ANSWER_FOLLOW_UP if is_short else None
+    if not is_short and turn.asked_by != InterviewerRole.DOMAIN:
+        return None
+    for planned in plan:
+        if planned.question_id == turn.question_id:
+            return planned.follow_up.strip() or None
+    return None
+
+
+def _find_next_question(
+    turns: Sequence[InterviewTurn], plan: Sequence[PlannedQuestion]
+) -> PlannedQuestion | None:
+    """The first planned question that was not asked yet."""
+    asked = {turn.question_id for turn in turns if turn.question_id}
+    own_answer_asked = any(turn.kind == TurnKind.OWN_ANSWER for turn in turns)
+    for planned in plan:
+        if planned.kind == TurnKind.OWN_ANSWER:
+            if not own_answer_asked:
+                return planned
+        elif planned.question_id not in asked:
+            return planned
+    return None
+
+
+def _measure_progress(
+    turns: Sequence[InterviewTurn], plan: Sequence[PlannedQuestion]
+) -> InterviewProgress:
+    now = sum(turn.kind != TurnKind.FOLLOW_UP for turn in turns)
+    return InterviewProgress(now=now, about=max(now, len(plan)))
+
+
+# Turns
+
+
+async def _list_turns(session: AsyncSession, attempt_id: str) -> list[InterviewTurn]:
+    rows = await session.scalars(
+        select(InterviewTurn)
         .where(
-            InterviewEvent.interview_id == interview.id,
-            InterviewEvent.category == PLAN_INVALID_CATEGORY,
-            InterviewEvent.detail == detail,
-            InterviewEvent.deleted_at.is_(None),
+            InterviewTurn.attempt_id == attempt_id, InterviewTurn.deleted_at.is_(None)
         )
-        .limit(1)
+        .order_by(InterviewTurn.position)
     )
-    if known is None:
-        event = InterviewEvent(
-            interview_id=interview.id,
-            type=EventType.SYSTEM,
-            category=PLAN_INVALID_CATEGORY,
-            detail=detail,
-            at=datetime.now(UTC),
-        )
-        event.mark_created(None)
-        session.add(event)
+    return list(rows)
 
 
-async def _create_plan_items(session: AsyncSession, plan: LivePlan) -> None:
-    rows = [
-        {
-            "id": generate_id(),
-            "interview_id": plan.interview_id,
-            "plan_item_id": item.plan_item_id,
-            "round_id": round_.round_id,
-            "ord": item.ord,
-        }
-        for round_ in plan.rounds
-        for item in round_.items
-    ]
-    if rows:
-        await session.execute(
-            insert(InterviewPlanItem).on_conflict_do_nothing(
-                index_elements=["interview_id", "plan_item_id"]
-            ),
-            rows,
-        )
-
-
-async def start_interview(session: AsyncSession, interview_id: str) -> LivePlan:
-    """Check the plan, mark the interview live and return the plan to the agent."""
-    interview = await _get_interview(session, interview_id, lock=True)
-    if interview.status in ENDED_STATUSES:
-        raise InterviewEndedError
-
-    plan, problems = _read_plan(interview)
-    if plan is None:
-        await _record_invalid_plan(session, interview, problems)
-        await session.commit()
-        logger.warning("Interview %s has no valid plan", interview_id)
-        raise PlanInvalidError
-
-    if interview.status == InterviewStatus.SCHEDULED:
-        interview.status = InterviewStatus.LIVE
-        interview.started_at = datetime.now(UTC)
-        interview.mark_updated(None)
-        audit_service.record_event(
-            session,
-            action=AuditAction.STARTED,
-            entity_type=Interview.__tablename__,
-            entity_id=interview.id,
-            organisation_id=interview.organisation_id,
-        )
-    await _create_plan_items(session, plan)
-    await session.commit()
-    return plan
-
-
-# Writes during the call
-
-
-async def _check_references(
-    session: AsyncSession, interview: Interview, data: QuestionCreate
-) -> None:
-    plan, _ = _read_plan(interview)
-    if plan is None or data.round_id not in {round_.round_id for round_ in plan.rounds}:
-        raise UnknownReferenceError("round")
-    if data.agent_id not in {agent.agent_id for agent in plan.agents}:
-        raise UnknownReferenceError("agent")
-    if data.plan_item_id is not None:
-        item = await _get_plan_item(session, interview.id, data.plan_item_id)
-        if item is None:
-            raise UnknownReferenceError("plan item")
-    if data.parent_question_id is not None:
-        parent = await _get_question(session, interview.id, data.parent_question_id)
-        if parent is None:
-            raise UnknownReferenceError("parent question")
-
-
-async def _get_plan_item(
-    session: AsyncSession, interview_id: str, plan_item_id: str, *, lock: bool = False
-) -> InterviewPlanItem | None:
-    query = select(InterviewPlanItem).where(
-        InterviewPlanItem.interview_id == interview_id,
-        InterviewPlanItem.plan_item_id == plan_item_id,
-        InterviewPlanItem.deleted_at.is_(None),
+async def _add_question(
+    session: AsyncSession, attempt: Attempt, planned: PlannedQuestion, position: int
+) -> InterviewTurn:
+    turn = InterviewTurn(
+        attempt_id=attempt.id,
+        position=position,
+        question_id=planned.question_id,
+        test_question_id=planned.test_question_id,
+        asked_by=planned.asked_by,
+        kind=planned.kind,
+        skill_id=planned.skill_id,
+        body=planned.body,
+        answer="",
+        asked_at=datetime.now(UTC),
     )
-    return await session.scalar(query.with_for_update() if lock else query)
+    turn.mark_created(None)
+    session.add(turn)
+    await session.flush()
+    return turn
 
 
-async def _get_question(
-    session: AsyncSession, interview_id: str, question_id: str, *, lock: bool = False
-) -> InterviewQuestion | None:
-    query = select(InterviewQuestion).where(
-        InterviewQuestion.id == question_id,
-        InterviewQuestion.interview_id == interview_id,
-        InterviewQuestion.deleted_at.is_(None),
+async def _add_follow_up(
+    session: AsyncSession, parent: InterviewTurn, body: str
+) -> InterviewTurn:
+    turn = InterviewTurn(
+        attempt_id=parent.attempt_id,
+        position=parent.position + 1,
+        question_id=parent.question_id,
+        test_question_id=parent.test_question_id,
+        asked_by=parent.asked_by,
+        kind=TurnKind.FOLLOW_UP,
+        parent_id=parent.id,
+        skill_id=parent.skill_id,
+        body=body,
+        answer="",
+        asked_at=datetime.now(UTC),
     )
-    return await session.scalar(query.with_for_update() if lock else query)
+    turn.mark_created(None)
+    session.add(turn)
+    await session.flush()
+    return turn
 
 
-async def save_question(
-    session: AsyncSession, interview_id: str, data: QuestionCreate
+async def start_interview(
+    session: AsyncSession, candidate: CandidateContext, attempt: Attempt
 ) -> None:
-    interview = await _get_interview(session, interview_id)
-    await _check_references(session, interview, data)
-    row = data.model_dump(exclude={"question_id"})
-    row |= {"id": data.question_id, "interview_id": interview_id}
-    await _insert_once(session, InterviewQuestion, interview_id, [row])
-    await session.commit()
+    """Ask the first question of a new attempt. The caller commits."""
+    # A new attempt gets its ID here
+    await session.flush()
+    plan = await build_question_plan(session, candidate.application)
+    if not plan:
+        raise NoInterviewQuestionsError
+    await _add_question(session, attempt, plan[0], position=0)
 
 
-async def save_answer(
-    session: AsyncSession, interview_id: str, question_id: str, data: AnswerUpdate
-) -> None:
-    """Save the answer. A later part of it arrives as a new, longer text."""
-    await _get_interview(session, interview_id)
-    question = await _get_question(session, interview_id, question_id, lock=True)
-    if question is None:
-        raise QuestionNotFoundError
-    # A delayed retry of an earlier part must not replace the longer answer
-    if question.answered_at is None or question.answered_at <= data.answered_at:
-        question.answer_text = data.answer_text
-        question.answered_at = data.answered_at
-        question.mark_updated(None)
-        await session.commit()
-
-
-async def save_plan_item(
-    session: AsyncSession, interview_id: str, plan_item_id: str, data: PlanItemUpdate
-) -> None:
-    await _get_interview(session, interview_id)
-    item = await _get_plan_item(session, interview_id, plan_item_id, lock=True)
-    if item is None:
-        raise PlanItemNotFoundError
-    item.status = data.status
-    item.mark_updated(None)
-    await session.commit()
-
-
-async def save_turns(
-    session: AsyncSession, interview_id: str, turns: list[TurnCreate]
-) -> None:
-    await _get_interview(session, interview_id)
-    rows = [
-        turn.model_dump(exclude={"turn_id"})
-        | {"id": turn.turn_id, "interview_id": interview_id}
-        for turn in turns
-    ]
-    await _insert_once(session, TranscriptTurn, interview_id, rows)
-    await session.commit()
-
-
-async def save_event(
-    session: AsyncSession, interview_id: str, data: EventCreate
-) -> None:
-    await _get_interview(session, interview_id)
-    row = data.model_dump(exclude={"event_id"})
-    row |= {"id": data.event_id, "interview_id": interview_id}
-    await _insert_once(session, InterviewEvent, interview_id, [row])
-    await session.commit()
-
-
-async def complete_interview(
-    session: AsyncSession, interview_id: str, data: InterviewComplete
-) -> None:
-    """End the interview. The first result stays; scoring looks for ended interviews."""
-    interview = await _get_interview(session, interview_id, lock=True)
-    if interview.status in ENDED_STATUSES:
-        return
-    interview.status = InterviewStatus(data.status)
-    interview.end_reason = data.end_reason
-    interview.ended_at = data.ended_at
-    interview.latency_summary = data.latency_summary.model_dump()
-    interview.mark_updated(None)
-    audit_service.record_event(
-        session,
-        action=AuditAction.ENDED,
-        entity_type=Interview.__tablename__,
-        entity_id=interview.id,
-        organisation_id=interview.organisation_id,
-        after={"status": data.status, "end_reason": data.end_reason},
+async def _lock_interview(
+    session: AsyncSession, candidate: CandidateContext, attempt_id: str
+) -> tuple[Attempt, CampaignStep]:
+    attempt, step = await attempt_service.get_own_attempt(
+        session, candidate, attempt_id, for_update=True
     )
+    if step.kind != StepKind.INTERVIEW:
+        raise NotFoundError
+    return attempt, step
+
+
+async def get_interview(
+    session: AsyncSession, candidate: CandidateContext, attempt_id: str
+) -> InterviewRead:
+    """Everything needed to join again. It counts as contact with the candidate."""
+    attempt, _ = await _lock_interview(session, candidate, attempt_id)
+    now = datetime.now(UTC)
+    if attempt.state != AttemptState.SUBMITTED:
+        await attempt_service.check_not_by_voice(session, attempt)
+        attempt_service.note_contact(attempt, now)
+    turns = await _list_turns(session, attempt.id)
+    plan = await build_question_plan(session, candidate.application)
     await session.commit()
 
-
-# Voice session
-
-
-async def _open_voice_session(interview_id: str, room: str) -> VoiceSessionRead:
-    await livekit_client.open_room_with_agent(
-        room, json.dumps({"interview_id": interview_id})
-    )
-    return VoiceSessionRead(
-        url=livekit_settings.LIVEKIT_URL,
-        token=livekit_client.create_join_token(room, CANDIDATE_IDENTITY),
-        room=room,
+    current = None
+    if attempt.state != AttemptState.SUBMITTED:
+        current = next((turn for turn in turns if turn.answered_at is None), None)
+    return InterviewRead(
+        state=AttemptState(attempt.state),
+        mode=AttemptMode(attempt.mode),
+        server_now=now,
+        deadline_at=attempt.deadline_at,
+        turns=[
+            TurnRead(
+                id=turn.id,
+                asked_by=InterviewerRole(turn.asked_by),
+                kind=TurnKind(turn.kind),
+                body=turn.body,
+                answer=turn.answer,
+                answered=turn.answered_at is not None,
+            )
+            for turn in turns
+        ],
+        current=TurnQuestion.model_validate(current) if current else None,
+        progress=_measure_progress(turns, plan),
     )
 
 
-async def start_voice_session(
-    session: AsyncSession, interview_id: str
-) -> VoiceSessionRead:
-    """Let the candidate join the call. The caller checks who may join this interview.
+async def answer_turn(
+    session: AsyncSession,
+    candidate: CandidateContext,
+    attempt_id: str,
+    turn_id: str,
+    data: TurnAnswerRequest,
+) -> TurnAnswerResult:
+    """Save one answer, then ask the next question or end the interview.
 
-    Calling it again returns a new token for the same room, and never a second agent.
+    The attempt stays locked, so two sends of one answer cannot both add a question.
     """
-    interview = await _get_interview(session, interview_id)
-    if interview.status in ENDED_STATUSES:
-        raise InterviewEndedError
-    # Ends the transaction, so the database connection is free while LiveKit answers
+    attempt, step = await _lock_interview(session, candidate, attempt_id)
+    await attempt_service.check_not_by_voice(session, attempt)
+    turns = await _list_turns(session, attempt.id)
+    turn = next((turn for turn in turns if turn.id == turn_id), None)
+    if turn is None:
+        raise NotFoundError
+
+    # A repeated send is answered first, also when the interview has ended since
+    earlier = next((t for t in turns if t.request_id == data.request_id), None)
+    if earlier is not None:
+        if earlier.id != turn.id:
+            raise RequestIdUsedError
+        plan = await build_question_plan(session, candidate.application)
+        until_next = turns[: turns.index(turn) + 2]
+        return _build_result(
+            attempt,
+            until_next[-1] if until_next[-1] is not turn else None,
+            _measure_progress(until_next, plan),
+        )
+
+    if attempt.state == AttemptState.SUBMITTED:
+        raise InterviewFinishedError
+    now = datetime.now(UTC)
+    attempt_service.note_contact(attempt, now)
+    if attempt.state == AttemptState.NEEDS_TEAM:
+        # The team must see that it stopped, although this answer is refused
+        await session.commit()
+        raise InterviewStoppedError
+    if turn.answered_at is not None:
+        raise NotCurrentTurnError
+
+    turn.answer = data.text
+    turn.answered_at = now
+    turn.request_id = data.request_id
+    turn.mark_updated(None)
+
+    plan = await build_question_plan(session, candidate.application)
+    next_turn = None
+    # After the deadline the current question is finished and no new one is asked
+    if not attempt_service.is_time_up(attempt, now):
+        if follow_up := _find_follow_up(turn, plan):
+            next_turn = await _add_follow_up(session, turn, follow_up)
+        elif planned := _find_next_question(turns, plan):
+            next_turn = await _add_question(
+                session, attempt, planned, position=turn.position + 1
+            )
+    if next_turn is None:
+        await session.flush()
+        await attempt_service.finish_attempt(
+            session, attempt, step, SubmittedBy.CANDIDATE
+        )
+    else:
+        turns.append(next_turn)
+    result = _build_result(attempt, next_turn, _measure_progress(turns, plan))
     await session.commit()
-    return await _open_voice_session(interview_id, f"{ROOM_PREFIX}{interview_id}")
+    return result
 
 
-async def start_fixture_session() -> VoiceSessionRead:
-    """Run the agent's sample interview in a room of its own. Nothing is read or saved."""
-    room = f"{ROOM_PREFIX}{FIXTURE_INTERVIEW}-{generate_id()}"
-    return await _open_voice_session(FIXTURE_INTERVIEW, room)
+def _build_result(
+    attempt: Attempt, next_turn: InterviewTurn | None, progress: InterviewProgress
+) -> TurnAnswerResult:
+    return TurnAnswerResult(
+        state=AttemptState(attempt.state),
+        next=TurnQuestion.model_validate(next_turn) if next_turn else None,
+        progress=progress,
+    )
+
+
+# When a candidate can join
+
+
+async def get_window(
+    session: AsyncSession, application_id: str
+) -> InterviewWindow | None:
+    return await session.scalar(
+        select(InterviewWindow).where(
+            InterviewWindow.application_id == application_id,
+            InterviewWindow.deleted_at.is_(None),
+        )
+    )
+
+
+async def set_window(
+    session: AsyncSession,
+    *,
+    application: Application,
+    starts_at: datetime,
+    ends_at: datetime,
+    time_zone: str,
+    actor_id: str | None,
+) -> InterviewWindow:
+    """Create or replace the interview time and clear a request for another one.
+
+    The caller locks the application and commits. Saving the same time again changes
+    nothing, so `updated_at` tells whether this is a new offer. It is set here and not
+    by the database, so it can be read without another query.
+    """
+    window = await get_window(session, application.id)
+    if window is None:
+        window = InterviewWindow(
+            application_id=application.id,
+            starts_at=starts_at,
+            ends_at=ends_at,
+            time_zone=time_zone,
+            updated_at=datetime.now(UTC),
+        )
+        window.mark_created(actor_id)
+        session.add(window)
+    elif (
+        window.starts_at != starts_at
+        or window.ends_at != ends_at
+        or window.time_zone != time_zone
+        or window.new_time_request is not None
+    ):
+        window.starts_at = starts_at
+        window.ends_at = ends_at
+        window.time_zone = time_zone
+        window.new_time_request = None
+        window.updated_at = datetime.now(UTC)
+        window.mark_updated(actor_id)
+    await session.flush()
+    return window
+
+
+async def _check_can_offer_time(
+    session: AsyncSession, application: Application
+) -> CampaignStep:
+    """Refuse a time that the candidate could not use. Returns the interview step."""
+    if application.withdrawn_at is not None:
+        raise WindowNotAllowedError(InterviewMessage.WITHDRAWN)
+    if application.stage != Stage.INTERVIEW:
+        raise WindowNotAllowedError(InterviewMessage.NOT_IN_INTERVIEW)
+    row = (
+        await session.execute(
+            select(CampaignStep, Campaign.status)
+            .join(Campaign, Campaign.id == CampaignStep.campaign_id)
+            .where(
+                CampaignStep.campaign_job_id == application.campaign_job_id,
+                CampaignStep.kind == StepKind.INTERVIEW,
+                CampaignStep.deleted_at.is_(None),
+                Campaign.deleted_at.is_(None),
+                ~exists().where(
+                    StepLeftOut.step_id == CampaignStep.id,
+                    StepLeftOut.application_id == application.id,
+                    StepLeftOut.deleted_at.is_(None),
+                ),
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise WindowNotAllowedError(InterviewMessage.NO_INTERVIEW_STEP)
+    step, campaign_status = row
+    if campaign_status == CampaignStatus.CLOSED:
+        raise WindowNotAllowedError(InterviewMessage.CAMPAIGN_CLOSED)
+
+    states = (
+        await session.scalars(
+            select(Attempt.state).where(
+                Attempt.application_id == application.id,
+                Attempt.step_id == step.id,
+                Attempt.deleted_at.is_(None),
+            )
+        )
+    ).all()
+    if any(state != AttemptState.SUBMITTED for state in states):
+        raise WindowNotAllowedError(InterviewMessage.UNFINISHED_ATTEMPT)
+    if states:
+        second_try = await session.scalar(
+            select(SecondTry.id).where(
+                SecondTry.application_id == application.id,
+                SecondTry.step_id == step.id,
+                SecondTry.used_at.is_(None),
+                SecondTry.deleted_at.is_(None),
+            )
+        )
+        if second_try is None:
+            raise WindowNotAllowedError(InterviewMessage.ALREADY_DONE)
+    return step
+
+
+def _describe_window(window: InterviewWindow) -> dict[str, str]:
+    return {
+        "starts_at": window.starts_at.isoformat(),
+        "ends_at": window.ends_at.isoformat(),
+        "time_zone": window.time_zone,
+    }
+
+
+def _read_window(window: InterviewWindow) -> WindowRead:
+    return WindowRead(
+        starts_at=window.starts_at,
+        ends_at=window.ends_at,
+        time_zone=window.time_zone,
+        state=window_state(window, datetime.now(UTC)),
+        new_time_request=window.new_time_request,
+    )
+
+
+async def read_window(
+    session: AsyncSession, context: AuthContext, application_id: str
+) -> WindowResult:
+    application = await candidate_service.get_application(
+        session, context, application_id
+    )
+    window = await get_window(session, application.id)
+    return WindowResult(window=_read_window(window) if window else None)
+
+
+async def offer_window(
+    session: AsyncSession,
+    context: AuthContext,
+    application_id: str,
+    data: WindowUpdate,
+) -> WindowSaved:
+    """Offer an interview time, with its message in the same transaction."""
+    application = await candidate_service.get_application(
+        session, context, application_id, for_update=True
+    )
+    step = await _check_can_offer_time(session, application)
+    previous = await get_window(session, application.id)
+    before = _describe_window(previous) if previous else None
+    window = await set_window(
+        session,
+        application=application,
+        starts_at=data.starts_at,
+        ends_at=data.ends_at,
+        time_zone=data.time_zone,
+        actor_id=context.user.id,
+    )
+    record_event(
+        session,
+        action=AuditAction.WINDOW_CHANGED,
+        entity_type="application",
+        entity_id=application.id,
+        organisation_id=application.organisation_id,
+        actor_id=context.user.id,
+        actor_label=context.user.name,
+        before=before,
+        after=_describe_window(window),
+    )
+
+    message = None
+    if data.notify:
+        minutes = step.minutes
+        if application.extra_time:
+            minutes = math.ceil(minutes * EXTRA_TIME_FACTOR)
+        message = await message_service.queue_message(
+            session,
+            application=application,
+            template=(
+                MessageTemplate.NEW_TIME
+                if previous
+                else MessageTemplate.INTERVIEW_INVITE
+            ),
+            # A repeated click keeps `updated_at`, so it does not send twice
+            dedupe_key=f"window:{window.id}:{window.updated_at.isoformat()}",
+            values={**_describe_window(window), "minutes": str(minutes)},
+            body=data.message or None,
+            actor_id=context.user.id,
+        )
+    await session.commit()
+    return WindowSaved(window=_read_window(window), message_queued=message is not None)

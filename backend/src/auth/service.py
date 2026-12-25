@@ -16,17 +16,20 @@ from src.auth.constants import (
     RESET_LIFETIME,
     RESET_LINK_PATH,
     AuditAction,
-    AuthMessage,
+    LoginPortal,
     OneTimeTokenKind,
     TokenType,
 )
 from src.auth.exceptions import (
     AccountInactiveError,
     AccountLockedError,
+    AdminLoginNeededError,
     EmailInUseError,
     InvalidCredentialsError,
     NoOrganisationError,
+    OrganisationLoginNeededError,
     OrganisationUnavailableError,
+    PasswordReusedError,
     ResetNotValidError,
     SessionEndedError,
     WrongCurrentPasswordError,
@@ -63,11 +66,6 @@ from src.organisations.models import (
 )
 
 logger = logging.getLogger(__name__)
-
-ORGANISATION_STATUS_MESSAGES = {
-    OrganisationStatus.PENDING: AuthMessage.ORGANISATION_PENDING,
-    OrganisationStatus.REJECTED: AuthMessage.ORGANISATION_REJECTED,
-}
 
 
 @dataclass(frozen=True)
@@ -111,7 +109,7 @@ class AuthContext:
 
 
 async def login(
-    session: AsyncSession, email: str, password: str
+    session: AsyncSession, email: str, password: str, portal: LoginPortal | None
 ) -> tuple[AuthContext, SessionTokens]:
     # Locked, so parallel guesses are counted one by one
     user = await session.scalar(
@@ -125,6 +123,8 @@ async def login(
         raise InvalidCredentialsError
     await check_password(session, user, password, InvalidCredentialsError())
     try:
+        # Only after the password, so nobody can find out which emails are admins
+        _check_portal(user, portal)
         context = await load_context(session, user)
     except AppError:
         # The password was right, so the reset count is saved although access is refused
@@ -144,6 +144,13 @@ async def login(
     )
     await session.commit()
     return context, tokens
+
+
+def _check_portal(user: AppUser, portal: LoginPortal | None) -> None:
+    if portal == LoginPortal.ORGANISATION and user.is_platform_admin:
+        raise AdminLoginNeededError
+    if portal == LoginPortal.PLATFORM and not user.is_platform_admin:
+        raise OrganisationLoginNeededError
 
 
 async def check_password(
@@ -403,6 +410,8 @@ async def change_password(
 ) -> None:
     user = await _lock_own_account(session, context)
     await check_password(session, user, current_password, WrongCurrentPasswordError())
+    if new_password == current_password:
+        raise PasswordReusedError
 
     user.password_hash = await hash_password(new_password)
     user.mark_updated(user.id)
@@ -440,6 +449,16 @@ async def send_password_reset(email: str) -> None:
     except Exception as exc:
         # Nobody is waiting for an answer. Only the type: the text may hold personal data
         logger.error("Password reset email failed: %s", type(exc).__name__)
+
+
+async def send_reset_to(session: AsyncSession, email: str) -> bool:
+    """For a platform admin, who needs to know if the email went out. Commits."""
+    token = await _create_reset_token(session, email)
+    if token is None:
+        return False
+    return await email_service.send_password_reset(
+        to=email, link=build_link(RESET_LINK_PATH, token)
+    )
 
 
 async def _create_reset_token(session: AsyncSession, email: str) -> str | None:
@@ -518,6 +537,9 @@ async def reset_password(session: AsyncSession, token: str, new_password: str) -
     )
     if row is None:
         raise ResetNotValidError
+    # Checked before the link is marked as used, so the person can try another password
+    if await verify_password(new_password, user.password_hash):
+        raise PasswordReusedError
 
     row.used_at = datetime.now(UTC)
     row.mark_updated(user.id)
@@ -573,9 +595,7 @@ async def load_context(session: AsyncSession, user: AppUser) -> AuthContext:
         raise NoOrganisationError
     membership, organisation = row
     if organisation.status != OrganisationStatus.ACTIVE:
-        raise OrganisationUnavailableError(
-            ORGANISATION_STATUS_MESSAGES.get(organisation.status)
-        )
+        raise OrganisationUnavailableError
     if membership.status != MembershipStatus.ACTIVE:
         raise AccountInactiveError
 
@@ -667,6 +687,7 @@ async def add_user(
     name: str,
     email: str,
     password: str,
+    phone: str | None = None,
     is_platform_admin: bool = False,
 ) -> AppUser:
     """Add an account to the caller's transaction. An email in use is refused."""
@@ -674,6 +695,7 @@ async def add_user(
         id=generate_id(),
         name=name,
         email=email,
+        phone=phone,
         password_hash=await hash_password(password),
         is_platform_admin=is_platform_admin,
     )

@@ -67,6 +67,23 @@ def require_permission(permission: str) -> Callable[..., Awaitable[AuthContext]]
     return check
 
 
+def require_any_permission(
+    *permissions: str,
+) -> Callable[..., Awaitable[AuthContext]]:
+    """Allow people with at least one of these permissions.
+
+    Use it when an endpoint also serves people who only see what they are assigned to.
+    The service then decides which records they can open.
+    """
+
+    async def check(context: ActiveUser) -> AuthContext:
+        if not any(permission in context.permissions for permission in permissions):
+            raise PermissionDeniedError
+        return context
+
+    return check
+
+
 async def require_owner(context: ActiveUser) -> AuthContext:
     if not context.is_owner:
         raise PermissionDeniedError

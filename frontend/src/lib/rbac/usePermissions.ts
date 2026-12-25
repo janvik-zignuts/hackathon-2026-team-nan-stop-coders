@@ -2,7 +2,7 @@ import { useAuth } from '@/lib/auth/useAuth';
 
 import { canAccess, hasModuleAccess, hasPermission, hasRole, type AccessRule } from './access';
 import type { Module, Permission } from './permissions';
-import type { Role } from './roles';
+import type { RoleCode } from './roles';
 
 /** Permission checks for the signed-in user. Everything is refused until the session is known. */
 export function usePermissions() {
@@ -11,7 +11,7 @@ export function usePermissions() {
     isPending,
     can: (permission: Permission) => hasPermission(session, permission),
     canAccessModule: (module: Module) => hasModuleAccess(session, module),
-    hasRole: (...roles: Role[]) => hasRole(session, ...roles),
+    hasRole: (...roles: RoleCode[]) => hasRole(session, ...roles),
     canAccess: (rule: AccessRule) => canAccess(session, rule),
   };
 }

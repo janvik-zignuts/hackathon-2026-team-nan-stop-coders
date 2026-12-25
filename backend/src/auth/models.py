@@ -30,6 +30,9 @@ class AppUser(AuditedBase):
 
     name: Mapped[str] = mapped_column(String(200), comment="Full name")
     email: Mapped[str] = mapped_column(String(200), comment="Saved in small letters")
+    phone: Mapped[str | None] = mapped_column(
+        String(40), comment="Contact number of the person"
+    )
     password_hash: Mapped[str] = mapped_column(
         Text, comment="Hashed password, never the real one"
     )

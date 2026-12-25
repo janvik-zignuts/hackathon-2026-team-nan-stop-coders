@@ -5,7 +5,8 @@ import Link from 'next/link';
 
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/lib/auth/useAuth';
-import { ROLE_LABELS } from '@/lib/rbac/roles';
+import { hasRole } from '@/lib/rbac/access';
+import { getAccountType, getRoleLabel } from '@/lib/rbac/roles';
 import { findRouteRule, getHomePath, getLoginUrl } from '@/lib/rbac/routes';
 
 import { LogoutButton } from './logoutButton';
@@ -20,8 +21,9 @@ export function NotAuthorizedView({ from }: NotAuthorizedViewProps) {
   const homePath = session && getHomePath(session);
   // Only an organisation page can be opened up by an organisation admin.
   const canAskAdmin =
-    session?.account_type === 'organisation' &&
-    session.role !== 'org_admin' &&
+    !!session &&
+    getAccountType(session) === 'organisation' &&
+    !hasRole(session, 'organisation_admin') &&
     !!from &&
     findRouteRule(from)?.accountType === 'organisation';
 
@@ -29,10 +31,10 @@ export function NotAuthorizedView({ from }: NotAuthorizedViewProps) {
     <main className="mx-auto flex min-h-dvh max-w-lg flex-col items-center justify-center gap-6 p-4 text-center">
       <ShieldAlertIcon aria-hidden className="size-10 text-destructive" />
       <div className="space-y-2">
-        <h1 className="font-heading text-4xl leading-tight font-medium">Not authorized</h1>
+        <h1>Not authorized</h1>
         <p className="text-muted-foreground">
           {session
-            ? `You are signed in as ${session.user.name} (${ROLE_LABELS[session.role]}). This role cannot open ${from ?? 'that page'}.`
+            ? `You are signed in as ${session.user.name} (${getRoleLabel(session)}). This role cannot open ${from ?? 'that page'}.`
             : 'Your account cannot open that page.'}
         </p>
         {canAskAdmin && <p className="text-muted-foreground">If you need access, ask your organisation admin.</p>}
@@ -48,7 +50,7 @@ export function NotAuthorizedView({ from }: NotAuthorizedViewProps) {
           )}
           {session ? (
             // The login page sends signed-in users onward, so going back to it means logging out first.
-            <LogoutButton accountType={session.account_type} variant="outline" size="lg">
+            <LogoutButton accountType={getAccountType(session)} variant="outline" size="lg">
               Log out and return to login
             </LogoutButton>
           ) : (

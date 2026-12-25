@@ -1,11 +1,19 @@
 'use client';
 
+import { CircleAlertIcon } from 'lucide-react';
 import { useFormState } from 'react-hook-form';
 
-import { FieldError } from '@/components/ui/field';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 
 /** Shows an API error that belongs to no single field. */
 export function FormError() {
   const { errors } = useFormState();
-  return <FieldError>{errors.root?.server?.message}</FieldError>;
+  const message = errors.root?.server?.message;
+  if (!message) return null;
+  return (
+    <Alert variant="destructive">
+      <CircleAlertIcon aria-hidden />
+      <AlertDescription>{message}</AlertDescription>
+    </Alert>
+  );
 }

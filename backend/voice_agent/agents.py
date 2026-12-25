@@ -4,6 +4,7 @@ import asyncio
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from livekit.agents import Agent, StopResponse, llm
 from livekit.agents.metrics import TTSMetrics
@@ -11,7 +12,7 @@ from livekit.plugins import deepgram
 
 from voice_agent import prompts
 from voice_agent.config import AgentSettings
-from voice_agent.contract import LivePlan, PlanAgent
+from voice_agent.contract import Channel, LivePlan, PlanAgent
 from voice_agent.timeline import Timeline
 
 # Deepgram closes a voice connection after 60 seconds without a message, but the
@@ -24,6 +25,9 @@ class CandidateTurn:
     text: str
     started_at: float
     ended_at: float
+    channel: Channel = Channel.VOICE
+    # The question a typed message was written for
+    question_id: str | None = None
 
 
 class FluxTTS(deepgram.TTSv2):
@@ -163,7 +167,9 @@ def build_instructions(plan: LivePlan, persona: PlanAgent) -> str:
     parts = [
         prompts.ROLES[persona.role_type],
         (
-            f"Your name is {persona.display_name}. "
+            f"Your name is {persona.display_name}. You are an AI interviewer, and you "
+            f"say so when somebody asks. The interview is for the job "
+            f"{plan.job.title}. "
             f"The candidate's first name is {plan.candidate.first_name}; use it "
             f"rarely. {prompts.TONES[persona.tone]} "
             f"{prompts.STRICTNESS[persona.strictness]}"
@@ -175,3 +181,26 @@ def build_instructions(plan: LivePlan, persona: PlanAgent) -> str:
             + persona.instructions.strip()
         )
     return "\n\n".join(parts)
+
+
+def describe_approved_info(plan: LivePlan) -> dict[str, Any]:
+    """All that a candidate may hear. Nothing else is ever given to the model."""
+    return {
+        "job": plan.job.title,
+        "responsibilities": plan.job.responsibilities,
+        "skills": [
+            {
+                "name": skill.name,
+                "need": skill.need,
+                "in_resume": skill.is_claimed,
+                "resume_line": skill.resume_quote,
+            }
+            for skill in plan.job.skills
+        ],
+        "company": plan.company_blurb or "",
+        "next_steps": plan.next_steps,
+        "this_interview": (
+            f"About {round(plan.settings.total_duration_s / 60)} minutes with AI "
+            "interviewers. People of the hiring team read the answers and decide."
+        ),
+    }

@@ -1,13 +1,23 @@
+import { InboxIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-type EmptyStateProps = { title: string; description?: ReactNode; actions?: ReactNode };
+import { StatusArt } from '@/components/statusArt';
 
-export function EmptyState({ title, description, actions }: EmptyStateProps) {
+type EmptyStateProps = {
+  title: string;
+  description?: ReactNode;
+  actions?: ReactNode;
+  /** Decoration that hints at what is missing. */
+  icon?: ReactNode;
+};
+
+export function EmptyState({ title, description, actions, icon = <InboxIcon /> }: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-start gap-3 rounded-xl border bg-card p-6">
-      <div className="space-y-1">
+    <div className="flex flex-col items-center gap-4 rounded-xl border bg-card px-6 py-12 text-center">
+      <StatusArt icon={icon} />
+      <div className="max-w-sm space-y-1">
         <h2 className="text-lg font-semibold">{title}</h2>
-        {description && <p className="text-muted-foreground">{description}</p>}
+        {description && <p className="text-balance text-muted-foreground">{description}</p>}
       </div>
       {actions}
     </div>

@@ -1,4 +1,4 @@
-"""Idempotent seed script for access modules and permissions.
+"""Idempotent seed script for access modules, permissions, plans and AI interviewers.
 
 Run with: python -m scripts.seed
 
@@ -7,21 +7,40 @@ running this twice changes nothing. Existing rows are never overwritten, and row
 that were soft-deleted are not created again. Never insert dummy data here.
 
 Roles and enabled modules belong to one organisation, so they are created when an
-organisation joins, not here.
+organisation joins. Organisations that joined before a starter role or one of its
+permissions existed get it here. Organisations without credits get the free plan.
 """
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # Every domain is imported so SQLAlchemy can resolve links between tables
+from src.ai_interviewers.constants import STARTER_INTERVIEWERS, Language
+from src.ai_interviewers.models import AiInterviewer
+from src.attempts import models as attempt_models  # noqa: F401
 from src.audit import models as audit_models  # noqa: F401
 from src.auth import models as auth_models  # noqa: F401
+from src.billing import service as billing_service
+from src.billing.constants import STARTER_PLANS
+from src.billing.models import BillingOrder, OrganisationPlan, Plan
+from src.campaigns import models as campaign_models  # noqa: F401
+from src.candidates import models as candidate_models  # noqa: F401
 from src.database import async_session_factory
-from src.models import AuditedBase
-from src.organisations.models import AccessModule, Permission
+from src.files import models as file_models  # noqa: F401
+from src.jobs import models as job_models  # noqa: F401
+from src.models import AuditedBase, generate_id
+from src.organisations.constants import STARTER_ROLES, OrganisationStatus, RoleCode
+from src.organisations.models import (
+    AccessModule,
+    Organisation,
+    OrganisationRole,
+    Permission,
+    RolePermission,
+)
 
 # (code, name, is_core, actions), in menu order
 MODULES: list[tuple[str, str, bool, tuple[str, ...]]] = [
@@ -31,7 +50,7 @@ MODULES: list[tuple[str, str, bool, tuple[str, ...]]] = [
         "candidates",
         "Candidates",
         False,
-        ("read", "create", "update", "delete", "invite"),
+        ("read", "create", "update", "delete", "invite", "review"),
     ),
     (
         "templates",
@@ -80,9 +99,123 @@ async def seed_modules(session: AsyncSession) -> None:
             )
 
 
+async def seed_starter_roles(session: AsyncSession) -> None:
+    """Add starter roles and their permissions that existing organisations lack."""
+    permissions = {
+        row.code: row.id
+        for row in await session.scalars(
+            select(Permission).where(Permission.deleted_at.is_(None))
+        )
+    }
+    organisation_ids = list(
+        await session.scalars(
+            select(Organisation.id).where(Organisation.deleted_at.is_(None))
+        )
+    )
+    # Deleted rows count too, so access that was taken away is not given again
+    granted = {
+        (role_id, permission_id)
+        for role_id, permission_id in await session.execute(
+            select(RolePermission.role_id, RolePermission.permission_id)
+        )
+    }
+    roles = list(await session.scalars(select(OrganisationRole)))
+    for organisation_id in organisation_ids:
+        own = [role for role in roles if role.organisation_id == organisation_id]
+        by_code = {role.code: role for role in own if role.code}
+        names = {role.name.lower() for role in own if role.deleted_at is None}
+        wanted = [
+            (by_code.get(RoleCode.ORGANISATION_ADMIN), frozenset(permissions)),
+        ]
+        for code, name, description, codes in STARTER_ROLES:
+            role = by_code.get(code)
+            # A custom role may already use the name
+            if role is None and name.lower() not in names:
+                role = OrganisationRole(
+                    id=generate_id(),
+                    organisation_id=organisation_id,
+                    code=code,
+                    name=name,
+                    description=description,
+                    is_system=True,
+                )
+                session.add(role)
+                await session.flush()
+            wanted.append((role, codes))
+        for role, codes in wanted:
+            if role is None or role.deleted_at is not None:
+                continue
+            for code in codes:
+                if (role.id, permissions[code]) not in granted:
+                    session.add(
+                        RolePermission(
+                            organisation_id=organisation_id,
+                            role_id=role.id,
+                            permission_id=permissions[code],
+                        )
+                    )
+
+
+async def seed_plans(session: AsyncSession) -> None:
+    """Add the plans that are missing. Prices the platform admin changed stay."""
+    for position, (code, name, description, price, credits, days) in enumerate(
+        STARTER_PLANS
+    ):
+        await get_or_create(
+            session,
+            Plan,
+            {"code": code},
+            {
+                "name": name,
+                "description": description,
+                "price_minor": price,
+                "included_credits": credits,
+                "valid_days": days,
+                "position": position,
+            },
+        )
+
+
+async def seed_missing_credits(session: AsyncSession) -> None:
+    """Start the free plan for joined organisations that never had any credits."""
+    organisation_ids = await session.scalars(
+        select(Organisation.id).where(
+            Organisation.deleted_at.is_(None),
+            Organisation.status != OrganisationStatus.INVITED,
+            Organisation.id.not_in(select(OrganisationPlan.organisation_id)),
+            Organisation.id.not_in(select(BillingOrder.organisation_id)),
+        )
+    )
+    for organisation_id in organisation_ids.all():
+        await billing_service.start_credits(session, organisation_id, actor_id=None)
+
+
+async def seed_ai_interviewers(session: AsyncSession) -> None:
+    """Add the first interviewers once. Later changes and deletions stay."""
+    if await session.scalar(select(AiInterviewer.id).limit(1)) is not None:
+        return
+    for name, role, voice, instructions in STARTER_INTERVIEWERS:
+        details = {
+            "name": name,
+            "role": role,
+            "voice": voice.value,
+            "language": Language.ENGLISH_INDIA.value,
+            "instructions": instructions,
+        }
+        session.add(
+            AiInterviewer(
+                **details, published=details, version=1, published_at=datetime.now(UTC)
+            )
+        )
+
+
 async def seed() -> None:
     async with async_session_factory() as session:
         await seed_modules(session)
+        await seed_starter_roles(session)
+        await seed_plans(session)
+        await seed_missing_credits(session)
+        await seed_ai_interviewers(session)
         await session.commit()
 
 

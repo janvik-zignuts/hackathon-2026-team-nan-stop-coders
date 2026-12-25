@@ -1,15 +1,18 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 
 from src.auth.dependencies import DbSession, Owner, require_permission
 from src.auth.service import AuthContext
+from src.billing.constants import BillingMessage
+from src.billing.schemas import CheckoutRequest
 from src.exceptions import raise_api_error
 from src.organisations import service
 from src.organisations.constants import (
     InviteStatus,
     MembershipStatus,
     OrganisationMessage,
+    RegistrationStep,
 )
 from src.organisations.schemas import (
     AccessOptions,
@@ -24,6 +27,7 @@ from src.organisations.schemas import (
     MemberRolesUpdate,
     MemberUpdate,
     OrganisationRead,
+    OrganisationRegistered,
     OrganisationUpdate,
     RegisterRequest,
     RoleCreate,
@@ -49,6 +53,11 @@ CanReadSettings = Annotated[AuthContext, Depends(require_permission("settings.re
 CanUpdateSettings = Annotated[
     AuthContext, Depends(require_permission("settings.update"))
 ]
+MemberId = Annotated[
+    IdStr, Path(description="Membership ID: `id` in the member list, not `user_id`")
+]
+InviteId = Annotated[IdStr, Path(description="Invite ID from the invite list")]
+RoleId = Annotated[IdStr, Path(description="Role ID from the role list")]
 Page = Annotated[PaginationParams, Depends(pagination_params)]
 Search = Annotated[
     str | None, Query(max_length=200, description="Part of a name or email")
@@ -71,16 +80,21 @@ OLD_INVITE = "The link has expired"
     "/organisations/register",
     status_code=status.HTTP_201_CREATED,
     operation_id="register_organisation",
-    summary="Ask to join as a company",
+    summary="Register a company",
     description=(
-        "Public. Creates the person, their organisation (`pending`), its settings, "
-        "starter roles, modules and owner membership together. They can log in after a "
-        "platform admin approves."
+        "Public. Creates the organisation as `invited`, with every module on. No "
+        "approval is needed. Free plan: open `set_password_link` next, which creates the "
+        "login and makes the organisation active. Paid plan: open `checkout_link` next; "
+        "the link to set a password is emailed when the payment is confirmed. "
+        "Registering again before the password is set replaces the first registration, "
+        "unless a payment was made or reported."
     ),
     responses=error_responses(
         {
+            400: BillingMessage.PLAN_NOT_AVAILABLE,
             403: WRONG_ORIGIN,
-            409: "The email is already in use",
+            409: "The admin email belongs to an organisation, Verviq invited it, or it "
+            "already paid",
             422: INVALID,
             503: "The seed script has not run",
         }
@@ -88,12 +102,44 @@ OLD_INVITE = "The link has expired"
 )
 async def register_organisation(
     data: RegisterRequest, session: DbSession
-) -> ApiResponse[EmptyData]:
+) -> ApiResponse[OrganisationRegistered]:
     try:
-        await service.register(session, data)
-        return success(
-            OrganisationMessage.REGISTERED, EmptyData(), status.HTTP_201_CREATED
+        registered = await service.register(session, data)
+        message = (
+            OrganisationMessage.REGISTERED_PAY
+            if registered.next_step == RegistrationStep.PAY
+            else OrganisationMessage.REGISTERED
         )
+        return success(message, registered, status.HTTP_201_CREATED)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@joining_router.post(
+    "/checkout/switch-to-free",
+    operation_id="switch_checkout_to_free",
+    summary="Use the Free plan instead of paying, before the first login",
+    description=(
+        "Public: the token of the payment link is the only credential. Cancels the "
+        "unpaid order. Open `set_password_link` next; it is also emailed."
+    ),
+    responses=error_responses(
+        {
+            403: WRONG_ORIGIN,
+            404: BillingMessage.CHECKOUT_NOT_VALID,
+            409: "The order is paid, cancelled, or its payment is being checked",
+            422: INVALID,
+        }
+    ),
+)
+async def switch_checkout_to_free(
+    data: CheckoutRequest, session: DbSession
+) -> ApiResponse[OrganisationRegistered]:
+    try:
+        registered = await service.switch_registration_to_free(
+            session, data.token.get_secret_value()
+        )
+        return success(OrganisationMessage.SWITCHED_TO_FREE, registered)
     except Exception as exc:
         raise_api_error(exc)
 
@@ -130,10 +176,11 @@ async def preview_invite(
     operation_id="accept_invite",
     summary="Accept an invite",
     description=(
-        "Public. Works once. A new person sends a name and a new password; a person "
+        "Public. Works once. A new person sends a new password, and a name when the "
+        "preview has none; a person "
         "with an account confirms the existing password. Role and module choices apply "
-        "together. An invited owner also makes the organisation active. Does not log "
-        "in: call `POST /auth/login` next."
+        "together. An invited owner also makes the organisation active, and its credits "
+        "start. Does not log in: call `POST /auth/login` next."
     ),
     responses=error_responses(
         {
@@ -169,7 +216,10 @@ async def list_members(
     session: DbSession,
     page: Page,
     search: Search = None,
-    member_status: Annotated[MembershipStatus | None, Query(alias="status")] = None,
+    member_status: Annotated[
+        MembershipStatus | None,
+        Query(alias="status", description="Only members with this status"),
+    ] = None,
 ) -> ApiResponse[PaginatedData[MemberRead]]:
     try:
         items, total = await service.list_members(
@@ -206,7 +256,7 @@ async def list_members(
     ),
 )
 async def update_member(
-    member_id: IdStr, data: MemberUpdate, context: CanUpdate, session: DbSession
+    member_id: MemberId, data: MemberUpdate, context: CanUpdate, session: DbSession
 ) -> ApiResponse[MemberRead]:
     try:
         member = await service.update_member_status(
@@ -237,7 +287,7 @@ async def update_member(
     ),
 )
 async def remove_member(
-    member_id: IdStr, context: CanUpdate, session: DbSession
+    member_id: MemberId, context: CanUpdate, session: DbSession
 ) -> ApiResponse[EmptyData]:
     try:
         await service.remove_member(session, context, member_id)
@@ -266,7 +316,10 @@ async def remove_member(
     ),
 )
 async def set_member_modules(
-    member_id: IdStr, data: MemberModulesUpdate, context: CanUpdate, session: DbSession
+    member_id: MemberId,
+    data: MemberModulesUpdate,
+    context: CanUpdate,
+    session: DbSession,
 ) -> ApiResponse[MemberRead]:
     try:
         member = await service.set_member_modules(
@@ -298,7 +351,7 @@ async def set_member_modules(
     ),
 )
 async def set_member_roles(
-    member_id: IdStr,
+    member_id: MemberId,
     data: MemberRolesUpdate,
     context: CanManageRoles,
     session: DbSession,
@@ -326,7 +379,10 @@ async def list_invites(
     context: CanRead,
     session: DbSession,
     page: Page,
-    invite_status: Annotated[InviteStatus | None, Query(alias="status")] = None,
+    invite_status: Annotated[
+        InviteStatus | None,
+        Query(alias="status", description="Only invites with this status"),
+    ] = None,
 ) -> ApiResponse[PaginatedData[InviteRead]]:
     try:
         items, total = await service.list_invites(
@@ -394,7 +450,7 @@ async def create_invite(
     ),
 )
 async def renew_invite(
-    invite_id: IdStr, context: CanInvite, session: DbSession
+    invite_id: InviteId, context: CanInvite, session: DbSession
 ) -> ApiResponse[InviteLink]:
     try:
         link = await service.renew_invite(session, context, invite_id)
@@ -426,7 +482,7 @@ async def renew_invite(
     ),
 )
 async def cancel_invite(
-    invite_id: IdStr, context: CanInvite, session: DbSession
+    invite_id: InviteId, context: CanInvite, session: DbSession
 ) -> ApiResponse[EmptyData]:
     try:
         await service.cancel_invite(session, context, invite_id)
@@ -522,7 +578,7 @@ async def create_role(
     ),
 )
 async def update_role(
-    role_id: IdStr, data: RoleUpdate, context: CanManageRoles, session: DbSession
+    role_id: RoleId, data: RoleUpdate, context: CanManageRoles, session: DbSession
 ) -> ApiResponse[RoleRead]:
     try:
         role = await service.update_role(session, context, role_id, data)
@@ -552,7 +608,7 @@ async def update_role(
     ),
 )
 async def set_role_permissions(
-    role_id: IdStr,
+    role_id: RoleId,
     data: RolePermissionsUpdate,
     context: CanManageRoles,
     session: DbSession,
@@ -582,7 +638,7 @@ async def set_role_permissions(
     ),
 )
 async def delete_role(
-    role_id: IdStr, context: CanManageRoles, session: DbSession
+    role_id: RoleId, context: CanManageRoles, session: DbSession
 ) -> ApiResponse[EmptyData]:
     try:
         await service.delete_role(session, context, role_id)

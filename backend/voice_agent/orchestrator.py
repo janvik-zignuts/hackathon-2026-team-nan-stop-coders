@@ -1,37 +1,41 @@
 """Decides what happens next in the interview.
 
 A plain state machine with no I/O: it receives what happened and returns the commands
-to run, in order. The runner speaks, records and waits. The language model never
-chooses the next question, the speaker or the end of the interview.
+to run, in order. The runner speaks, records and waits. The language model can propose
+a follow-up and who asks it, and this file accepts or refuses that. The model never
+chooses the next planned question or the end of the interview.
+
+`snapshot` and `restore` carry the state to another process after a crash.
 """
 
 import copy
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
-from typing import Protocol, Self
+from typing import Any, Protocol, Self
 
-from voice_agent import lines
+from voice_agent import lines, relevance
 from voice_agent.contract import (
     Action,
+    AnswerStatus,
     Category,
     CompletionStatus,
     Decision,
-    Difficulty,
     EndReason,
     EventType,
-    HintPolicy,
+    ItemKind,
     LivePlan,
-    Mode,
     PlanAgent,
     PlanItem,
-    PlanItemStatus,
     PlanRound,
-    QuestionSource,
+    QuestionOrigin,
+    RoleType,
     RoundType,
     Verdict,
 )
 from voice_agent.lines import Line, LinePicker
+
+SNAPSHOT_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -52,18 +56,22 @@ class Question:
     question_id: str
     round_id: str
     agent_id: str
-    source: QuestionSource
+    origin: QuestionOrigin
     text: str
+    position: int
     plan_item_id: str | None = None
     parent_question_id: str | None = None
     skill: str | None = None
-    difficulty: Difficulty | None = None
+    context_ref: str = ""
+    # Also posted in the chat, where the candidate can answer it
+    is_practical: bool = False
 
 
 class SpeakKind(StrEnum):
     REPEAT = "repeat"
     REPHRASE = "rephrase"
-    NUDGE = "nudge"
+    HINT = "hint"
+    CANDIDATE_ANSWER = "candidate_answer"
     CLOSING_ANSWER = "closing_answer"
 
 
@@ -126,12 +134,7 @@ class MakeProbe:
 class SaveAnswer:
     question_id: str
     text: str
-
-
-@dataclass(frozen=True)
-class MarkItem:
-    plan_item_id: str
-    status: PlanItemStatus
+    status: AnswerStatus = AnswerStatus.ANSWERED
 
 
 @dataclass(frozen=True)
@@ -154,18 +157,7 @@ class End:
         return cls(CompletionStatus.COMPLETED, reason)
 
 
-Command = (
-    HandOff
-    | Say
-    | Lead
-    | Ask
-    | Speak
-    | MakeProbe
-    | SaveAnswer
-    | MarkItem
-    | LogEvent
-    | End
-)
+Command = HandOff | Say | Lead | Ask | Speak | MakeProbe | SaveAnswer | LogEvent | End
 
 
 class CodingRound(Protocol):
@@ -182,6 +174,17 @@ class _Phase(StrEnum):
     ENDED = "ended"
 
 
+class _Offer(StrEnum):
+    """What we offered last. A short "yes" or "no" belongs to it."""
+
+    REPEAT = "repeat"
+    TIME = "time"
+    HINT = "hint"
+    SKIP = "skip"
+    PAUSE = "pause"
+    END = "end"
+
+
 @dataclass
 class _Topic:
     """One plan item or probe, with its follow-ups."""
@@ -192,7 +195,10 @@ class _Topic:
     time_limit_s: float | None
     follow_ups: int = 0
     side_turns: int = 0
-    nudged: bool = False
+    hints: int = 0
+    language_tries: int = 0
+    # Approved by a person, for when the model has no usable one
+    approved_follow_up: str = ""
     answer_parts: list[str] = field(default_factory=list)
 
 
@@ -230,17 +236,29 @@ class Orchestrator:
 
         self._last_answer: str | None = None
         self._last_answered: Question | None = None
+        # Prompts since the last words. The next one counts from the prompt before it
         self._silences = 0
-        # At most one silence prompt for each question, whatever happens in between
-        self._was_prompted = False
+        # How far the silence steps went for this question. None is ever said twice
+        self._silence_step = 0
         self._was_told_unclear = False
-        self._offered_repeat = False
+        self._was_told_muted = False
+        self._offer: _Offer | None = None
         self._abusive_turns = 0
-        self._offered_pause = False
-        self._offered_end = False
         self._paused = False
         self._closing_questions = 0
+        self._closing_since = 0.0
         self._time_up = False
+
+        self._position = 0
+        self._hints_used = 0
+        self._dynamic_used = 0
+        self._asked_texts: list[str] = []
+        self._used_skills: set[str] = set()
+        # Main questions for each interviewer, and how many the current one asked in a row
+        self._asked_by: dict[str, int] = {}
+        self._in_a_row = 0
+        self._probed: set[str] = set()
+        self._probe_skill: str | None = None
 
     # What the runner reads
 
@@ -267,31 +285,62 @@ class Orchestrator:
         )
 
     @property
-    def allows_nudge(self) -> bool:
-        return self._topic is not None and self._may_nudge(self._topic)
+    def allows_hint(self) -> bool:
+        return self._topic is not None and self._may_hint(self._topic)
+
+    @property
+    def was_offered_hint(self) -> bool:
+        return self._offer is _Offer.HINT
+
+    @property
+    def asked_texts(self) -> list[str]:
+        return self._asked_texts
+
+    @property
+    def question_count(self) -> int:
+        return self._position
+
+    @property
+    def time_left_s(self) -> float:
+        if self._phase is _Phase.NOT_STARTED:
+            return self.plan.settings.total_duration_s
+        elapsed = self._clock() - self._started_at
+        return max(0.0, self.plan.settings.total_duration_s - elapsed)
+
+    @property
+    def is_out_of_time(self) -> bool:
+        """Nobody can stretch the interview by staying silent, muted or busy."""
+        if self.is_closing:
+            closing_s = self.plan.settings.closing_s
+            return self._clock() - self._closing_since >= closing_s
+        return self._phase is _Phase.QUESTION and self._total_time_is_up()
 
     @property
     def next_probe_topic(self) -> str | None:
-        """The probe this round may need, so that it can be written in advance."""
-        if self._phase is not _Phase.QUESTION or not self._current_round.probe_topics:
+        """The topic of the next new question, so that it can be written in advance."""
+        if self._phase is not _Phase.QUESTION or len(self._queue) > 1:
             return None
-        return self._current_round.probe_topics[0]
+        skill = self._next_probe_skill()
+        return self._describe_probe(skill) if skill else None
 
-    def next_planned_question(self) -> str | None:
+    def next_planned_question(self, text: str = "") -> str | None:
         """What a finished answer would lead to now. Nothing changes by asking."""
         if self._phase is not _Phase.QUESTION:
             return None
         shared = (self.plan, self._clock, self._new_id, self._limits)
         twin = copy.deepcopy(self, {id(value): value for value in shared})
+        twin._offer = None
         finished = Decision(
             category=Category.ANSWER,
             addressed_agent_id=None,
             verdict=Verdict.COMPLETE,
             action=Action.NEXT,
             skill=None,
+            speaker_agent_id=None,
+            follow_up_kind="follow_up",
             follow_up_text=None,
         )
-        commands = twin.on_answer("", finished)
+        commands = twin.on_answer(text, finished)
         asks = [command for command in commands if isinstance(command, Ask)]
         return asks[0].question.text if asks else None
 
@@ -301,15 +350,27 @@ class Orchestrator:
             return True
         if self.is_closing:
             return lines.has_no_question(text)
-        if self._offered_end:
-            return lines.wants_to_go_on(text) or lines.says_yes(text)
-        if self._offered_pause:
-            return lines.wants_to_stop(text) or lines.wants_a_pause(text)
         if self._paused:
             return lines.wants_to_stop(text) or lines.says_yes(text)
-        return self._offered_repeat and (
-            lines.accepts_repeat(text) or lines.declines(text)
-        )
+        match self._offer:
+            case _Offer.END:
+                return lines.wants_to_go_on(text) or lines.says_yes(text)
+            case _Offer.PAUSE:
+                return lines.wants_to_stop(text) or lines.wants_a_pause(text)
+            case _Offer.REPEAT:
+                return lines.accepts_repeat(text) or lines.declines(text)
+            case _Offer.TIME:
+                return lines.says_yes(text) or lines.declines(text)
+            case _Offer.HINT:
+                # Only the model can write the hint
+                return lines.wants_to_skip(text) or lines.declines(text)
+            case _Offer.SKIP:
+                return (
+                    lines.wants_to_skip(text)
+                    or lines.says_yes(text)
+                    or lines.says_no(text)
+                )
+        return False
 
     @property
     def is_closing(self) -> bool:
@@ -322,13 +383,7 @@ class Orchestrator:
     @property
     def expects_short_reply(self) -> bool:
         """After our own yes or no question, "okay" is a real reply."""
-        return (
-            self._offered_repeat
-            or self._offered_pause
-            or self._offered_end
-            or self._paused
-            or self.is_closing
-        )
+        return self._offer is not None or self._paused or self.is_closing
 
     @property
     def allows_unclear_prompt(self) -> bool:
@@ -339,18 +394,106 @@ class Orchestrator:
             and not self._was_told_unclear
         )
 
+    @property
+    def allows_muted_prompt(self) -> bool:
+        return (
+            self._phase in (_Phase.QUESTION, _Phase.CLOSING)
+            and not self._was_told_muted
+        )
+
     def silence_timeout(self) -> float:
         """Seconds of silence to allow before calling `on_silence`."""
         if self._paused:
             return self._limits.pause_s[min(self._silences, 1)]
-        first, second = self.plan.settings.silence_prompt_s
+        steps = self.plan.settings.silence.as_tuple()
         if self.is_closing:
-            return second
-        if not self._was_prompted:
-            return first
-        # The end counts from the start of the silence, not from the prompt. After a
-        # reply to the prompt, the full time starts again
-        return second - first if self._silences else second
+            return self.plan.settings.silence.offer_repeat_s
+        step = min(self._silence_step, len(steps) - 1)
+        # Every step counts from the start of the silence. After a reply, the full time
+        # starts again
+        return steps[step] - (steps[step - 1] if step and self._silences else 0)
+
+    # Saving and restoring
+
+    def snapshot(self) -> dict[str, Any]:
+        """Everything another process needs to go on. Plain JSON values only."""
+        now = self._clock()
+        topic = None
+        if self._topic is not None:
+            topic = asdict(self._topic)
+            topic["elapsed_s"] = now - topic.pop("started_at")
+            topic["is_root"] = self._topic.question is self._topic.root
+        return {
+            "v": SNAPSHOT_VERSION,
+            "phase": self._phase.value,
+            "floor": self._floor,
+            "introduced": sorted(self._introduced),
+            "elapsed_s": now - self._started_at,
+            "round_index": self._round_index,
+            "round_elapsed_s": now - self._round_started_at,
+            "closing_elapsed_s": now - self._closing_since,
+            # Planned questions that are still to come
+            "pending_items": [item.plan_item_id for item in self._queue],
+            "asked_in_round": self._asked_in_round,
+            "topic": topic,
+            "silence_step": self._silence_step,
+            "abusive_turns": self._abusive_turns,
+            "closing_questions": self._closing_questions,
+            "time_up": self._time_up,
+            "position": self._position,
+            "hints_used": self._hints_used,
+            "dynamic_used": self._dynamic_used,
+            "asked_texts": self._asked_texts,
+            "used_skills": sorted(self._used_skills),
+            "asked_by": self._asked_by,
+            "in_a_row": self._in_a_row,
+            "probed": sorted(self._probed),
+        }
+
+    def restore(self, state: dict[str, Any]) -> None:
+        """Continue from a snapshot. Raises when it does not fit this plan."""
+        if state["v"] != SNAPSHOT_VERSION:
+            raise ValueError("The saved state has another version.")
+        now = self._clock()
+        items = {i.plan_item_id: i for r in self.plan.rounds for i in r.items}
+        floor = state["floor"]
+        if floor not in self._agents:
+            raise ValueError("The saved state has an unknown interviewer.")
+        queue = [items[item_id] for item_id in state["pending_items"]]
+        topic = None
+        if state["topic"] is not None:
+            saved = dict(state["topic"])
+            root = _load_question(saved.pop("root"))
+            question = _load_question(saved.pop("question"))
+            topic = _Topic(
+                root=root,
+                question=root if saved.pop("is_root") else question,
+                started_at=now - saved.pop("elapsed_s"),
+                **saved,
+            )
+        self._phase = _Phase(state["phase"])
+        self._floor = floor
+        self._introduced = set(state["introduced"])
+        self._started_at = now - state["elapsed_s"]
+        self._round_index = state["round_index"]
+        self._round_started_at = now - state["round_elapsed_s"]
+        self._closing_since = now - state["closing_elapsed_s"]
+        self._listening_since = now
+        self._queue = queue
+        self._asked_in_round = state["asked_in_round"]
+        self._topic = topic
+        self._silence_step = state["silence_step"]
+        self._abusive_turns = state["abusive_turns"]
+        self._closing_questions = state["closing_questions"]
+        self._time_up = state["time_up"]
+        self._position = state["position"]
+        self._hints_used = state["hints_used"]
+        self._dynamic_used = state["dynamic_used"]
+        self._asked_texts = list(state["asked_texts"])
+        self._used_skills = set(state["used_skills"])
+        self._asked_by = dict(state["asked_by"])
+        self._in_a_row = state["in_a_row"]
+        self._probed = set(state["probed"])
 
     # What happened
 
@@ -368,21 +511,53 @@ class Orchestrator:
         """The agent finished speaking, so the candidate's time starts."""
         self._listening_since = self._clock()
 
+    def on_recovered(self) -> list[Command]:
+        """Go on after a crash, from the question that was open."""
+        if self._phase is _Phase.NOT_STARTED:
+            return self.start()
+        if self.has_ended:
+            return []
+        self._out = []
+        self._silences = 0
+        self._offer = None
+        self._paused = False
+        if self.is_closing:
+            self._lead(Line.RECOVERED)
+            self._say(Line.CLOSING_QUESTION)
+        elif self._phase is _Phase.WRITING_PROBE:
+            self._lead(Line.RECOVERED)
+            self._leave_items()
+        else:
+            self._lead(Line.RECOVERED)
+            # The same ID again, so a question that was already saved stays one question
+            self._out.append(Ask(self._require_topic().question))
+        return self._flush()
+
+    def on_resumed(self) -> list[Command]:
+        """The candidate ended a pause they asked for on the page."""
+        return self._come_back(Line.RESUMED)
+
+    def on_muted(self) -> list[Command]:
+        """It is their turn, but the microphone is off. Said once for each question."""
+        if self._phase not in (_Phase.QUESTION, _Phase.CLOSING) or self._was_told_muted:
+            return []
+        self._was_told_muted = True
+        self._say(Line.MUTED)
+        return self._flush()
+
     def on_answer(self, text: str, decision: Decision) -> list[Command]:
         if self._phase not in (_Phase.QUESTION, _Phase.CLOSING):
             return []
-        offered_repeat, self._offered_repeat = self._offered_repeat, False
-        offered_pause, self._offered_pause = self._offered_pause, False
-        offered_end, self._offered_end = self._offered_end, False
+        offer, self._offer = self._offer, None
         was_paused, self._paused = self._paused, False
         self._silences = 0
         is_answer = decision.category is Category.ANSWER
 
         if decision.category is Category.ABUSIVE:
             self._on_abuse()
-        elif offered_pause and lines.wants_to_stop(text):
+        elif offer is _Offer.PAUSE and lines.wants_to_stop(text):
             self._pause_until_another_day()
-        elif offered_pause and lines.wants_a_pause(text):
+        elif offer is _Offer.PAUSE and lines.wants_a_pause(text):
             self._paused = True
             self._say(Line.PAUSED)
         elif was_paused and lines.wants_to_stop(text):
@@ -390,39 +565,63 @@ class Orchestrator:
         elif self.is_closing:
             self._on_closing_reply(text, decision)
         elif is_answer and lines.asks_to_end(text):
-            self._on_end_wish(is_confirmed=offered_end)
-        elif is_answer and offered_end and lines.wants_to_go_on(text):
+            self._on_end_wish(is_confirmed=offer is _Offer.END)
+        elif is_answer and offer is _Offer.END and lines.wants_to_go_on(text):
             self._speak(SpeakKind.REPEAT)
-        elif is_answer and offered_end and lines.says_yes(text):
+        elif is_answer and offer is _Offer.END and lines.says_yes(text):
             self._on_end_wish(is_confirmed=True)
-        elif was_paused or offered_pause:
+        elif was_paused or offer is _Offer.PAUSE:
             self._after_pause(text, decision)
-        elif offered_repeat and lines.accepts_repeat(text):
-            self._lead(Line.REPEAT)
-            self._speak(SpeakKind.REPEAT)
-        elif offered_repeat and lines.declines(text):
-            # They want to think, so nothing more is said
+        elif is_answer and offer is not None and self._on_offer_reply(offer, text):
             pass
         elif is_answer:
             self._on_real_answer(text, decision)
         else:
-            self._on_side_turn(decision)
+            self._on_side_turn(text, decision)
         return self._flush()
 
-    def extend_last_answer(self, text: str) -> list[Command]:
-        """The candidate went on talking before hearing what the agent said next."""
+    def _on_offer_reply(self, offer: _Offer, text: str) -> bool:
+        """Whether this was only a short reply to what we offered."""
+        if offer is _Offer.REPEAT and lines.accepts_repeat(text):
+            self._lead(Line.REPEAT)
+            self._speak(SpeakKind.REPEAT)
+        elif offer is _Offer.TIME and lines.says_yes(text):
+            self._say(Line.TIME_GIVEN)
+        elif offer in (_Offer.HINT, _Offer.SKIP) and (
+            lines.wants_to_skip(text) or (offer is _Offer.SKIP and lines.says_yes(text))
+        ):
+            self._move_on()
+        elif offer is _Offer.SKIP and lines.says_no(text):
+            self._say(Line.TIME_GIVEN)
+        else:
+            # "No, I'm just thinking" needs no reply. Anything else is an answer
+            return offer is not _Offer.END and lines.declines(text)
+        return True
+
+    def extend_last_answer(
+        self, text: str, question_id: str | None = None
+    ) -> list[Command]:
+        """The candidate went on talking before hearing what the agent said next.
+
+        With `question_id`, only when that question was the last one.
+        """
         if self._last_answered is None or self._last_answer is None:
+            return []
+        if question_id not in (None, self._last_answered.question_id):
             return []
         self._last_answer = f"{self._last_answer} {text}"
         return [SaveAnswer(self._last_answered.question_id, self._last_answer)]
 
     def on_rejoin(self) -> list[Command]:
         """The candidate is back after losing the connection."""
+        return self._come_back(Line.WELCOME_BACK)
+
+    def _come_back(self, line: Line) -> list[Command]:
         if self._phase not in (_Phase.QUESTION, _Phase.CLOSING):
             return []
         self._silences = 0
-        self._offered_end = False
-        self._lead(Line.WELCOME_BACK)
+        self._offer = None
+        self._lead(line)
         if self.is_closing:
             self._say(Line.CLOSING_QUESTION)
         else:
@@ -442,33 +641,57 @@ class Orchestrator:
         if self._phase not in (_Phase.QUESTION, _Phase.CLOSING):
             return []
         self._silences += 1
-        self._offered_end = False
+        self._offer = None
         if self._paused:
-            if self._silences == 1:
+            if self._silences == 1 and not self.is_out_of_time:
                 self._say(Line.PAUSE_CHECK)
             else:
                 self._pause_until_another_day()
         elif self.is_closing:
             self._say_goodbye()
-        elif not self._was_prompted:
-            self._was_prompted = True
-            self._offered_repeat = True
-            self._say(Line.OFFER_REPEAT)
+        elif self.is_out_of_time:
+            self._move_on()
         else:
-            self._offered_repeat = False
-            self._lead(Line.MOVE_ON)
-            self._finish_topic()
+            step, self._silence_step = self._silence_step, self._silence_step + 1
+            self._on_silence_step(step)
         return self._flush()
+
+    def _on_silence_step(self, step: int) -> None:
+        if step == 0:
+            self._say(Line.TAKE_TIME)
+        elif step == 1:
+            self._offer = _Offer.REPEAT
+            self._say(Line.OFFER_REPEAT)
+        elif step == 2:
+            self._offer = _Offer.TIME
+            self._say(Line.OFFER_TIME)
+        elif step == 3 and self.allows_hint:
+            self._offer = _Offer.HINT
+            self._say(Line.OFFER_HINT)
+        elif step == 3:
+            self._offer = _Offer.SKIP
+            self._say(Line.OFFER_SKIP)
+        else:
+            self._system_event("no_answer", "Moved on after a long silence")
+            self._move_on()
 
     def on_probe_ready(self, text: str | None) -> list[Command]:
         """The probe question, or None when it could not be written."""
         if self._phase is not _Phase.WRITING_PROBE:
             return []
-        if text:
-            question = self._new_question(QuestionSource.PROBE, text)
+        problem = relevance.problem_with(text or "", asked=self._asked_texts)
+        if text and problem is None:
+            self._dynamic_used += 1
+            question = self._new_question(
+                QuestionOrigin.DYNAMIC,
+                text,
+                skill=self._probe_skill,
+                context_ref="job:skill",
+            )
             self._open_topic(question, time_limit_s=None)
         else:
-            self._next_round()
+            self._system_event("question_refused", problem or "empty")
+            self._leave_items()
         return self._flush()
 
     def on_end_requested(
@@ -488,11 +711,8 @@ class Orchestrator:
             text = " ".join([*topic.answer_parts, unsaved_answer])
             self._out.append(SaveAnswer(topic.question.question_id, text))
         self._say(Line.ENDED_BY_CANDIDATE, candidate=self.plan.candidate.first_name)
-        if topic is not None and topic.question is topic.root and not was_asked:
-            if topic.root.plan_item_id is not None:
-                skipped = MarkItem(topic.root.plan_item_id, PlanItemStatus.SKIPPED)
-                self._out.append(skipped)
-            self._topic = None
+        if was_asked and topic and not topic.answer_parts and not unsaved_answer:
+            self._save_unanswered(topic)
         self._end(EndReason.CANDIDATE_ENDED)
         return self._flush()
 
@@ -511,18 +731,10 @@ class Orchestrator:
         self._last_answered = topic.question
         self._out.append(SaveAnswer(topic.question.question_id, self._last_answer))
 
-        wants_follow_up = (
-            decision.action is Action.FOLLOW_UP and decision.follow_up_text is not None
-        )
+        wants_follow_up = decision.action is Action.FOLLOW_UP
         if wants_follow_up and self._is_over_time(topic):
             self._lead(Line.WRAP_UP)
-        elif (
-            wants_follow_up
-            and topic.follow_ups < self._current_round.max_followups
-            and not self._total_time_is_up()
-        ):
-            topic.follow_ups += 1
-            self._ask_follow_up(topic, decision)
+        elif wants_follow_up and self._try_follow_up(topic, decision):
             return
         else:
             # After a refused follow-up, the model's words belong to that follow-up
@@ -530,16 +742,65 @@ class Orchestrator:
             self._lead(Line.ACKNOWLEDGE, by_model=by_model)
         self._finish_topic()
 
-    def _ask_follow_up(self, topic: _Topic, decision: Decision) -> None:
-        assert decision.follow_up_text is not None
+    def _try_follow_up(self, topic: _Topic, decision: Decision) -> bool:
+        """Ask the proposed question when it holds, or the one that a person approved."""
+        if (
+            topic.follow_ups >= self._current_round.max_followups
+            or self._total_time_is_up()
+        ):
+            return False
+        origin = QuestionOrigin(decision.follow_up_kind)
+        text = decision.follow_up_text or ""
+        problem = relevance.problem_with(
+            text, asked=self._asked_texts, allowed=topic.root.text
+        )
+        if problem is None and not self._is_known_skill(decision.skill):
+            problem = "unrelated_skill"
+        if problem is None and origin is QuestionOrigin.DYNAMIC:
+            if self._dynamic_used >= self.plan.settings.max_dynamic_questions:
+                origin = QuestionOrigin.FOLLOW_UP
+            else:
+                self._dynamic_used += 1
+        speaker, by_model = self._follow_up_speaker(decision), True
+        if problem is not None:
+            self._system_event("question_refused", problem)
+            text, topic.approved_follow_up = topic.approved_follow_up, ""
+            if not text:
+                return False
+            origin, speaker, by_model = QuestionOrigin.PREDEFINED, self._floor, False
+        if speaker != self._floor:
+            # The model's words would sound like the first interviewer
+            self._give_floor(speaker, line=Line.CROSS_FOLLOW_UP)
+            by_model = False
+        topic.follow_ups += 1
+        answered = topic.question
         topic.question = self._new_question(
-            QuestionSource.FOLLOW_UP,
-            decision.follow_up_text,
+            origin,
+            text,
             parent=topic.root,
             skill=decision.skill or topic.root.skill,
+            context_ref=f"answer:{answered.question_id}",
         )
         topic.answer_parts = []
-        self._ask(topic.question, by_model=True)
+        self._ask(topic.question, by_model=by_model)
+        return True
+
+    def _follow_up_speaker(self, decision: Decision) -> str:
+        """Another interviewer may ask, when the topic belongs to them."""
+        speaker = decision.speaker_agent_id
+        round_ = self._current_round
+        if speaker is None or speaker not in {
+            round_.lead_agent_id,
+            *round_.panel_agent_ids,
+        }:
+            return self._floor
+        return speaker
+
+    def _is_known_skill(self, skill: str | None) -> bool:
+        known = [skill.name for skill in self.plan.job.skills]
+        known += [item.skill for round_ in self.plan.rounds for item in round_.items]
+        known += [name for agent in self.plan.agents for name in agent.focus_skills]
+        return relevance.is_known_skill(skill, known)
 
     def _is_over_time(self, topic: _Topic) -> bool:
         now = self._clock()
@@ -551,24 +812,73 @@ class Orchestrator:
 
     # Guardrails: answer the candidate, then stay on the same question
 
-    def _on_side_turn(self, decision: Decision) -> None:
+    def _on_side_turn(self, text: str, decision: Decision) -> None:
         topic = self._require_topic()
-        topic.side_turns += 1
         category = decision.category
+        if category is Category.OTHER_LANGUAGE:
+            self._on_other_language(topic, text)
+            return
+        topic.side_turns += 1
         if topic.side_turns > self._limits.max_side_turns:
             self._guardrail_event(category, "Moved on after too many side turns")
-            self._lead(Line.MOVE_ON)
-            self._finish_topic()
+            self._move_on()
         elif category is Category.CLARIFICATION:
             self._guardrail_event(category)
             lead = self._lines.pick(Line.REPEAT)
             self._speak(SpeakKind.REPHRASE, f"{lead} {topic.question.text}")
-        elif category is Category.ANSWER_REQUEST and self._may_nudge(topic):
-            topic.nudged = True
-            self._guardrail_event(category, "Nudge given")
-            self._speak(SpeakKind.NUDGE, self._lines.pick(Line.ANSWER_REQUEST))
+        elif category is Category.CANDIDATE_QUESTION:
+            self._guardrail_event(category)
+            self._answer_candidate(decision.addressed_agent_id)
+        elif category is Category.ANSWER_REQUEST:
+            self._on_hint_request(topic)
         else:
             self._policy_reply(decision)
+
+    def _on_hint_request(self, topic: _Topic) -> None:
+        if self._may_hint(topic):
+            # Counted before it is said, so that a crash cannot give one for free
+            topic.hints += 1
+            self._hints_used += 1
+            detail = f"{self._hints_used} of {self.plan.settings.hints.per_interview}"
+            self._out.append(LogEvent(EventType.HINT, "hint_given", detail))
+            self._speak(SpeakKind.HINT, self._lines.pick(Line.ANSWER_REQUEST))
+            return
+        self._guardrail_event(Category.ANSWER_REQUEST, "No hint left")
+        if topic.hints:
+            self._offer = _Offer.SKIP
+            self._say(Line.NO_HINT_LEFT)
+        else:
+            self._say(Line.ANSWER_REQUEST)
+
+    def _on_other_language(self, topic: _Topic, text: str) -> None:
+        """Ask for English again. After that the words are kept, and people decide."""
+        if topic.language_tries < self.plan.settings.language_retries:
+            topic.language_tries += 1
+            self._language_event("asked_for_english")
+            self._say(Line.ENGLISH_PLEASE)
+            return
+        self._language_event("kept_not_english")
+        topic.answer_parts.append(text)
+        kept = " ".join(topic.answer_parts)
+        self._out.append(SaveAnswer(topic.question.question_id, kept))
+        self._lead(Line.MOVE_ON)
+        self._finish_topic()
+
+    def _language_event(self, category: str) -> None:
+        self._out.append(LogEvent(EventType.LANGUAGE, category))
+
+    def _answer_candidate(self, addressed_id: str | None) -> None:
+        """A permitted question. The interviewer they asked answers it."""
+        asking = self._floor
+        if addressed_id in self._agents and addressed_id != asking:
+            self._give_floor(addressed_id, line=None)
+        fallback = self._lines.pick(Line.HIRING_TEAM_KNOWS)
+        self._speak(SpeakKind.CANDIDATE_ANSWER, fallback)
+        self._give_floor(asking, line=None)
+
+    def _move_on(self) -> None:
+        self._lead(Line.MOVE_ON)
+        self._finish_topic()
 
     def _policy_reply(self, decision: Decision) -> None:
         category = decision.category
@@ -577,14 +887,14 @@ class Orchestrator:
             self._cross_agent_reply(decision.addressed_agent_id)
         else:
             if category is Category.DISTRESS:
-                self._offered_pause = True
+                self._offer = _Offer.PAUSE
             self._say(lines.POLICY_LINES[category])
 
-    def _may_nudge(self, topic: _Topic) -> bool:
+    def _may_hint(self, topic: _Topic) -> bool:
+        limits = self.plan.settings.hints
         return (
-            self.plan.mode is Mode.PRACTICE
-            and self.plan.settings.hint_policy is HintPolicy.ONE_NUDGE
-            and not topic.nudged
+            topic.hints < limits.per_question
+            and self._hints_used < limits.per_interview
         )
 
     def _cross_agent_reply(self, addressed_id: str | None) -> None:
@@ -597,9 +907,9 @@ class Orchestrator:
         ):
             self._say(Line.CROSS_AGENT_SELF)
         else:
-            self._give_floor(addressed_id, announce=False)
+            self._give_floor(addressed_id, line=None)
             self._say(Line.CROSS_AGENT)
-            self._give_floor(asking, announce=False)
+            self._give_floor(asking, line=None)
 
     def _on_abuse(self) -> None:
         self._abusive_turns += 1
@@ -622,7 +932,7 @@ class Orchestrator:
         elif decision.category is Category.ANSWER:
             self._speak(SpeakKind.REPEAT)
         else:
-            self._on_side_turn(decision)
+            self._on_side_turn(text, decision)
 
     def _on_end_wish(self, *, is_confirmed: bool) -> None:
         """Speech can be misheard, and an ended interview cannot be opened again."""
@@ -631,7 +941,7 @@ class Orchestrator:
             self._say(Line.ENDED_BY_CANDIDATE, candidate=name)
             self._end(EndReason.CANDIDATE_ENDED)
         else:
-            self._offered_end = True
+            self._offer = _Offer.END
             self._say(Line.CONFIRM_END)
 
     def _pause_until_another_day(self) -> None:
@@ -643,14 +953,17 @@ class Orchestrator:
     def _open_closing(self) -> None:
         self._phase = _Phase.CLOSING
         self._topic = None
+        self._closing_since = self._clock()
         self._silences = 0
         self._was_told_unclear = False
+        self._was_told_muted = False
         self._say(Line.TIME_UP_CLOSING if self._time_up else Line.CLOSING_QUESTION)
 
     def _on_closing_reply(self, text: str, decision: Decision) -> None:
         is_policy = decision.category not in (
             Category.ANSWER,
             Category.CLARIFICATION,
+            Category.CANDIDATE_QUESTION,
             Category.OFF_TOPIC,
         )
         is_done = lines.has_no_question(text) or lines.asks_to_end(text)
@@ -658,8 +971,14 @@ class Orchestrator:
             self._say_goodbye()
             return
         self._closing_questions += 1
-        if self._closing_questions > self._limits.max_closing_questions:
+        if (
+            self._closing_questions > self._limits.max_closing_questions
+            or self.is_out_of_time
+        ):
             self._say_goodbye()
+        elif decision.category is Category.OTHER_LANGUAGE:
+            self._language_event("asked_for_english")
+            self._say(Line.ENGLISH_PLEASE)
         elif is_policy:
             self._policy_reply(decision)
         else:
@@ -672,9 +991,7 @@ class Orchestrator:
         self._end(EndReason.TIME_UP if self._time_up else EndReason.COMPLETED)
 
     def _end(self, reason: EndReason) -> None:
-        if self._topic is not None:
-            self._mark_asked(self._topic)
-            self._topic = None
+        self._topic = None
         self._skip_remaining_items()
         self._phase = _Phase.ENDED
         self._out.append(End.because(reason))
@@ -696,11 +1013,11 @@ class Orchestrator:
             self._open_closing()
             return
         round_ = self._current_round
-        self._queue = sorted(round_.items, key=lambda i: (not i.is_mandatory, i.ord))
+        self._queue = sorted(round_.items, key=lambda item: item.ord)
         if round_.type is RoundType.CODING:
             detail = f"Round {round_.ord}: {round_.name}"
             self._system_event("coding_round_skipped", detail)
-            self._skip_queue()
+            self._queue = []
             self._next_round()
             return
         self._round_started_at = self._clock()
@@ -725,52 +1042,124 @@ class Orchestrator:
         ):
             self._leave_items()
             return
-        item = self._queue.pop(0)
+        item = self._choose_item()
+        self._queue.remove(item)
         self._asked_in_round += 1
-        self._give_floor(self._asker_for(item))
+        asker = self._asker_for(item)
+        self._in_a_row = self._in_a_row + 1 if asker == self._floor else 1
+        self._asked_by[asker] = self._asked_by.get(asker, 0) + 1
+        self._give_floor(asker)
         question = self._new_question(
-            QuestionSource(item.source.value),
+            QuestionOrigin.PREDEFINED,
             item.text,
             item=item,
             skill=item.skill,
+            context_ref=f"plan:{item.source.value}",
         )
-        self._open_topic(question, item.time_limit_s)
+        self._open_topic(question, item.time_limit_s, item.follow_up)
+
+    def _choose_item(self) -> PlanItem:
+        """The planned question that fits best now.
+
+        Mandatory ones come first, so that time can only run out on the others. Then one
+        about something the candidate just mentioned. An interviewer asks at most two in
+        a row, and then the one who asked least goes on.
+        """
+        if self._position == 0:
+            # The first question opens the interview, so its place is on purpose
+            return min(self._queue, key=lambda i: (not i.is_mandatory, i.ord))
+        answer = (self._last_answer or "").casefold()
+
+        def order(item: PlanItem) -> tuple[bool, bool, bool, int, int]:
+            asker = self._asker_for(item)
+            is_current = asker == self._floor
+            stays = self._in_a_row < 2
+            return (
+                not item.is_mandatory,
+                item.skill.casefold() not in answer,
+                is_current is not stays,
+                self._asked_by.get(asker, 0),
+                item.ord,
+            )
+
+        return min(self._queue, key=order)
 
     def _leave_items(self) -> None:
         missed = [item for item in self._queue if item.is_mandatory]
         if missed:
             detail = f"{len(missed)} in round {self._current_round.ord}"
             self._system_event("mandatory_items_skipped", detail)
-        self._skip_queue()
-        topics = self._current_round.probe_topics
-        if topics and self._round_time_left() >= self._limits.probe_min_s:
-            self._give_floor(self._current_round.lead_agent_id)
+        self._queue = []
+        skill = self._next_probe_skill()
+        if skill is not None and self._round_time_left() >= self._limits.probe_min_s:
+            self._probed.add(skill)
+            self._give_floor(self._owner_of(skill))
             self._phase = _Phase.WRITING_PROBE
-            self._out.append(MakeProbe(topics[0]))
+            self._probe_skill = skill
+            self._out.append(MakeProbe(self._describe_probe(skill)))
         else:
             self._next_round()
 
-    def _asker_for(self, item: PlanItem) -> str:
-        skill = item.skill.casefold()
-        for agent_id in self._current_round.panel_agent_ids:
-            focus = {s.casefold() for s in self._agents[agent_id].focus_skills}
-            if skill in focus:
-                return agent_id
-        return self._current_round.lead_agent_id
+    def _next_probe_skill(self) -> str | None:
+        """A skill of the job that no question touched yet."""
+        if self._dynamic_used >= self.plan.settings.max_dynamic_questions:
+            return None
+        coming = {item.skill.casefold() for item in self._queue}
+        for skill in self._current_round.probe_topics:
+            name = skill.casefold()
+            if skill not in self._probed and name not in self._used_skills | coming:
+                return skill
+        return None
 
-    def _open_topic(self, question: Question, time_limit_s: float | None) -> None:
+    def _describe_probe(self, skill: str) -> str:
+        """For the model. A skill the resume does not show is never called claimed."""
+        claimed = {s.name.casefold() for s in self.plan.job.skills if s.is_claimed}
+        source = (
+            "in the resume" if skill.casefold() in claimed else "needed for the job"
+        )
+        return f"{skill} ({source}). The job: {self.plan.job.title}"
+
+    def _asker_for(self, item: PlanItem) -> str:
+        return item.agent_id or self._owner_of(item.skill)
+
+    def _owner_of(self, skill: str) -> str:
+        round_ = self._current_round
+        for agent_id in round_.panel_agent_ids:
+            focus = {s.casefold() for s in self._agents[agent_id].focus_skills}
+            if skill.casefold() in focus:
+                return agent_id
+        technical = (RoleType.TECHNICAL, RoleType.DOMAIN_EXPERT)
+        known = {s.name.casefold() for s in self.plan.job.skills}
+        if skill.casefold() in known:
+            for agent_id in round_.panel_agent_ids:
+                if self._agents[agent_id].role_type in technical:
+                    return agent_id
+        return round_.lead_agent_id
+
+    def _open_topic(
+        self, question: Question, time_limit_s: float | None, follow_up: str = ""
+    ) -> None:
         self._phase = _Phase.QUESTION
-        self._topic = _Topic(question, question, self._clock(), time_limit_s)
+        self._topic = _Topic(
+            question,
+            question,
+            self._clock(),
+            time_limit_s,
+            approved_follow_up=follow_up,
+        )
         self._ask(question)
 
     def _finish_topic(self) -> None:
         topic = self._require_topic()
-        self._mark_asked(topic)
+        if not topic.answer_parts:
+            self._save_unanswered(topic)
         self._topic = None
-        if topic.root.source is QuestionSource.PROBE:
-            self._next_round()
-        else:
-            self._next_item()
+        # Without questions left, this leads to a new question or to the next round
+        self._next_item()
+
+    def _save_unanswered(self, topic: _Topic) -> None:
+        question_id = topic.question.question_id
+        self._out.append(SaveAnswer(question_id, "", AnswerStatus.UNANSWERED))
 
     def _round_time_left(self) -> float:
         elapsed = self._clock() - self._round_started_at
@@ -784,33 +1173,41 @@ class Orchestrator:
 
     def _new_question(
         self,
-        source: QuestionSource,
+        origin: QuestionOrigin,
         text: str,
         *,
         item: PlanItem | None = None,
         parent: Question | None = None,
         skill: str | None = None,
+        context_ref: str = "",
     ) -> Question:
+        position, self._position = self._position, self._position + 1
+        self._asked_texts.append(text)
+        if skill:
+            self._used_skills.add(skill.casefold())
         return Question(
             question_id=self._new_id(),
             round_id=self._current_round.round_id,
             agent_id=self._floor,
-            source=source,
+            origin=origin,
             text=text,
+            position=position,
             plan_item_id=item.plan_item_id if item else None,
             parent_question_id=parent.question_id if parent else None,
             skill=skill,
-            difficulty=item.difficulty if item else None,
+            context_ref=context_ref,
+            is_practical=item is not None and item.kind is ItemKind.PRACTICAL,
         )
 
     def _ask(self, question: Question, *, by_model: bool = False) -> None:
         """The only way any question is asked, so every one is recorded."""
         self._silences = 0
         self._was_told_unclear = False
-        self._was_prompted = False
+        self._was_told_muted = False
+        self._silence_step = 0
         self._out.append(Ask(question, by_model))
 
-    def _give_floor(self, agent_id: str, *, announce: bool = True) -> None:
+    def _give_floor(self, agent_id: str, *, line: Line | None = Line.HAND_OFF) -> None:
         if agent_id == self._floor:
             return
         agent = self._agents[agent_id]
@@ -820,8 +1217,9 @@ class Orchestrator:
             "agent": agent.display_name,
             "label": lines.ROLE_LABELS[agent.role_type],
         }
-        line = Line.HAND_BACK if met else Line.HAND_OFF
-        text = self._lines.pick(line, **names) if announce else None
+        if line is Line.HAND_OFF and met:
+            line = Line.HAND_BACK
+        text = self._lines.pick(line, **names) if line else None
         self._out.append(HandOff(agent_id, text))
         self._floor = agent_id
         if not met:
@@ -850,20 +1248,13 @@ class Orchestrator:
     def _system_event(self, category: str, detail: str) -> None:
         self._out.append(LogEvent(EventType.SYSTEM, category, detail))
 
-    def _mark_asked(self, topic: _Topic) -> None:
-        if topic.root.plan_item_id is not None:
-            self._out.append(MarkItem(topic.root.plan_item_id, PlanItemStatus.ASKED))
-
-    def _skip_queue(self) -> None:
-        for item in self._queue:
-            self._out.append(MarkItem(item.plan_item_id, PlanItemStatus.SKIPPED))
-        self._queue = []
-
     def _skip_remaining_items(self) -> None:
-        self._skip_queue()
+        missed = [item for item in self._queue if item.is_mandatory]
         for round_ in self.plan.rounds[self._round_index + 1 :]:
-            self._queue = sorted(round_.items, key=lambda item: item.ord)
-            self._skip_queue()
+            missed += [item for item in round_.items if item.is_mandatory]
+        if missed:
+            self._system_event("mandatory_items_skipped", f"{len(missed)} in total")
+        self._queue = []
         self._round_index = len(self.plan.rounds)
 
     def _require_topic(self) -> _Topic:
@@ -874,3 +1265,7 @@ class Orchestrator:
     def _flush(self) -> list[Command]:
         out, self._out = self._out, []
         return out
+
+
+def _load_question(values: dict[str, Any]) -> Question:
+    return Question(**{**values, "origin": QuestionOrigin(values["origin"])})

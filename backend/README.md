@@ -22,6 +22,8 @@ uvicorn src.main:app --reload
 
 ## Live interview voice agent
 
+The full guide to the workflow, processes and settings is [voice interviews](docs/backend/logic/voice-interviews.md). Where this page differs, that guide is right.
+
 The agent joins a LiveKit room, speaks with the candidate as two or three interviewers, and saves every question, answer and turn. The agreement with the other parts of Verviq is the [live interview contract](docs/verviq-live-interview-contract.md).
 
 ### How it works
@@ -55,7 +57,7 @@ The agent is a separate process in `voice_agent/`. It never opens the database, 
 | `main.py`, `config.py`, `contract.py` | Process, settings, and the models of the contract |
 
 - All interviewers share one session and one audio track, so a handover needs no reconnection.
-- Records go through a queue and are retried, so a slow backend never delays speech. What cannot be sent is kept in `.interview-records/<interview_id>.unsent.jsonl`.
+- Records go through a queue and are retried, so a slow backend never delays speech. What cannot be sent is kept in a journal in `.interview-records/` and sent later.
 - `.interview-records/` holds candidate answers. Git ignores it. Delete it when you no longer need it.
 
 ### Settings
@@ -70,7 +72,6 @@ Put them in `.env`. `.env.example` lists all of them.
 | `BACKEND_INTERNAL_URL` | Where the agent finds the API |
 | `PLAN_SOURCE` | `http` (default), or `fixture` to use the sample plan for every interview |
 | `RECORDER` | `http` (default), or `local` to write only to `.interview-records/` |
-| `DEBUG` | `true` adds `POST /api/v1/dev/voice-session`, which needs no login. Keep it `false` on every shared server |
 
 ### Run it
 
@@ -88,10 +89,11 @@ python -m voice_agent.main console
 
 ```bash
 python -m voice_agent.main dev
-uvicorn src.main:app --reload           # second terminal, with DEBUG=true
+uvicorn src.main:app --reload           # second terminal
+python -m scripts.worker                # third terminal: recordings, assessments, no-shows
 ```
 
-The page then calls `POST /api/v1/dev/voice-session`: without an `interview_id` for the sample interview, or with the ID of an interview in the database. See the [frontend guide](docs/frontend/integrations/2026-12-25-live-interview-initial.md).
+The candidate then opens an invitation link. There is no development endpoint without a login any more. See the [frontend guide](docs/frontend/integrations/2026-12-25-voice-interview-initial.md).
 
 The sample interview is always saved to `.interview-records/`, never to the database.
 
@@ -131,7 +133,7 @@ The report compares the run with the targets: a reply within 1.0 s (median) and 
 **Tuning.** These use paid services:
 
 ```bash
-python -m voice_agent.compare_models    # speed and red-team set, gpt-5.4-mini against gpt-5.6-luna
+python -m voice_agent.compare_models    # does not match the current agent yet
 python -m voice_agent.tune_turns        # which Flux settings cut off people who pause
 ```
 
@@ -145,7 +147,7 @@ python -m voice_agent.tune_turns        # which Flux settings cut off people who
 | `NOISE_LIMIT_S` | How long steady noise can keep the silence timer from running |
 | `UNCLEAR_SPEECH_S` | Sound without a word for this long makes the agent say that it cannot hear the candidate clearly, once per question. `0` turns it off |
 
-The silence timings are in the live plan (`silence_prompt_s`). The agent offers once per question to repeat it, and moves on after the second silence.
+The silence steps are in the live plan. See the full guide.
 
 ### Deploy to LiveKit Cloud
 
@@ -181,7 +183,7 @@ python -m voice_agent.report agent.log
 
 ### Known limits
 
-- If the agent process stops in the middle of an interview and the candidate rejoins, the interview starts from the beginning.
-- Coding rounds are skipped.
+- If the agent process stops in the middle of an interview, another agent goes on from the last checkpoint.
+- `compare_models.py` and most files in `tests/` were written for the older agent and do not match the current code yet.
 - Speech recognition is English only, so Hinglish can be written down wrongly.
 - The Docker image runs only the API. The agent needs its own process and is not deployed yet.

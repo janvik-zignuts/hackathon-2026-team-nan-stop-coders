@@ -1,7 +1,6 @@
 """Records when things happen in an interview, to find out where the time goes.
 
-It holds times, counts and labels only, never what anyone said. Read it with
-`python -m voice_agent.report`.
+It holds times, counts and labels only, never what anyone said.
 """
 
 import json

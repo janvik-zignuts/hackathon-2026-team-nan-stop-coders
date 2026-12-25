@@ -1,0 +1,356 @@
+import csv
+import io
+import re
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from src.attempts.constants import AttemptState
+from src.campaigns.constants import StepKind
+from src.campaigns.models import CampaignSkill, CampaignStep
+from src.candidates.constants import FINAL_STAGES, Stage
+from src.candidates.models import Application
+from src.reports.constants import (
+    STEP_NAMES,
+    ActionCode,
+    ActionOwner,
+    ScoreStatus,
+)
+from src.reports.schemas import NextAction, ScoreSummary, SkillScore, StepScore
+
+RUNNING_STATES = frozenset({AttemptState.OPEN, AttemptState.DROPPED})
+FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+
+
+@dataclass
+class SkillTally:
+    """The marks of one try for one skill, added up."""
+
+    skill_id: str
+    answers: int
+    marked: int
+    # Sums over the marked answers. The weight is the marks of a test question, or the
+    # share of the skill in an interview
+    weighted_sum: int
+    weight: int
+    plain_sum: int
+
+
+@dataclass
+class AttemptFacts:
+    id: str
+    step_id: str
+    number: int
+    state: str
+
+
+@dataclass
+class ApplicationFacts:
+    """Everything the score and the next action of one application depend on."""
+
+    # Oldest first
+    attempts: list[AttemptFacts] = field(default_factory=list)
+    # By attempt, finished ones only
+    tallies: dict[str, list[SkillTally]] = field(default_factory=dict)
+    warnings_to_check: int = 0
+    help_waiting: int = 0
+    window_ends_at: datetime | None = None
+    new_time_requested: bool = False
+    second_tries: set[str] = field(default_factory=set)
+    left_out: set[str] = field(default_factory=set)
+
+    def counted(self, step_id: str) -> AttemptFacts | None:
+        """The latest finished try of a step."""
+        finished = [
+            attempt
+            for attempt in self.attempts
+            if attempt.step_id == step_id and attempt.state == AttemptState.SUBMITTED
+        ]
+        return max(finished, key=lambda attempt: attempt.number, default=None)
+
+    def is_running(self, step_id: str) -> bool:
+        return any(
+            attempt.step_id == step_id and attempt.state in RUNNING_STATES
+            for attempt in self.attempts
+        )
+
+    @property
+    def has_finished_step(self) -> bool:
+        return any(attempt.state == AttemptState.SUBMITTED for attempt in self.attempts)
+
+    def answers_to_mark(self, step_id: str) -> int:
+        attempt = self.counted(step_id)
+        if attempt is None:
+            return 0
+        return sum(t.answers - t.marked for t in self.tallies.get(attempt.id, []))
+
+
+@dataclass
+class ApplicationOverview:
+    score: ScoreSummary
+    warnings_to_check: int
+    next_action: NextAction
+    next_step: CampaignStep | None
+    current_step: CampaignStep | None
+    # The same without help requests, which are private between the candidate and HR
+    interviewer_action: NextAction
+    facts: ApplicationFacts
+
+
+# Scores
+
+
+def round_ratio(numerator: int, denominator: int) -> int:
+    """Divide and round to a whole number, half up, without floating point errors."""
+    return (2 * numerator + denominator) // (2 * denominator)
+
+
+def weighted_average(pairs: Iterable[tuple[int, int]]) -> int | None:
+    """Average of (value, weight). A plain average when every weight is 0."""
+    values = list(pairs)
+    if not values:
+        return None
+    weight = sum(share for _, share in values)
+    if weight == 0:
+        return round_ratio(sum(value for value, _ in values), len(values))
+    return round_ratio(sum(value * share for value, share in values), weight)
+
+
+def average_tallies(tallies: Sequence[SkillTally]) -> int | None:
+    """Average mark, or None without answers or while one has no mark."""
+    answers = sum(tally.answers for tally in tallies)
+    if answers == 0 or any(tally.marked < tally.answers for tally in tallies):
+        return None
+    weight = sum(tally.weight for tally in tallies)
+    if weight == 0:
+        return round_ratio(sum(tally.plain_sum for tally in tallies), answers)
+    return round_ratio(sum(tally.weighted_sum for tally in tallies), weight)
+
+
+def calculate_score(
+    facts: ApplicationFacts,
+    steps: Sequence[CampaignStep],
+    skills: Sequence[CampaignSkill],
+) -> ScoreSummary:
+    active = [step for step in steps if step.id not in facts.left_out]
+    results: list[StepScore] = []
+    counted_tallies: list[SkillTally] = []
+    has_started = False
+    for step in active:
+        attempt = facts.counted(step.id)
+        score = None
+        if attempt is not None:
+            has_started = True
+            tallies = facts.tallies.get(attempt.id, [])
+            counted_tallies.extend(tallies)
+            score = average_tallies(tallies)
+        results.append(
+            StepScore(
+                step_id=step.id,
+                kind=StepKind(step.kind),
+                score=score,
+                below_pass_mark=score is not None and score < step.pass_mark,
+            )
+        )
+
+    scored = [
+        (result.score, step.weight)
+        for result, step in zip(results, active, strict=True)
+        if result.score is not None
+    ]
+    if not has_started:
+        status, total = ScoreStatus.NOT_STARTED, None
+    elif len(scored) < len(active):
+        # Never a partial total
+        status, total = ScoreStatus.INCOMPLETE, None
+    else:
+        status, total = ScoreStatus.COMPLETE, weighted_average(scored)
+
+    return ScoreSummary(
+        status=status,
+        total=total,
+        steps=results,
+        skills=[
+            SkillScore(
+                skill_id=skill.id,
+                name=skill.name,
+                score=average_tallies(
+                    [tally for tally in counted_tallies if tally.skill_id == skill.id]
+                ),
+            )
+            for skill in skills
+        ],
+        below_pass_mark=[
+            result.kind.value for result in results if result.below_pass_mark
+        ],
+    )
+
+
+def to_level(score: int | None) -> int | None:
+    """A score on the 1 to 5 scale of the teammates' ratings."""
+    if score is None:
+        return None
+    return min(5, max(1, round_ratio(score, 20)))
+
+
+# Next action
+
+
+def find_current_step(
+    application: Application, steps: Sequence[CampaignStep]
+) -> CampaignStep | None:
+    return next((step for step in steps if step.kind == application.stage), None)
+
+
+def find_next_step(
+    application: Application, facts: ApplicationFacts, steps: Sequence[CampaignStep]
+) -> CampaignStep | None:
+    """The step that moving forward opens: not finished and not left out."""
+    if application.stage in FINAL_STAGES:
+        return None
+    current = find_current_step(application, steps)
+    if current is None and application.stage != Stage.APPLIED:
+        return None
+    return next(
+        (
+            step
+            for step in sorted(steps, key=lambda step: step.position)
+            if (current is None or step.position > current.position)
+            and step.id not in facts.left_out
+            and facts.counted(step.id) is None
+        ),
+        None,
+    )
+
+
+def needs_interview_time(
+    application: Application, facts: ApplicationFacts, steps: Sequence[CampaignStep]
+) -> bool:
+    """Whether the candidate still has to join the interview, so its time matters."""
+    if application.stage != Stage.INTERVIEW or application.withdrawn_at is not None:
+        return False
+    step = find_current_step(application, steps)
+    if step is None or step.id in facts.left_out or facts.is_running(step.id):
+        return False
+    return facts.counted(step.id) is None or step.id in facts.second_tries
+
+
+def is_time_missed(
+    application: Application,
+    facts: ApplicationFacts,
+    steps: Sequence[CampaignStep],
+    now: datetime,
+) -> bool:
+    step = find_current_step(application, steps)
+    # They did join, and the team chooses how to go on
+    has_stopped = step is not None and any(
+        attempt.step_id == step.id and attempt.state == AttemptState.NEEDS_TEAM
+        for attempt in facts.attempts
+    )
+    return (
+        facts.window_ends_at is not None
+        and facts.window_ends_at < now
+        and not has_stopped
+        and needs_interview_time(application, facts, steps)
+    )
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
+
+
+def choose_next_action(
+    application: Application,
+    facts: ApplicationFacts,
+    steps: Sequence[CampaignStep],
+    now: datetime,
+    *,
+    with_help_requests: bool = True,
+) -> NextAction:
+    """The first line that is true decides. The order is part of the rules."""
+    active = [step for step in steps if step.id not in facts.left_out]
+    active_ids = {step.id for step in active}
+    current = find_current_step(application, active)
+
+    def team(code: ActionCode, text: str) -> NextAction:
+        return NextAction(code=code, text=text, who=ActionOwner.TEAM)
+
+    def candidate(code: ActionCode, text: str) -> NextAction:
+        return NextAction(code=code, text=text, who=ActionOwner.CANDIDATE)
+
+    if application.withdrawn_at is not None:
+        return NextAction(
+            code=ActionCode.WITHDRAWN,
+            text="Personal data removed",
+            who=ActionOwner.NOBODY,
+        )
+    if application.stage in FINAL_STAGES:
+        return NextAction(
+            code=ActionCode.DECIDED, text="Decided", who=ActionOwner.NOBODY
+        )
+    if with_help_requests and facts.help_waiting:
+        return team(ActionCode.ANSWER_REQUEST, "Answer a request")
+    if any(
+        attempt.state == AttemptState.NEEDS_TEAM and attempt.step_id in active_ids
+        for attempt in facts.attempts
+    ):
+        return team(ActionCode.SESSION_STOPPED, "Session stopped. Choose what happens")
+    needs_time = needs_interview_time(application, facts, steps)
+    # A request from before a finished interview needs no answer any more
+    if facts.new_time_requested and needs_time:
+        return team(ActionCode.NEW_TIME_REQUESTED, "Asked for another time")
+    for step in active:
+        if step.id in facts.second_tries:
+            return candidate(
+                ActionCode.SECOND_TRY_OPEN,
+                f"Waiting for the {STEP_NAMES[step.kind]} (second try)",
+            )
+    if application.stage == Stage.APPLIED:
+        return team(ActionCode.REVIEW_APPLICATION, "Review and move forward")
+    if is_time_missed(application, facts, steps, now):
+        return team(ActionCode.MISSED_TIME, "Missed the time. Offer a new one")
+    if needs_time and facts.window_ends_at is None:
+        return team(ActionCode.SET_INTERVIEW_TIME, "Set an interview time")
+    if current is not None:
+        name = STEP_NAMES[current.kind]
+        if facts.is_running(current.id):
+            return candidate(ActionCode.STEP_RUNNING, f"Taking the {name}")
+        if facts.counted(current.id) is None:
+            return candidate(ActionCode.STEP_WAITING, f"Waiting for the {name}")
+    if facts.warnings_to_check:
+        return team(
+            ActionCode.CHECK_WARNINGS,
+            f"Check {_count(facts.warnings_to_check, 'warning')}",
+        )
+    to_mark = sum(facts.answers_to_mark(step.id) for step in active)
+    if to_mark:
+        return team(ActionCode.MARK_ANSWERS, f"Mark {_count(to_mark, 'answer')}")
+    if find_next_step(application, facts, steps) is not None:
+        return team(ActionCode.NEXT_STEP, "Decide on the next step")
+    return team(ActionCode.FINAL_DECISION, "Make the final decision")
+
+
+# Text
+
+
+def label_action(action: str) -> str:
+    """`application.answers_opened` becomes `Answers opened`."""
+    return action.rpartition(".")[2].replace("_", " ").capitalize()
+
+
+def _safe_cell(value: object) -> str:
+    text = "" if value is None else str(value)
+    return f"'{text}" if text.startswith(FORMULA_STARTS) else text
+
+
+def write_csv(columns: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([_safe_cell(column) for column in columns])
+    writer.writerows([_safe_cell(value) for value in row] for row in rows)
+    return output.getvalue()
+
+
+def export_filename(campaign_name: str, day: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", campaign_name.lower()).strip("-") or "campaign"
+    return f"{slug[:60]}-results-{day}.csv"

@@ -4,7 +4,7 @@ import asyncio
 import logging
 import re
 import time
-import uuid
+from collections import deque
 from collections.abc import AsyncIterable, AsyncIterator, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,24 +14,34 @@ from typing import Any, Protocol
 from livekit.agents import NOT_GIVEN, AgentSession, llm
 from livekit.agents.voice import SpeechHandle
 
-from voice_agent.agents import CandidateTurn, InterviewerAgent
+from voice_agent.agents import (
+    CandidateTurn,
+    InterviewerAgent,
+    describe_approved_info,
+)
 from voice_agent.contract import (
     Action,
-    AnswerUpdate,
+    AnswerRecord,
     Category,
+    Channel,
+    ChatPayload,
+    ChatRecord,
+    CheckpointRecord,
+    CompleteRecord,
     Decision,
     EndReason,
-    EventCreate,
+    ErrorRecord,
+    EventRecord,
     EventType,
-    InterviewComplete,
     LatencySummary,
     LivePlan,
     PlanAgent,
-    PlanItemUpdate,
-    QuestionCreate,
+    QuestionRecord,
+    RoomEventType,
     Speaker,
-    TurnCreate,
+    TurnRecord,
 )
+from voice_agent.errors import describe_error
 from voice_agent.guardrails import (
     Blocked,
     PreCheck,
@@ -40,7 +50,9 @@ from voice_agent.guardrails import (
     is_sound,
     pre_check,
 )
-from voice_agent.lines import Line
+from voice_agent.ids import new_id, utc_now
+from voice_agent.language import is_surely_not_english
+from voice_agent.lines import Line, says_yes
 from voice_agent.orchestrator import (
     Ask,
     Command,
@@ -49,7 +61,6 @@ from voice_agent.orchestrator import (
     Lead,
     LogEvent,
     MakeProbe,
-    MarkItem,
     Orchestrator,
     Question,
     SaveAnswer,
@@ -58,6 +69,7 @@ from voice_agent.orchestrator import (
     SpeakKind,
 )
 from voice_agent.recorder import Recorder
+from voice_agent.screen import ScreenReader
 from voice_agent.timeline import Timeline
 from voice_agent.turn_call import (
     Turn,
@@ -83,6 +95,19 @@ VOICE_CHECK_S = 5.0
 # In a longer reply, words such as "I was so stressed" are part of the story, so the
 # model has to judge them
 LOCAL_CHECK_MAX_WORDS = 25
+# Before we say that the microphone is off
+MUTED_REMINDER_S = 5.0
+# "Typing" ends by itself when the page stops repeating it
+TYPING_LIMIT_S = 10.0
+# With a shared screen, people work before they talk
+SHARING_FACTOR = 2
+# Silence that is still allowed when the time is over
+LAST_SILENCE_S = 15.0
+TIMER_EVERY_S = 10.0
+CHAT_PER_MINUTE = 20
+# How often one process goes on after an unexpected error
+MAX_RECOVERIES = 3
+HINT_WISH = "Yes, please give me a hint."
 
 
 class Publisher(Protocol):
@@ -92,26 +117,31 @@ class Publisher(Protocol):
 
     async def ended(self, reason: EndReason) -> None: ...
 
+    async def send(self, type_: RoomEventType, payload: dict[str, Any]) -> None: ...
+
 
 class PausableClock:
-    """Time that stops while the candidate is disconnected."""
+    """Time that stops while the candidate is disconnected or has paused."""
 
     def __init__(self) -> None:
         self._stopped_for = 0.0
-        self._paused_at: float | None = None
+        self._paused_at = 0.0
+        self._reasons: set[str] = set()
 
     def __call__(self) -> float:
-        now = self._paused_at if self._paused_at is not None else time.monotonic()
+        now = self._paused_at if self._reasons else time.monotonic()
         return now - self._stopped_for
 
-    def pause(self) -> None:
-        if self._paused_at is None:
+    def pause(self, reason: str) -> None:
+        if not self._reasons:
             self._paused_at = time.monotonic()
+        self._reasons.add(reason)
 
-    def resume(self) -> None:
-        if self._paused_at is not None:
-            self._stopped_for += time.monotonic() - self._paused_at
-            self._paused_at = None
+    def resume(self, reason: str) -> None:
+        if reason in self._reasons:
+            self._reasons.remove(reason)
+            if not self._reasons:
+                self._stopped_for += time.monotonic() - self._paused_at
 
 
 class LatencyMeter:
@@ -153,9 +183,15 @@ class _Signal(Enum):
     SILENCE = auto()
     UNCLEAR = auto()
     REJOINED = auto()
+    RESUMED = auto()
+    MUTED = auto()
 
 
 class _CandidateLeftError(Exception):
+    pass
+
+
+class _PauseLimitError(Exception):
     pass
 
 
@@ -180,8 +216,10 @@ class InterviewRunner:
         rejoin_timeout_s: float,
         timeline: Timeline | None = None,
         unclear_speech_s: float = 0,
+        saved: dict[str, Any] | None = None,
     ) -> None:
         self._plan = plan
+        self._approved_info = describe_approved_info(plan)
         self._flow = flow
         self._clock = clock
         self._caller = caller
@@ -217,6 +255,26 @@ class InterviewRunner:
         self._present.set()
         self._rejoined = False
         self._completed = False
+        self._is_recovery = saved is not None
+        self._checkpoints = 0
+
+        # What the candidate does besides speaking
+        self._muted_since: float | None = None
+        self._typing_until = 0.0
+        self._is_sharing = False
+        self._chat_ids: set[str] = set()
+        self._asked_ids: set[str] = set()
+        self._chat_times: deque[float] = deque(maxlen=CHAT_PER_MINUTE)
+        self._channel = Channel.VOICE
+        self._running = asyncio.Event()
+        self._running.set()
+        self._pause_started_at = 0.0
+        self._pause_used_s = 0.0
+        self._was_resumed = False
+        # Reads the shared screen, when that is set up
+        self.screen: ScreenReader | None = None
+        self._screen_text: str | None = None
+        self._recording = "off"
         self._end_requested = asyncio.Event()
         self._speech: SpeechHandle | None = None
         # An answer whose decision is not ready yet
@@ -232,6 +290,13 @@ class InterviewRunner:
         self._is_executing = False
         self._probes: dict[str, asyncio.Task[str | None]] = {}
         self._background: set[asyncio.Task[Any]] = set()
+        if saved is not None:
+            self._seq = saved["seq"]
+            self._pause_used_s = saved["pause_used_s"]
+            self._last_asked_id = saved["last_asked_id"]
+            if self._last_asked_id is not None:
+                self._asked_ids.add(self._last_asked_id)
+            self._history = [Turn(who, text) for who, text in saved["history"]]
 
     def attach(
         self, session: AgentSession[None], agents: dict[str, InterviewerAgent]
@@ -245,6 +310,9 @@ class InterviewRunner:
     # What happens in the room. These never block
 
     def on_candidate_turn(self, turn: CandidateTurn) -> None:
+        if not self._running.is_set():
+            # What they say during a pause is private, so it is not written down
+            return
         self._latency.turn_ended()
         self._is_turn_open = False
         self._last_words_at = time.monotonic()
@@ -256,6 +324,169 @@ class InterviewRunner:
             Speaker.CANDIDATE, None, turn.text, False, turn.started_at, turn.ended_at
         )
         self._turns.put_nowait(turn)
+
+    def on_chat(self, message_id: str, payload: ChatPayload) -> None:
+        """A typed message. It is an answer like a spoken one."""
+        if self._completed or self._flow.has_ended:
+            return
+        if message_id in self._chat_ids:
+            # The page did not get the receipt, so it sent the message again
+            self._send(RoomEventType.CHAT_SAVED, {"message_id": message_id})
+            return
+        now = time.monotonic()
+        is_full = len(self._chat_times) == CHAT_PER_MINUTE
+        if is_full and now - self._chat_times[0] < 60:
+            warning = {"code": "chat_limit", "message_id": message_id}
+            self._send(RoomEventType.WARNING, warning)
+            return
+        self._chat_times.append(now)
+        self._chat_ids.add(message_id)
+        self._typing_until = 0.0
+        # The page knows for which question they wrote. The next one can be open already
+        is_known = payload.question_id in self._asked_ids
+        question_id = payload.question_id if is_known else self._last_asked_id
+        self._recorder.add(
+            ChatRecord(
+                record_id=message_id,
+                at=utc_now(),
+                sender=Speaker.CANDIDATE,
+                question_id=question_id,
+                text=payload.text,
+                is_code=payload.is_code,
+            )
+        )
+        self._send(RoomEventType.CHAT_SAVED, {"message_id": message_id})
+        self._history.append(Turn(Speaker.CANDIDATE.value, payload.text))
+        self._read_screen()
+        sent_at = time.time()
+        self._turns.put_nowait(
+            CandidateTurn(payload.text, sent_at, sent_at, Channel.CHAT, question_id)
+        )
+
+    def on_typing(self, is_typing: bool) -> None:
+        self._typing_until = time.monotonic() + TYPING_LIMIT_S if is_typing else 0.0
+
+    def on_microphone(self, is_on: bool) -> None:
+        """From the track itself, so the page cannot be wrong about it."""
+        if is_on == (self._muted_since is None):
+            return
+        self._muted_since = None if is_on else self._clock()
+        if not self._running.is_set():
+            # The page mutes them during a pause
+            return
+        self._record_event(EventType.CONTROL, "unmuted" if is_on else "muted")
+
+    def on_sharing(self, is_sharing: bool) -> None:
+        if is_sharing == self._is_sharing:
+            return
+        self._is_sharing = is_sharing
+        if not is_sharing:
+            self._screen_text = None
+        name = "screen_share_started" if is_sharing else "screen_share_stopped"
+        self._record_event(EventType.CONTROL, name)
+
+    def on_screen_read(self, text: str, question_id: str | None) -> None:
+        question = self._flow.current_question
+        if question is not None and question.question_id == question_id:
+            self._screen_text = text
+        self._record_event(EventType.EVIDENCE, "screen", text, question_id=question_id)
+
+    def _read_screen(self) -> None:
+        question = self._flow.current_question
+        if self.screen is not None and self._is_sharing and question is not None:
+            self.screen.read(question.question_id, question.text)
+
+    def on_pause(self, reason: str) -> None:
+        """Stop the time and the conversation, until the page asks to go on."""
+        if self._completed or self._flow.has_ended or not self._running.is_set():
+            return
+        left_s = self._pause_left_s
+        if left_s < 1:
+            self._send(RoomEventType.WARNING, {"code": "no_pause_left"})
+            return
+        self._running.clear()
+        self._pause_started_at = time.monotonic()
+        self._clock.pause("paused")
+        self._latency.cancel()
+        if self._speech is not None:
+            self._speech.interrupt(force=True)
+        self._record_event(EventType.CONTROL, "paused", reason)
+        self._send(RoomEventType.PAUSED, {"reason": reason, "left_s": round(left_s)})
+
+    def on_resume(self) -> None:
+        if self._running.is_set():
+            return
+        self._pause_used_s += time.monotonic() - self._pause_started_at
+        self._was_resumed = True
+        self._clock.resume("paused")
+        if self._session is not None:
+            self._session.clear_user_turn()
+        self._running.set()
+        self._record_event(EventType.CONTROL, "resumed")
+        self._send(RoomEventType.RESUMED, {"left_s": round(self._pause_left_s)})
+
+    @property
+    def is_sharing(self) -> bool:
+        return self._is_sharing
+
+    @property
+    def _pause_left_s(self) -> float:
+        used = self._pause_used_s
+        if not self._running.is_set():
+            used += time.monotonic() - self._pause_started_at
+        return max(0.0, self._plan.settings.max_pause_s - used)
+
+    def on_recording(self, state: str) -> bool:
+        """Whether this is news."""
+        changed, self._recording = state != self._recording, state
+        return changed
+
+    def on_ready(self) -> None:
+        """The page joined or was loaded again, so it needs the whole state."""
+        question = self._flow.current_question
+        agent = self._flow.current_agent
+        was_asked = question is not None and question.question_id == self._last_asked_id
+        self._send(
+            RoomEventType.STATE,
+            {
+                "phase": "closing" if self._flow.is_closing else "question",
+                "agent_id": agent.agent_id,
+                "display_name": agent.display_name,
+                "role_type": agent.role_type.value,
+                "question": _describe(question) if question and was_asked else None,
+                "is_recording": self._recording == "active",
+                **self._describe_time(),
+            },
+        )
+
+    def _describe_time(self) -> dict[str, Any]:
+        return {
+            "time_left_s": round(self._flow.time_left_s),
+            "is_paused": not self._running.is_set(),
+            "pause_left_s": round(self._pause_left_s),
+        }
+
+    async def _keep_page_informed(self) -> None:
+        while True:
+            await self._publisher.send(RoomEventType.TIMER, self._describe_time())
+            await asyncio.sleep(TIMER_EVERY_S)
+
+    def _send(self, type_: RoomEventType, payload: dict[str, Any]) -> None:
+        self._run_in_background(self._publisher.send(type_, payload))
+
+    def on_error(
+        self, exc: BaseException, component: str, operation: str, *, is_recovered: bool
+    ) -> None:
+        self._recorder.add(
+            describe_error(
+                exc,
+                component=component,
+                operation=operation,
+                is_recovered=is_recovered,
+                agent_id=self._flow.current_agent.agent_id,
+                question_id=self._last_asked_id,
+            )
+        )
 
     def on_words(self, text: str) -> None:
         self._last_words_at = time.monotonic()
@@ -271,6 +502,7 @@ class InterviewRunner:
         self._turn_closed_at = None
         self._last_words_at = time.monotonic()
         self._caller.keep_connected()
+        self._read_screen()
 
     def on_turn_ended(self) -> None:
         # LiveKit delivers the turn a moment later, unless it had too few words
@@ -314,14 +546,14 @@ class InterviewRunner:
     def on_candidate_left(self) -> None:
         if self._present.is_set() and not self._completed:
             self._present.clear()
-            self._clock.pause()
+            self._clock.pause("away")
             if not self._end_requested.is_set():
                 self._record_event(EventType.SYSTEM, "candidate_disconnected", "")
 
     def on_candidate_joined(self) -> None:
         if not self._present.is_set() and not self._completed:
             self._present.set()
-            self._clock.resume()
+            self._clock.resume("away")
             self._rejoined = True
             self._record_event(EventType.SYSTEM, "candidate_rejoined", "")
 
@@ -341,26 +573,72 @@ class InterviewRunner:
 
     async def run(self) -> None:
         """Run to the end. The interview is always completed, even after an error."""
+        problems = 0
         try:
             await self._publisher.speaker(self._flow.current_agent)
             self._run_in_background(self._keep_voices_open())
-            commands = self._flow.start()
+            commands = (
+                self._flow.on_recovered() if self._is_recovery else self._flow.start()
+            )
+            self._run_in_background(self._keep_page_informed())
             self._caller.warm_up(self._turn_input("Hello."))
-            await self._execute(commands)
-            while not self._flow.has_ended:
-                if self._end_requested.is_set():
-                    commands = await self._farewell()
-                else:
-                    commands = await self._next_commands()
-                await self._execute(commands)
+            while True:
+                try:
+                    await self._talk(commands)
+                    return
+                except (_CandidateLeftError, _PauseLimitError):
+                    raise
+                except Exception as exc:
+                    problems += 1
+                    logger.exception("The conversation failed")
+                    can_go_on = problems <= MAX_RECOVERIES and not self._flow.has_ended
+                    self.on_error(exc, "agent", "conversation", is_recovered=can_go_on)
+                    if not can_go_on:
+                        await self.stop(EndReason.ERROR)
+                        return
+                    await asyncio.sleep(problems)
+                    commands = await self._recover()
         except _CandidateLeftError:
             await self.stop(EndReason.CANDIDATE_LEFT)
-        except Exception:
+        except _PauseLimitError:
+            await self.stop(EndReason.PAUSE_LIMIT)
+        except Exception as exc:
             logger.exception("The interview failed")
+            self.on_error(exc, "agent", "interview", is_recovered=False)
             await self.stop(EndReason.ERROR)
         finally:
             for task in [*self._background, *self._probes.values()]:
                 task.cancel()
+
+    async def _talk(self, commands: Sequence[Command]) -> None:
+        await self._execute(commands)
+        while not self._flow.has_ended:
+            if self._end_requested.is_set():
+                commands = await self._farewell()
+            else:
+                commands = await self._next_commands()
+            await self._execute(commands)
+
+    async def _recover(self) -> list[Command]:
+        """Leave nothing half done, and ask the open question again."""
+        self._call = self._early_call = None
+        self._lead = ""
+        self._is_executing = False
+        self._unheard = None
+        self._undecided = None
+        commands = self._flow.on_recovered()
+        agent_id = self._flow.current_agent.agent_id
+        if self._agent is not None and self._agent.persona.agent_id != agent_id:
+            await self._hand_off(agent_id)
+        return commands
+
+    @property
+    def is_completed(self) -> bool:
+        return self._completed
+
+    def abandon(self) -> None:
+        """Say and save nothing more, because another process goes on from here."""
+        self._completed = True
 
     def _run_in_background(self, work: Coroutine[Any, Any, None]) -> None:
         task = asyncio.create_task(work)
@@ -377,6 +655,8 @@ class InterviewRunner:
 
     async def stop(self, reason: EndReason) -> None:
         """End without speaking. Does nothing when the interview is already complete."""
+        if self._completed:
+            return
         await self._execute(self._flow.abort(reason))
         if not self._completed:
             # The flow had ended, but its last commands did not all run
@@ -393,9 +673,25 @@ class InterviewRunner:
         if event is _Signal.UNCLEAR:
             self._timeline.mark("unclear_speech")
             return self._flow.on_unclear_speech()
-        if event is _Signal.REJOINED:
-            return self._flow.on_rejoin()
+        if event is _Signal.REJOINED or event is _Signal.RESUMED:
+            # Both say the whole question again
+            self._unheard = None
+            if event is _Signal.REJOINED:
+                return self._flow.on_rejoin()
+            return self._flow.on_resumed()
+        if event is _Signal.MUTED:
+            self._timeline.mark("muted_reminder")
+            return self._flow.on_muted()
         assert isinstance(event, CandidateTurn)
+        question = self._flow.current_question
+        if (
+            event.question_id is not None
+            and question is not None
+            and event.question_id != question.question_id
+        ):
+            # Written for an earlier question, so it does not answer this one
+            return self._flow.extend_last_answer(event.text, event.question_id)
+        self._channel = event.channel
         if self._unheard is not None:
             await self._ask_unheard(self._unheard, event.text)
             return []
@@ -455,7 +751,8 @@ class InterviewRunner:
             ending.cancel()
 
     async def _next_event(self) -> CandidateTurn | _Signal | None:
-        quiet_since = checked_at = self._clock()
+        quiet_since = checked_at = busy_at = self._clock()
+        busy_s = 0.0
         words_at = self._new_words_at
         unclear_s = 0.0
         while not self._is_cut_short:
@@ -465,7 +762,12 @@ class InterviewRunner:
                 pass
             if self._is_cut_short:
                 break
-            await self._wait_until_present()
+            await self._wait_until_running()
+            if self._is_cut_short:
+                break
+            if self._was_resumed:
+                self._was_resumed = self._rejoined = False
+                return _Signal.RESUMED
             if self._rejoined:
                 self._rejoined = False
                 return _Signal.REJOINED
@@ -482,12 +784,32 @@ class InterviewRunner:
             ):
                 return _Signal.UNCLEAR
             if self._is_candidate_talking():
-                quiet_since = self._clock()
-            elif self._clock() - quiet_since >= self._flow.silence_timeout():
+                quiet_since = busy_at = now
+                busy_s = 0.0
+                continue
+            quiet_s = now - quiet_since
+            if self._flow.is_out_of_time and quiet_s >= LAST_SILENCE_S:
+                return _Signal.SILENCE
+            if self._muted_since is not None or self._is_typing():
+                # They cannot be heard, or they are working. That is not silence
+                since = max(quiet_since, self._muted_since or now)
+                if (
+                    self._flow.allows_muted_prompt
+                    and self._muted_since is not None
+                    and not self._is_typing()
+                    and now - since >= MUTED_REMINDER_S
+                ):
+                    return _Signal.MUTED
+                busy_s += now - busy_at
+            busy_at = now
+            limit_s = self._flow.silence_timeout() * (
+                SHARING_FACTOR if self._is_sharing else 1
+            )
+            if quiet_s - busy_s >= limit_s:
                 self._timeline.mark(
                     "silence",
-                    waited_s=round(self._clock() - quiet_since, 1),
-                    limit_s=self._flow.silence_timeout(),
+                    waited_s=round(quiet_s - busy_s, 1),
+                    limit_s=limit_s,
                     since_words_s=round(time.monotonic() - self._last_words_at, 1)
                     if self._last_words_at
                     else None,
@@ -541,7 +863,8 @@ class InterviewRunner:
                 source = "fallback"
                 timed_out = not call.is_decided
                 call = None
-                decision = fallback_decision(text, self._plan.agents)
+                decision = fallback_decision(self._model_reply(text), self._plan.agents)
+                self._record_turn_failure(timed_out)
         else:
             self._drop_early_call("local")
         self._latency.decision_timeouts += timed_out
@@ -559,12 +882,21 @@ class InterviewRunner:
         return decision, call
 
     def _decide_locally(self, text: str) -> Decision | None:
+        if self._model_reply(text) != text:
+            return None
         match = self._local_match(text)
         if match is not None:
             return simple_decision(match.category, match.addressed_agent_id)
         if self._flow.needs_no_decision(text):
             return simple_decision()
+        if is_surely_not_english(text):
+            return simple_decision(Category.OTHER_LANGUAGE)
         return None
+
+    def _model_reply(self, text: str) -> str:
+        """After we offered a hint, a plain "yes" says nothing to the model."""
+        wants_hint = self._flow.was_offered_hint and says_yes(text)
+        return HINT_WISH if wants_hint else text
 
     def _local_match(self, text: str) -> PreCheck | None:
         if len(text.split()) > LOCAL_CHECK_MAX_WORDS:
@@ -573,9 +905,9 @@ class InterviewRunner:
         if (
             match is not None
             and match.category is Category.ANSWER_REQUEST
-            and self._flow.allows_nudge
+            and self._flow.allows_hint
         ):
-            # Only the model can write a nudge
+            # Only the model can write a hint
             return None
         return match
 
@@ -587,10 +919,9 @@ class InterviewRunner:
         if call is None:
             return None
         question = self._flow.current_question
-        if (
-            _plain(call.data.reply) != _plain(text)
-            or call.data.question != (question.text if question else None)
-        ):
+        if _plain(call.data.reply) != _plain(
+            self._model_reply(text)
+        ) or call.data.question != (question.text if question else None):
             self._drop_early_call("changed")
             return None
         self._early_call = None
@@ -635,15 +966,18 @@ class InterviewRunner:
         assert self._agent is not None
         question = self._flow.current_question
         return TurnInput(
-            reply=reply,
+            reply=self._model_reply(reply),
             question=question.text if question else None,
             skill=question.skill if question else None,
-            next_question=self._flow.next_planned_question(),
+            next_question=self._flow.next_planned_question(reply),
             follow_ups_used=self._flow.follow_ups_used,
             allows_follow_up=self._flow.allows_follow_up,
-            allows_nudge=self._flow.allows_nudge,
+            allows_hint=self._flow.allows_hint,
             is_closing=self._flow.is_closing,
-            company_info=self._plan.company_blurb,
+            approved_info=self._approved_info,
+            is_practical=question is not None and question.is_practical,
+            is_sharing=self._is_sharing,
+            shared_screen=self._screen_text,
             agents=self._plan.agents,
             asking_agent_id=self._flow.current_agent.agent_id,
             instructions=self._agents[self._flow.current_agent.agent_id].persona_text,
@@ -667,14 +1001,20 @@ class InterviewRunner:
             self._is_executing = is_nested
             if not is_nested:
                 self._call = None
+        if not is_nested and commands:
+            self._checkpoint()
         self._prepare_probe()
 
     async def _execute_all(self, commands: Sequence[Command]) -> None:
+        is_saved = False
         for position, command in enumerate(commands):
+            if not is_saved and isinstance(command, _SPEAKING):
+                # Before we speak, because that takes long and can break off
+                is_saved = True
+                self._checkpoint()
             spoken = await self._execute_one(command)
             has_more_speech = any(
-                isinstance(later, Say | Lead | Ask | Speak | HandOff | MakeProbe)
-                for later in commands[position + 1 :]
+                isinstance(later, _SPEAKING) for later in commands[position + 1 :]
             )
             if (
                 spoken is not None
@@ -688,9 +1028,7 @@ class InterviewRunner:
 
     async def _execute_one(self, command: Command) -> _Spoken | None:
         # Records still have to be sent, but nothing new is said or asked
-        if self._is_cut_short and isinstance(
-            command, Say | Lead | Ask | Speak | HandOff | MakeProbe
-        ):
+        if self._is_cut_short and isinstance(command, _SPEAKING):
             return None
         match command:
             case Say(text, Line.UNCLEAR_SPEECH):
@@ -703,21 +1041,27 @@ class InterviewRunner:
                 self._lead += f"{await self._lead_text(command)} "
             case Ask(question, by_model):
                 self._last_asked_id = question.question_id
-                self._timeline.mark("ask", source=question.source.value)
-                self._recorder.question(
-                    QuestionCreate(
-                        question_id=question.question_id,
+                self._asked_ids.add(question.question_id)
+                self._screen_text = None
+                self._timeline.mark("ask", source=question.origin.value)
+                self._recorder.add(
+                    QuestionRecord(
+                        record_id=question.question_id,
+                        at=utc_now(),
+                        position=question.position,
                         round_id=question.round_id,
                         agent_id=question.agent_id,
                         plan_item_id=question.plan_item_id,
                         parent_question_id=question.parent_question_id,
-                        source=question.source,
+                        origin=question.origin,
                         text=question.text,
                         skill=question.skill,
-                        difficulty=question.difficulty,
-                        asked_at=utc_now(),
+                        context_ref=question.context_ref,
                     )
                 )
+                self._send(RoomEventType.QUESTION_STARTED, _describe(question))
+                if question.is_practical:
+                    self._post_in_chat(question)
                 return await self._ask_aloud(question, by_model=by_model)
             case Speak(kind, question, fallback):
                 self._timeline.mark("speak", kind=kind.value)
@@ -735,16 +1079,88 @@ class InterviewRunner:
                 probe = await self._unless_ending(self._probe(topic))
                 if not self._is_cut_short:
                     await self._execute(self._flow.on_probe_ready(probe))
-            case SaveAnswer(question_id, text):
-                update = AnswerUpdate(answer_text=text, answered_at=utc_now())
-                self._recorder.answer(question_id, update)
-            case MarkItem(item_id, status):
-                self._recorder.plan_item(item_id, PlanItemUpdate(status=status))
+            case SaveAnswer(question_id, text, status):
+                self._recorder.add(
+                    AnswerRecord(
+                        record_id=new_id(),
+                        at=utc_now(),
+                        question_id=question_id,
+                        text=text,
+                        status=status,
+                        channel=self._channel,
+                    )
+                )
+                self._send(
+                    RoomEventType.QUESTION_COMPLETED,
+                    {"question_id": question_id, "status": status.value},
+                )
             case LogEvent(type_, category, detail):
                 self._record_event(type_, category, detail)
             case End():
                 await self._complete(command)
         return None
+
+    def _checkpoint(self) -> None:
+        """Save where we are. Another process can go on from here after a crash."""
+        if self._completed or self._flow.has_ended:
+            return
+        self._checkpoints += 1
+        self._recorder.add(
+            CheckpointRecord(
+                record_id=new_id(),
+                at=utc_now(),
+                sequence=self._checkpoints,
+                state={
+                    "flow": self._flow.snapshot(),
+                    "runner": {
+                        "seq": self._seq,
+                        "pause_used_s": self._pause_used_s,
+                        "last_asked_id": self._last_asked_id,
+                        "history": [
+                            [turn.speaker, turn.text]
+                            for turn in self._history[-RECENT_TURNS:]
+                        ],
+                    },
+                },
+            )
+        )
+
+    def _post_in_chat(self, question: Question) -> None:
+        """A practical question can be read again and answered in writing."""
+        message_id = new_id()
+        self._recorder.add(
+            ChatRecord(
+                record_id=message_id,
+                at=utc_now(),
+                sender=Speaker.AGENT,
+                agent_id=question.agent_id,
+                question_id=question.question_id,
+                text=question.text,
+            )
+        )
+        self._send(
+            RoomEventType.CHAT_MESSAGE,
+            {
+                "message_id": message_id,
+                "agent_id": question.agent_id,
+                "question_id": question.question_id,
+                "text": question.text,
+                "is_code": False,
+            },
+        )
+
+    def _record_turn_failure(self, timed_out: bool) -> None:
+        self._recorder.add(
+            ErrorRecord(
+                record_id=new_id(),
+                at=utc_now(),
+                component="llm",
+                operation="turn",
+                error_type="Timeout" if timed_out else "TurnCallFailed",
+                question_id=self._last_asked_id,
+                is_recovered=True,
+            )
+        )
 
     async def _hand_off(self, agent_id: str) -> None:
         assert self._session is not None
@@ -763,11 +1179,12 @@ class InterviewRunner:
             return
         self._completed = True
         summary = self._latency.summary()
-        self._recorder.complete(
-            InterviewComplete(
+        self._recorder.add(
+            CompleteRecord(
+                record_id=new_id(),
+                at=utc_now(),
                 status=end.status,
                 end_reason=end.reason,
-                ended_at=utc_now(),
                 latency_summary=summary,
             )
         )
@@ -788,7 +1205,9 @@ class InterviewRunner:
             self._timeline.mark("fixed_acknowledgement")
         return lead.text
 
-    async def _ask_aloud(self, question: Question, *, by_model: bool = False) -> _Spoken:
+    async def _ask_aloud(
+        self, question: Question, *, by_model: bool = False
+    ) -> _Spoken:
         self._unheard = None
         if by_model:
             spoken = await self._say_model_words(question.text, allowed=question.text)
@@ -816,8 +1235,8 @@ class InterviewRunner:
         if self._end_requested.is_set():
             # They may have closed the page after pressing End
             return self._flow.has_ended and self._present.is_set()
-        await self._wait_until_present()
-        return True
+        await self._wait_until_running()
+        return not self._end_requested.is_set()
 
     async def _say(
         self, text: str | AsyncIterable[str], *, waits: bool = True
@@ -830,7 +1249,7 @@ class InterviewRunner:
         self._timeline.mark("speech", kind="fixed" if is_fixed else "model")
         return await self._play(
             self._session.say(
-                f"{lead}{text}".strip() if is_fixed else text,
+                f"{lead}{text}".strip() if is_fixed else _with_lead(lead, text),
                 allow_interruptions=NOT_GIVEN if waits else False,
             )
         )
@@ -872,6 +1291,9 @@ class InterviewRunner:
         self._speech = None
         assert self._agent is not None
         self._agent.voice_was_used()
+        if not handle.interrupted:
+            # Whatever we said, it was said after they came back
+            self._was_resumed = False
         texts: list[str] = []
         for item in handle.chat_items:
             if not isinstance(item, llm.ChatMessage) or item.role != "assistant":
@@ -909,6 +1331,19 @@ class InterviewRunner:
         except TimeoutError:
             raise _CandidateLeftError from None
 
+    async def _wait_until_running(self) -> None:
+        await self._wait_until_present()
+        while not self._running.is_set() and not self._end_requested.is_set():
+            if self._pause_left_s <= 0:
+                raise _PauseLimitError
+            try:
+                await asyncio.wait_for(self._running.wait(), POLL_S)
+            except TimeoutError:
+                await self._wait_until_present()
+
+    def _is_typing(self) -> bool:
+        return time.monotonic() < self._typing_until
+
     # Records
 
     def _record_turn(
@@ -921,12 +1356,14 @@ class InterviewRunner:
         ended_at: float,
     ) -> None:
         self._history.append(Turn(speaker.value, text))
-        self._recorder.turn(
-            TurnCreate(
-                turn_id=new_id(),
+        self._recorder.add(
+            TurnRecord(
+                record_id=new_id(),
+                at=utc_now(),
                 seq=self._seq,
                 speaker=speaker,
                 agent_id=agent_id,
+                question_id=self._last_asked_id,
                 text=text,
                 interrupted=interrupted,
                 started_at=datetime.fromtimestamp(started_at, UTC),
@@ -935,20 +1372,53 @@ class InterviewRunner:
         )
         self._seq += 1
 
-    def _record_event(self, type_: EventType, category: str, detail: str) -> None:
-        self._recorder.event(
-            EventCreate(
-                event_id=new_id(),
+    def _record_event(
+        self,
+        type_: EventType,
+        category: str,
+        detail: str = "",
+        *,
+        question_id: str | None = None,
+    ) -> None:
+        self._recorder.add(
+            EventRecord(
+                record_id=new_id(),
+                at=utc_now(),
                 type=type_,
                 category=category,
                 detail=detail,
-                at=utc_now(),
+                question_id=question_id or self._last_asked_id,
             )
         )
 
 
+_SPEAKING = (Say, Lead, Ask, Speak, HandOff, MakeProbe)
+
+
+def _describe(question: Question) -> dict[str, Any]:
+    """For the page. A total is left out, because follow-ups change it."""
+    return {
+        "question_id": question.question_id,
+        "number": question.position + 1,
+        "agent_id": question.agent_id,
+        "text": question.text,
+        "is_practical": question.is_practical,
+    }
+
+
+async def _with_lead(lead: str, text: AsyncIterable[str]) -> AsyncIterator[str]:
+    if lead:
+        yield lead
+    async for part in text:
+        yield part
+
+
 _SILENCE_ACTIONS = {
+    Line.TAKE_TIME: "encourage",
     Line.OFFER_REPEAT: "offer to repeat",
+    Line.OFFER_TIME: "offer more time",
+    Line.OFFER_HINT: "offer a hint",
+    Line.OFFER_SKIP: "offer to skip",
     Line.MOVE_ON: "move on",
     Line.PAUSE_CHECK: "check on pause",
 }
@@ -969,15 +1439,3 @@ def _contains_start(spoken: str, question: str) -> bool:
     """Whether at least the first half of the question was audible."""
     words = _plain(question).split()
     return " ".join(words[: max(1, len(words) // 2)]) in _plain(spoken)
-
-
-def new_id() -> str:
-    return str(uuid.uuid4())
-
-
-def utc_now() -> datetime:
-    return datetime.now(UTC)
-
-
-def create_flow(plan: LivePlan, clock: PausableClock) -> Orchestrator:
-    return Orchestrator(plan, clock=clock, new_id=new_id)
