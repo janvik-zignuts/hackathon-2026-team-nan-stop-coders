@@ -22,7 +22,6 @@ export function ProblemSection({ problemId }: { problemId: string }) {
   return (
     <>
       <PageHeader
-        backLink={{ href: '/templates/coding', label: 'Back to coding problems' }}
         title="Edit a problem"
         description={data && getDescription(data)}
       />

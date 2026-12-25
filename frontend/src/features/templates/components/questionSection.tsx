@@ -18,7 +18,6 @@ export function QuestionSection({ questionId }: { questionId: string }) {
   return (
     <>
       <PageHeader
-        backLink={{ href: '/templates', label: 'Back to the template' }}
         title="Edit a question"
         description={template && `${template.jobTitle} template, interview round.`}
       />

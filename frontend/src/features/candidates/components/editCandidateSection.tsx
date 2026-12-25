@@ -47,7 +47,6 @@ export function EditCandidateSection({ candidateId }: { candidateId: string }) {
   return (
     <>
       <PageHeader
-        backLink={{ href: profileHref, label: 'Back to the profile' }}
         title="Edit candidate details"
         description={candidate.data && `${candidate.data.name}. ${formatAdded(candidate.data)}.`}
       />

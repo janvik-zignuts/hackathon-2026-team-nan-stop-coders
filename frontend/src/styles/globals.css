@@ -450,6 +450,11 @@
     @apply bg-background text-foreground;
   }
 
+  /* Keeps focused and linked-to content clear of the app's sticky header. */
+  html:has([data-app-header]) {
+    scroll-padding-top: 5.5rem;
+  }
+
   h1,
   h2,
   h3 {

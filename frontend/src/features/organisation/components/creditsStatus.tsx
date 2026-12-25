@@ -22,7 +22,7 @@ export function CreditsSummary() {
   );
 }
 
-/** Credits in the phone's top bar. */
+/** Credits in the header on phones. */
 export function CreditsBadge() {
   const { data } = useOrganisationOverview();
   if (!data) return null;

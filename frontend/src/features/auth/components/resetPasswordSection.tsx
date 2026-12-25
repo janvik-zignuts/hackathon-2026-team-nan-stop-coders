@@ -4,47 +4,61 @@ import { CircleCheckIcon, UnlinkIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 
+import { BackButton } from '@/components/layout/backButton';
 import { Note } from '@/components/note';
-import { TextLink } from '@/components/textLink';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/lib/auth/useAuth';
 import { useHashParam } from '@/lib/hooks/useHashParam';
 import { LOGIN_PATHS } from '@/lib/rbac/routes';
 
+import { BACK_TO_HOME } from '../paths';
 import { AuthHeader } from './authHeader';
+import { AuthLayout } from './authLayout';
 import { AuthStatus } from './authStatus';
 import { ResetPasswordForm } from './resetPasswordForm';
 
 /** Reads the token from the address (`/reset-password#token=…`). */
 export function ResetPasswordSection() {
   const token = useHashParam('token');
-  // Not known until the page runs in the browser.
-  if (token === undefined) return null;
-  if (!token) return <LinkRefused />;
-  // The key starts over when another link is opened in the same tab.
-  return <ResetPassword key={token} token={token} />;
-}
-
-function ResetPassword({ token }: { token: string }) {
   const { session } = useAuth();
-  const [result, setResult] = useState<'saved' | 'refused' | null>(null);
-
-  if (result === 'refused') return <LinkRefused />;
-  if (result === 'saved') return <PasswordSaved />;
+  // Kept with its token, so that it starts over when another link is opened in the same tab.
+  const [outcome, setOutcome] = useState<{ token: string; result: 'saved' | 'refused' } | null>(null);
+  const result = outcome && outcome.token === token ? outcome.result : null;
+  const isFormShown = !!token && !result;
+  // A signed-in person would be sent on from the login page, so their way back is home.
+  const back = session ? BACK_TO_HOME : { href: LOGIN_PATHS.organisation, label: 'Back to log in' };
 
   return (
-    <>
-      <AuthHeader title="Choose a new password" />
-      {session && (
-        <div role="status">
-          <Note>
-            You are signed in as {session.user.name} ({session.user.email}). Saving a new password logs you out on this
-            browser.
-          </Note>
-        </div>
+    <AuthLayout
+      headline="Back to your account in a minute"
+      text="We send a link to your work email. Nobody at Verviq AI can see your password."
+      back={isFormShown ? <BackButton {...back} /> : undefined}
+    >
+      {/* The token is not known until the page runs in the browser. */}
+      {token === undefined ? null : result === 'saved' ? (
+        <PasswordSaved />
+      ) : !token || result === 'refused' ? (
+        <LinkRefused />
+      ) : (
+        <>
+          <AuthHeader title="Choose a new password" />
+          {session && (
+            <div role="status">
+              <Note>
+                You are signed in as {session.user.name} ({session.user.email}). Saving a new password logs you out on
+                this browser.
+              </Note>
+            </div>
+          )}
+          <ResetPasswordForm
+            key={token}
+            token={token}
+            onSaved={() => setOutcome({ token, result: 'saved' })}
+            onLinkRefused={() => setOutcome({ token, result: 'refused' })}
+          />
+        </>
       )}
-      <ResetPasswordForm token={token} onSaved={() => setResult('saved')} onLinkRefused={() => setResult('refused')} />
-    </>
+    </AuthLayout>
   );
 }
 
@@ -59,9 +73,6 @@ function PasswordSaved() {
       <Button nativeButton={false} render={<a href={LOGIN_PATHS.organisation} />}>
         Log in
       </Button>
-      <p className="text-muted-foreground">
-        Super admin? <TextLink href={LOGIN_PATHS.super_admin}>Log in here</TextLink>
-      </p>
     </AuthStatus>
   );
 }

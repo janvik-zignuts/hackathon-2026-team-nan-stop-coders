@@ -21,7 +21,7 @@ export function SuperAdminNotice() {
     >
       <AuthHeader
         hasFocus
-        title="You are logged in as super admin"
+        title="You are already logged in"
         description={`${session.user.name} (${session.user.email}) is using this browser. Log out to use an organisation account.`}
       />
       <div className="flex flex-wrap gap-3">

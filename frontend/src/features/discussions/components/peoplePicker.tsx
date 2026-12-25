@@ -4,7 +4,7 @@ import { PlusIcon } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useController, useFormContext } from 'react-hook-form';
 
-import { Initials } from '@/components/initials';
+import { getInitials, Initials } from '@/components/initials';
 import { LineList } from '@/components/lineList';
 import { Modal, ModalFooter } from '@/components/modal';
 import { ProgressBar } from '@/components/progressBar';
@@ -13,12 +13,6 @@ import { FieldError } from '@/components/ui/field';
 
 import { MAX_PEOPLE, type DiscussionInput } from '../schema';
 import type { DiscussionPerson } from '../types';
-
-const getInitials = (name: string) =>
-  name
-    .split(' ')
-    .map((part) => part[0])
-    .join('');
 
 /** Use inside FormProvider. */
 export function PeoplePicker({ people }: { people: DiscussionPerson[] }) {

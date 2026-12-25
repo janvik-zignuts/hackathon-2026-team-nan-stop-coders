@@ -23,15 +23,13 @@ import { ProblemTabs } from './problemTabs';
 import { SolvedProblemView } from './solvedProblemView';
 import { TeamNoteForm } from './teamNoteForm';
 
-const backLink = { href: '/candidates', label: 'Back to candidates' };
-
 export function CodingReportSection({ candidateId }: { candidateId: string }) {
   const { data, error, refetch } = useCodingReport(candidateId);
   if (data) return <CodingReportView report={data} />;
 
   return (
     <>
-      <PageHeader backLink={backLink} title="Coding test" />
+      <PageHeader title="Coding test" />
       <AsyncContent data={data} error={error} onRetry={() => void refetch()} loadingLabel="Loading the coding test…">
         {() => (
           <EmptyState
@@ -68,7 +66,6 @@ function CodingReportView({ report }: { report: CodingReport }) {
   return (
     <>
       <PageHeader
-        backLink={backLink}
         title={`${name}, coding test`}
         description={`${report.testName}, ${formatDay(report.takenAt)}. ${report.minutesUsed} of ${report.limitMinutes} min, in ${report.language}.`}
         actions={

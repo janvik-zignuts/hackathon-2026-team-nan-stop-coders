@@ -5,17 +5,18 @@ import type { ReactNode } from 'react';
 
 import { AppShell } from '@/components/layout/appShell';
 import { useAuth } from '@/lib/auth/useAuth';
+import { getParentPage } from '@/lib/navigation/getParentPage';
 import { getAccountType, getRoleLabel } from '@/lib/rbac/roles';
 import { getNavItems } from '@/lib/rbac/routes';
 
+import { HeaderAccount } from './headerAccount';
 import { NAV_ICONS } from './navIcons';
-import { SidebarAccount } from './sidebarAccount';
 
 type AuthenticatedShellProps = {
   children: ReactNode;
-  /** Organisation accounts only: shown above the account in the sidebar. */
+  /** Organisation accounts only: shown at the bottom of the sidebar. */
   organisationStatus?: ReactNode;
-  /** Organisation accounts only: a short version for the phone's top bar. */
+  /** Organisation accounts only: a short version for the header on phones. */
   organisationBadge?: ReactNode;
 };
 
@@ -33,28 +34,28 @@ export function AuthenticatedShell({ children, organisationStatus, organisationB
     )
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
-  // A platform admin has no organisation, and the role then stands in its place.
+  // A platform admin has no organisation, and the header then shows the role alone.
   const role = getRoleLabel(session);
-  const context = session.organisation?.name ?? role;
   const accountType = getAccountType(session);
   const isOrganisation = accountType === 'organisation';
 
   return (
     <AppShell
-      context={context}
       navItems={navItems.map((item) => ({ ...item, icon: NAV_ICONS[item.href] }))}
       currentHref={currentHref}
+      parentPage={getParentPage(pathname)}
+      sidebarFooter={
+        isOrganisation &&
+        organisationStatus && <div className="px-1 group-data-[collapsible=icon]:sr-only">{organisationStatus}</div>
+      }
       account={
-        <>
-          {isOrganisation && organisationStatus && (
-            <div className="px-1 pb-2 group-data-[collapsible=icon]:sr-only">{organisationStatus}</div>
-          )}
-          <SidebarAccount
-            name={session.user.name}
-            role={role === context ? undefined : role}
-            accountType={accountType}
-          />
-        </>
+        <HeaderAccount
+          name={session.user.name}
+          email={session.user.email}
+          organisationName={session.organisation?.name}
+          role={role}
+          accountType={accountType}
+        />
       }
       topStatus={isOrganisation && organisationBadge}
     >
