@@ -63,6 +63,8 @@ from src.attempts.schemas import (
 )
 from src.audit.service import SYSTEM_ACTOR, record_event
 from src.background_jobs.service import add_job
+from src.billing import service as billing_service
+from src.billing.constants import PlanLimit
 from src.campaigns import service as campaign_service
 from src.campaigns.constants import CampaignStatus, Monitoring, StepKind
 from src.campaigns.models import Campaign, CampaignStep
@@ -612,7 +614,32 @@ async def _find_start_problem(
         )
         if open_window is None:
             return StartProblem.INTERVIEW_NOT_OPEN
+        # Someone who already had an interview is counted, so another try is free
+        if not has_finished and not await _has_interview_left(
+            session, application.organisation_id
+        ):
+            return StartProblem.INTERVIEW_LIMIT_REACHED
     return None
+
+
+async def _has_interview_left(session: AsyncSession, organisation_id: str) -> bool:
+    """Whether the organisation's plan allows an interview with one more candidate."""
+    limit = await billing_service.lock_limit(
+        session, organisation_id, PlanLimit.INTERVIEWS
+    )
+    if limit is None:
+        return True
+    # Deleted ones count too, so deleting a candidate does not give an interview back
+    used = await session.scalar(
+        select(func.count(Attempt.application_id.distinct()))
+        .join(Application, Application.id == Attempt.application_id)
+        .join(CampaignStep, CampaignStep.id == Attempt.step_id)
+        .where(
+            Application.organisation_id == organisation_id,
+            CampaignStep.kind == StepKind.INTERVIEW,
+        )
+    )
+    return (used or 0) < limit
 
 
 # Read

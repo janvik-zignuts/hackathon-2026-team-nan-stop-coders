@@ -24,6 +24,7 @@ from src.organisations.schemas import (
     MemberRolesUpdate,
     MemberUpdate,
     OrganisationRead,
+    OrganisationRegistered,
     OrganisationUpdate,
     RegisterRequest,
     RoleCreate,
@@ -76,16 +77,18 @@ OLD_INVITE = "The link has expired"
     "/organisations/register",
     status_code=status.HTTP_201_CREATED,
     operation_id="register_organisation",
-    summary="Ask to join as a company",
+    summary="Register a company",
     description=(
-        "Public. Creates the person, their organisation (`pending`), its settings, "
-        "starter roles, modules and owner membership together. They can log in after a "
-        "platform admin approves."
+        "Public. Creates the organisation as `invited`, on the free plan with every "
+        "module on, and invites the admin as its owner. Open `set_password_link` next: "
+        "accepting it creates the login and makes the organisation active. No approval "
+        "is needed. The same link is emailed to the admin. Registering again before the "
+        "password is set replaces the first registration."
     ),
     responses=error_responses(
         {
             403: WRONG_ORIGIN,
-            409: "The email is already in use",
+            409: "The admin email belongs to an organisation, or Verviq invited it",
             422: INVALID,
             503: "The seed script has not run",
         }
@@ -93,11 +96,11 @@ OLD_INVITE = "The link has expired"
 )
 async def register_organisation(
     data: RegisterRequest, session: DbSession
-) -> ApiResponse[EmptyData]:
+) -> ApiResponse[OrganisationRegistered]:
     try:
-        await service.register(session, data)
+        registered = await service.register(session, data)
         return success(
-            OrganisationMessage.REGISTERED, EmptyData(), status.HTTP_201_CREATED
+            OrganisationMessage.REGISTERED, registered, status.HTTP_201_CREATED
         )
     except Exception as exc:
         raise_api_error(exc)
@@ -135,7 +138,8 @@ async def preview_invite(
     operation_id="accept_invite",
     summary="Accept an invite",
     description=(
-        "Public. Works once. A new person sends a name and a new password; a person "
+        "Public. Works once. A new person sends a new password, and a name when the "
+        "preview has none; a person "
         "with an account confirms the existing password. Role and module choices apply "
         "together. An invited owner also makes the organisation active. Does not log "
         "in: call `POST /auth/login` next."

@@ -8,11 +8,10 @@ INVITE_LINK_PATH = "/join#token="
 
 
 class OrganisationStatus(StrEnum):
-    PENDING = "pending"
+    # The owner has not set a password yet
     INVITED = "invited"
     ACTIVE = "active"
     INACTIVE = "inactive"
-    REJECTED = "rejected"
 
 
 class JoinMethod(StrEnum):
@@ -121,7 +120,7 @@ class AuditAction(StrEnum):
 
 
 class OrganisationMessage:
-    REGISTERED = "Your request was sent and is waiting for approval."
+    REGISTERED = "Your organisation is registered. Set your password to continue."
     INVITE_VALID = "This invite is valid."
     INVITE_ACCEPTED = "Invite accepted. You can now log in."
     MEMBERS_LISTED = "Members fetched successfully."
@@ -155,6 +154,9 @@ class OrganisationMessage:
     INVITE_NOT_PENDING = "Only an invite that was not accepted or cancelled can change."
     ALREADY_IN_ORGANISATION = "This email already belongs to an organisation."
     ALREADY_INVITED = "This email already has an invite. Renew it to get a new link."
+    OWNER_ALREADY_INVITED = (
+        "Verviq already invited this email. Please use the link in that email."
+    )
     NAME_REQUIRED = "Please enter your name."
     WRONG_PASSWORD = "This email already has an account. Enter its existing password."
     OWNER_PROTECTED = "The owner's access cannot be changed. Transfer ownership first."

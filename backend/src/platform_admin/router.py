@@ -5,7 +5,11 @@ from fastapi import APIRouter, Depends, Path, Query, status
 from src.auth.dependencies import DbSession, PlatformAdmin
 from src.exceptions import raise_api_error
 from src.organisations.constants import OrganisationMessage, OrganisationStatus
-from src.organisations.schemas import InviteLink, TransferOwnershipRequest
+from src.organisations.schemas import (
+    InviteLink,
+    OrganisationDetailsUpdate,
+    TransferOwnershipRequest,
+)
 from src.pagination import PaginatedData, PaginationParams, pagination_params
 from src.platform_admin import service
 from src.platform_admin.constants import PlatformMessage
@@ -16,7 +20,6 @@ from src.platform_admin.schemas import (
     OrganisationInvite,
     OrganisationInvited,
     OrganisationListItem,
-    RejectRequest,
 )
 from src.schemas import ApiResponse, EmptyData, IdStr, error_responses, success
 
@@ -96,8 +99,9 @@ async def get_organisation(
     operation_id="invite_organisation",
     summary="Invite a company",
     description=(
-        "Platform admin only. Creates the organisation as `invited`, emails the owner "
-        "link and returns it once. If `email_sent` is false the invite is still valid: "
+        "Platform admin only. Creates the organisation as `invited`, on the free plan. "
+        "Emails the admin, and nobody else, a link to set their password, and returns "
+        "it once. If `email_sent` is false the invite is still valid: "
         "copy the link or renew it."
     ),
     responses=error_responses(
@@ -134,68 +138,29 @@ async def invite_organisation(
         raise_api_error(exc)
 
 
-@router.post(
-    "/organisations/{organisation_id}/approve",
-    operation_id="approve_organisation",
-    summary="Approve a request",
+@router.patch(
+    "/organisations/{organisation_id}",
+    operation_id="update_organisation",
+    summary="Edit an organisation",
     description=(
-        "Platform admin only. Sets the modules and makes the organisation active. Works"
-        " for `pending` and `rejected`."
+        "Platform admin only. Changes the company details in any status. Send only the "
+        "fields to change. The people in it are not changed."
     ),
     responses=error_responses(
-        {
-            400: UNKNOWN_MODULE,
-            401: NOT_LOGGED_IN,
-            403: NOT_ADMIN,
-            404: NOT_FOUND,
-            409: WRONG_STATUS,
-            422: INVALID,
-        }
+        {401: NOT_LOGGED_IN, 403: NOT_ADMIN, 404: NOT_FOUND, 422: INVALID}
     ),
 )
-async def approve_organisation(
+async def update_organisation(
     organisation_id: OrganisationId,
-    data: ModulesUpdate,
+    data: OrganisationDetailsUpdate,
     admin: PlatformAdmin,
     session: DbSession,
 ) -> ApiResponse[OrganisationDetail]:
     try:
-        organisation = await service.approve(
-            session, admin.user, organisation_id, data.modules
+        organisation = await service.update_organisation(
+            session, admin.user, organisation_id, data
         )
-        return success(PlatformMessage.APPROVED, organisation)
-    except Exception as exc:
-        raise_api_error(exc)
-
-
-@router.post(
-    "/organisations/{organisation_id}/reject",
-    operation_id="reject_organisation",
-    summary="Reject a request",
-    description=(
-        "Platform admin only. Works for `pending`. It can still be approved later."
-    ),
-    responses=error_responses(
-        {
-            401: NOT_LOGGED_IN,
-            403: NOT_ADMIN,
-            404: NOT_FOUND,
-            409: WRONG_STATUS,
-            422: INVALID,
-        }
-    ),
-)
-async def reject_organisation(
-    organisation_id: OrganisationId,
-    data: RejectRequest,
-    admin: PlatformAdmin,
-    session: DbSession,
-) -> ApiResponse[OrganisationDetail]:
-    try:
-        organisation = await service.reject(
-            session, admin.user, organisation_id, data.reason
-        )
-        return success(PlatformMessage.REJECTED, organisation)
+        return success(PlatformMessage.UPDATED, organisation)
     except Exception as exc:
         raise_api_error(exc)
 
@@ -328,8 +293,7 @@ async def transfer_organisation_ownership(
     operation_id="set_organisation_modules",
     summary="Change the modules of an organisation",
     description=(
-        "Platform admin only. Replaces the full list. Works for `active`, `inactive` "
-        "and `invited`. Members are affected on their next request."
+        "Platform admin only. Replaces the full list, in any status. Members are affected on their next request."
     ),
     responses=error_responses(
         {
@@ -337,7 +301,6 @@ async def transfer_organisation_ownership(
             401: NOT_LOGGED_IN,
             403: NOT_ADMIN,
             404: NOT_FOUND,
-            409: WRONG_STATUS,
             422: INVALID,
         }
     ),
@@ -360,20 +323,15 @@ async def set_organisation_modules(
 @router.delete(
     "/organisations/{organisation_id}",
     operation_id="remove_organisation",
-    summary="Remove a request or an invited company",
+    summary="Delete an organisation",
     description=(
-        "Platform admin only. Works for `pending`, `rejected` and `invited`. Also removes "
-        "the account that sent the request and cancels the owner invite, so the email can "
-        "be used again. A removed request cannot be approved later."
+        "Platform admin only. Works in any status. Logs everyone out, removes them from "
+        "the organisation and cancels its open invites. It cannot be undone here. People "
+        "keep their account, so the same email can register or be invited again. Ask for "
+        "confirmation first."
     ),
     responses=error_responses(
-        {
-            401: NOT_LOGGED_IN,
-            403: NOT_ADMIN,
-            404: NOT_FOUND,
-            409: WRONG_STATUS,
-            422: INVALID,
-        }
+        {401: NOT_LOGGED_IN, 403: NOT_ADMIN, 404: NOT_FOUND, 422: INVALID}
     ),
 )
 async def remove_organisation(
