@@ -1,0 +1,27 @@
+# Secrets: set these as environment variables in Render instead
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Python
+.venv
+venv
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+**/*.log
+
+# Not needed at runtime
+.git
+.gitignore
+.agents
+.claude
+AGENTS.md
+CLAUDE.md
+Dockerfile
+.dockerignore
