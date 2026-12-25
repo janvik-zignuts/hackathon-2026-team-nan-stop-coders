@@ -174,6 +174,9 @@ class CandidateMessage:
     RULE_ACCEPTED = "Accepted successfully."
 
     NOT_OPEN = "Candidates can be added only while the campaign is published."
+    ADD_WITHOUT_CAMPAIGN = (
+        "This is the hiring setup of one job. Add people to the job itself instead."
+    )
     CLOSING_DATE_PASSED = "The closing date has passed, so nobody can be added."
     RULES_ALREADY_MET = "This person already meets every rule."
     UPLOAD_CHANGED = (

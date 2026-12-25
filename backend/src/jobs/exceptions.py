@@ -1,12 +1,22 @@
 from fastapi import status
 
 from src.exceptions import AppError, NotFoundError
-from src.jobs.constants import JobInputMessage, JobMessage
+from src.jobs.constants import JobMessage
 
 
-class JobSharedError(AppError):
+class JobAlreadyAddedError(AppError):
     status_code = status.HTTP_409_CONFLICT
-    message = JobMessage.SHARED
+    message = JobMessage.ALREADY_ADDED
+
+
+class JobNotReadyError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = JobMessage.NOT_READY
+
+
+class JobNotPickableError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = JobMessage.JOB_CLOSED
 
 
 class JobHasApplicationsError(AppError):
@@ -19,15 +29,5 @@ class JobInUseError(AppError):
     message = JobMessage.IN_USE
 
 
-class TooManyJobsError(AppError):
-    status_code = status.HTTP_409_CONFLICT
-    message = JobMessage.TOO_MANY
-
-
 class JobNotFoundError(NotFoundError):
     message = JobMessage.NOT_FOUND
-
-
-class JobInCampaignError(AppError):
-    status_code = status.HTTP_409_CONFLICT
-    message = JobInputMessage.IN_CAMPAIGN

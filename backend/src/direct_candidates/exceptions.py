@@ -68,11 +68,18 @@ class JobLockedError(AppError):
     message = DirectMessage.JOB_LOCKED
 
 
-class InterviewExistsError(AppError):
+class AlreadyTookPartError(AppError):
+    """A closed application counts too: nobody takes the same rounds twice."""
+
     status_code = status.HTTP_409_CONFLICT
-    message = DirectMessage.INTERVIEW_EXISTS
+    message = DirectMessage.TOOK_PART
+
+    def __init__(self, application_id: str) -> None:
+        super().__init__(
+            data={"reason": "already_took_part", "application_id": application_id}
+        )
 
 
-class AlreadyClosedError(AppError):
+class JobClosedError(AppError):
     status_code = status.HTTP_409_CONFLICT
-    message = DirectMessage.ALREADY_CLOSED
+    message = DirectMessage.JOB_CLOSED

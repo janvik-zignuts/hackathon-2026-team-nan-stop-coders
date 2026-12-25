@@ -14,6 +14,7 @@ import signal
 import socket
 import traceback
 from collections.abc import Awaitable, Callable, Collection
+from datetime import timedelta
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -45,6 +46,7 @@ from src.interviews.constants import PREPARE_QUESTIONS_JOB
 from src.live_view import tasks as live_view_tasks
 from src.livekit import client as livekit_client
 from src.messages import tasks as message_tasks
+from src.messages.constants import SEND_MESSAGE_JOB
 from src.models import generate_id
 from src.organisations import models as organisations_models  # noqa: F401
 from src.proctoring import tasks as proctoring_tasks
@@ -81,6 +83,9 @@ LIVE_PLACES: dict[tuple[str, ...], int] = {
     (RUN_CODE_JOB, RUN_PROJECT_JOB): 4,
     # Pictures wait in Redis for one hour at most, and HR can be looking at them live
     (UPLOAD_JOB,): 2,
+    # One after the other, so a message to many people never floods the email provider,
+    # and never waits for slow AI work
+    (SEND_MESSAGE_JOB,): 1,
 }
 LIVE_KINDS = {kind for kinds in LIVE_PLACES for kind in kinds}
 LIVE_IDLE_SECONDS = 1
@@ -102,7 +107,7 @@ HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {
     RUN_PROJECT_JOB: project_tasks.run_project,
     PREPARE_QUESTIONS_JOB: interview_tasks.prepare_resume_questions,
     RECOMMEND_JOB: report_tasks.recommend,
-    "send_message": message_tasks.send_message,
+    SEND_MESSAGE_JOB: message_tasks.send_message,
     READ_RESUME_JOB: direct_candidate_tasks.read_resume,
     EVALUATE_JOB: voice_tasks.evaluate_interview,
     discussion_score_constants.EVALUATE_JOB: discussion_score_tasks.evaluate_discussion,
@@ -113,13 +118,19 @@ HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {
 }
 
 
-async def run_job(job: BackgroundJob) -> None:
-    """Run one job and save how it ended."""
+async def run_job(job: BackgroundJob) -> timedelta | None:
+    """Run one job and save how it ended.
+
+    Returns how long to wait before the next one, when a provider asked for it.
+    """
+    retry_after: timedelta | None = None
     try:
         async with asyncio.timeout(JOB_TIMEOUT.total_seconds()):
             await HANDLERS[job.kind](job)
     except (ExternalServiceError, JobFailedError) as exc:
         code, can_retry = exc.code, exc.can_retry
+        if isinstance(exc, JobFailedError):
+            retry_after = exc.retry_after
     except TimeoutError:
         code, can_retry = JobErrorCode.TIMEOUT, True
     except Exception as exc:
@@ -135,13 +146,16 @@ async def run_job(job: BackgroundJob) -> None:
         async with async_session_factory() as session:
             await service.finish_job(session, job)
         logger.info("Job %s (%s) done", job.id, job.kind)
-        return
+        return None
 
     async with async_session_factory() as session:
-        await service.fail_job(session, job, code=code, can_retry=can_retry)
+        await service.fail_job(
+            session, job, code=code, can_retry=can_retry, retry_after=retry_after
+        )
     logger.warning(
         "Job %s (%s) try %s failed: %s", job.id, job.kind, job.attempts, code
     )
+    return retry_after
 
 
 async def wait(stop: asyncio.Event, seconds: float) -> None:
@@ -161,8 +175,9 @@ async def work(
                 job = await service.claim_job(session, kinds=kinds, worker=worker)
             if job is None:
                 await wait(stop, idle_seconds)
-            else:
-                await run_job(job)
+            elif pause := await run_job(job):
+                # The others of this place would only get the same answer
+                await wait(stop, pause.total_seconds())
         except (SQLAlchemyError, OSError) as exc:
             # The job stays with this worker until its lease ends, then runs again
             logger.error("Database problem: %s", type(exc).__name__)

@@ -31,8 +31,8 @@ NO_PERMISSION = "No permission for this action"
 NOT_FOUND = "The job does not exist in your organisation"
 INVALID = "Validation failed. `data.errors` lists each `field` and `error`"
 LOCKED = (
-    "The details cannot change: a campaign uses the job (change them there), or "
-    "someone has applied. Status, openings and skills can still change"
+    "Someone applied or was invited, so only the title, status, openings and skills can "
+    "still change"
 )
 
 
@@ -42,8 +42,8 @@ LOCKED = (
     summary="List jobs",
     description=(
         "Requires `campaigns.read` or `candidates.read`. Every job of the organisation, "
-        "whether made in a campaign or on its own, newest first. Use it to choose the "
-        "job when adding people without a campaign."
+        "newest first. Use `is_ready=true` to pick a job for a campaign, and "
+        "`status=active` to add people without a campaign."
     ),
     responses=error_responses({401: NOT_LOGGED_IN, 403: NO_PERMISSION, 422: INVALID}),
 )
@@ -56,10 +56,13 @@ async def list_jobs(
         Query(max_length=SEARCH_MAX_LENGTH, description="Part of the title"),
     ] = None,
     status: Annotated[JobStatus | None, Query(description="Only this status")] = None,
+    is_ready: Annotated[
+        bool | None, Query(description="`true`: only jobs that a campaign can pick")
+    ] = None,
 ) -> ApiResponse[PaginatedData[JobListItem]]:
     try:
         items, total = await service.list_jobs(
-            session, context, page=page, search=search, status=status
+            session, context, page=page, search=search, status=status, is_ready=is_ready
         )
         return success(
             JobOutcome.LISTED,
@@ -75,11 +78,11 @@ async def list_jobs(
     "",
     status_code=status.HTTP_201_CREATED,
     operation_id="create_job",
-    summary="Create a job without a campaign",
+    summary="Create a job",
     description=(
-        "Requires `campaigns.create`. The skills are matched against the resumes of "
-        "people added to this job without a campaign. A campaign that later uses the "
-        "job keeps its own skills."
+        "Requires `campaigns.create`. The only way to make a job: campaigns pick from "
+        "these. Next, `POST /jobs/{job_id}/setup` opens its skills, rounds and questions. "
+        "`skills` can be left out, because saving the skills of the setup fills them."
     ),
     responses=error_responses({401: NOT_LOGGED_IN, 403: NO_PERMISSION, 422: INVALID}),
 )
@@ -119,7 +122,9 @@ async def get_job(
     summary="Change a job",
     description=(
         "Requires `campaigns.update`. Send only what changed; `skills`, when sent, "
-        "replaces the list. `closed`: nobody new can be added to the job."
+        "replaces the list. Every campaign with the job shows new details at once. "
+        "`closed`: nobody new can be added to the job, and no campaign can pick it. "
+        "Campaigns that have it go on."
     ),
     responses=error_responses(
         {

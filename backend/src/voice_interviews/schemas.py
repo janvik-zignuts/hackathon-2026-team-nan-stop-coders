@@ -1,6 +1,5 @@
 from datetime import datetime
 from typing import Annotated, Literal, Self
-from zoneinfo import ZoneInfo
 
 from pydantic import (
     AwareDatetime,
@@ -9,7 +8,6 @@ from pydantic import (
     Field,
     SecretStr,
     StringConstraints,
-    field_validator,
     model_validator,
 )
 
@@ -24,13 +22,10 @@ from src.proctoring.schemas import ProctoringSetup, ScanTask
 from src.questions.constants import InterviewerRole
 from src.schemas import IdStr
 from src.voice_interviews.constants import (
-    DEFAULT_MINUTES,
     MAX_ADDRESS_LENGTH,
     MAX_EVENTS_PER_REQUEST,
-    MAX_MINUTES,
     MAX_OWN_QUESTIONS,
     MAX_ROOM_NAME_LENGTH,
-    MIN_MINUTES,
     BrowserEvent,
     DiscussionChoice,
     EvaluationStatus,
@@ -69,8 +64,8 @@ class InvitationDiscussion(BaseModel):
 
     choice: DiscussionChoice = Field(
         default=DiscussionChoice.USE_ROUND,
-        description="`use_round`: as the interview round says; without a campaign that "
-        "is none. `off`: none. `custom`: `setup`",
+        description="`use_round`: as the interview round says. "
+        "`off`: none. `custom`: `setup`",
     )
     setup: DiscussionSetup | None = Field(default=None, description="Only for `custom`")
     topic_id: IdStr | None = Field(
@@ -91,7 +86,9 @@ class InvitationDiscussion(BaseModel):
         return self
 
 
-class InvitationDetails(BaseModel):
+class InvitationCreate(BaseModel):
+    """The time and the minutes come from the interview round. It is always recorded."""
+
     place: InterviewPlace = Field(
         default=InterviewPlace.VIRTUAL,
         description="`virtual`: on the candidate's own computer, with a link and a "
@@ -106,19 +103,6 @@ class InvitationDetails(BaseModel):
         str,
         StringConstraints(strip_whitespace=True, max_length=MAX_ROOM_NAME_LENGTH),
     ] = Field(default="", description="Such as `Room 2`. Only for `in_person`")
-    starts_at: AwareDatetime | None = Field(
-        default=None,
-        description="Only without a campaign. In a campaign the interview time is used",
-    )
-    ends_at: AwareDatetime | None = None
-    time_zone: str = "Asia/Kolkata"
-    minutes: int | None = Field(
-        default=None,
-        ge=MIN_MINUTES,
-        le=MAX_MINUTES,
-        description=f"Only without a campaign; {DEFAULT_MINUTES} when left out",
-    )
-    recording_mode: RecordingMode = RecordingMode.AUDIO
     questions: list[InvitationQuestion] = Field(
         default_factory=list,
         max_length=MAX_OWN_QUESTIONS,
@@ -130,24 +114,15 @@ class InvitationDetails(BaseModel):
     )
     proctoring: ProctoringSetup | None = Field(
         default=None,
-        description="The box \"Enable proctoring\". Left out: as the interview round "
-        "says; without a campaign that is off. Send `settings` only without a campaign",
+        description='The box "Enable proctoring". Left out: as the interview round '
+        "says. Never send `settings`: they are part of the round",
     )
 
-    @field_validator("time_zone")
-    @classmethod
-    def _zone_exists(cls, value: str) -> str:
-        try:
-            ZoneInfo(value)
-        except (KeyError, ValueError, OSError) as exc:
-            raise ValueError("Must be an IANA timezone.") from exc
-        return value
-
-    @model_validator(mode="after")
-    def _times_belong_together(self) -> Self:
-        if (self.starts_at is None) != (self.ends_at is None):
-            raise ValueError("Send both starts_at and ends_at, or neither.")
-        return self
+    send_email: bool = Field(
+        default=False,
+        description="Email the candidate now. In person: time and place, never the "
+        "code. Virtual: time, link and code",
+    )
 
     @model_validator(mode="after")
     def _place_fits(self) -> Self:
@@ -157,14 +132,6 @@ class InvitationDetails(BaseModel):
         elif self.address or self.room_name:
             raise ValueError("Send address and room_name only for in_person.")
         return self
-
-
-class InvitationCreate(InvitationDetails):
-    send_email: bool = Field(
-        default=False,
-        description="Email the candidate now. In person: time and place, never the "
-        "code. Virtual: time, link and code",
-    )
 
 
 class InvitationRead(BaseModel):
@@ -182,7 +149,9 @@ class InvitationRead(BaseModel):
     ends_at: datetime
     time_zone: str
     minutes: int
-    recording_mode: RecordingMode
+    recording_mode: RecordingMode = Field(
+        description="`video`. `audio` in person, and with approved help without camera"
+    )
     questions: list[InvitationQuestion]
     group_discussion: DiscussionSetup | None = Field(
         description="As it was when the invitation was made. Null: none"
@@ -280,7 +249,10 @@ class InterviewInfo(BaseModel):
     waiting_room_at: datetime = Field(description="When the waiting room opens")
     time_zone: str
     server_now: datetime
-    recording_mode: RecordingMode = Field(description="What will really be recorded")
+    recording_mode: RecordingMode = Field(
+        description="What will be recorded: `video`, or `audio` for a person with "
+        "approved help without camera"
+    )
     needs_camera: bool = Field(
         description="Turn the camera on in the call: for a video recording, or because "
         "they agreed to camera checks"
@@ -337,7 +309,11 @@ class ChatRead(BaseModel):
 class SessionState(BaseModel):
     session_id: str | None = Field(description="Null before the first join")
     status: SessionStatus | None
-    end_reason: str | None
+    end_reason: str | None = Field(
+        description="`recording_failed` with `is_saved` false: the recording could not "
+        "start. Offer to try again: join again with `POST .../session`. After 3 tries "
+        "joining says `stopped`"
+    )
     is_saved: bool = Field(description="Every answer was handed in")
     questions: list[CandidateQuestionRead]
     chat: list[ChatRead]

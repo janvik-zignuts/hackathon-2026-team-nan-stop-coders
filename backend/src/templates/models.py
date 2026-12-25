@@ -8,7 +8,7 @@ from src.models import ID_LENGTH, AuditedBase
 
 
 class JobTemplate(AuditedBase):
-    """The whole setup of a job, saved to use again. A job gets its own copy."""
+    """Not used any more. Kept because old jobs still point to a saved template."""
 
     __tablename__ = "job_template"
     __table_args__ = (

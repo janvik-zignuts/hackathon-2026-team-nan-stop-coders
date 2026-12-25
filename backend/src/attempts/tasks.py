@@ -58,7 +58,7 @@ from src.code_runs import service as code_run_service
 from src.code_runs import tasks as code_run_tasks
 from src.code_runs.constants import CodeRunMessage
 from src.code_runs.models import CodeRun
-from src.code_runs.utils import can_run, list_code_tests
+from src.code_runs.utils import can_run, list_hidden_tests, list_problems
 from src.database import async_session_factory
 from src.e2b.exceptions import E2BError
 from src.exceptions import ExternalServiceError
@@ -81,7 +81,7 @@ from src.storage.exceptions import StorageError
 from src.voice_interviews.constants import RUNNING_STATUSES
 from src.voice_interviews.models import VoiceSession
 from src.work_tasks.models import WorkFile, WorkSubmission
-from src.work_tasks.utils import prepare_picture, read_text
+from src.work_tasks.utils import list_code_answers, prepare_picture, read_text
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +134,7 @@ async def mark_attempt(job: BackgroundJob) -> None:
 
     A person can change every mark.
     """
-    code_error = await _mark_code_task(job) or await _mark_project(job)
+    code_error = await _mark_code_tasks(job) or await _mark_project(job)
     if (
         ai_settings.AI_PROVIDER == "demo"
         or not ai_settings.OPEN_AI_API_KEY.get_secret_value()
@@ -356,20 +356,16 @@ def _describe_code(question: TestQuestion, value: dict[str, Any]) -> dict[str, A
 # Hidden tests of a work task
 
 
-async def _mark_code_task(job: BackgroundJob) -> E2BError | None:
-    """Run the hidden tests of the code in a work task. A problem of E2B is returned.
+async def _mark_code_tasks(job: BackgroundJob) -> E2BError | None:
+    """Run the hidden tests of each coding problem. A problem of E2B is returned.
 
-    They mark the lines with `by_tests`.
+    They mark the lines with `by_tests`. Each result is saved at once, so a new try of the
+    job only runs what is missing.
     """
     async with async_session_factory() as session:
         row = (
             await session.execute(
-                select(
-                    Attempt.id,
-                    CampaignStep.content,
-                    WorkSubmission.language,
-                    WorkSubmission.code,
-                )
+                select(Attempt.id, CampaignStep.content, WorkSubmission)
                 .join(CampaignStep, CampaignStep.id == Attempt.step_id)
                 .join(Application, Application.id == Attempt.application_id)
                 .join(WorkSubmission, WorkSubmission.attempt_id == Attempt.id)
@@ -387,54 +383,127 @@ async def _mark_code_task(job: BackgroundJob) -> E2BError | None:
         ).one_or_none()
         if row is None:
             return None
-        attempt_id, content, language, code = row
-        tests = list_code_tests(content, "hidden_tests")
-        if not code.strip() or not tests or not can_run(language):
-            # Those lines wait for a person
+        attempt_id, content, saved = row
+        tests = list_hidden_tests(content)
+        answers = {answer["problem"]: answer for answer in list_code_answers(saved)}
+        if not tests or not answers:
+            # Without any code, those lines wait for a person
             return None
-        mark_ids = await _list_untouched(session, attempt_id, content)
-    if not mark_ids:
-        return None
-    try:
-        outcome = await code_run_tasks.run_tests(language, code, tests)
-    except E2BError as exc:
-        return exc
-    passed = code_run_service.count_passed(outcome.results)
-    reason = CodeRunMessage.TESTS_PASSED.format(passed=passed, total=len(tests))
-    if outcome.compile_error:
-        reason = CodeRunMessage.TESTS_NOT_COMPILED
+        lines = await _list_untouched(session, attempt_id, content)
+        finished = await code_run_service.list_final_runs(session, [attempt_id])
+    runs = {number: run for (_, _, number), run in finished.items()}
+    # The problems that give the mark of each line
+    wanted = {
+        mark_id: [content["criteria"][line]["problem"]]
+        if content["criteria"][line].get("problem")
+        else list(tests)
+        for line, mark_id in lines.items()
+    }
+    error = None
+    for number in sorted({number for row in wanted.values() for number in row}):
+        if number in runs or number not in tests:
+            continue
+        answer = answers.get(number, {"language": "", "code": ""})
+        if not answer["code"].strip():
+            # Left empty, and others were done: nothing passes
+            outcome = code_run_tasks.Outcome()
+        elif not can_run(answer["language"]):
+            continue
+        else:
+            try:
+                outcome = await code_run_tasks.run_tests(
+                    answer["language"], answer["code"], tests[number]
+                )
+            except E2BError as exc:
+                error = exc
+                break
+        run = await _save_final_run(attempt_id, number, answer, outcome)
+        if run is None:
+            return None
+        runs[number] = run
     async with async_session_factory() as session:
-        is_saved = await _save_test_marks(
-            session, mark_ids, passed=passed, total=len(tests), reason=reason
-        )
-        if is_saved:
-            run = CodeRun(
-                attempt_id=attempt_id,
-                is_final=True,
-                language=language,
-                code=code,
-                results=outcome.results,
-                compile_error=outcome.compile_error,
-                finished_at=datetime.now(UTC),
+        for mark_id, numbers in wanted.items():
+            # A line waits for a person when a problem of it could not run
+            if any(number not in runs for number in numbers):
+                continue
+            passed = sum(
+                code_run_service.count_passed(runs[number].results or [])
+                for number in numbers
             )
-            run.mark_created(None)
-            session.add(run)
+            await _save_test_marks(
+                session,
+                [mark_id],
+                passed=passed,
+                total=sum(len(tests[number]) for number in numbers),
+                reason=_describe_runs([runs[number] for number in numbers], tests),
+            )
         await session.commit()
-    return None
+    return error
+
+
+def _describe_runs(
+    runs: Sequence[CodeRun], tests: dict[int, list[dict[str, Any]]]
+) -> str:
+    if len(runs) == 1 and runs[0].compile_error:
+        return CodeRunMessage.TESTS_NOT_COMPILED
+    if len(runs) == 1 and not runs[0].code.strip():
+        return CodeRunMessage.TESTS_NO_CODE
+    return CodeRunMessage.TESTS_PASSED.format(
+        passed=sum(code_run_service.count_passed(run.results or []) for run in runs),
+        total=sum(len(tests[run.problem]) for run in runs),
+    )
+
+
+async def _save_final_run(
+    attempt_id: str,
+    problem: int,
+    answer: dict[str, Any],
+    outcome: code_run_tasks.Outcome,
+) -> CodeRun | None:
+    """None when the person's data was deleted in the meantime."""
+    async with async_session_factory() as session:
+        # A deletion locks the application too, so it cannot miss this row
+        is_there = await session.scalar(
+            select(Application.id)
+            .join(Attempt, Attempt.application_id == Application.id)
+            .where(
+                Attempt.id == attempt_id,
+                Attempt.deleted_at.is_(None),
+                Application.deleted_at.is_(None),
+                Application.withdrawn_at.is_(None),
+            )
+            .with_for_update(of=Application, read=True)
+        )
+        if is_there is None:
+            return None
+        run = CodeRun(
+            attempt_id=attempt_id,
+            problem=problem,
+            is_final=True,
+            language=answer["language"],
+            code=answer["code"],
+            results=outcome.results,
+            compile_error=outcome.compile_error,
+            finished_at=datetime.now(UTC),
+        )
+        run.mark_created(None)
+        session.add(run)
+        await session.commit()
+        return run
 
 
 async def _list_untouched(
     session: AsyncSession, attempt_id: str, content: dict[str, Any]
-) -> Sequence[str]:
-    """The marks that the hidden tests still have to give."""
-    marks = await session.scalars(
-        select(Mark.id).where(
+) -> dict[int, str]:
+    """The marks that the hidden tests still have to give, by line of the guide."""
+    marks = await session.execute(
+        select(Mark.criterion, Mark.id).where(
             Mark.attempt_id == attempt_id,
             Mark.criterion.in_(_list_test_lines(content)),
             UNTOUCHED,
         )
     )
-    return marks.all()
+    return {line: mark_id for line, mark_id in marks if line is not None}
 
 
 async def _save_test_marks(
@@ -485,7 +554,13 @@ async def _mark_project(job: BackgroundJob) -> E2BError | None:
             return None
         attempt_id, content, saved = row
         project = content.get("project")
-        mark_ids = await _list_untouched(session, attempt_id, content)
+        lines = await _list_untouched(session, attempt_id, content)
+        # Those of a coding problem are not about the project
+        mark_ids = [
+            mark_id
+            for line, mark_id in lines.items()
+            if not content["criteria"][line].get("problem")
+        ]
     if not project or not project_utils.can_run():
         return None
     await project_tasks.close_preview(attempt_id)
@@ -524,9 +599,9 @@ async def _mark_project(job: BackgroundJob) -> E2BError | None:
 
 def _list_test_lines(content: dict[str, Any]) -> list[int]:
     """The lines of the scoring guide that the hidden tests mark."""
-    if not list_code_tests(content, "hidden_tests") and not (
-        content.get("project") or {}
-    ).get("hidden_tests"):
+    if not list_hidden_tests(content) and not (content.get("project") or {}).get(
+        "hidden_tests"
+    ):
         return []
     return [
         number
@@ -700,23 +775,42 @@ async def _read_work(
         not_readable.append("A web page that the candidate linked")
     texts = [text for _, text in files if text.strip()]
     project = _read_project(step, saved)
+    answers = list_code_answers(saved) if saved else []
     return (
         {
             "brief": step.content.get("brief", ""),
             "text": saved.body if saved else "",
-            "code": {"language": saved.language, "code": saved.code}
-            if saved and saved.code.strip()
-            else None,
+            "code": _describe_problems(step, answers),
             "files": texts,
             "project": project,
             "not_readable": not_readable,
         },
         [
-            *([saved.body, saved.code] if saved else []),
+            *([saved.body] if saved else []),
+            *(answer["code"] for answer in answers),
             *texts,
             *(file["content"] for file in project),
         ],
     )
+
+
+def _describe_problems(
+    step: CampaignStep, answers: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Each coding problem with what the candidate wrote for it."""
+    if not answers:
+        return []
+    written = {answer["problem"]: answer for answer in answers}
+    return [
+        {
+            "problem": number,
+            "title": problem.get("title", ""),
+            "description": problem.get("description", ""),
+            "language": written.get(number, {}).get("language", ""),
+            "code": written.get(number, {}).get("code", ""),
+        }
+        for number, problem in enumerate(list_problems(step.content) or [{}], start=1)
+    ]
 
 
 def _read_project(

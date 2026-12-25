@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class RecordingSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    # false turns recording off everywhere, whatever an invitation says
+    # Every voice interview is recorded, so with false none can start
     RECORDING_ENABLED: bool = False
     RECORDING_AUDIO_KBPS: int = Field(default=32, ge=16, le=128)
     RECORDING_VIDEO_HEIGHT: int = Field(default=360, ge=240, le=1080)

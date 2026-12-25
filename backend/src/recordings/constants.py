@@ -70,9 +70,9 @@ class RecordingErrorCode(StrEnum):
 
 
 class SkipReason(StrEnum):
-    # The invitation was made without a recording
+    # The invitation was made without a recording. Only older interviews
     TURNED_OFF = "turned_off"
-    # The candidate agreed to an interview without one
+    # The candidate agreed to an interview without one. Only older interviews
     NO_CONSENT = "no_consent"
     # Recording is switched off on this server, or has no storage
     DISABLED = "disabled"

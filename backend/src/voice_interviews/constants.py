@@ -116,14 +116,13 @@ INVITATION_PATH = "/interview/"
 
 # Holds the invitation, so the cookie of a replaced one stops working
 INTERVIEW_COOKIE = "voice_interview"
-# 2: the group discussion is scored. 3: people can watch live, and camera checks
-CONSENT_VERSION = 3
+# 2: the group discussion is scored. 3: people can watch live, and camera checks.
+# 4: video and voice are always recorded
+CONSENT_VERSION = 4
 # How early the waiting room opens before the interview time
 EARLY_ARRIVAL = timedelta(minutes=30)
 MIN_MINUTES = 5
 MAX_MINUTES = 90
-DEFAULT_MINUTES = 30
-MAX_WINDOW = timedelta(days=60)
 MAX_OWN_QUESTIONS = 10
 MAX_ADDRESS_LENGTH = 500
 MAX_ROOM_NAME_LENGTH = 100
@@ -144,6 +143,11 @@ OPEN_LIMIT = 30
 SESSION_LIMIT = 120
 # How often the page asks whether the interviewer is on the way
 SCAN_CHECK_SECONDS = 5
+
+# An interview whose recording could not start. They can join again to try once more
+RECORDING_FAILED = "recording_failed"
+# After this many tries, a person decides how it goes on
+RECORDING_TRIES = 3
 
 EVALUATE_JOB = "evaluate_interview"
 REMOVED_REASON = "data_deleted"
@@ -215,20 +219,29 @@ class VoiceMessage:
     TOO_EARLY = "Your interview has not opened yet. Please come back at your time."
     NOT_OPEN = "This interview is not open. Please contact the company."
     FINISHED = "This interview is already finished."
+    NOT_READY = (
+        "Your interview is still being prepared. Please try again later, or contact the "
+        "company."
+    )
+    RECORDING_UNAVAILABLE = (
+        "Your interview cannot start right now because it cannot be recorded. Please try "
+        "again in a few minutes. Nothing is lost."
+    )
     STOPPED = (
         "This interview stopped because of a technical problem. The company will tell "
         "you what happens next. This is not counted against you."
     )
     TEXT_ONLY = "This interview is answered in writing. Open your personal page."
-    NO_CREDITS = "This interview cannot start yet. Please contact the company."
     TIME_NEEDED = "Offer an interview time for this candidate first."
-    OWN_TIME = "This candidate's time is set on the interview time screen."
-    OWN_PROCTORING = "The camera checks of this candidate are set in the interview round."
-    TIMES_REQUIRED = "Choose when the interview starts and ends."
-    WRONG_ORDER = "The end must be after the start and in the future."
-    TOO_LONG = "The interview can be open for at most 60 days."
+    OWN_PROCTORING = (
+        "The camera checks of this candidate are set in the interview round."
+    )
     NOT_IN_INTERVIEW = "This candidate is not in the interview stage."
     CLOSED = "This application is closed."
+    NO_ROUND = (
+        "This person is not in a hiring process with an interview round. Add them to a "
+        "campaign or a job with rounds first."
+    )
     NO_STEP = "There is no AI interview in this campaign."
     RUNNING = "The interview is going on, so its invitation cannot change."
     NO_SKILLS = "Add at least one skill to the job first."

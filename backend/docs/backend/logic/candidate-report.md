@@ -68,5 +68,5 @@ Then restart the API and the worker. No new environment variables or packages.
 ## Limits
 
 - Recommendations from before this change show as outdated until someone makes them again.
-- No report without rounds, such as for a direct candidate without an interview from a template: the API answers 404.
+- No report without rounds, such as for a direct candidate who still waits for the hiring setup of the job: the API answers 404.
 - No PDF from the server, no list of reports and no email when a report is ready.

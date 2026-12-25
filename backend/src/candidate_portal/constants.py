@@ -173,8 +173,8 @@ NEXT_STEPS: dict[NextStepCode, tuple[str, str, str | None]] = {
     NextStepCode.INTERVIEW_OPEN: (
         "Join your AI interview",
         (
-            "You will talk to an AI interviewer, not a person. You can answer by voice or "
-            "by text."
+            "You will talk to an AI interviewer, not a person. Your camera and your voice "
+            "are recorded. We explain everything before it starts."
         ),
         "Get ready",
     ),

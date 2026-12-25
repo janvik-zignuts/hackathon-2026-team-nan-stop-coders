@@ -20,10 +20,15 @@ from src.campaigns.schemas import (
     InterviewSetup,
 )
 from src.code_runs.utils import can_run as can_run_code
-from src.code_runs.utils import list_code_tests, list_languages
+from src.code_runs.utils import list_hidden_tests, list_languages, list_problems
 from src.projects.utils import can_run as can_run_project
 from src.questions import utils as question_utils
-from src.questions.constants import LANGUAGE_NAMES, InterviewerRole, QuestionType
+from src.questions.constants import (
+    LANGUAGE_NAMES,
+    CodeLanguage,
+    InterviewerRole,
+    QuestionType,
+)
 from src.questions.schemas import (
     SuggestedInterview,
     SuggestedInterviewQuestion,
@@ -35,9 +40,11 @@ from src.rounds.constants import (
     DEFAULT_PASS_MARK,
     KIND_NAMES,
     KIND_OF_PROOF,
+    MAX_CODE_PROBLEMS,
     MAX_MUST_ASK,
     MAX_RESUME_QUESTIONS,
     MAX_SUGGESTED_ROUNDS,
+    MINUTES_PER_PROBLEM,
     MINUTES_PER_QUESTION,
     RUNNABLE_KINDS,
     FileType,
@@ -202,11 +209,32 @@ def _find_test_problems(content: dict[str, Any]) -> list[str]:
         problems.append("Choose a kit for the project")
     if project and not project["starter_files"]:
         problems.append("Add the files that the candidate starts with")
-    has_tests = bool(
-        list_code_tests(content, "hidden_tests")
-        or (project and project["hidden_tests"])
-    )
-    is_used = any(row.get("by_tests") for row in content["criteria"])
+    code_problems = list_problems(content)
+    if len(code_problems) > 1:
+        problems += [
+            f"Describe coding problem {number}"
+            for number, row in enumerate(code_problems, start=1)
+            if not row["description"]
+        ]
+    code_tests = list_hidden_tests(content)
+    has_tests = bool(code_tests or (project and project["hidden_tests"]))
+    lines = [row for row in content["criteria"] if row.get("by_tests")]
+    is_used = bool(lines)
+    chosen = {row.get("problem") for row in lines}
+    for number in sorted(number for number in chosen if number is not None):
+        if number > len(code_problems):
+            problems.append(
+                f"The scoring guide uses coding problem {number}, which does not exist"
+            )
+        elif number not in code_tests:
+            problems.append(f"Add hidden tests to coding problem {number}")
+    if is_used and None not in chosen:
+        problems += [
+            f"Choose which line of the scoring guide the hidden tests of coding problem "
+            f"{number} mark"
+            for number in code_tests
+            if number not in chosen
+        ]
     if is_used and not has_tests:
         problems.append(
             "Add hidden tests, because a line of the scoring guide uses them"
@@ -221,28 +249,48 @@ def find_work_task_warnings(step: CampaignStep) -> list[str]:
     submit_as = content.get("submit_as", [])
     warnings = []
     if SubmitAs.CODE in submit_as:
-        warnings += _find_code_warnings(content)
+        warnings += _find_code_warnings(content, step.minutes)
     if SubmitAs.PROJECT in submit_as and content.get("project"):
         warnings += _find_project_warnings(content["project"])
     return warnings
 
 
-def _find_code_warnings(content: dict[str, Any]) -> list[str]:
+def count_problems_that_fit(minutes: int) -> int:
+    return clamp(minutes // MINUTES_PER_PROBLEM, 1, MAX_CODE_PROBLEMS)
+
+
+def _find_code_warnings(content: dict[str, Any], minutes: int) -> list[str]:
     warnings = []
-    if list_code_tests(content, "hidden_tests"):
+    problems = list_problems(content)
+    if len(problems) > count_problems_that_fit(minutes):
+        warnings.append(
+            f"{len(problems)} coding problems need about "
+            f"{len(problems) * MINUTES_PER_PROBLEM} minutes, and this round has "
+            f"{minutes}. Add time or remove a problem"
+        )
+    tests = list_hidden_tests(content)
+    if tests:
         warnings.append(
             "Read the hidden tests of the code carefully. A wrong test lowers the marks "
             "of everyone"
         )
+        warnings += [
+            f"Coding problem {number} has no hidden tests, so AI only reads its code"
+            for number in range(1, len(problems) + 1)
+            if number not in tests
+        ]
     else:
         warnings.append(
             "This task has no hidden tests for the code, so AI only reads it. Add some to "
             "check that it works"
         )
+    offered = {
+        language for problem in problems or [{}] for language in list_languages(problem)
+    }
     names = [
         LANGUAGE_NAMES[language]
-        for language in list_languages(content)
-        if not can_run_code(language)
+        for language in CodeLanguage
+        if language in offered and not can_run_code(language)
     ]
     if names:
         warnings.append(
@@ -496,11 +544,12 @@ def prepare_content(skills: Sequence[str]) -> SuggestedWorkTask:
         "choices in a few sentences.",
         submit_as=[SubmitAs.TEXT, SubmitAs.FILE, SubmitAs.LINK],
         file_types=list(FileType),
-        code_task=None,
+        code_tasks=[],
         project=None,
         criteria=[
             SuggestedCriterion(
                 by_tests=False,
+                problem=None,
                 skill=skill,
                 text=f"Shows {skill} clearly and without help",
                 marks=marks,
@@ -521,6 +570,7 @@ def prepare_discussion(skills: Sequence[str]) -> SuggestedDiscussion:
         criteria=[
             SuggestedCriterion(
                 by_tests=False,
+                problem=None,
                 skill=skill,
                 text=f"Shows {skill} in what they say and how they answer others",
                 marks=marks,

@@ -136,8 +136,9 @@ async def get_interview_window(
     description=(
         "Requires `candidates.update`. Creates or replaces the time, clears the "
         "candidate's request for another one, and sends an email unless `notify` is "
-        "false. Sending the same times twice sends one email. It does not change the "
-        "stage or the `version` of the application."
+        "false. Sending the same times twice sends one email. The voice "
+        "interview is made ready too, so the candidate can start it from the personal "
+        "page without a link. It does not change the stage or the `version` of the application."
     ),
     responses=error_responses(
         {
@@ -147,7 +148,9 @@ async def get_interview_window(
             409: (
                 "Not in the interview stage, no AI interview for this candidate, "
                 "already started or finished without a second try, the campaign is "
-                "closed, or the person's data was deleted"
+                "closed, or the person's data was deleted. `data.reason` is "
+                "`topic_not_found` or `discussion_too_long` when the group discussion "
+                "of the round cannot be held"
             ),
             422: INVALID,
         }
