@@ -2,6 +2,7 @@ import { FileTextIcon } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
+import { AsyncContent } from '@/components/asyncContent';
 import { Chip } from '@/components/chip';
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
@@ -12,29 +13,49 @@ import { SplitLayout } from '@/components/splitLayout';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
-import { formatAdded } from '../display';
-import type { Candidate, SkillMatch } from '../types';
-import { CandidateStatusBadge } from './candidateStatusBadge';
+import {
+  candidateStageDisplay,
+  EXPERIENCE_BAND_LABELS,
+  formatAdded,
+  FOUND_VIA_LABELS,
+  NOTICE_PERIOD_LABELS,
+  SOURCE_LABELS,
+} from '../display';
+import type { CandidateProfile, ResumeMatch, ResumeMatchItem, ResumeMatchResult } from '../types';
 
 type CandidateProfileViewProps = {
-  candidate: Candidate;
+  candidate: CandidateProfile;
+  /** undefined while loading, or without a resume. */
+  match: ResumeMatch | undefined;
+  matchError: { message: string } | null;
+  onRetryMatch: () => void;
+  /** Omit when the user may not start it. */
+  onMatchAgain?: () => void;
+  isMatchingAgain: boolean;
   canEdit: boolean;
+  isOpeningResume: boolean;
   onOpenResume: () => void;
   /** The side column, such as the invite. */
   aside: ReactNode;
 };
 
-const COLUMNS: DataTableColumn<SkillMatch>[] = [
-  { id: 'skill', header: 'Skill for the position', isRowHeader: true, cell: ({ skill }) => skill },
+const RESULT_BADGES: Record<ResumeMatchResult, { label: string; variant: 'success' | 'secondary' | 'warning' }> = {
+  matched: { label: 'Found', variant: 'success' },
+  unclear: { label: 'Unclear', variant: 'secondary' },
+  missing: { label: 'Gap', variant: 'warning' },
+};
+
+const COLUMNS: DataTableColumn<ResumeMatchItem>[] = [
+  { id: 'skill', header: 'Skill for the position', isRowHeader: true, cell: ({ skill_name }) => skill_name },
   {
     id: 'match',
     header: 'Match',
-    cell: ({ isFound }) => <Badge variant={isFound ? 'success' : 'warning'}>{isFound ? 'Found' : 'Gap'}</Badge>,
+    cell: ({ result }) => <Badge variant={RESULT_BADGES[result].variant}>{RESULT_BADGES[result].label}</Badge>,
   },
   {
     id: 'evidence',
     header: 'What the resume says',
-    cell: ({ evidence }) => <span className="block min-w-64 whitespace-normal">{evidence}</span>,
+    cell: ({ quote }) => <span className="block min-w-64 whitespace-normal">{quote || 'Not mentioned'}</span>,
   },
 ];
 
@@ -47,37 +68,46 @@ function getMatchTitle(foundCount: number, neededCount: number): string {
   return `${strength} match, with ${NUMBER_WORDS[gaps] ?? gaps} ${gaps === 1 ? 'gap' : 'gaps'} to test`;
 }
 
-/** Saved links may have no protocol. */
-const toHref = (link: string) => (/^https?:\/\//i.test(link) ? link : `https://${link}`);
-
-export function CandidateProfileView({ candidate, canEdit, onOpenResume, aside }: CandidateProfileViewProps) {
-  const { matchPercent, skillMatches, role, company, linkedin, site, note } = candidate;
-  const foundCount = skillMatches.filter(({ isFound }) => isFound).length;
+export function CandidateProfileView({
+  candidate,
+  match,
+  matchError,
+  onRetryMatch,
+  onMatchAgain,
+  isMatchingAgain,
+  canEdit,
+  isOpeningResume,
+  onOpenResume,
+  aside,
+}: CandidateProfileViewProps) {
+  const { current_role, current_company, linkedin_url, portfolio_url, team_note } = candidate;
+  const { experience_band, notice_period, found_via } = candidate;
+  const status = candidateStageDisplay(candidate);
 
   return (
     <>
       <PageHeader
         title={candidate.name}
-        description={`${candidate.job}. ${formatAdded(candidate)}.`}
-        actions={<CandidateStatusBadge status={candidate.status} />}
+        description={`${candidate.job?.name ?? 'No position'}. ${formatAdded(candidate)}.`}
+        actions={<Badge variant={status.variant}>{status.label}</Badge>}
       />
       <SplitLayout>
         <div className="flex min-w-0 flex-col gap-6">
-          <Panel tone="mint" className="flex-row flex-wrap items-center gap-6" aria-label="Match with the position">
-            <ScoreRing
-              percent={matchPercent}
-              value={`${matchPercent}%`}
-              caption="match"
-              label={`${matchPercent}% match`}
-            />
-            <div className="flex min-w-0 flex-[1_1_15rem] flex-col gap-2">
-              <h2>{getMatchTitle(foundCount, skillMatches.length)}</h2>
-              <p>
-                The resume shows {foundCount} of the {skillMatches.length} skills in the job description. The match
-                helps you prepare. It does not affect the interview score.
-              </p>
-            </div>
-          </Panel>
+          {candidate.has_resume ? (
+            <AsyncContent data={match} error={matchError} onRetry={onRetryMatch} loadingLabel="Loading the match…">
+              {(resumeMatch) => (
+                <MatchSummary
+                  match={isMatchingAgain ? { ...resumeMatch, match_status: 'waiting' } : resumeMatch}
+                  onMatchAgain={onMatchAgain}
+                />
+              )}
+            </AsyncContent>
+          ) : (
+            <Panel tone="mint" aria-label="Match with the position">
+              <h2>No resume to compare</h2>
+              <p>The match compares a resume with the position. This candidate was added without one.</p>
+            </Panel>
+          )}
 
           <Panel aria-labelledby="details-title">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -86,7 +116,7 @@ export function CandidateProfileView({ candidate, canEdit, onOpenResume, aside }
                 <Button
                   variant="outline"
                   nativeButton={false}
-                  render={<Link href={`/candidates/${candidate.id}/edit`} />}
+                  render={<Link href={`/candidates/${candidate.application_id}/edit`} />}
                 >
                   Edit details
                 </Button>
@@ -96,18 +126,25 @@ export function CandidateProfileView({ candidate, canEdit, onOpenResume, aside }
               <Detail label="Email">{candidate.email}</Detail>
               <Detail label="Phone">{candidate.phone}</Detail>
               <Detail label="City">{candidate.city}</Detail>
-              <Detail label="Experience">{candidate.experience}</Detail>
-              <Detail label="Current role">{role && company ? `${role} at ${company}` : role || company}</Detail>
-              <Detail label="Can start in">{candidate.notice}</Detail>
-              <Detail label="How they found you">{candidate.source}</Detail>
-              {linkedin && (
+              <Detail label="Experience">{experience_band && EXPERIENCE_BAND_LABELS[experience_band]}</Detail>
+              <Detail label="Current role">
+                {current_role && current_company
+                  ? `${current_role} at ${current_company}`
+                  : current_role || current_company}
+              </Detail>
+              <Detail label="Can start in">{notice_period && NOTICE_PERIOD_LABELS[notice_period]}</Detail>
+              <Detail label="Source">
+                {candidate.campaign ? `Campaign: ${candidate.campaign.name}` : SOURCE_LABELS[candidate.source]}
+              </Detail>
+              <Detail label="How they found you">{found_via && FOUND_VIA_LABELS[found_via]}</Detail>
+              {linkedin_url && (
                 <Detail label="LinkedIn">
-                  <ExternalLink href={toHref(linkedin)}>Open LinkedIn profile (new tab)</ExternalLink>
+                  <ExternalLink href={linkedin_url}>Open LinkedIn profile (new tab)</ExternalLink>
                 </Detail>
               )}
-              {site && (
+              {portfolio_url && (
                 <Detail label="Portfolio or other link">
-                  <ExternalLink href={toHref(site)}>Open link (new tab)</ExternalLink>
+                  <ExternalLink href={portfolio_url}>Open link (new tab)</ExternalLink>
                 </Detail>
               )}
             </dl>
@@ -123,27 +160,37 @@ export function CandidateProfileView({ candidate, canEdit, onOpenResume, aside }
                 </ul>
               </div>
             )}
-            {note && (
+            {team_note && (
               <div className="flex flex-col gap-2">
                 <h3>Note for your team</h3>
-                <p className="wrap-anywhere whitespace-pre-line">{note}</p>
+                <p className="wrap-anywhere whitespace-pre-line">{team_note}</p>
               </div>
             )}
           </Panel>
 
-          <section aria-labelledby="why-title" className="flex flex-col gap-4">
-            <h2 id="why-title">Why we say this</h2>
-            <DataTable
-              caption="Match with the position, skill by skill"
-              columns={COLUMNS}
-              data={skillMatches}
-              getRowId={({ skill }) => skill}
-              emptyState={<EmptyState title="No skills to compare" />}
-            />
-          </section>
+          {match?.match_status === 'ready' && !isMatchingAgain && (
+            <section aria-labelledby="why-title" className="flex flex-col gap-4">
+              <h2 id="why-title">Why we say this</h2>
+              <DataTable
+                caption="Match with the position, skill by skill"
+                columns={COLUMNS}
+                data={match.items}
+                getRowId={({ skill_id }) => skill_id}
+                emptyState={<EmptyState title="No skills to compare" />}
+              />
+              <p className="text-sm text-muted-foreground">A missing word does not mean a missing skill.</p>
+            </section>
+          )}
 
-          {candidate.resumeFile && (
-            <Button type="button" variant="outline" className="self-start" onClick={onOpenResume}>
+          {candidate.has_resume && (
+            <Button
+              type="button"
+              variant="outline"
+              className="self-start"
+              disabled={isOpeningResume}
+              aria-busy={isOpeningResume}
+              onClick={onOpenResume}
+            >
               <FileTextIcon aria-hidden />
               Open resume
             </Button>
@@ -152,6 +199,67 @@ export function CandidateProfileView({ candidate, canEdit, onOpenResume, aside }
         {aside}
       </SplitLayout>
     </>
+  );
+}
+
+const UNREAD_MATCH = {
+  waiting: {
+    title: 'AI is reading the resume…',
+    text: 'The match shows here when it is ready. If this takes longer than usual, come back later.',
+  },
+  unreadable: {
+    title: 'The resume has no text to read',
+    text: 'It may be a scan or a picture. Open the resume to read it yourself.',
+  },
+  failed: {
+    title: 'AI could not read the resume',
+    text: 'There is no match to show. Open the resume to read it yourself.',
+  },
+};
+
+function MatchSummary({ match, onMatchAgain }: { match: ResumeMatch; onMatchAgain?: () => void }) {
+  const { match_status, items } = match;
+  const matchAgain = onMatchAgain && (
+    <Button type="button" variant="outline" className="self-start" onClick={onMatchAgain}>
+      Match again
+    </Button>
+  );
+  if (match_status !== 'ready') {
+    return (
+      <Panel tone="mint" role="status" aria-label="Match with the position">
+        <h2>{UNREAD_MATCH[match_status].title}</h2>
+        <p>{UNREAD_MATCH[match_status].text}</p>
+        {match_status === 'failed' && matchAgain}
+      </Panel>
+    );
+  }
+
+  const percent = match.match_score;
+  const foundCount = items.filter(({ result }) => result === 'matched').length;
+  return (
+    <Panel tone="mint" className="flex-row flex-wrap items-center gap-6" aria-label="Match with the position">
+      {percent !== null && (
+        <ScoreRing percent={percent} value={`${percent}%`} caption="match" label={`${percent}% match`} />
+      )}
+      <div className="flex min-w-0 flex-[1_1_15rem] flex-col gap-2">
+        <h2>{items.length ? getMatchTitle(foundCount, items.length) : 'No skills to compare'}</h2>
+        <p>
+          {items.length > 0 && `The resume shows ${foundCount} of the ${items.length} skills in the job description. `}
+          The match helps you prepare. It does not affect the interview score.
+        </p>
+        {match.skills_changed && (
+          <>
+            <p>The skills of the position changed after the resume was compared.</p>
+            {matchAgain}
+          </>
+        )}
+        {match.is_simulated && (
+          <Badge variant="secondary" className="self-start">
+            Sample result
+          </Badge>
+        )}
+      </div>
+    </Panel>
   );
 }
 

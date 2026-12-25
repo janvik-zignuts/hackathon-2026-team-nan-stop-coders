@@ -4,7 +4,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-import type { ImportIssue } from '../importIssues';
 import type { ImportRow } from '../types';
 import { ImportRowFields } from './importRowFields';
 
@@ -12,7 +11,8 @@ export type CheckedRow = {
   row: ImportRow;
   /** The candidate's name, or the row number in the file when it is missing. */
   title: string;
-  issue: ImportIssue | null;
+  /** What to correct. Empty when the row is ready, `null` when it is not checked yet. */
+  problems: string[] | null;
   isChosen: boolean;
 };
 
@@ -92,7 +92,7 @@ export function ImportTable({
             </tr>
           </thead>
           <tbody role="rowgroup" className="max-panel:flex max-panel:flex-col max-panel:gap-3">
-            {rows.map(({ row, title, issue, isChosen }) => {
+            {rows.map(({ row, title, problems, isChosen }) => {
               const isOpen = row.key === openKey;
               return (
                 <Fragment key={row.key}>
@@ -106,7 +106,7 @@ export function ImportTable({
                         aria-label={`Save ${title}`}
                         className={checkboxClass}
                         checked={isChosen}
-                        disabled={!!issue}
+                        disabled={problems?.length !== 0}
                         onChange={(event) => onChoose(row.key, event.target.checked)}
                       />
                     </td>
@@ -124,8 +124,12 @@ export function ImportTable({
                     <LabelledCell label="Skills">{row.skills}</LabelledCell>
                     <LabelledCell label="Status">
                       <span className="flex flex-col gap-0.5 max-panel:items-end">
-                        <Badge variant={issue ? 'warning' : 'success'}>{issue?.label ?? 'Ready'}</Badge>
-                        {issue && <span className="text-sm">{issue.fix}</span>}
+                        <Badge variant={!problems ? 'secondary' : problems.length ? 'warning' : 'success'}>
+                          {!problems ? 'Not checked' : problems.length ? 'Not ready' : 'Ready'}
+                        </Badge>
+                        <span className="text-sm">
+                          {problems ? problems.join('. ') : 'Close the details to check it.'}
+                        </span>
                       </span>
                     </LabelledCell>
                     <td role="cell" className="max-panel:col-span-2">

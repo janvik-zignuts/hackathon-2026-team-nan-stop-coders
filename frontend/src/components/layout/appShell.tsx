@@ -16,6 +16,8 @@ type AppShellProps = {
   account: ReactNode;
   /** Beside the menu button on phones, such as the credits left. */
   topStatus?: ReactNode;
+  /** Off where blocks must not move, such as data screens that load behind a skeleton. */
+  hasEntrances?: boolean;
   children: ReactNode;
 };
 
@@ -26,10 +28,18 @@ const SIZES = { '--sidebar-width': '18rem', '--sidebar-width-icon': '4.5rem' } a
 const wasCollapsed = () => typeof document !== 'undefined' && /(^|; )sidebar_state=false(;|$)/.test(document.cookie);
 
 /** Sidebar and main area for signed-in pages. */
-export function AppShell({ context, navItems, currentHref, account, topStatus, children }: AppShellProps) {
+export function AppShell({
+  context,
+  navItems,
+  currentHref,
+  account,
+  topStatus,
+  hasEntrances = true,
+  children,
+}: AppShellProps) {
   const [defaultOpen] = useState(() => !wasCollapsed());
   const mainRef = useRef<HTMLElement>(null);
-  useRevealOnScroll(mainRef);
+  useRevealOnScroll(mainRef, hasEntrances);
 
   return (
     <SidebarProvider defaultOpen={defaultOpen} style={SIZES} className="flex-col md:flex-row">

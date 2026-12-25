@@ -15,27 +15,36 @@ import { EMPTY_ORGANISATION_AND_ADMIN, organisationAndAdminFields } from '@/lib/
 
 import { useInviteOrganisation } from '../api/hooks/useInviteOrganisation';
 import { ALL_MODULE_CODES } from '../modules';
+import { toPlanFieldErrors } from '../planFieldErrors';
+import { EMPTY_PLAN_GRANT, FREE_PLAN_CODE, planGrantFields, toPlanGrant } from '../planGrant';
 import { inviteOrganisationSchema, type InviteOrganisationInput } from '../schema';
 import type { OrganisationInvite } from '../types';
-import { ModuleCheckboxes } from './moduleCheckboxes';
+import { PlanGrantFields } from './planGrantFields';
 
-export function InviteOrganisationForm({ onInvited }: { onInvited: (invite: OrganisationInvite) => void }) {
+export function InviteOrganisationForm({
+  onInvited,
+}: {
+  onInvited: (invite: OrganisationInvite, email: string) => void;
+}) {
   const inviteOrganisation = useInviteOrganisation();
   const form = useForm<InviteOrganisationInput>({
     resolver: zodResolver(inviteOrganisationSchema),
     mode: 'all',
-    defaultValues: { ...EMPTY_ORGANISATION_AND_ADMIN, modules: ALL_MODULE_CODES },
+    defaultValues: { ...EMPTY_ORGANISATION_AND_ADMIN, modules: ALL_MODULE_CODES, plan: EMPTY_PLAN_GRANT },
   });
 
-  const onSubmit = async (values: InviteOrganisationInput) => {
+  const onSubmit = async ({ plan, ...values }: InviteOrganisationInput) => {
     try {
-      onInvited(await inviteOrganisation.mutateAsync(values));
+      // Left out, the API gives the Free plan.
+      const grant = plan.plan_code === FREE_PLAN_CODE ? undefined : toPlanGrant(plan);
+      onInvited(await inviteOrganisation.mutateAsync({ ...values, plan: grant }), values.admin.email);
     } catch (error) {
-      // The API answers 409, without a field, when the admin's email is already taken.
+      // The API answers 409 without a field: for a taken email, or a payment reference recorded before.
       if (error instanceof ApiError && error.status === 409) {
-        form.setError('admin.email', { type: 'server', message: error.message }, { shouldFocus: true });
+        const field = /reference/i.test(error.message) ? 'plan.payment.reference' : 'admin.email';
+        form.setError(field, { type: 'server', message: error.message }, { shouldFocus: true });
       } else {
-        applyServerErrors(error, organisationAndAdminFields, form.setError);
+        applyServerErrors(toPlanFieldErrors(error), [...organisationAndAdminFields, ...planGrantFields], form.setError);
       }
     }
   };
@@ -47,7 +56,7 @@ export function InviteOrganisationForm({ onInvited }: { onInvited: (invite: Orga
           <FieldGroup>
             <OrganisationAndAdminFields />
             <FieldSeparator />
-            <ModuleCheckboxes />
+            <PlanGrantFields />
             <FormError />
             <ModalFooter isBusy={form.formState.isSubmitting}>
               <ModalCancel />

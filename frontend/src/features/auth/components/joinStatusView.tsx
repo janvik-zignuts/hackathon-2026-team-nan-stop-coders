@@ -1,3 +1,5 @@
+'use client';
+
 import { BanIcon, CircleCheckIcon, ClockIcon, MailOpenIcon, TriangleAlertIcon, UnlinkIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';

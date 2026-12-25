@@ -1,7 +1,6 @@
 'use client';
 
-import { DownloadIcon, PauseIcon, PlayIcon } from 'lucide-react';
-import { useId } from 'react';
+import { DownloadIcon, PauseIcon, PlayIcon, SearchIcon } from 'lucide-react';
 
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
@@ -10,9 +9,8 @@ import { OptionCard } from '@/components/optionCard';
 import { PageHeader } from '@/components/pageHeader';
 import { Panel } from '@/components/panel';
 import { ProgressBar } from '@/components/progressBar';
+import { TextInput } from '@/components/textInput';
 import { Button } from '@/components/ui/button';
-import { Field, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import { formatDay } from '@/lib/formatDate';
 
 import { formatTime } from '../formatTime';
@@ -41,7 +39,6 @@ export function TranscriptView({
   onResetFilters,
   onDownload,
 }: TranscriptViewProps) {
-  const searchId = useId();
   const { position, isPlaying, toggle, playFrom } = usePlayback(duration);
 
   const visible = turns.filter(
@@ -88,15 +85,15 @@ export function TranscriptView({
 
       <section aria-label="Find in the transcript" className="flex flex-col gap-4">
         <div className="flex flex-wrap items-end gap-4">
-          <Field className="max-w-105 flex-[1_1_15rem]">
-            <FieldLabel htmlFor={searchId}>Search the words</FieldLabel>
-            <Input
-              id={searchId}
-              type="search"
-              value={q}
-              onChange={(event) => onFiltersChange({ q: event.target.value })}
-            />
-          </Field>
+          <TextInput
+            type="search"
+            label="Search the words"
+            placeholder="Search the transcript"
+            startIcon={<SearchIcon />}
+            value={q}
+            onValueChange={(next) => onFiltersChange({ q: next })}
+            containerClassName="min-w-0 max-w-105 flex-[1_1_15rem]"
+          />
           <OptionCard checked={scored} onChange={(event) => onFiltersChange({ scored: event.target.checked })}>
             Only answers used for scores
           </OptionCard>

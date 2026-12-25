@@ -15,7 +15,6 @@ export type IllustrationName =
   | 'field-law'
   | 'field-management'
   | 'field-marketing'
-  | 'file-drop'
   | 'three-computers';
 
 type IllustrationProps = Omit<ComponentProps<'img'>, 'src' | 'width' | 'height'> & {

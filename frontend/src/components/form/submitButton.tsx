@@ -6,16 +6,16 @@ import { useFormState } from 'react-hook-form';
 
 import { Button } from '@/components/ui/button';
 
-type SubmitButtonProps = Omit<ComponentProps<typeof Button>, 'type' | 'disabled'> & {
+type SubmitButtonProps = Omit<ComponentProps<typeof Button>, 'type'> & {
   /** Shown while the form is submitting, such as "Logging in…". */
   pendingLabel?: string;
 };
 
 /** Disabled while the form is submitting. */
-export function SubmitButton({ pendingLabel, children, ...props }: SubmitButtonProps) {
+export function SubmitButton({ pendingLabel, disabled, children, ...props }: SubmitButtonProps) {
   const { isSubmitting } = useFormState();
   return (
-    <Button {...props} type="submit" disabled={isSubmitting} aria-busy={isSubmitting}>
+    <Button {...props} type="submit" disabled={isSubmitting || disabled} aria-busy={isSubmitting}>
       {isSubmitting && pendingLabel ? (
         <>
           <LoaderCircleIcon aria-hidden className="animate-spin motion-reduce:animate-none" />

@@ -13,7 +13,7 @@ import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 
 import { useUpdateOrganisation } from '../api/hooks/useUpdateOrganisation';
 import { editOrganisationFields, editOrganisationSchema, type EditOrganisationInput } from '../schema';
-import type { OrganisationProfile, OrganisationUpdate } from '../types';
+import type { OrganisationDetail, OrganisationUpdate } from '../types';
 
 /** `null` clears `website`, `phone` or `email` on the API; an empty field means that. */
 const toUpdate = (values: EditOrganisationInput): OrganisationUpdate => ({
@@ -28,7 +28,7 @@ export function EditOrganisationForm({
   organisation,
   onUpdated,
 }: {
-  organisation: OrganisationProfile;
+  organisation: OrganisationDetail;
   onUpdated: () => void;
 }) {
   const updateOrganisation = useUpdateOrganisation();
