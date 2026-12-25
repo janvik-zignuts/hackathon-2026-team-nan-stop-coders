@@ -61,12 +61,6 @@ class Organisation(AuditedBase):
     brand_colour: Mapped[str] = mapped_column(
         String(20), server_default=text("''"), comment="Colour used in their workspace"
     )
-    logo_file_id: Mapped[str | None] = mapped_column(
-        String(ID_LENGTH),
-        ForeignKey("file_asset.id", use_alter=True, name="fk_organisation_logo_file"),
-        index=True,
-        comment="Logo file",
-    )
     is_demo: Mapped[bool] = mapped_column(
         Boolean, server_default=text("false"), comment="Marks demo organisations"
     )
