@@ -54,8 +54,6 @@ class AuthMessage:
     ACCOUNT_LOCKED = "Too many wrong passwords. Please try again in 15 minutes."
     ACCOUNT_INACTIVE = "Your account is inactive. Please contact your administrator."
     NO_ORGANISATION = "Your account does not belong to an organisation."
-    ORGANISATION_PENDING = "Your organisation is waiting for approval."
-    ORGANISATION_REJECTED = "Your organisation's request was not approved."
     ORGANISATION_INACTIVE = "Your organisation is not active."
     SESSION_ENDED = "Your session has ended. Please log in again."
     ORIGIN_NOT_ALLOWED = "Requests from this address are not allowed."

@@ -16,7 +16,6 @@ from src.auth.constants import (
     RESET_LIFETIME,
     RESET_LINK_PATH,
     AuditAction,
-    AuthMessage,
     OneTimeTokenKind,
     TokenType,
 )
@@ -63,11 +62,6 @@ from src.organisations.models import (
 )
 
 logger = logging.getLogger(__name__)
-
-ORGANISATION_STATUS_MESSAGES = {
-    OrganisationStatus.PENDING: AuthMessage.ORGANISATION_PENDING,
-    OrganisationStatus.REJECTED: AuthMessage.ORGANISATION_REJECTED,
-}
 
 
 @dataclass(frozen=True)
@@ -573,9 +567,7 @@ async def load_context(session: AsyncSession, user: AppUser) -> AuthContext:
         raise NoOrganisationError
     membership, organisation = row
     if organisation.status != OrganisationStatus.ACTIVE:
-        raise OrganisationUnavailableError(
-            ORGANISATION_STATUS_MESSAGES.get(organisation.status)
-        )
+        raise OrganisationUnavailableError
     if membership.status != MembershipStatus.ACTIVE:
         raise AccountInactiveError
 
@@ -667,6 +659,7 @@ async def add_user(
     name: str,
     email: str,
     password: str,
+    phone: str | None = None,
     is_platform_admin: bool = False,
 ) -> AppUser:
     """Add an account to the caller's transaction. An email in use is refused."""
@@ -674,6 +667,7 @@ async def add_user(
         id=generate_id(),
         name=name,
         email=email,
+        phone=phone,
         password_hash=await hash_password(password),
         is_platform_admin=is_platform_admin,
     )

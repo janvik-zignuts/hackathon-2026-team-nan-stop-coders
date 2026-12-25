@@ -29,7 +29,10 @@ async def send_invite(
     *, to: str, organisation_name: str, link: str, is_owner: bool
 ) -> bool:
     if is_owner:
-        intro = f"You are invited to set up {organisation_name} on Verviq as its owner."
+        intro = (
+            f"{organisation_name} is ready on Verviq, and you are its admin. "
+            "Set your password to start."
+        )
     else:
         intro = f"You are invited to join {organisation_name} on Verviq."
     return await _send(
@@ -37,7 +40,7 @@ async def send_invite(
         subject=f"Your invite to {organisation_name} on Verviq",
         intro=intro,
         link=link,
-        button="Accept the invite",
+        button="Set your password" if is_owner else "Accept the invite",
         note="The link works once and for 7 days. If you did not expect this email, "
         "you can ignore it.",
     )

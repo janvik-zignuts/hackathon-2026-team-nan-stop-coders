@@ -108,8 +108,8 @@ async def accept_step_notice(
                 404: NOT_FOUND,
                 409: "Cannot start now. `data.reason` is `campaign_not_active`, "
                 "`step_not_available`, `data_notice_needed`, "
-                "`monitoring_notice_needed`, `interview_not_open` or "
-                "`already_finished`",
+                "`monitoring_notice_needed`, `interview_not_open`, "
+                "`interview_limit_reached` or `already_finished`",
                 422: VALIDATION,
             }
         ),
