@@ -37,6 +37,15 @@ class Interview(AuditedBase):
             "'candidate_paused', 'candidate_ended', 'error')",
             name="ck_interview_end_reason_allowed",
         ),
+        CheckConstraint(
+            "recording_status IN ('recording', 'ready', 'failed', 'removed')",
+            name="ck_interview_recording_status_allowed",
+        ),
+        Index(
+            "ix_interview_recording_key",
+            "recording_key",
+            postgresql_where=text("recording_key IS NOT NULL"),
+        ),
         Index("ix_interview_organisation_id_status", "organisation_id", "status"),
         # Scoring looks for ended interviews of every organisation
         Index("ix_interview_status_ended_at", "status", "ended_at"),
@@ -73,6 +82,22 @@ class Interview(AuditedBase):
     )
     latency_summary: Mapped[dict[str, Any] | None] = mapped_column(
         NullableJSONB, comment="How fast the agent answered, in milliseconds"
+    )
+    recording_status: Mapped[str | None] = mapped_column(
+        String(20),
+        comment="recording / ready / failed / removed. Empty: not recorded",
+    )
+    recording_id: Mapped[str | None] = mapped_column(
+        String(100), comment="ID of the recording at LiveKit"
+    )
+    recording_key: Mapped[str | None] = mapped_column(
+        String(300), comment="Name in storage. Empty again once the file is deleted"
+    )
+    recording_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="Second 0 of the recording"
+    )
+    recording_seconds: Mapped[int | None] = mapped_column(
+        Integer, comment="Length of the recording"
     )
 
     # Filled by the plan builder. Its tables do not exist yet, so there are no foreign keys

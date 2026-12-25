@@ -40,6 +40,9 @@ class Limits:
 
     # A probe needs at least this much of the round left
     probe_min_s: float = 60
+    # Kept free for each must-ask question that still waits. When less is left, follow-ups
+    # and optional questions are skipped
+    must_ask_reserve_s: float = 90
     # Clarifications and policy replies on one item before moving on
     max_side_turns: int = 5
     max_closing_questions: int = 3
@@ -263,6 +266,7 @@ class Orchestrator:
             topic is not None
             and topic.follow_ups < self._current_round.max_followups
             and not self._is_over_time(topic)
+            and not self._must_save_time()
             and not self._total_time_is_up()
         )
 
@@ -519,6 +523,7 @@ class Orchestrator:
         elif (
             wants_follow_up
             and topic.follow_ups < self._current_round.max_followups
+            and not self._must_save_time()
             and not self._total_time_is_up()
         ):
             topic.follow_ups += 1
@@ -718,10 +723,15 @@ class Orchestrator:
             self._open_closing()
             return
         round_ = self._current_round
+        # The must-ask questions come first in the queue. They are asked even after the
+        # time of the round, so that everyone gets the same ones
         if (
             not self._queue
             or self._asked_in_round >= round_.target_questions
-            or self._round_time_left() <= 0
+            or (
+                not self._queue[0].is_mandatory
+                and (self._round_time_left() <= 0 or self._must_save_time())
+            )
         ):
             self._leave_items()
             return
@@ -743,7 +753,11 @@ class Orchestrator:
             self._system_event("mandatory_items_skipped", detail)
         self._skip_queue()
         topics = self._current_round.probe_topics
-        if topics and self._round_time_left() >= self._limits.probe_min_s:
+        if (
+            topics
+            and self._round_time_left() >= self._limits.probe_min_s
+            and not self._must_save_time()
+        ):
             self._give_floor(self._current_round.lead_agent_id)
             self._phase = _Phase.WRITING_PROBE
             self._out.append(MakeProbe(topics[0]))
@@ -775,6 +789,23 @@ class Orchestrator:
     def _round_time_left(self) -> float:
         elapsed = self._clock() - self._round_started_at
         return self._current_round.duration_s - elapsed
+
+    def _must_save_time(self) -> bool:
+        """Whether the must-ask questions that still wait need all the time left."""
+        here = sum(item.is_mandatory for item in self._queue)
+        later = sum(
+            item.is_mandatory
+            for round_ in self.plan.rounds[self._round_index + 1 :]
+            if round_.type is not RoundType.CODING
+            for item in round_.items
+        )
+        reserve = self._limits.must_ask_reserve_s
+        if here and self._round_time_left() < here * reserve:
+            return True
+        elapsed = self._clock() - self._started_at
+        total_left = self.plan.settings.total_duration_s - elapsed
+        waiting = here + later
+        return waiting > 0 and total_left < waiting * reserve
 
     def _total_time_is_up(self) -> bool:
         elapsed = self._clock() - self._started_at

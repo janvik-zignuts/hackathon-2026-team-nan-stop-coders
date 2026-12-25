@@ -20,6 +20,7 @@ from src.questions.schemas import (
     SuggestedCodeTest,
 )
 from src.rounds.constants import KIND_NAMES
+from src.rounds.utils import to_hundred
 from src.templates.constants import READY_MADE_JOBS, ReadyMadeCode
 from src.templates.schemas import (
     TemplateInterviewQuestion,
@@ -116,4 +117,32 @@ def _read_code(code: SuggestedCode | None) -> CodeContent | None:
         starter={row.language: row.code for row in code.starter},
         sample_tests=read(code.sample_tests),
         hidden_tests=read(code.hidden_tests),
+    )
+
+
+def keep_interview(setup: TemplateSetup) -> TemplateSetup | None:
+    """Only the first AI interview, with its skills. None when it has no questions."""
+    row = next(
+        (
+            row
+            for row in setup.rounds
+            if row.kind == StepKind.INTERVIEW and row.interview_questions
+        ),
+        None,
+    )
+    if row is None:
+        return None
+    used = {
+        *row.skill_ids,
+        *(question.skill_id for question in row.interview_questions),
+    }
+    skills = [skill for skill in setup.skills if skill.id in used]
+    shares = to_hundred([skill.weight for skill in skills])
+    return TemplateSetup(
+        job=setup.job,
+        skills=[
+            skill.model_copy(update={"weight": share})
+            for skill, share in zip(skills, shares, strict=True)
+        ],
+        rounds=[row.model_copy(update={"weight": 100})],
     )

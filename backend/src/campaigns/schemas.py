@@ -20,23 +20,29 @@ from src.campaigns.constants import (
     DESCRIPTION_MAX_LENGTH,
     LAST_SETUP_STEP,
     MAX_EXTERNAL_MINUTES,
+    MAX_FOLLOW_UPS,
     MAX_INTERVIEWERS,
     MAX_MINUTES,
     MAX_RESUME_PERCENT,
     MAX_ROUNDS,
+    MAX_SECTION_QUESTIONS,
     MAX_SKILLS,
     MAX_TOPICS,
     MIN_MINUTES,
+    MIN_SECTION_MINUTES,
     NAME_MAX_LENGTH,
     ApprovalPart,
     CampaignStatus,
     CampaignTemplate,
     FirstStepAccess,
+    InterviewerVoice,
     Monitoring,
     Proof,
     SetupStep,
     SkillNeed,
     StepKind,
+    Strictness,
+    Tone,
 )
 from src.candidates.constants import CandidateSource
 from src.jobs.constants import MAX_CAMPAIGN_JOBS
@@ -168,6 +174,47 @@ class SectionLead(BaseModel):
         StringConstraints(strip_whitespace=True, max_length=300),
         BeforeValidator(_remove_null_characters),
     ] = Field(default="", description="What to concentrate on. Can be empty")
+    minutes: Annotated[int, Field(ge=MIN_SECTION_MINUTES, le=90)] | None = Field(
+        default=None,
+        description="Time of this part. Null: a share of the round by its questions",
+    )
+    weight: Percent | None = Field(
+        default=None,
+        description="Share of the interview score in percent. Set it for every part, "
+        "together 100, or for none. None: the weights of the skills decide",
+    )
+    max_questions: Annotated[int, Field(ge=1, le=MAX_SECTION_QUESTIONS)] | None = Field(
+        default=None,
+        description="Most questions in this part. The must-ask ones are always asked, "
+        "so it only limits those about the resume. Null: no limit",
+    )
+    max_follow_ups: Annotated[int, Field(ge=0, le=MAX_FOLLOW_UPS)] = Field(
+        default=MAX_FOLLOW_UPS, description="After each answer: 0 or 1"
+    )
+    name: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=60),
+        BeforeValidator(_remove_null_characters),
+    ] = Field(default="", description="What the interviewer is called. Empty: standard")
+    voice: InterviewerVoice | None = Field(
+        default=None, description="Null: the standard voice of the role"
+    )
+    tone: Tone | None = Field(
+        default=None, description="Null: friendly for HR, neutral for the others"
+    )
+    strictness: Strictness = Field(
+        default=Strictness.MEDIUM,
+        description="How much the interviewer asks for detail",
+    )
+    extra_question_skill: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=NAME_MAX_LENGTH),
+        BeforeValidator(_remove_null_characters),
+    ] = Field(
+        default="",
+        description="Name of a skill of this job. In a voice call AI makes up one more "
+        "question about it when time is left. Empty: only prepared questions",
+    )
 
 
 class InterviewSetup(BaseModel):
@@ -180,12 +227,22 @@ class InterviewSetup(BaseModel):
         description="Share of questions about the candidate's own resume. The rest are "
         "the must-ask questions, the same for everyone"
     )
+    record_audio: bool = Field(
+        default=False,
+        description="Ask candidates if the voice call may be recorded. Who says no "
+        "takes the same interview without a recording",
+    )
 
     @field_validator("interviewers")
     @classmethod
     def _each_role_once(cls, value: list[SectionLead]) -> list[SectionLead]:
         if len({lead.role for lead in value}) != len(value):
             raise ValueError("Use each kind of interviewer only once.")
+        weights = [lead.weight for lead in value if lead.weight is not None]
+        if weights and len(weights) != len(value):
+            raise ValueError("Set a weight for every section, or for none.")
+        if weights and sum(weights) != 100:
+            raise ValueError("The weights of all sections must add up to 100.")
         return value
 
 

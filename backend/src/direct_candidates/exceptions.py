@@ -66,3 +66,13 @@ class NotDirectError(AppError):
 class JobLockedError(AppError):
     status_code = status.HTTP_409_CONFLICT
     message = DirectMessage.JOB_LOCKED
+
+
+class InterviewExistsError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = DirectMessage.INTERVIEW_EXISTS
+
+
+class AlreadyClosedError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = DirectMessage.ALREADY_CLOSED

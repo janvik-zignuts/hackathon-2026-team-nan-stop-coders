@@ -33,6 +33,7 @@ from src.direct_candidates.constants import (
     ReadingStatus,
 )
 from src.schemas import IdStr
+from src.templates.constants import ReadyMadeCode
 
 
 def _limited(*, min_length: int = 0, max_length: int) -> AfterValidator:
@@ -308,6 +309,10 @@ class CandidateListItem(BaseModel):
     source: CandidateSource
     job: PersonRef = Field(description="The job: `id` and its title as `name`")
     campaign: PersonRef | None
+    has_interview: bool = Field(
+        description="`NORMAL`: true after `POST /candidates/{application_id}/interview`. "
+        "The candidate then works like one of a campaign"
+    )
     stage: Stage
     on_hold: bool
     is_closed: bool = Field(description="Selected, rejected or withdrawn")
@@ -337,6 +342,13 @@ class CandidateRead(CandidateListItem):
     added_by: PersonRef | None
     can_change_job: bool = Field(
         description="Only for `NORMAL`, before any test or interview"
+    )
+
+
+class InterviewFromTemplate(BaseModel):
+    template_id: ReadyMadeCode | IdStr = Field(
+        description="`id` of a saved template, or `campus`, `lateral` or `sales`. Only "
+        "its AI interview is used"
     )
 
 

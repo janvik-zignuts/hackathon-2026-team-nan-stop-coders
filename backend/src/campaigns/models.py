@@ -94,6 +94,11 @@ class Campaign(AuditedBase):
     public_slug: Mapped[str | None] = mapped_column(
         String(64), unique=True, comment="Random address, created on publish"
     )
+    is_direct: Mapped[bool] = mapped_column(
+        server_default=text("false"),
+        comment="True: only holds the interview of people added without a campaign. "
+        "Not shown in lists",
+    )
     copied_from_id: Mapped[str | None] = mapped_column(
         String(ID_LENGTH),
         ForeignKey("campaign.id"),

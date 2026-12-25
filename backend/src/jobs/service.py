@@ -547,6 +547,7 @@ def _in_campaign(job_id: str):
             CampaignJob.job_id == job_id,
             CampaignJob.deleted_at.is_(None),
             Campaign.deleted_at.is_(None),
+            Campaign.is_direct.is_(False),
         )
     )
 

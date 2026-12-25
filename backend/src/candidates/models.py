@@ -82,7 +82,7 @@ class Application(AuditedBase):
         CheckConstraint(f"source IN ({SOURCES})", name="ck_application_source_allowed"),
         CheckConstraint(
             "(type = 'NORMAL' AND campaign_job_id IS NULL AND campaign_id IS NULL) OR "
-            "(type = 'CAMPAIGN' AND campaign_job_id IS NOT NULL "
+            "(type IN ('NORMAL', 'CAMPAIGN') AND campaign_job_id IS NOT NULL "
             "AND campaign_id IS NOT NULL)",
             name="ck_application_type_matches_campaign",
         ),
@@ -137,18 +137,18 @@ class Application(AuditedBase):
         String(30), server_default=text("'CAMPAIGN'"), comment="NORMAL / CAMPAIGN"
     )
     job_id: Mapped[str] = mapped_column(String(ID_LENGTH), index=True, comment="Job")
-    # These two are typed as always set: every query so far is about one campaign. Code
-    # that reads NORMAL applications must check them first
+    # These two are typed as always set: most queries are about one campaign. A NORMAL
+    # application has them only once an interview was prepared, so check them first
     campaign_job_id: Mapped[str] = mapped_column(
         String(ID_LENGTH),
         nullable=True,
-        comment="Job of the campaign. Empty for NORMAL",
+        comment="Job of the campaign. NORMAL: empty until an interview is prepared",
     )
     campaign_id: Mapped[str] = mapped_column(
         String(ID_LENGTH),
         ForeignKey("campaign.id"),
         nullable=True,
-        comment="Campaign of `campaign_job_id`, kept here for lists. Empty for NORMAL",
+        comment="Campaign of `campaign_job_id`, kept here for lists",
     )
     assigned_to: Mapped[str | None] = mapped_column(
         String(ID_LENGTH),
@@ -222,6 +222,12 @@ class Application(AuditedBase):
     )
     withdrawn_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), comment="Personal data was removed on request"
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="A person read the report. Not a decision"
+    )
+    reviewed_by: Mapped[str | None] = mapped_column(
+        String(ID_LENGTH), ForeignKey("app_user.id"), index=True, comment="Who read it"
     )
 
 

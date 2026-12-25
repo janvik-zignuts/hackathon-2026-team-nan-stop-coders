@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,13 +16,14 @@ from src.attempts.constants import AttemptMode, AttemptState, SubmittedBy
 from src.attempts.exceptions import ModeNotAvailableError
 from src.attempts.models import Attempt
 from src.audit import service as audit_service
+from src.auth.service import AuthContext
 from src.campaigns import service as campaign_service
 from src.campaigns.constants import StepKind
 from src.campaigns.models import CampaignJob, CampaignStep
-from src.campaigns.schemas import SectionLead
 from src.candidate_portal.dependencies import CandidateContext
+from src.candidates import service as candidate_service
 from src.candidates.models import Application
-from src.exceptions import NotFoundError
+from src.exceptions import AppError, NotFoundError
 from src.interviews import service as interview_service
 from src.interviews.exceptions import InterviewFinishedError, InterviewStoppedError
 from src.jobs.models import Job
@@ -32,6 +33,9 @@ from src.messages.utils import first_name
 from src.models import generate_id
 from src.organisations.models import Organisation
 from src.rounds import utils as round_utils
+from src.storage import client as storage_client
+from src.storage.config import storage_settings
+from src.storage.constants import AUDIO_LINK_LIFETIME
 from src.voice_interviews.constants import (
     CANDIDATE_IDENTITY,
     ENDED_STATUSES,
@@ -39,11 +43,15 @@ from src.voice_interviews.constants import (
     MAX_PLAN_ERRORS,
     MIN_CALL_SECONDS,
     PLAN_INVALID_CATEGORY,
+    RECORDING_KEY,
     ROOM_PREFIX,
     AuditAction,
     EndReason,
     EventType,
     InterviewStatus,
+    QuestionSource,
+    RecordingStatus,
+    Speaker,
 )
 from src.voice_interviews.exceptions import (
     AllAnsweredError,
@@ -51,9 +59,11 @@ from src.voice_interviews.exceptions import (
     InterviewEndedError,
     InterviewNotFoundError,
     InterviewTimeUpError,
+    NoRecordingError,
     PlanInvalidError,
     PlanItemNotFoundError,
     QuestionNotFoundError,
+    RecordingNotReadyError,
     UnknownReferenceError,
 )
 from src.voice_interviews.models import (
@@ -65,15 +75,25 @@ from src.voice_interviews.models import (
 )
 from src.voice_interviews.schemas import (
     AnswerUpdate,
+    CallRead,
     EventCreate,
     InterviewComplete,
     LivePlan,
     PlanItemUpdate,
     QuestionCreate,
+    RecordingLink,
+    RecordingRead,
+    TranscriptLine,
+    TranscriptRead,
     TurnCreate,
     VoiceSessionRead,
 )
-from src.voice_interviews.utils import build_live_plan
+from src.voice_interviews.utils import (
+    STARTERS,
+    build_live_plan,
+    find_agent_role,
+    find_section_role,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -201,27 +221,30 @@ async def _build_plan(
         session, application.campaign_job_id
     )
     time_left = attempt.deadline_at - datetime.now(UTC)
+    step = await session.get_one(CampaignStep, attempt.step_id)
+    setup = round_utils.read_interview_setup(step)
+    leads = {lead.role: lead for lead in setup.interviewers}
+    # One for each part. A new agent does not ask it again
+    had_extra = await interview_service.list_extra_question_roles(session, attempt.id)
+    known_skills = {skill.name for skill in skills}
     plan = build_live_plan(
         interview_id=interview.id,
         attempt_id=attempt.id,
         first_name=first_name(application.name),
         company_blurb=f"The company is {company}. The role is {job_title}.",
         seconds_left=int(time_left.total_seconds()),
+        round_minutes=step.minutes,
         questions=questions,
         skill_names={skill.id: skill.name for skill in skills},
-        leads=await _list_leads(session, attempt),
+        leads=leads,
         interviewers=await _list_interviewers(session),
+        extra_topics={
+            role: lead.extra_question_skill
+            for role, lead in leads.items()
+            if lead.extra_question_skill in known_skills and role not in had_extra
+        },
     )
     return plan.model_dump(mode="json")
-
-
-async def _list_leads(
-    session: AsyncSession, attempt: Attempt
-) -> dict[str, SectionLead]:
-    """The interviewers that HR chose for this round, by role."""
-    step = await session.get_one(CampaignStep, attempt.step_id)
-    setup = round_utils.read_interview_setup(step)
-    return {lead.role: lead for lead in setup.interviewers}
 
 
 async def _list_interviewers(session: AsyncSession) -> dict[str, AiInterviewer]:
@@ -399,6 +422,34 @@ async def _copy_question(
             key=data.plan_item_id,
             asked_at=data.asked_at,
         )
+    elif data.source == QuestionSource.PROBE:
+        question.turn_id = await _copy_extra_question(session, attempt, data)
+
+
+async def _copy_extra_question(
+    session: AsyncSession, attempt: Attempt, data: QuestionCreate
+) -> str | None:
+    """A question that AI made up in the call, about the skill HR chose for this part."""
+    role = find_section_role(attempt.id, data.round_id)
+    if role is None:
+        return None
+    step = await session.get_one(CampaignStep, attempt.step_id)
+    leads = round_utils.read_interview_setup(step).interviewers
+    wanted = next(
+        (lead.extra_question_skill for lead in leads if lead.role == role), ""
+    )
+    skills = await campaign_service.list_job_skills(session, step.campaign_job_id)
+    skill_id = next((skill.id for skill in skills if skill.name == wanted), None)
+    if skill_id is None:
+        return None
+    return await interview_service.add_extra_question(
+        session,
+        attempt,
+        asked_by=role,
+        skill_id=skill_id,
+        body=data.text,
+        asked_at=data.asked_at,
+    )
 
 
 async def save_answer(
@@ -579,9 +630,261 @@ async def start_candidate_session(
         )
         interview.mark_created(None)
         session.add(interview)
+    room = f"{ROOM_PREFIX}{interview_id}"
+    recording_key = None
+    if (
+        attempt.recording_allowed
+        and round_utils.read_interview_setup(step).record_audio
+        and storage_settings.is_configured
+    ):
+        recording_key = await _claim_recording(session, interview_id)
     # Ends the transaction, so the database connection is free while LiveKit answers
     await session.commit()
-    return await _open_voice_session(interview_id, f"{ROOM_PREFIX}{interview_id}")
+    voice_session = await _open_voice_session(interview_id, room)
+    if recording_key is not None:
+        await _start_recording(session, interview_id, room, recording_key)
+    return voice_session
+
+
+# Recording
+
+
+async def _claim_recording(session: AsyncSession, interview_id: str) -> str | None:
+    """Reserve the recording of a call. The lock on the attempt keeps it to one."""
+    await session.flush()
+    interview = await _get_interview(session, interview_id, lock=True)
+    if interview.recording_status is not None:
+        return None
+    interview.recording_status = RecordingStatus.RECORDING
+    interview.recording_key = RECORDING_KEY.format(
+        organisation_id=interview.organisation_id, interview_id=interview_id
+    )
+    interview.mark_updated(None)
+    return interview.recording_key
+
+
+async def _start_recording(
+    session: AsyncSession, interview_id: str, room: str, key: str
+) -> None:
+    """The interview goes on when the recording cannot start."""
+    try:
+        recording_id = await livekit_client.start_recording(room, key)
+        values: dict[str, Any] = {"recording_id": recording_id}
+    except AppError:
+        logger.warning("Interview %s is not recorded", interview_id)
+        values = {"recording_status": RecordingStatus.FAILED, "recording_key": None}
+    await session.execute(
+        update(Interview).where(Interview.id == interview_id).values(**values)
+    )
+    await session.commit()
+
+
+async def refresh_recording(session: AsyncSession, interview_id: str) -> None:
+    """Ask LiveKit if a recording is finished. Commits, and keeps no transaction open."""
+    recording_id = await session.scalar(
+        select(Interview.recording_id).where(
+            Interview.id == interview_id,
+            Interview.recording_status == RecordingStatus.RECORDING,
+        )
+    )
+    await session.commit()
+    if recording_id is None:
+        return
+    try:
+        state = await livekit_client.read_recording(recording_id)
+    except AppError:
+        # Asked again the next time
+        return
+    if state is not None and state.is_running:
+        return
+    values: dict[str, Any] = {"recording_status": RecordingStatus.FAILED}
+    if state is not None and state.has_file:
+        values = {
+            "recording_status": RecordingStatus.READY,
+            "recording_started_at": state.started_at,
+            "recording_seconds": state.seconds,
+        }
+    await session.execute(
+        update(Interview)
+        .where(
+            Interview.id == interview_id,
+            Interview.recording_status == RecordingStatus.RECORDING,
+        )
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()
+
+
+# What the team reads
+
+
+async def _get_attempt_of(
+    session: AsyncSession, context: AuthContext, application_id: str, attempt_id: str
+) -> tuple[Application, Attempt]:
+    application = await candidate_service.get_application(
+        session, context, application_id
+    )
+    attempt = await session.scalar(
+        select(Attempt).where(
+            Attempt.id == attempt_id,
+            Attempt.application_id == application.id,
+            Attempt.deleted_at.is_(None),
+        )
+    )
+    if attempt is None:
+        raise NotFoundError
+    return application, attempt
+
+
+def _record_opened(
+    session: AsyncSession,
+    context: AuthContext,
+    application_id: str,
+    action: AuditAction,
+    attempt_id: str,
+) -> None:
+    audit_service.record_event(
+        session,
+        action=action,
+        entity_type=Application.__tablename__,
+        entity_id=application_id,
+        organisation_id=context.organisation_id,
+        actor_id=context.user.id,
+        actor_label=context.user.name,
+        after={"attempt_id": attempt_id},
+    )
+
+
+async def read_transcript(
+    session: AsyncSession, context: AuthContext, application_id: str, attempt_id: str
+) -> TranscriptRead:
+    """Everything that was said in the voice calls of one try."""
+    await _get_attempt_of(session, context, application_id, attempt_id)
+    open_recordings = await session.scalars(
+        select(Interview.id).where(
+            Interview.attempt_id == attempt_id,
+            Interview.recording_status == RecordingStatus.RECORDING,
+            Interview.status.in_(ENDED_STATUSES),
+            Interview.deleted_at.is_(None),
+        )
+    )
+    for interview_id in open_recordings.all():
+        await refresh_recording(session, interview_id)
+
+    application, attempt = await _get_attempt_of(
+        session, context, application_id, attempt_id
+    )
+    calls = list(
+        await session.scalars(
+            select(Interview)
+            .where(Interview.attempt_id == attempt_id, Interview.deleted_at.is_(None))
+            .order_by(Interview.created_at, Interview.id)
+            .execution_options(populate_existing=True)
+        )
+    )
+    turns: dict[str, list[TranscriptTurn]] = {}
+    for turn in await session.scalars(
+        select(TranscriptTurn)
+        .where(
+            TranscriptTurn.interview_id.in_([call.id for call in calls]),
+            TranscriptTurn.deleted_at.is_(None),
+        )
+        .order_by(TranscriptTurn.started_at, TranscriptTurn.seq)
+    ):
+        turns.setdefault(turn.interview_id, []).append(turn)
+    # The newest plan can leave out interviewers who had already finished
+    names = {
+        agent["agent_id"]: agent["display_name"]
+        for call in calls
+        for agent in (call.live_plan or {}).get("agents", [])
+    }
+
+    def read_line(turn: TranscriptTurn, second_zero: datetime) -> TranscriptLine:
+        role = find_agent_role(attempt_id, turn.agent_id)
+        is_candidate = turn.speaker == Speaker.CANDIDATE
+        interviewer = names.get(turn.agent_id or "") or (
+            STARTERS[role][0] if role else "Interviewer"
+        )
+        return TranscriptLine(
+            id=turn.id,
+            speaker=Speaker(turn.speaker),
+            name=application.name if is_candidate else interviewer,
+            asked_by=None if is_candidate else role,
+            text=turn.text,
+            interrupted=turn.interrupted,
+            started_at=turn.started_at,
+            offset_seconds=max(0, int((turn.started_at - second_zero).total_seconds())),
+        )
+
+    result = TranscriptRead(
+        attempt_id=attempt_id,
+        recording_allowed=attempt.recording_allowed,
+        calls=[
+            CallRead(
+                id=call.id,
+                started_at=call.started_at,
+                ended_at=call.ended_at,
+                end_reason=EndReason(call.end_reason) if call.end_reason else None,
+                recording=RecordingRead(
+                    status=RecordingStatus(call.recording_status),
+                    seconds=call.recording_seconds,
+                )
+                if call.recording_status
+                else None,
+                lines=[
+                    read_line(
+                        turn,
+                        call.recording_started_at or call.started_at or turn.started_at,
+                    )
+                    for turn in turns.get(call.id, [])
+                ],
+            )
+            for call in calls
+            # Never connected
+            if call.started_at is not None
+        ],
+    )
+    _record_opened(
+        session, context, application_id, AuditAction.TRANSCRIPT_OPENED, attempt_id
+    )
+    await session.commit()
+    return result
+
+
+async def create_recording_link(
+    session: AsyncSession,
+    context: AuthContext,
+    application_id: str,
+    attempt_id: str,
+    call_id: str,
+) -> RecordingLink:
+    await _get_attempt_of(session, context, application_id, attempt_id)
+    await refresh_recording(session, call_id)
+    row = (
+        await session.execute(
+            select(Interview.recording_status, Interview.recording_key).where(
+                Interview.id == call_id,
+                Interview.attempt_id == attempt_id,
+                Interview.deleted_at.is_(None),
+            )
+        )
+    ).one_or_none()
+    if row is None or row.recording_status is None:
+        raise NoRecordingError
+    if row.recording_status == RecordingStatus.RECORDING:
+        raise RecordingNotReadyError
+    if row.recording_status != RecordingStatus.READY or not row.recording_key:
+        raise NoRecordingError
+    _record_opened(
+        session, context, application_id, AuditAction.RECORDING_OPENED, attempt_id
+    )
+    await session.commit()
+    expires_at = datetime.now(UTC) + AUDIO_LINK_LIFETIME
+    return RecordingLink(
+        url=await storage_client.create_audio_link(row.recording_key),
+        expires_at=expires_at,
+    )
 
 
 async def start_fixture_session() -> VoiceSessionRead:

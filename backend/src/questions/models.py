@@ -103,6 +103,14 @@ class InterviewQuestion(AuditedBase):
         CheckConstraint(
             "source IN ('ai', 'person')", name="ck_interview_question_source_allowed"
         ),
+        CheckConstraint(
+            "difficulty IN ('easy', 'medium', 'hard')",
+            name="ck_interview_question_difficulty_allowed",
+        ),
+        CheckConstraint(
+            "answer_seconds BETWEEN 30 AND 300",
+            name="ck_interview_question_answer_seconds",
+        ),
         link_to_campaign_job("interview_question"),
         Index(
             "ix_interview_question_campaign_job_id_position",
@@ -138,6 +146,12 @@ class InterviewQuestion(AuditedBase):
     )
     expected_points: Mapped[list[str]] = mapped_column(
         JSONB, server_default=text("'[]'::jsonb"), comment="What a good answer covers"
+    )
+    difficulty: Mapped[str] = mapped_column(
+        String(20), server_default=text("'medium'"), comment="easy / medium / hard"
+    )
+    answer_seconds: Mapped[int | None] = mapped_column(
+        Integer, comment="After this time no follow-up is asked. Empty: standard"
     )
     source: Mapped[str] = mapped_column(
         String(20), server_default=text("'person'"), comment="ai / person"

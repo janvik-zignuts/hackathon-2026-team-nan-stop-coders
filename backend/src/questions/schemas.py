@@ -13,12 +13,15 @@ from pydantic import (
 from src.campaigns.constants import Proof, SkillNeed
 from src.questions.constants import (
     DEFAULT_FOLLOW_UP,
+    MAX_ANSWER_SECONDS,
     MAX_EXPECTED_POINTS,
     MAX_HIDDEN_TESTS,
     MAX_OPTIONS,
     MAX_SAMPLE_TESTS,
     MAX_TEST_QUESTIONS,
+    MIN_ANSWER_SECONDS,
     CodeLanguage,
+    Difficulty,
     InterviewerRole,
     QuestionSource,
     QuestionType,
@@ -186,6 +189,10 @@ class TestQuestionRead(QuestionContentRead):
 # Interview questions
 
 
+AnswerSeconds = Annotated[int, Field(ge=MIN_ANSWER_SECONDS, le=MAX_ANSWER_SECONDS)]
+ANSWER_SECONDS_HELP = "Voice call: after this time no follow-up is asked. Nobody is cut off. Null: standard"
+
+
 class InterviewQuestionCreate(BaseModel):
     step_id: IdStr | None = Field(default=None, description=STEP_HELP)
     skill_id: IdStr = Field(
@@ -199,18 +206,34 @@ class InterviewQuestionCreate(BaseModel):
     expected_points: ExpectedPoints = Field(
         default=[], description="What a good answer covers"
     )
+    difficulty: Difficulty = Difficulty.MEDIUM
+    answer_seconds: AnswerSeconds | None = Field(
+        default=None, description=ANSWER_SECONDS_HELP
+    )
 
 
 class InterviewQuestionUpdate(BaseModel):
-    """Send only what changed. No field can be null."""
+    """Send only what changed. Only `answer_seconds` can be null."""
 
     skill_id: IdStr | None = None
     asked_by: InterviewerRole | None = None
     body: QuestionBody | None = None
     follow_up: FollowUp | None = None
     expected_points: ExpectedPoints | None = None
+    difficulty: Difficulty | None = None
+    answer_seconds: AnswerSeconds | None = Field(
+        default=None, description=ANSWER_SECONDS_HELP
+    )
 
-    _not_null = field_validator("*", mode="before")(reject_null)
+    _not_null = field_validator(
+        "skill_id",
+        "asked_by",
+        "body",
+        "follow_up",
+        "expected_points",
+        "difficulty",
+        mode="before",
+    )(reject_null)
 
 
 class InterviewQuestionRead(BaseModel):
@@ -223,6 +246,8 @@ class InterviewQuestionRead(BaseModel):
     body: str
     follow_up: str
     expected_points: list[str]
+    difficulty: Difficulty
+    answer_seconds: int | None = Field(description=ANSWER_SECONDS_HELP)
     source: QuestionSource
     position: int
 

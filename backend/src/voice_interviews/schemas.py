@@ -5,6 +5,7 @@ has its own copy, because it runs without this package: tests/voice_interviews c
 """
 
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -16,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from src.questions.constants import InterviewerRole
 from src.schemas import IdStr
 from src.voice_interviews.constants import (
     CompletionStatus,
@@ -27,6 +29,7 @@ from src.voice_interviews.constants import (
     PlanItemStatus,
     PlanSourceType,
     QuestionSource,
+    RecordingStatus,
     RoleType,
     RoundType,
     Speaker,
@@ -214,3 +217,58 @@ class VoiceSessionRead(BaseModel):
     url: str = Field(description="LiveKit address for the browser to connect to")
     token: str = Field(description="Joins this one room; works for 10 minutes")
     room: str
+
+
+# For the team
+
+
+class RecordingRead(BaseModel):
+    status: RecordingStatus = Field(
+        description="`recording`: not ready yet, ask again. `removed`: deleted after the "
+        "time limit or on request"
+    )
+    seconds: int | None = Field(description="Length, when `ready`")
+
+
+class TranscriptLine(BaseModel):
+    id: str
+    speaker: Speaker
+    name: str = Field(description="Ready to show: the interviewer or the candidate")
+    asked_by: InterviewerRole | None = Field(description="Null for the candidate")
+    text: str = Field(description="Show it as text, never as HTML")
+    interrupted: bool = Field(description="The candidate spoke over the interviewer")
+    started_at: datetime
+    offset_seconds: int = Field(
+        description="Position in the recording, or in the call when there is none"
+    )
+
+
+class CallRead(BaseModel):
+    """One voice call. After a lost connection there can be several."""
+
+    id: str = Field(description="Send it as `call_id` to play the recording")
+    started_at: datetime | None
+    ended_at: datetime | None
+    end_reason: EndReason | None
+    recording: RecordingRead | None = Field(
+        description="Null when the candidate did not allow it, or it was never asked"
+    )
+    lines: list[TranscriptLine] = Field(description="In the order it was said")
+
+
+class TranscriptRead(BaseModel):
+    attempt_id: str
+    recording_allowed: bool | None = Field(
+        description="The candidate's answer. Null: not asked or not answered"
+    )
+    calls: list[CallRead] = Field(
+        description="Oldest first. Empty when the candidate only typed: show the answers"
+    )
+
+
+class RecordingLink(BaseModel):
+    url: str = Field(
+        description="For an audio player: left is the interviewer, right the candidate. "
+        "Do not save it: it stops working"
+    )
+    expires_at: datetime

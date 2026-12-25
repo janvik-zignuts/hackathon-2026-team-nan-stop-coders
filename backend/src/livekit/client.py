@@ -2,6 +2,9 @@
 
 import asyncio
 import logging
+from collections.abc import Awaitable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from weakref import WeakValueDictionary
 
 import aiohttp
@@ -17,6 +20,7 @@ from src.livekit.constants import (
     TOKEN_LIFETIME,
 )
 from src.livekit.exceptions import LiveKitNotConfiguredError, LiveKitUnavailableError
+from src.storage.config import storage_settings
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +28,14 @@ _api: api.LiveKitAPI | None = None
 # Two requests for one room wait for each other, so they cannot both send an agent.
 # This works inside one process, which is how the API runs
 _room_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+@dataclass(frozen=True)
+class RecordingState:
+    is_running: bool
+    has_file: bool
+    started_at: datetime | None
+    seconds: int | None
 
 
 def _check_configured() -> None:
@@ -49,7 +61,10 @@ def _get_api() -> api.LiveKitAPI:
 
 
 def _is_active(dispatch: api.AgentDispatch) -> bool:
-    if dispatch.agent_name != livekit_settings.LIVEKIT_AGENT_NAME or dispatch.state.deleted_at:
+    if (
+        dispatch.agent_name != livekit_settings.LIVEKIT_AGENT_NAME
+        or dispatch.state.deleted_at
+    ):
         return False
     jobs = dispatch.state.jobs
     # No job yet means that the agent is still being called
@@ -120,6 +135,76 @@ def create_join_token(room: str, identity: str) -> str:
         )
         .to_jwt()
     )
+
+
+async def start_recording(room: str, key: str) -> str:
+    """Record only the sound of a room into our storage. Returns the ID of the recording.
+
+    The interviewer and the candidate are on separate channels.
+    """
+    request = api.RoomCompositeEgressRequest(
+        room_name=room,
+        audio_only=True,
+        audio_mixing=api.AudioMixing.DUAL_CHANNEL_AGENT,
+        file_outputs=[
+            api.EncodedFileOutput(
+                file_type=api.EncodedFileType.MP4,
+                filepath=key,
+                disable_manifest=True,
+                s3=api.S3Upload(
+                    access_key=storage_settings.B2_KEY_ID,
+                    secret=storage_settings.B2_APPLICATION_KEY.get_secret_value(),
+                    region=storage_settings.B2_REGION,
+                    endpoint=storage_settings.B2_ENDPOINT,
+                    bucket=storage_settings.B2_BUCKET,
+                    force_path_style=True,
+                ),
+            )
+        ],
+    )
+    info = await _call(_get_api().egress.start_room_composite_egress(request))
+    return info.egress_id
+
+
+async def read_recording(recording_id: str) -> RecordingState | None:
+    """How far a recording is. None when LiveKit no longer knows it."""
+    answer = await _call(
+        _get_api().egress.list_egress(api.ListEgressRequest(egress_id=recording_id))
+    )
+    if not answer.items:
+        return None
+    info = answer.items[0]
+    is_running = info.status in (
+        api.EgressStatus.EGRESS_STARTING,
+        api.EgressStatus.EGRESS_ACTIVE,
+        api.EgressStatus.EGRESS_ENDING,
+    )
+    file = info.file_results[0] if info.file_results else None
+    if file is None or not file.size:
+        return RecordingState(is_running, has_file=False, started_at=None, seconds=None)
+    return RecordingState(
+        is_running,
+        has_file=True,
+        # LiveKit counts in nanoseconds
+        started_at=datetime.fromtimestamp(file.started_at / 1e9, UTC),
+        seconds=round(file.duration / 1e9),
+    )
+
+
+async def stop_recording(recording_id: str) -> None:
+    await _call(
+        _get_api().egress.stop_egress(api.StopEgressRequest(egress_id=recording_id))
+    )
+
+
+async def _call[T](request: Awaitable[T]) -> T:
+    try:
+        async with asyncio.timeout(START_TIMEOUT_SECONDS):
+            return await request
+    except (api.ServerError, aiohttp.ClientError, TimeoutError) as exc:
+        reason = exc.code if isinstance(exc, api.ServerError) else type(exc).__name__
+        logger.warning("LiveKit recording request failed: %s", reason)
+        raise LiveKitUnavailableError from exc
 
 
 async def close() -> None:

@@ -30,11 +30,14 @@ from src.candidates.constants import MatchStatus, Stage
 from src.candidates.models import Application, Resume
 from src.exceptions import NotFoundError
 from src.interviews.constants import (
+    DEFAULT_RECORDING_DAYS,
     EXPERT_ROLES,
     OWN_ANSWER_FOLLOW_UP,
     OWN_ANSWER_QUESTION,
     OWN_ANSWER_QUOTE_LENGTH,
     PREPARE_QUESTIONS_JOB,
+    RECORDING_NOTICE,
+    RECORDING_NOTICE_VERSION,
     AuditAction,
     InterviewMessage,
     QuestionsStatus,
@@ -47,6 +50,8 @@ from src.interviews.exceptions import (
     NotCurrentTurnError,
     QuestionsLockedError,
     QuestionsNotPossibleError,
+    RecordingNotAskedError,
+    RecordingTextChangedError,
     RequestIdUsedError,
     WindowNotAllowedError,
 )
@@ -54,6 +59,8 @@ from src.interviews.models import CandidateQuestion, InterviewTurn, InterviewWin
 from src.interviews.schemas import (
     InterviewProgress,
     InterviewRead,
+    RecordingAnswer,
+    RecordingChoice,
     ResumeQuestionRead,
     ResumeQuestions,
     ResumeQuestionUpdate,
@@ -74,8 +81,9 @@ from src.interviews.utils import (
 )
 from src.messages import service as message_service
 from src.messages.constants import MessageTemplate
+from src.organisations.models import OrganisationSettings
 from src.questions import service as question_service
-from src.questions.constants import InterviewerRole, QuestionType
+from src.questions.constants import Difficulty, InterviewerRole, QuestionType
 from src.questions.models import TestQuestion
 from src.reviews.exceptions import InvalidFieldError
 from src.reviews.models import StepLeftOut
@@ -97,6 +105,8 @@ class PlannedQuestion:
     question_id: str | None = None
     test_question_id: str | None = None
     candidate_question_id: str | None = None
+    difficulty: str = Difficulty.MEDIUM
+    answer_seconds: int | None = None
 
     @property
     def key(self) -> str:
@@ -182,6 +192,7 @@ async def _build_plan(
     resume_questions = await list_resume_questions(session, application.id, step.id)
     setup = round_utils.read_interview_setup(step)
     roles = [lead.role for lead in setup.interviewers]
+    limits = {lead.role: lead.max_questions for lead in setup.interviewers}
     expert = round_utils.choose_expert(roles)
     own_answer = await _plan_own_answer(session, application.id, expert)
     # Someone who is no longer in the setup still asks what was approved
@@ -197,12 +208,19 @@ async def _build_plan(
                 body=question.body,
                 follow_up=question.follow_up,
                 question_id=question.id,
+                difficulty=question.difficulty,
+                answer_seconds=question.answer_seconds,
             )
             for question in questions
             if question.asked_by == role
         ]
         if own_answer is not None and role == expert:
             plan.append(own_answer)
+        personal = [row for row in resume_questions if row.asked_by == role]
+        limit = limits.get(role)
+        if limit is not None:
+            must_ask = sum(planned.asked_by == role for planned in plan)
+            personal = personal[: max(0, limit - must_ask)]
         plan += [
             PlannedQuestion(
                 asked_by=role,
@@ -212,15 +230,18 @@ async def _build_plan(
                 follow_up=question.follow_up,
                 candidate_question_id=question.id,
             )
-            for question in resume_questions
-            if question.asked_by == role
+            for question in personal
         ]
     return plan
 
 
-def _find_follow_up(turn: InterviewTurn, plan: Sequence[PlannedQuestion]) -> str | None:
+def _find_follow_up(
+    turn: InterviewTurn, plan: Sequence[PlannedQuestion], limits: dict[str, int]
+) -> str | None:
     """The follow-up to ask after this answer, if any. A follow-up never gets one."""
     if turn.kind == TurnKind.FOLLOW_UP or not turn.answer:
+        return None
+    if limits.get(turn.asked_by) == 0:
         return None
     is_short = is_short_answer(turn.answer)
     if turn.kind == TurnKind.OWN_ANSWER:
@@ -406,6 +427,40 @@ async def add_spoken_follow_up(
     return turn.id
 
 
+async def list_extra_question_roles(session: AsyncSession, attempt_id: str) -> set[str]:
+    """Interviewers who already asked the question that AI made up."""
+    return {
+        turn.asked_by
+        for turn in await _list_turns(session, attempt_id)
+        if turn.kind == TurnKind.QUESTION and not _question_key(turn)
+    }
+
+
+async def add_extra_question(
+    session: AsyncSession,
+    attempt: Attempt,
+    *,
+    asked_by: InterviewerRole,
+    skill_id: str,
+    body: str,
+    asked_at: datetime,
+) -> str:
+    """Save a question that AI made up in the call. It is marked like the others."""
+    turns = await _list_turns(session, attempt.id)
+    planned = PlannedQuestion(
+        asked_by=asked_by,
+        kind=TurnKind.QUESTION,
+        skill_id=skill_id,
+        body=body,
+        follow_up="",
+    )
+    position = turns[-1].position + 1 if turns else 0
+    turn = await _add_question(session, attempt, planned, position)
+    turn.asked_at = asked_at
+    _skip_unanswered(turns, turn, asked_at)
+    return turn.id
+
+
 def _skip_unanswered(
     turns: Sequence[InterviewTurn], current: InterviewTurn, now: datetime
 ) -> None:
@@ -464,12 +519,13 @@ async def get_interview(
     session: AsyncSession, candidate: CandidateContext, attempt_id: str
 ) -> InterviewRead:
     """Everything needed to join again. It counts as contact with the candidate."""
-    attempt, _ = await _lock_interview(session, candidate, attempt_id)
+    attempt, step = await _lock_interview(session, candidate, attempt_id)
     now = datetime.now(UTC)
     if attempt.state != AttemptState.SUBMITTED:
         attempt_service.note_contact(attempt, now)
     turns = await _list_turns(session, attempt.id)
     plan = await _build_plan(session, candidate.application)
+    recording = await _read_recording_choice(session, candidate, attempt, step)
     await session.commit()
 
     current = None
@@ -493,7 +549,67 @@ async def get_interview(
         ],
         current=TurnQuestion.model_validate(current) if current else None,
         progress=_measure_progress(turns, plan),
+        recording=recording,
     )
+
+
+async def _read_recording_choice(
+    session: AsyncSession,
+    candidate: CandidateContext,
+    attempt: Attempt,
+    step: CampaignStep,
+) -> RecordingChoice | None:
+    if (
+        not round_utils.read_interview_setup(step).record_audio
+        or candidate.application.text_only
+    ):
+        return None
+    days = await session.scalar(
+        select(OrganisationSettings.retention_days).where(
+            OrganisationSettings.organisation_id
+            == candidate.application.organisation_id,
+            OrganisationSettings.deleted_at.is_(None),
+        )
+    )
+    return RecordingChoice(
+        text=RECORDING_NOTICE.format(days=days or DEFAULT_RECORDING_DAYS),
+        version=RECORDING_NOTICE_VERSION,
+        allowed=attempt.recording_allowed,
+    )
+
+
+async def save_recording_choice(
+    session: AsyncSession,
+    candidate: CandidateContext,
+    attempt_id: str,
+    data: RecordingAnswer,
+) -> RecordingChoice:
+    """Save whether the call may be recorded. The candidate can change it. Commits."""
+    attempt, step = await _lock_interview(session, candidate, attempt_id)
+    if attempt.state == AttemptState.SUBMITTED:
+        raise InterviewFinishedError
+    if data.version != RECORDING_NOTICE_VERSION:
+        raise RecordingTextChangedError
+    if not round_utils.read_interview_setup(step).record_audio:
+        raise RecordingNotAskedError
+    attempt.recording_allowed = data.allowed
+    attempt.recording_answered_at = datetime.now(UTC)
+    attempt.recording_notice_version = data.version
+    attempt.mark_updated(None)
+    record_event(
+        session,
+        action=AuditAction.RECORDING_ANSWERED,
+        entity_type="application",
+        entity_id=candidate.application.id,
+        organisation_id=candidate.application.organisation_id,
+        actor_label="candidate",
+        after={"allowed": data.allowed, "version": data.version},
+    )
+    choice = await _read_recording_choice(session, candidate, attempt, step)
+    await session.commit()
+    if choice is None:
+        raise RecordingNotAskedError
+    return choice
 
 
 async def answer_turn(
@@ -546,7 +662,11 @@ async def answer_turn(
     next_turn = None
     # After the deadline the current question is finished and no new one is asked
     if not attempt_service.is_time_up(attempt, now):
-        if follow_up := _find_follow_up(turn, plan):
+        limits: dict[str, int] = {
+            lead.role: lead.max_follow_ups
+            for lead in round_utils.read_interview_setup(step).interviewers
+        }
+        if follow_up := _find_follow_up(turn, plan, limits):
             next_turn = await _add_follow_up(session, turn, follow_up)
         elif planned := _find_next_question(turns, plan, attempt.deadline_at - now):
             next_turn = await _add_question(

@@ -18,10 +18,13 @@ from src.reports.schemas import (
     ApplicationRatings,
     Board,
     CampaignExport,
+    Comparison,
     DecisionRead,
     HistoryItem,
     HomeActions,
     NoteRead,
+    ReviewedRead,
+    ReviewedUpdate,
     WarningList,
 )
 from src.schemas import ApiResponse, IdStr, error_responses, success
@@ -33,6 +36,7 @@ CanOpen = Annotated[
     AuthContext, Depends(require_any_permission("candidates.read", "candidates.review"))
 ]
 CanRead = Annotated[AuthContext, Depends(require_permission("candidates.read"))]
+CanUpdate = Annotated[AuthContext, Depends(require_permission("candidates.update"))]
 CanCreate = Annotated[AuthContext, Depends(require_permission("reports.create"))]
 Page = Annotated[PaginationParams, Depends(pagination_params)]
 Search = Annotated[
@@ -177,6 +181,38 @@ async def export_campaign(
     try:
         export = await service.export_campaign(session, context, campaign_id)
         return success(ReportMessage.EXPORT_CREATED, export)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.get(
+    "/campaigns/{campaign_id}/jobs/{job_id}/compare",
+    operation_id="compare_applications",
+    summary="Compare candidates side by side",
+    description=(
+        f"{CAN_READ} Two to four people who applied for the same job: scores, skills with "
+        "the best quote, the AI recommendation and the team's ratings. The order is "
+        "yours: nobody is ranked. Repeat `ids`, such as `?ids=…&ids=…`."
+    ),
+    responses={
+        **ERRORS,
+        **error_responses({422: "Not 2 to 4 people, or someone is not in this job"}),
+    },
+)
+async def compare_applications(
+    campaign_id: IdStr,
+    job_id: IdStr,
+    context: CanRead,
+    session: DbSession,
+    ids: Annotated[
+        list[IdStr], Query(min_length=2, max_length=4, description="Applications")
+    ],
+) -> ApiResponse[Comparison]:
+    try:
+        comparison = await service.compare_applications(
+            session, context, campaign_id, job_id, ids
+        )
+        return success(ReportMessage.COMPARED, comparison)
     except Exception as exc:
         raise_api_error(exc)
 
@@ -334,6 +370,34 @@ async def list_application_history(
     try:
         history = await service.list_history(session, context, application_id, page)
         return success(ReportMessage.HISTORY_FETCHED, history)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.put(
+    "/applications/{application_id}/reviewed",
+    operation_id="set_application_reviewed",
+    summary="Mark a report as reviewed",
+    description=(
+        "Requires `candidates.update`. A label for the team that someone read the "
+        "report. It is not a decision and never changes the stage."
+    ),
+    responses=ERRORS,
+)
+async def set_application_reviewed(
+    application_id: IdStr,
+    data: ReviewedUpdate,
+    context: CanUpdate,
+    session: DbSession,
+) -> ApiResponse[ReviewedRead]:
+    try:
+        result = await service.set_reviewed(
+            session, context, application_id, reviewed=data.reviewed
+        )
+        return success(
+            ReportMessage.REVIEWED if data.reviewed else ReportMessage.REVIEW_REMOVED,
+            result,
+        )
     except Exception as exc:
         raise_api_error(exc)
 

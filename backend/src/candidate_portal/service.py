@@ -1151,6 +1151,8 @@ async def _remove_related_data(
                 or_(
                     InterviewTurn.kind.in_([TurnKind.OWN_ANSWER, TurnKind.FOLLOW_UP]),
                     InterviewTurn.candidate_question_id.is_not(None),
+                    # Made up by AI during the call
+                    InterviewTurn.question_id.is_(None),
                 ),
             ),
             actor_id=actor_id,

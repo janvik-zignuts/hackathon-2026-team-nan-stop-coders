@@ -29,6 +29,7 @@ from src.jobs.service import LinkedJob
 from src.questions import service as question_service
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.questions.schemas import InterviewQuestionRead, TestQuestionRead
+from src.reviews.exceptions import InvalidFieldError
 from src.rounds import utils
 from src.rounds.constants import (
     MATCH_ROUND_JOB,
@@ -418,6 +419,9 @@ async def save_interview_setup(
     )
     if step.kind != StepKind.INTERVIEW:
         raise NotAnInterviewError
+    skills = await campaign_service.list_job_skills(session, linked.link.id)
+    if problem := utils.find_section_problem(setup, skills):
+        raise InvalidFieldError("body.interviewers", problem)
     values = setup.model_dump(mode="json", include=set(InterviewSetup.model_fields))
     if values != step.interview_setup:
         step.interview_setup = values

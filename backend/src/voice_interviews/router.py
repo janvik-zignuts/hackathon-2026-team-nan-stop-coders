@@ -1,6 +1,9 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Depends
 
-from src.auth.dependencies import DbSession
+from src.auth.dependencies import DbSession, require_any_permission
+from src.auth.service import AuthContext
 from src.candidate_portal.dependencies import CurrentCandidate
 from src.exceptions import raise_api_error
 from src.schemas import ApiResponse, EmptyData, IdStr, error_responses, success
@@ -14,6 +17,8 @@ from src.voice_interviews.schemas import (
     LivePlan,
     PlanItemUpdate,
     QuestionCreate,
+    RecordingLink,
+    TranscriptRead,
     TurnCreate,
     VoiceSessionRead,
     VoiceSessionRequest,
@@ -26,6 +31,14 @@ internal_router = APIRouter(
     dependencies=[Depends(require_service_token)],
 )
 candidate_router = APIRouter(prefix="/candidate", tags=["candidate interview"])
+team_router = APIRouter(tags=["applications"])
+
+CanReview = Annotated[
+    AuthContext, Depends(require_any_permission("candidates.read", "candidates.review"))
+]
+NOT_LOGGED_IN = "Not logged in, or the session has ended"
+NO_ACCESS = "No permission for this action"
+NOT_FOUND = "Not found in your organisation, or not assigned to you"
 # Registered only when DEBUG is true
 dev_router = APIRouter(prefix="/dev", tags=["dev"])
 
@@ -274,5 +287,64 @@ async def start_dev_voice_session(
                 session, data.interview_id
             )
         return success(InterviewMessage.VOICE_SESSION_READY, voice_session)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@team_router.get(
+    "/applications/{application_id}/attempts/{attempt_id}/transcript",
+    operation_id="get_interview_transcript",
+    summary="Read what was said in the voice interview",
+    description=(
+        "Requires `candidates.read`, or `candidates.review` for assigned campaigns. "
+        "Everything the interviewers and the candidate said, in order. It holds no "
+        "scores. `offset_seconds` jumps to the place in the recording. Each opening is "
+        "recorded in the history."
+    ),
+    responses=error_responses({401: NOT_LOGGED_IN, 403: NO_ACCESS, 404: NOT_FOUND}),
+)
+async def get_interview_transcript(
+    application_id: IdStr, attempt_id: IdStr, context: CanReview, session: DbSession
+) -> ApiResponse[TranscriptRead]:
+    try:
+        transcript = await service.read_transcript(
+            session, context, application_id, attempt_id
+        )
+        return success(InterviewMessage.TRANSCRIPT_FETCHED, transcript)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@team_router.get(
+    "/applications/{application_id}/attempts/{attempt_id}/calls/{call_id}/recording",
+    operation_id="get_interview_recording",
+    summary="Get a link to play a call",
+    description=(
+        "Requires `candidates.read`, or `candidates.review` for assigned campaigns. Only "
+        "when `recording.status` is `ready`. The link works for 2 hours, for anyone who "
+        "has it, so ask for it when the person presses play. Each opening is recorded."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_ACCESS,
+            404: "Not found, or this call has no recording",
+            409: "The recording is not ready yet",
+            503: "File storage is not available",
+        }
+    ),
+)
+async def get_interview_recording(
+    application_id: IdStr,
+    attempt_id: IdStr,
+    call_id: IdStr,
+    context: CanReview,
+    session: DbSession,
+) -> ApiResponse[RecordingLink]:
+    try:
+        link = await service.create_recording_link(
+            session, context, application_id, attempt_id, call_id
+        )
+        return success(InterviewMessage.RECORDING_READY, link)
     except Exception as exc:
         raise_api_error(exc)

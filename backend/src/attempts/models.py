@@ -120,6 +120,15 @@ class Attempt(AuditedBase):
         server_default=text("false"),
         comment="The candidate finished or skipped the explanations",
     )
+    recording_allowed: Mapped[bool | None] = mapped_column(
+        comment="Whether the voice call may be recorded. Empty: not answered"
+    )
+    recording_answered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), comment="When the candidate chose"
+    )
+    recording_notice_version: Mapped[int | None] = mapped_column(
+        Integer, comment="Version of the text they read"
+    )
 
 
 class TestAnswer(AuditedBase):

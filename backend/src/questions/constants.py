@@ -69,3 +69,13 @@ class QuestionMessage:
         "A published campaign needs at least one question in each round. Add another "
         "question first."
     )
+
+
+class Difficulty(StrEnum):
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
+
+
+MIN_ANSWER_SECONDS = 30
+MAX_ANSWER_SECONDS = 300

@@ -40,6 +40,7 @@ READY_MADE_JOBS = {
 
 
 class AuditAction(StrEnum):
+    DIRECT_INTERVIEW_PREPARED = "campaign.direct_interview_prepared"
     TEMPLATE_SAVED = "template.saved"
     TEMPLATE_RENAMED = "template.renamed"
     TEMPLATE_DELETED = "template.deleted"
@@ -48,6 +49,7 @@ class AuditAction(StrEnum):
 
 
 class TemplateMessage:
+    NO_INTERVIEW = "This template has no AI interview. Choose another one."
     LISTED = "Templates fetched successfully."
     FETCHED = "Template fetched successfully."
     SAVED = "Job saved as a template."

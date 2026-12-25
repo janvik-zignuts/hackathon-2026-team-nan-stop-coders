@@ -37,6 +37,7 @@ from src.email import client as email_client
 from src.exceptions import ExternalServiceError
 from src.interviews import tasks as interview_tasks
 from src.interviews.constants import PREPARE_QUESTIONS_JOB
+from src.livekit import client as livekit_client
 from src.messages import tasks as message_tasks
 from src.models import generate_id
 from src.organisations import models as organisations_models  # noqa: F401
@@ -52,6 +53,7 @@ from src.rounds.constants import (
     WRITE_ROUND_JOB,
 )
 from src.templates import models as template_models  # noqa: F401
+from src.voice_interviews import tasks as voice_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -129,11 +131,14 @@ async def work(worker: str, stop: asyncio.Event) -> None:
 
 
 # Run every minute, one after the other: end tests whose time is up and notice lost
-# interviews, record expired credits, and warn owners whose credits run low
+# interviews, record expired credits, warn owners whose credits run low, save finished
+# recordings, and delete old ones
 REGULAR_WORK: tuple[Callable[[], Awaitable[None]], ...] = (
     attempt_tasks.close_expired,
     billing_tasks.close_expired_packs,
     billing_tasks.warn_owners,
+    voice_tasks.finish_recordings,
+    voice_tasks.remove_recordings,
 )
 
 
@@ -171,6 +176,7 @@ async def main() -> None:
     finally:
         await ai_client.close()
         await email_client.close()
+        await livekit_client.close()
         await engine.dispose()
         logger.info("Worker stopped")
 

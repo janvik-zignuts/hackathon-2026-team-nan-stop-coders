@@ -65,6 +65,7 @@ class AnswerSource(StrEnum):
     RESUME = "resume"
     FOLLOW_UP = "follow_up"
     OWN_ANSWER = "own_answer"
+    AI_LIVE = "ai_live"
 
 
 SOURCE_TEXTS = {
@@ -72,6 +73,7 @@ SOURCE_TEXTS = {
     AnswerSource.RESUME: "Resume",
     AnswerSource.FOLLOW_UP: "Follow-up",
     AnswerSource.OWN_ANSWER: "Own test answer",
+    AnswerSource.AI_LIVE: "Made up by AI in the call",
 }
 
 
@@ -134,6 +136,8 @@ class AuditAction(StrEnum):
     ANSWERS_OPENED = "application.answers_opened"
     EXPORTED = "campaign.exported"
     RECOMMENDATION_REQUESTED = "application.recommendation_requested"
+    REVIEWED = "application.reviewed"
+    REVIEW_REMOVED = "application.review_removed"
 
 
 STEP_NAMES = {"test": "online test", "interview": "interview"}
@@ -153,4 +157,9 @@ class ReportMessage:
     ACTIONS_FETCHED = "Actions fetched successfully."
     RECOMMENDATION_STARTED = "AI is preparing its recommendation."
 
+    COMPARED = "Candidates fetched successfully."
+    REVIEWED = "Marked as reviewed."
+    REVIEW_REMOVED = "No longer marked as reviewed."
+
+    NOT_COMPARABLE = "Choose candidates of this job only."
     NOTHING_FINISHED = "This candidate has not finished a round yet."

@@ -559,6 +559,7 @@ async def list_campaigns(
     query = select(Campaign, candidate_count.label("candidate_count")).where(
         Campaign.organisation_id == context.organisation_id,
         Campaign.deleted_at.is_(None),
+        Campaign.is_direct.is_(False),
     )
     if "campaigns.read" not in context.permissions:
         query = query.where(
@@ -2108,6 +2109,8 @@ async def _copy_questions(
                 body=question.body,
                 follow_up=question.follow_up,
                 expected_points=question.expected_points,
+                difficulty=question.difficulty,
+                answer_seconds=question.answer_seconds,
                 source=question.source,
                 position=question.position,
             ),

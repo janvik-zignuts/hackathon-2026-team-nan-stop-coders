@@ -50,6 +50,7 @@ from src.schemas import ApiResponse
 from src.templates.router import router as templates_router
 from src.voice_interviews.router import candidate_router as voice_candidate_router
 from src.voice_interviews.router import dev_router, internal_router
+from src.voice_interviews.router import team_router as voice_team_router
 
 logging.basicConfig(level=logging.INFO)
 
@@ -137,6 +138,7 @@ api_v1.include_router(candidate_router)
 api_v1.include_router(attempts_router)
 api_v1.include_router(interviews_router)
 api_v1.include_router(voice_candidate_router)
+api_v1.include_router(voice_team_router)
 if settings.DEBUG:
     api_v1.include_router(dev_router)
 app.include_router(api_v1)

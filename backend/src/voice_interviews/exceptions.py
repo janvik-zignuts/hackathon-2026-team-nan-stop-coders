@@ -46,3 +46,12 @@ class InterviewTimeUpError(AppError):
 class AllAnsweredError(AppError):
     status_code = status.HTTP_409_CONFLICT
     message = InterviewMessage.ALL_ANSWERED
+
+
+class NoRecordingError(NotFoundError):
+    message = InterviewMessage.NO_RECORDING
+
+
+class RecordingNotReadyError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = InterviewMessage.RECORDING_NOT_READY

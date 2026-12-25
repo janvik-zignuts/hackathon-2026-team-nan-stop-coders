@@ -4,14 +4,20 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import service as audit_service
 from src.auth.models import AppUser
 from src.auth.service import AuthContext
 from src.campaigns import service as campaign_service
-from src.campaigns.constants import COPY_PREFIX, CampaignStatus
+from src.campaigns.constants import (
+    COPY_PREFIX,
+    CampaignStatus,
+    FirstStepAccess,
+    Monitoring,
+)
+from src.campaigns.constants import NAME_MAX_LENGTH as CAMPAIGN_NAME_LENGTH
 from src.campaigns.exceptions import SetupIncompleteError
 from src.campaigns.models import (
     Campaign,
@@ -19,9 +25,11 @@ from src.campaigns.models import (
     CampaignSkill,
     CampaignStep,
 )
+from src.candidates.models import Application
 from src.exceptions import NotFoundError
 from src.jobs import service as campaign_job_service
 from src.jobs.constants import TITLE_MAX_LENGTH, CampaignJobStatus
+from src.jobs.models import Job
 from src.jobs.schemas import CampaignJobInput
 from src.jobs.service import LinkedJob
 from src.models import AuditedBase, generate_id
@@ -36,7 +44,10 @@ from src.templates.constants import (
     ReadyMadeCode,
     TemplateMessage,
 )
-from src.templates.exceptions import TemplateNotReadableError
+from src.templates.exceptions import (
+    NoInterviewInTemplateError,
+    TemplateNotReadableError,
+)
 from src.templates.models import JobTemplate
 from src.templates.schemas import (
     JobDuplicate,
@@ -312,6 +323,8 @@ async def _build_setup(session: AsyncSession, linked: LinkedJob) -> TemplateSetu
                 "body": question.body,
                 "follow_up": question.follow_up,
                 "expected_points": question.expected_points,
+                "difficulty": question.difficulty,
+                "answer_seconds": question.answer_seconds,
                 "source": question.source,
             }
         )
@@ -468,15 +481,127 @@ async def _create_from_setup(
         ),
         actor_id,
     )
-    link = linked.link
     monitoring = await campaign_service.get_monitoring(session, campaign.id)
+    await _fill_setup(session, linked.link, setup, monitoring, actor_id)
+    campaign_service.touch_campaign(campaign, actor_id)
+    return linked
+
+
+async def prepare_direct_interview(
+    session: AsyncSession,
+    context: AuthContext,
+    job: Job,
+    candidate_id: str,
+    template_choice: str,
+) -> CampaignJob:
+    """The interview of a template, for one person added without a campaign.
+
+    People of the same job and template share it, so that they can be compared. Nobody can
+    change it: the person who chooses the template approves it. The caller commits.
+    """
+    template_id = template_code = None
+    if isinstance(template_choice, ReadyMadeCode):
+        template_code = template_choice
+        setup = utils.build_ready_made(template_choice)
+    else:
+        template = await _get_template(session, context, template_choice)
+        template_id = template.id
+        setup = _load_setup(template)
+    interview = utils.keep_interview(setup)
+    if interview is None:
+        raise NoInterviewInTemplateError
+
+    # So that two requests cannot both create it
+    await session.execute(select(Job.id).where(Job.id == job.id).with_for_update())
+    found = await session.scalar(
+        select(CampaignJob)
+        .join(Campaign, Campaign.id == CampaignJob.campaign_id)
+        .where(
+            Campaign.is_direct.is_(True),
+            Campaign.status == CampaignStatus.PUBLISHED,
+            Campaign.organisation_id == context.organisation_id,
+            Campaign.deleted_at.is_(None),
+            CampaignJob.job_id == job.id,
+            CampaignJob.deleted_at.is_(None),
+            CampaignJob.source_template_id == template_id
+            if template_id
+            else CampaignJob.source_template_code == template_code,
+            # One application for each person in a campaign, also a closed one
+            ~exists().where(
+                Application.campaign_id == Campaign.id,
+                Application.candidate_id == candidate_id,
+                Application.deleted_at.is_(None),
+            ),
+        )
+        .order_by(CampaignJob.created_at)
+        .limit(1)
+    )
+    if found is not None:
+        return found
+
+    actor_id = context.user.id
+    now = datetime.now(UTC)
+    campaign = Campaign(
+        id=generate_id(),
+        organisation_id=context.organisation_id,
+        # Candidates see it in their emails
+        name=job.title[:CAMPAIGN_NAME_LENGTH],
+        is_direct=True,
+        registration_enabled=False,
+        status=CampaignStatus.PUBLISHED,
+        first_step_access=FirstStepAccess.APPROVAL,
+        published_at=now,
+    )
+    _add(session, campaign, actor_id)
+    await session.flush()
+    link = CampaignJob(
+        id=generate_id(),
+        organisation_id=context.organisation_id,
+        campaign_id=campaign.id,
+        job_id=job.id,
+        openings=None,
+        status=CampaignJobStatus.ACTIVE,
+        position=0,
+        source_template_id=template_id,
+        source_template_code=template_code,
+    )
+    _add(session, link, actor_id)
+    await session.flush()
+    await _fill_setup(
+        session, link, interview, Monitoring.SCREEN, actor_id, approved_at=now
+    )
+    await session.flush()
+    # Last, because nothing can be added to a locked setup
+    link.finalised_at = link.scoring_locked_at = now
+    link.finalised_by = actor_id
+    await session.flush()
+    _record(
+        session,
+        context,
+        campaign,
+        AuditAction.DIRECT_INTERVIEW_PREPARED,
+        after={"job_id": job.id, "template_id": template_choice},
+    )
+    return link
+
+
+async def _fill_setup(
+    session: AsyncSession,
+    link: CampaignJob,
+    setup: TemplateSetup,
+    monitoring: str,
+    actor_id: str,
+    *,
+    approved_at: datetime | None = None,
+) -> None:
+    """Copy the skills, rounds and questions into an empty job of a campaign."""
     skill_ids = {skill.id: generate_id() for skill in setup.skills}
     for position, skill in enumerate(setup.skills):
         _add(
             session,
             CampaignSkill(
                 id=skill_ids[skill.id],
-                campaign_id=campaign.id,
+                campaign_id=link.campaign_id,
                 campaign_job_id=link.id,
                 name=skill.name,
                 need=skill.need,
@@ -498,7 +623,7 @@ async def _create_from_setup(
             session,
             CampaignStep(
                 id=step_ids[position],
-                campaign_id=campaign.id,
+                campaign_id=link.campaign_id,
                 campaign_job_id=link.id,
                 kind=row.kind,
                 name=row.name,
@@ -520,14 +645,14 @@ async def _create_from_setup(
                 pass_mark=row.pass_mark,
                 monitoring=monitoring,
                 notice_version=1,
+                approved_at=approved_at,
+                approved_by=actor_id if approved_at else None,
             ),
             actor_id,
         )
     # The questions point to both
     await session.flush()
     _add_questions(session, link, setup, skill_ids, step_ids, actor_id)
-    campaign_service.touch_campaign(campaign, actor_id)
-    return linked
 
 
 def _add_questions(
@@ -566,6 +691,8 @@ def _add_questions(
                     body=question.body,
                     follow_up=question.follow_up,
                     expected_points=question.expected_points,
+                    difficulty=question.difficulty,
+                    answer_seconds=question.answer_seconds,
                     source=question.source,
                     position=position,
                 ),

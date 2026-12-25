@@ -17,6 +17,10 @@ Code: `src/templates`. A template holds the setup of **one job**: details, skill
 - In a published campaign the job starts `inactive`.
 - A job can be saved as a template only when each part is approved. It can be duplicated at any time.
 
+## The interview of a template
+
+For someone without a campaign, only the first AI interview is copied (`keep_interview`), and the weights are fitted to 100 again. See [direct-candidates.md](direct-candidates.md).
+
 ## Loading a saved template
 
 `_load_setup` is the only reader. It checks the saved JSON with `TemplateSetup` each time. When the form changes in a way that old rows do not fit, raise `SCHEMA_VERSION` and convert the older version there. A row that does not fit gives 409 and not a half-made job.

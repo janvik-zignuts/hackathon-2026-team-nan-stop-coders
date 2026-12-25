@@ -208,6 +208,20 @@ def count_must_ask(setup: InterviewSetup, minutes: int, skills: int) -> int:
     return clamp(wanted, lowest, MAX_MUST_ASK)
 
 
+def find_section_problem(
+    setup: InterviewSetup, skills: Sequence[CampaignSkill]
+) -> str | None:
+    """A chosen skill for the extra question that this job does not have."""
+    known = {skill.name for skill in skills}
+    for lead in setup.interviewers:
+        if lead.extra_question_skill and lead.extra_question_skill not in known:
+            return (
+                f"“{lead.extra_question_skill}” is not a skill of this job. Choose "
+                f"another skill for “{lead.section}”."
+            )
+    return None
+
+
 def find_interviewer_problems(step: CampaignStep, asked_by: Sequence[str]) -> list[str]:
     """Questions of an interviewer who is no longer in the interview."""
     if step.kind != StepKind.INTERVIEW:
@@ -240,6 +254,22 @@ def find_interview_warnings(step: CampaignStep, asked_by: Sequence[str]) -> list
         for lead in setup.interviewers
         if asked_by and lead.role not in asked_by
     ]
+    chosen = sum(lead.minutes or 0 for lead in setup.interviewers)
+    if chosen > step.minutes:
+        warnings.append(
+            f"The sections take {chosen} minutes, and this interview has {step.minutes}. "
+            "Every section will be a little shorter"
+        )
+    for lead in setup.interviewers:
+        section_needs = asked_by.count(lead.role) * MINUTES_PER_QUESTION
+        if lead.minutes is not None and section_needs > lead.minutes:
+            warnings.append(
+                f"“{lead.section}” needs about {section_needs} minutes for its must-ask "
+                f"questions, and has {lead.minutes}"
+            )
+    voices = [lead.voice for lead in setup.interviewers if lead.voice]
+    if len(set(voices)) < len(voices):
+        warnings.append("Two interviewers have the same voice")
     return warnings
 
 

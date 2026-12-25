@@ -13,6 +13,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from src.storage.config import storage_settings
 from src.storage.constants import (
+    AUDIO_LINK_LIFETIME,
     CONNECT_TIMEOUT_SECONDS,
     LINK_LIFETIME,
     MAX_ATTEMPTS,
@@ -105,6 +106,22 @@ async def create_pdf_preview_link(key: str, *, filename: str) -> str:
                 "ResponseContentType": "application/pdf",
             },
             ExpiresIn=int(LINK_LIFETIME.total_seconds()),
+        )
+    )
+
+
+async def create_audio_link(key: str) -> str:
+    """Make a link that plays a recording, and stops working after AUDIO_LINK_LIFETIME."""
+    return await _run(
+        lambda client: client.generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": storage_settings.B2_BUCKET,
+                "Key": key,
+                "ResponseContentDisposition": "inline",
+                "ResponseContentType": "audio/mp4",
+            },
+            ExpiresIn=int(AUDIO_LINK_LIFETIME.total_seconds()),
         )
     )
 

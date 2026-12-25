@@ -267,3 +267,29 @@ class CampaignMessage:
     SKILL_UNKNOWN = "This skill does not belong to this job."
     SKILLS_MISSING = "Add at least one skill."
     REVIEWER_UNKNOWN = "One or more people cannot rate candidates."
+
+
+class InterviewerVoice(StrEnum):
+    """Only voices that someone on the team has heard in a real call."""
+
+    PRIYA = "priya"
+    ROHAN = "rohan"
+    FLORENCE = "florence"
+
+
+class Tone(StrEnum):
+    FRIENDLY = "friendly"
+    NEUTRAL = "neutral"
+    FORMAL = "formal"
+
+
+class Strictness(StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+MIN_SECTION_MINUTES = 3
+MAX_SECTION_QUESTIONS = 20
+# Each answer is marked together with one follow-up
+MAX_FOLLOW_UPS = 1

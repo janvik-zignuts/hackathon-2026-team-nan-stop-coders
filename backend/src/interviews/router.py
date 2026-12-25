@@ -16,6 +16,8 @@ from src.interviews import service
 from src.interviews.constants import InterviewMessage
 from src.interviews.schemas import (
     InterviewRead,
+    RecordingAnswer,
+    RecordingChoice,
     ResumeQuestions,
     ResumeQuestionUpdate,
     TurnAnswerRequest,
@@ -61,6 +63,39 @@ async def get_candidate_interview(
     try:
         interview = await service.get_interview(session, candidate, attempt_id)
         return success(InterviewMessage.FETCHED, interview)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.put(
+    "/candidate/attempts/{attempt_id}/recording",
+    operation_id="answer_recording_question",
+    summary="Allow or refuse the recording of the call",
+    description=(
+        "Needs the candidate session. Send it before the voice call starts. Nothing is "
+        "recorded without `allowed: true`. Saying no later stops the recording and deletes it "
+        "within a few minutes."
+    ),
+    responses=error_responses(
+        {
+            401: NO_CANDIDATE,
+            404: NOT_OWN_INTERVIEW,
+            409: "The interview is finished, is never recorded, or the text has changed",
+            422: INVALID,
+        }
+    ),
+)
+async def answer_recording_question(
+    attempt_id: IdStr,
+    data: RecordingAnswer,
+    candidate: CurrentCandidate,
+    session: DbSession,
+) -> ApiResponse[RecordingChoice]:
+    try:
+        choice = await service.save_recording_choice(
+            session, candidate, attempt_id, data
+        )
+        return success(InterviewMessage.RECORDING_SAVED, choice)
     except Exception as exc:
         raise_api_error(exc)
 

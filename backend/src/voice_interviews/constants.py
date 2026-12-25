@@ -1,5 +1,7 @@
 from enum import StrEnum
 
+from src.campaigns.constants import InterviewerVoice
+
 
 class InterviewStatus(StrEnum):
     SCHEDULED = "scheduled"
@@ -87,9 +89,23 @@ class EventType(StrEnum):
     SYSTEM = "system"
 
 
+class RecordingStatus(StrEnum):
+    RECORDING = "recording"
+    READY = "ready"
+    FAILED = "failed"
+    REMOVED = "removed"
+
+
+RECORDING_KEY = "recordings/{organisation_id}/{interview_id}.mp4"
+# Recordings checked or deleted in one round of the worker
+RECORDINGS_BATCH = 20
+
+
 class AuditAction(StrEnum):
     STARTED = "interview.started"
     ENDED = "interview.ended"
+    TRANSCRIPT_OPENED = "application.transcript_opened"
+    RECORDING_OPENED = "application.recording_opened"
 
 
 PLAN_INVALID_CATEGORY = "plan_invalid"
@@ -108,8 +124,11 @@ MIN_CALL_SECONDS = 60
 ANSWER_LIMIT_SECONDS = 150
 # When the agent offers to repeat the question, and when it moves on
 SILENCE_PROMPT_SECONDS = (12, 30)
-# Each answer is marked together with one follow-up
-MAX_FOLLOW_UPS = 1
+VOICE_IDS = {
+    InterviewerVoice.PRIYA: "flux-priya-en",
+    InterviewerVoice.ROHAN: "flux-rohan-en",
+    InterviewerVoice.FLORENCE: "flux-florence-en",
+}
 PLAN_LANGUAGE = "en"
 
 
@@ -121,6 +140,10 @@ class InterviewMessage:
     TURNS_SAVED = "Transcript saved."
     EVENT_SAVED = "Event saved."
     ENDED = "The interview has ended."
+    TRANSCRIPT_FETCHED = "Transcript fetched successfully."
+    RECORDING_READY = "Recording ready."
+    RECORDING_NOT_READY = "The recording is not ready yet. Try again in a moment."
+    NO_RECORDING = "There is no recording of this call."
     VOICE_SESSION_READY = "The voice session is ready."
 
     INTERVIEW_NOT_FOUND = "The interview was not found."

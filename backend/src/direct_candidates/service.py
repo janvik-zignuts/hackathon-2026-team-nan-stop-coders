@@ -43,9 +43,11 @@ from src.direct_candidates.constants import (
     ReadingStatus,
 )
 from src.direct_candidates.exceptions import (
+    AlreadyClosedError,
     AlreadyInProgressError,
     DirectCandidateNotFoundError,
     EmailTakenError,
+    InterviewExistsError,
     JobLockedError,
     JobNotOpenError,
     NotDirectError,
@@ -97,6 +99,7 @@ from src.pagination import PaginationParams
 from src.storage import client as storage_client
 from src.storage import constants as storage_constants
 from src.storage.exceptions import StorageError
+from src.templates import service as template_service
 
 logger = logging.getLogger(__name__)
 
@@ -883,8 +886,9 @@ def _list_item(
         source=CandidateSource(application.source),
         job=PersonRef(id=application.job_id, name=job_title),
         campaign=PersonRef(id=application.campaign_id, name=campaign_name or "")
-        if application.campaign_id
+        if application.campaign_id and application.type == CandidateType.CAMPAIGN
         else None,
+        has_interview=application.campaign_id is not None,
         stage=Stage(application.stage),
         on_hold=application.on_hold,
         is_closed=_closed(application),
@@ -909,6 +913,8 @@ async def _has_started(session: AsyncSession, application_id: str) -> bool:
 async def _can_change_job(session: AsyncSession, application: Application) -> bool:
     return (
         application.type == CandidateType.NORMAL
+        # An interview belongs to the job it was prepared for
+        and application.campaign_id is None
         and application.stage == Stage.APPLIED
         and not _closed(application)
         and not await _has_started(session, application.id)
@@ -1119,6 +1125,45 @@ async def update_candidate(
         await session.rollback()
         raise EmailTakenError from exc
     return await get_candidate(session, context, application.id)
+
+
+async def prepare_interview(
+    session: AsyncSession, context: AuthContext, application_id: str, template_id: str
+) -> CandidateRead:
+    """Give a person added without a campaign the interview of a template."""
+    try:
+        application = await candidate_service.get_application(
+            session, context, application_id, for_update=True
+        )
+    except NotFoundError as exc:
+        raise DirectCandidateNotFoundError from exc
+    if application.type != CandidateType.NORMAL:
+        raise NotDirectError
+    if _closed(application):
+        raise AlreadyClosedError
+    if application.campaign_id is not None:
+        raise InterviewExistsError
+    job = await session.get_one(Job, application.job_id)
+    link = await template_service.prepare_direct_interview(
+        session, context, job, application.candidate_id, template_id
+    )
+    application.campaign_id = link.campaign_id
+    application.campaign_job_id = link.id
+    application.mark_updated(context.user.id)
+    # The skills of the interview replace those of the job
+    await _restart_match(session, application, context.user.id)
+    audit_service.record_event(
+        session,
+        action=AuditAction.INTERVIEW_PREPARED,
+        entity_type=Application.__tablename__,
+        entity_id=application.id,
+        organisation_id=application.organisation_id,
+        actor_id=context.user.id,
+        actor_label=context.user.name,
+        after={"template_id": template_id, "campaign_id": link.campaign_id},
+    )
+    await session.commit()
+    return await get_candidate(session, context, application_id)
 
 
 async def _restart_match(

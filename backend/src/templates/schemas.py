@@ -30,8 +30,14 @@ from src.jobs.constants import (
 )
 from src.jobs.schemas import Industry, Requirements
 from src.pagination import PaginatedData
-from src.questions.constants import DEFAULT_FOLLOW_UP, InterviewerRole, QuestionSource
+from src.questions.constants import (
+    DEFAULT_FOLLOW_UP,
+    Difficulty,
+    InterviewerRole,
+    QuestionSource,
+)
 from src.questions.schemas import (
+    AnswerSeconds,
     ExpectedPoints,
     FollowUp,
     QuestionBody,
@@ -84,6 +90,8 @@ class TemplateInterviewQuestion(BaseModel):
     body: QuestionBody
     follow_up: FollowUp = DEFAULT_FOLLOW_UP
     expected_points: ExpectedPoints = []
+    difficulty: Difficulty = Difficulty.MEDIUM
+    answer_seconds: AnswerSeconds | None = None
     source: QuestionSource
 
 

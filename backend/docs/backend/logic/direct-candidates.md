@@ -16,7 +16,7 @@ Code: `src/direct_candidates`, `src/jobs` (job endpoints and job skills).
 3. Several resumes for one job: each is read as in step 1, `GET /resume-readings?ids=…` refreshes them together, and `GET /resume-readings/{id}/preview` shows the file: a PDF as a link that opens in the browser for 5 minutes, a DOCX as its text. Download links elsewhere still always download. `POST /candidates/bulk` saves them, and reports a reason for each one not added.
 4. A list (`/candidates/imports/check` then `/confirm`) names the job of each row by title. Of two jobs with one title, the newest active one is used. Only name, email and job are required.
 
-Nothing sends a message. The invite comes later, from the profile.
+Nothing sends a message. The invite is sent when HR sets the interview time.
 
 ## Rules
 
@@ -26,9 +26,15 @@ Nothing sends a message. The invite comes later, from the profile.
 - A new email changes the person (`candidate.email`), so the invite must be sent again.
 - A job's details lock once a campaign uses it or someone applied; status, openings and skills can always change from `PATCH /jobs/{job_id}`.
 
-## Not ready yet for `NORMAL`
+## An AI interview for `NORMAL`
 
-Tests, interviews, the candidate portal, messages and the campaign reports work only with a campaign. For a `NORMAL` application they find no steps, give 404, or for messages 409 with a clear message. The steps of a job without a campaign come later.
+`POST /candidates/{application_id}/interview` copies the first AI interview of a template, with its skills and questions (`templates/service.prepare_direct_interview`).
+
+- It is kept in a hidden, published campaign (`campaign.is_direct`), so rounds, the portal, messages and reports work without special cases. Lists, analytics and job counts leave these campaigns out.
+- People of the same job and template share it, so they can be compared. The person who chooses the template approves it, and it is locked at once.
+- The application stays `NORMAL` and gets `campaign_id` and `campaign_job_id`. Its job can no longer change.
+- The next step is `move_forward` with an interview time. This sends the invite.
+- Before this, a `NORMAL` application has no steps, and messages give 409.
 
 ## Known limits
 

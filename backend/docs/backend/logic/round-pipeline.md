@@ -39,6 +39,7 @@ Content outside questions always has `criteria`: skill, what to look for and mar
 - `campaign_step.interview_setup` holds 1 to 5 interviewers, the section each one leads, and `resume_percent`. An empty value means a round from before this choice: HR, domain and manager, without resume questions.
 - AI writes the questions for these interviewers. A question of a removed interviewer blocks the approval (`find_interviewer_problems`).
 - Approved questions are must-ask: everyone gets all of them. There is no limit and no random choice. `find_interview_warnings` tells HR when they do not fit the time, at 2 minutes each. It does not block.
+- Each interviewer can have its own time, weight, question limit, follow-ups, name, voice, tone, strictness and one extra question by AI. `find_section_problem` refuses a skill that the job does not have. With weights, `reports/utils.score_attempt` scores the interview by section.
 
 ## What an edit does
 

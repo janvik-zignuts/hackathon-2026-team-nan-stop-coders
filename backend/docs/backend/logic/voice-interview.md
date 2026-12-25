@@ -20,8 +20,10 @@ There is one interview round. A candidate speaks it with the AI interviewers, or
 |---|---|
 | Questions | The same as in the typed interview: the part of each interviewer in the chosen order. All must-ask questions, one about the candidate's own test answer, and those about the resume. Only the last ones are not mandatory |
 | Interviewers | The roles in `interview_setup` of the round, with the first published AI interviewer of each role, in English. Without one, the starter names |
-| Time | What is left of the attempt, shared by the number of questions |
-| Follow-ups | At most 1 for each question, because each answer is marked together with one follow-up |
+| Time | `minutes` of each section, or a share by its questions, fitted to what is left of the attempt |
+| Follow-ups | 0 or 1 for each question (`max_follow_ups`), because each answer is marked together with one follow-up |
+| Name, voice, tone, strictness | From the section. Empty values: the standard of the role. Only voices that someone has heard in a call can be chosen (`InterviewerVoice`) |
+| Extra question | `extra_question_skill`: the agent makes up one when time is left. It is saved as a turn without `question_id`, and marked like the others |
 
 The points a good answer covers and the prepared follow-up are never sent. The agent writes its own follow-up from what the candidate said.
 
@@ -41,6 +43,17 @@ The points a good answer covers and the prepared follow-up are never sent. The a
 | `candidate_paused` | `needs_team`: a person decides about another day |
 | `candidate_left`, `error` | Stays open. The usual 10 minutes to come back apply |
 
+## Must-ask questions and time
+
+The agent asks must-ask questions even after the time of a section is over (`voice_agent/orchestrator.py`). It keeps 90 seconds free for each one that waits: with less, follow-ups and optional questions are skipped. Only the total time stops it. A must-ask question that was never asked leaves the round without a score. It is never a zero.
+
+## Recording
+
+- Only when HR turned on `record_audio` **and** the candidate said yes (`attempt.recording_allowed`). The text and its version are in `interviews/constants.py`.
+- `start_candidate_session` reserves the recording on the `interview` row, commits, and then starts it at LiveKit. LiveKit writes one sound file to our storage, with the interviewer on the left and the candidate on the right. A failure never stops the interview.
+- The worker does two things every minute: `finish_recordings` saves whether the file is ready, and `remove_recordings` deletes files after the organisation's `retention_days` (90 without a setting), after a later "no", and when the candidate's data was deleted.
+- The team gets a link for 2 hours. Opening a transcript or a recording is written in the history.
+
 ## Rules
 
 - What arrives after the round was submitted, or after a switch to typing, stays in the call records only.
@@ -52,6 +65,6 @@ The points a good answer covers and the prepared follow-up are never sent. The a
 ## Known limits
 
 - The agent speaks English only.
-- The voice that is chosen for an AI interviewer (`warm`, `clear`, `calm`, `lively`) is not used yet. Each role has a fixed voice.
-- The transcript and events are saved, but no page shows them.
+- The voice that is chosen for a platform AI interviewer (`warm`, `clear`, `calm`, `lively`) is not used. The voice of the section is.
+- No call was recorded yet. The format and the storage settings follow the documentation of LiveKit.
 - Nothing stops the agent at once when a candidate switches to typing. It leaves 60 seconds after they left the call.
