@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
+import { hasLeftTooOften } from '@/lib/hooks/useLeaveLimit';
 
 import { useInterviewSession } from '../api/hooks/useInterviewSession';
 import { formatMoment } from '../format';
@@ -33,7 +34,7 @@ export function ResultScreen({ info }: { info: InterviewInfo }) {
     );
   }
   // Checked first: the team can count the answers of an interview that broke off.
-  if (session.is_saved) return <Saved info={info} endReason={session.end_reason} />;
+  if (session.is_saved) return <Saved info={info} session={session} />;
   if (info.state === 'stopped' || session.status === 'failed' || session.status === 'no_show') {
     return <Stopped company={info.company} session={session} />;
   }
@@ -80,7 +81,11 @@ function getStopText({ status, end_reason: reason }: SessionState, company: stri
 
 function Stopped({ company, session }: { company: string; session: SessionState }) {
   const titleRef = useFocusOnMount<HTMLHeadingElement>();
-  return <MessageScreen titleRef={titleRef} icon={<TriangleAlertIcon />} {...getStopText(session, company)} />;
+  return (
+    <MessageScreen titleRef={titleRef} icon={<TriangleAlertIcon />} {...getStopText(session, company)}>
+      <LeftTooOften sessionId={session.session_id} />
+    </MessageScreen>
+  );
 }
 
 function NeverStarted({ info }: { info: InterviewInfo }) {
@@ -149,7 +154,18 @@ function getSavedTitle(endReason: string | null, firstName: string): string {
   }
 }
 
-function Saved({ info, endReason }: { info: InterviewInfo; endReason: string | null }) {
+/** Why the page ended the interview by itself. */
+function LeftTooOften({ sessionId }: { sessionId: string | null }) {
+  if (!sessionId || !hasLeftTooOften(sessionId)) return null;
+  return (
+    <p className="rounded-lg bg-warning px-4 py-3 text-warning-foreground">
+      You left the interview more than once, so it was ended for you.
+    </p>
+  );
+}
+
+function Saved({ info, session }: { info: InterviewInfo; session: SessionState }) {
+  const endReason = session.end_reason;
   const titleRef = useFocusOnMount<HTMLHeadingElement>();
   const text = `Your answers are saved and sent to ${info.company}. You can close this page.`;
   const nextSteps = <NextSteps>{info.next_steps}</NextSteps>;
@@ -157,6 +173,7 @@ function Saved({ info, endReason }: { info: InterviewInfo; endReason: string | n
   if (endReason === 'abusive') {
     return (
       <MessageScreen titleRef={titleRef} icon={<CircleCheckIcon />} title="Your interview has ended" text={text}>
+        <LeftTooOften sessionId={session.session_id} />
         {nextSteps}
       </MessageScreen>
     );
@@ -170,6 +187,7 @@ function Saved({ info, endReason }: { info: InterviewInfo; endReason: string | n
         </h1>
         <p className="text-lg">{text}</p>
       </div>
+      <LeftTooOften sessionId={session.session_id} />
       {nextSteps}
     </div>
   );

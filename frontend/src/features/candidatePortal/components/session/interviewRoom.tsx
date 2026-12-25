@@ -7,13 +7,17 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { AsyncContent } from '@/components/asyncContent';
 import { ConfirmDialog } from '@/components/confirmDialog';
 import { Initials } from '@/components/initials';
+import { LeaveNotice } from '@/components/leaveNotice';
 import { Panel } from '@/components/panel';
 import { ProgressBar } from '@/components/progressBar';
+import { ScreenCover } from '@/components/screenCover';
 import { SplitLayout } from '@/components/splitLayout';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { useLeaveLimit } from '@/lib/hooks/useLeaveLimit';
+import { useScreenLock } from '@/lib/hooks/useScreenLock';
 import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 
@@ -27,11 +31,10 @@ import { useSubmitAttempt } from '../../api/hooks/useSubmitAttempt';
 import { errorText, interviewers } from '../../display';
 import type { Attempt, AttemptMode, Interview, InterviewerRole } from '../../types';
 import { useCameraChecks } from '../../useCameraChecks';
-import { useScreenChecks, useScreenLock } from '../../useScreenChecks';
+import { useScreenChecks } from '../../useScreenChecks';
 import { clockOffset, clockText, useSecondsLeft } from '../../useServerClock';
 import { useCanListen, useListener, useSpeaker } from '../../useSpeech';
 import { ChecksPanel } from './checksPanel';
-import { ScreenCover } from './screenCover';
 
 const MAX_TEXT = 10_000;
 const ROLES: InterviewerRole[] = ['hr', 'domain', 'manager'];
@@ -82,7 +85,7 @@ function Conversation({ attempt, interview, receivedAt }: ConversationProps) {
     offsetMs: clockOffset(reading),
     onWarning: warnings.add.bind(warnings),
   };
-  const latest = useScreenChecks(checks);
+  const { latest, finishAbsence } = useScreenChecks(checks);
   const camera = useCameraChecks({ ...checks, isEnabled: attempt.monitoring === 'screen_camera' });
 
   const isVoice = mode === 'voice' && canListen;
@@ -120,7 +123,33 @@ function Conversation({ attempt, interview, receivedAt }: ConversationProps) {
     if (isOver) void showWhatIsNext();
   }, [isOver]);
 
-  const lock = useScreenLock(!isOver && !submit.isPending);
+  const isRunning = !isOver && !submit.isPending;
+  const lock = useScreenLock(isRunning);
+
+  const handIn = async () => {
+    speaker.stop();
+    const text = draft.trim();
+    // What they wrote for this question counts too. When it cannot be sent, the earlier answers still do.
+    if (current && text && !answer.isPending) {
+      await answer.mutateAsync({ turnId: current.id, text }).catch(() => undefined);
+    }
+    submit.mutate(undefined, { onError: () => void reload() });
+  };
+  const {
+    count: leaves,
+    isOverLimit,
+    warning,
+  } = useLeaveLimit({
+    id: attempt.id,
+    isOn: isRunning,
+    isAsking: camera.state === 'starting',
+    onLimit: () => {
+      finishAbsence();
+      void handIn();
+    },
+  });
+
+  const hasWarning = warning.isOpen && isRunning;
 
   if (!current) return <p role="status">Saving your interview…</p>;
 
@@ -160,7 +189,12 @@ function Conversation({ attempt, interview, receivedAt }: ConversationProps) {
   const asker = interviewers[current.asked_by];
 
   return (
-    <ScreenCover reason={lock} kind="interview">
+    <ScreenCover
+      reason={lock}
+      kind="interview"
+      warning={{ ...warning, isOpen: hasWarning }}
+      handIn={isOverLimit ? { isFailed: submit.isError, onRetry: () => void handIn() } : null}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <p>
           Question {progress.now} of about {Math.max(progress.about, progress.now)}
@@ -182,6 +216,7 @@ function Conversation({ attempt, interview, receivedAt }: ConversationProps) {
           label="Part of the interview that is done"
           className="basis-full"
         />
+        <LeaveNotice count={leaves} kind="interview" />
       </div>
 
       {contact.isError && (
@@ -346,7 +381,7 @@ function Conversation({ attempt, interview, receivedAt }: ConversationProps) {
       </SplitLayout>
 
       <ConfirmDialog
-        open={asking === 'skip' && !lock}
+        open={asking === 'skip' && !lock && !hasWarning && !isOverLimit}
         onOpenChange={(isOpen) => !isOpen && setAsking(null)}
         title="Skip this question?"
         description="What you wrote for it is not sent, and you cannot come back to it."
@@ -356,7 +391,7 @@ function Conversation({ attempt, interview, receivedAt }: ConversationProps) {
         onConfirm={() => send('')}
       />
       <ConfirmDialog
-        open={asking === 'leave' && !lock}
+        open={asking === 'leave' && !lock && !hasWarning && !isOverLimit}
         onOpenChange={(isOpen) => !isOpen && setAsking(null)}
         title="End the interview now?"
         description="The answers you sent are kept. The other questions stay without an answer, and you cannot come back."

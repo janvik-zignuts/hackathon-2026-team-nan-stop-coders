@@ -14,6 +14,8 @@ import { Initials } from '@/components/initials';
 import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/formatDate';
+import { hasLeftTooOften } from '@/lib/hooks/useLeaveLimit';
+import { closeFullScreen } from '@/lib/hooks/useScreenLock';
 import { notify } from '@/lib/notify';
 
 import { useExplainWarnings } from '../../api/hooks/useExplainWarnings';
@@ -21,7 +23,6 @@ import { useOwnWarnings } from '../../api/hooks/useOwnWarnings';
 import { errorText, warningLabels } from '../../display';
 import { explanationsSchema, type ExplanationsInput } from '../../schema';
 import type { Attempt, OwnWarnings } from '../../types';
-import { closeFullScreen } from '../../useScreenChecks';
 
 export function FinishedStep({ attempt, company }: { attempt: Attempt; company: string }) {
   const warnings = useOwnWarnings(attempt.id);
@@ -30,20 +31,29 @@ export function FinishedStep({ attempt, company }: { attempt: Attempt; company: 
   }, []);
 
   return (
-    <AsyncContent
-      data={warnings.data}
-      error={warnings.error}
-      onRetry={() => void warnings.refetch()}
-      loadingLabel="Saving your step…"
-    >
-      {({ items, warnings_explained: isExplained }) =>
-        items.length > 0 && !isExplained ? (
-          <Explain attemptId={attempt.id} items={items} />
-        ) : (
-          <Done isInterview={attempt.kind === 'interview'} company={company} />
-        )
-      }
-    </AsyncContent>
+    <>
+      {hasLeftTooOften(attempt.id) && (
+        <Panel tone="sun">
+          <p>
+            You left the {attempt.kind} more than once, so we submitted it for you. The answers that were saved count.
+          </p>
+        </Panel>
+      )}
+      <AsyncContent
+        data={warnings.data}
+        error={warnings.error}
+        onRetry={() => void warnings.refetch()}
+        loadingLabel="Saving your step…"
+      >
+        {({ items, warnings_explained: isExplained }) =>
+          items.length > 0 && !isExplained ? (
+            <Explain attemptId={attempt.id} items={items} />
+          ) : (
+            <Done isInterview={attempt.kind === 'interview'} company={company} />
+          )
+        }
+      </AsyncContent>
+    </>
   );
 }
 

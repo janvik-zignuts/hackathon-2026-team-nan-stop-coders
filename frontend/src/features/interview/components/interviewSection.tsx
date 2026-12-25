@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { Steps } from '@/components/steps';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api/errors';
+import { closeFullScreen, openFullScreen } from '@/lib/hooks/useScreenLock';
 
 import { useInterview } from '../api/hooks/useInterview';
 import { useInterviewSession } from '../api/hooks/useInterviewSession';
@@ -97,6 +98,7 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
   const [isTested, setIsTested] = useState(false);
   const [call, setCall] = useState<Call | null>(null);
   const [hasEnded, setHasEnded] = useState(false);
+  const [isRefused, setIsRefused] = useState(false);
 
   // Also when the page is hidden by a client-side navigation: nobody is recorded without seeing it.
   useEffect(() => () => media.close(), [media]);
@@ -110,12 +112,22 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
       setCall({ details, history: data?.chat ?? [] });
     } catch (error) {
       // `join.error` shows the reason. When the call cannot go on, the steps show what to do.
-      if (!isPassing(error)) setCall(null);
+      if (call && isPassing(error)) return;
+      setCall(null);
+      void closeFullScreen();
     }
+  };
+
+  /** Call it from a click: browsers open full screen only then. In the room, the cover asks for it again. */
+  const enterFullScreen = async () => {
+    const isOpen = await openFullScreen();
+    setIsRefused(!isOpen);
+    if (isOpen) await enter();
   };
 
   const end = () => {
     media.close();
+    void closeFullScreen();
     setHasEnded(true);
     onRefresh();
   };
@@ -183,10 +195,11 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
               clockOffsetMs={clockOffsetMs}
               isJoining={join.isPending}
               refusal={refusal}
+              isFullScreenRefused={isRefused}
               onEnter={() => {
                 // Does nothing for what is on. After a visit to another page they are off, and Safari needs a click.
                 void media.open({ camera: info.recording_mode === 'video' });
-                void enter();
+                void enterFullScreen();
               }}
               onTimeReached={onRefresh}
             />

@@ -64,6 +64,7 @@ export type BrowserEventKind =
   | 'page_hidden'
   | 'page_visible'
   | 'window_blurred'
+  | 'fullscreen_left'
   | 'connection_lost'
   | 'connection_back'
   | 'microphone_blocked'
@@ -181,6 +182,8 @@ export type RoomChat = {
 
 export type RoomViewProps = {
   info: InterviewInfo;
+  /** The room is covered, or the warning for leaving is open. No other dialog may be open then. */
+  isLocked: boolean;
   phase: RoomPhase;
   /** Who leads now. Null until an interviewer is in the room. */
   leadName: string | null;

@@ -8,7 +8,11 @@ import {
   useRoomContext,
 } from '@livekit/components-react';
 import { ConnectionState, Room, type RoomOptions } from 'livekit-client';
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+
+import { ScreenCover } from '@/components/screenCover';
+import { useLeaveLimit } from '@/lib/hooks/useLeaveLimit';
+import { closeFullScreen, useFullScreen, useScreenLock } from '@/lib/hooks/useScreenLock';
 
 import { canShareScreen } from '../media/canShareScreen';
 import { useMicrophoneSilence } from '../media/useMicrophoneSilence';
@@ -34,7 +38,7 @@ import type {
   RoomTime,
   SavedChatMessage,
 } from '../types';
-import { useBrowserEvents } from '../useBrowserEvents';
+import { useBrowserEvents, type Note } from '../useBrowserEvents';
 import { useChat } from '../useChat';
 import { useInterviewEvents } from '../useInterviewEvents';
 import { usePageAttention } from '../usePageAttention';
@@ -130,13 +134,28 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
   useDeviceNotes('microphone', microphone.issue, note);
   useDeviceNotes('camera', hasCamera ? camera.issue : null, note);
 
-  usePageAttention({
-    tell,
-    note,
-    isSharing,
-    isChoosing: screen.isChoosing,
-    isAsking: microphone.status === 'asking' || camera.status === 'asking',
+  const isAsking = microphone.status === 'asking' || camera.status === 'asking';
+  usePageAttention({ tell, note, isSharing, isChoosing: screen.isChoosing, isAsking });
+
+  const errorMessage = interviewer.error ?? events.errorMessage;
+  const hasProblem = connection.problem !== null || Boolean(errorMessage);
+  // To share a screen, people have to leave this page. In a pause there is nothing to hide.
+  const mustStay = !isSharing && !screen.isChoosing && !isPaused && !isOver && !hasProblem;
+  const lock = useScreenLock(mustStay);
+  useFullScreenNotes({ mustStay, isSharing, note });
+  const {
+    count: leaves,
+    isOverLimit,
+    warning,
+  } = useLeaveLimit({
+    id: details.session_id,
+    isOn: mustStay,
+    isAsking,
+    onLimit: ending.leave,
   });
+  // The interview must not go on when it could not be ended.
+  const isStuck = isOverLimit && ending.hasFailed && !isOver;
+  const hasWarning = warning.isOpen && !isOver;
   useWakeLock(connection.hasConnected && !hasEnded);
   useLeaveWarning(isConnected && !isOver);
 
@@ -158,8 +177,7 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
     phase === 'live' && microphone.isOn && interviewer.activity === 'listening',
   );
 
-  const errorMessage = interviewer.error ?? events.errorMessage;
-  if (!isOver && (connection.problem || errorMessage)) {
+  if (!isOver && !isStuck && hasProblem) {
     return (
       <RoomProblem
         text={errorMessage}
@@ -182,6 +200,12 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
         tone: 'danger',
         text: 'We could not end your interview, so it is still open. Check your connection and try again.',
         action: { label: 'Try again', onClick: ending.leave },
+      },
+      // Stays after the warning of the first time is closed.
+      leaves > 0 && {
+        id: 'left',
+        tone: 'warning',
+        text: `Times you left the interview: ${leaves}. If you leave again, it is submitted and you cannot come back.`,
       },
       isConnected &&
         !canPlayAudio && {
@@ -211,55 +235,83 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
   };
 
   return (
-    <RoomView
-      info={info}
-      phase={phase}
-      leadName={interviewer.name}
-      activity={interviewer.activity}
-      readVoiceLevel={readVoiceLevel}
-      time={time && holdTime(time, connection.lostAt)}
-      isRecording={(interviewer.recording ?? events.recording) === 'active'}
-      question={events.question}
-      notices={isOver ? [] : getNotices()}
-      microphone={{ isOn: microphone.isOn, isBusy: microphone.isBusy, onToggle: microphone.toggle }}
-      camera={
-        hasCamera
-          ? {
-              isOn: camera.isOn,
-              isBusy: camera.isBusy,
-              onToggle: camera.toggle,
-              track: camera.isOn && camera.track?.kind === 'video' ? camera.track : null,
-            }
-          : undefined
-      }
-      sharing={
-        canShareScreen()
-          ? { isOn: isSharing, isBusy: screen.isChoosing, onToggle: screen.toggle, track: screen.track }
-          : undefined
-      }
-      captions={captions}
-      chat={{
-        messages: chat.messages,
-        draft,
-        onDraft: setDraft,
-        canSend: phase === 'live',
-        onSend: events.sendMessage,
-        onRetry: (id) => {
-          if (phase === 'live') events.retryMessage(id);
-        },
-        onTyping: events.setTyping,
-      }}
-      pause={{
-        reason: isPaused ? events.pauseReason : null,
-        // The interviewers refuse a pause when less than a second is left.
-        canPause: (time?.pauseLeftS ?? 0) >= 1,
-        isBusy: events.isPauseBusy,
-        onPause: events.askToPause,
-        onResume: events.askToResume,
-      }}
-      onLeave={ending.leave}
-    />
+    <ScreenCover
+      reason={lock}
+      kind="interview"
+      warning={{ ...warning, isOpen: hasWarning }}
+      handIn={isStuck ? { isFailed: true, onRetry: ending.leave } : null}
+    >
+      <RoomView
+        info={info}
+        isLocked={lock !== null || isStuck || hasWarning}
+        phase={phase}
+        leadName={interviewer.name}
+        activity={interviewer.activity}
+        readVoiceLevel={readVoiceLevel}
+        time={time && holdTime(time, connection.lostAt)}
+        isRecording={(interviewer.recording ?? events.recording) === 'active'}
+        question={events.question}
+        notices={isOver ? [] : getNotices()}
+        microphone={{ isOn: microphone.isOn, isBusy: microphone.isBusy, onToggle: microphone.toggle }}
+        camera={
+          hasCamera
+            ? {
+                isOn: camera.isOn,
+                isBusy: camera.isBusy,
+                onToggle: camera.toggle,
+                track: camera.isOn && camera.track?.kind === 'video' ? camera.track : null,
+              }
+            : undefined
+        }
+        sharing={
+          canShareScreen()
+            ? { isOn: isSharing, isBusy: screen.isChoosing, onToggle: screen.toggle, track: screen.track }
+            : undefined
+        }
+        captions={captions}
+        chat={{
+          messages: chat.messages,
+          draft,
+          onDraft: setDraft,
+          canSend: phase === 'live',
+          onSend: events.sendMessage,
+          onRetry: (id) => {
+            if (phase === 'live') events.retryMessage(id);
+          },
+          onTyping: events.setTyping,
+        }}
+        pause={{
+          reason: isPaused ? events.pauseReason : null,
+          // The interviewers refuse a pause when less than a second is left.
+          canPause: (time?.pauseLeftS ?? 0) >= 1,
+          isBusy: events.isPauseBusy,
+          onPause: events.askToPause,
+          onResume: events.askToResume,
+        }}
+        onLeave={ending.leave}
+      />
+    </ScreenCover>
   );
+}
+
+type FullScreenNotesOptions = { mustStay: boolean; isSharing: boolean; note: Note };
+
+/** Notes when the candidate closes full screen, and closes it for them when they share a screen. */
+function useFullScreenNotes({ mustStay, isSharing, note }: FullScreenNotesOptions) {
+  const isFullScreen = useFullScreen();
+  const wasFullScreen = useRef(isFullScreen);
+  const noteLeft = useEffectEvent(() => {
+    if (mustStay) note('fullscreen_left');
+  });
+  useEffect(() => {
+    if (wasFullScreen.current && isFullScreen === false) noteLeft();
+    wasFullScreen.current = isFullScreen;
+  }, [isFullScreen]);
+
+  // Full screen holds the keys that open other windows, and those are what they want to show.
+  useEffect(() => {
+    if (isSharing) void closeFullScreen();
+  }, [isSharing]);
 }
 
 /** The interviewers stop the clock while the candidate is away. */

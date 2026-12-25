@@ -1,4 +1,6 @@
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+
+import { notify } from '@/lib/notify';
 
 import type { WarningInput, WarningType } from './types';
 
@@ -7,61 +9,7 @@ type NewWarning = Omit<WarningInput, 'client_id'>;
 /** The monitoring notice promises that a shorter visit to another window is not noted. */
 const MIN_OTHER_WINDOW_MS = 2000;
 
-const subscribeFullScreen = (onChange: () => void) => {
-  document.addEventListener('fullscreenchange', onChange);
-  return () => document.removeEventListener('fullscreenchange', onChange);
-};
-
-/** Chrome and Edge only. The page then gets the keys that open or change tabs, and Escape has to be held down. */
-const keyboard = () => (navigator as { keyboard?: { lock?: () => Promise<void> } }).keyboard;
-
-/** Call it right after a click. False when the browser refused. True on an iPhone, which has no full screen. */
-export async function openFullScreen(): Promise<boolean> {
-  if (!document.fullscreenEnabled) return true;
-  try {
-    await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-  } catch {
-    return false;
-  }
-  await keyboard()
-    ?.lock?.()
-    .catch(() => {});
-  return true;
-}
-export const closeFullScreen = () =>
-  document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : Promise.resolve();
-
-/** `isFullScreen` is null where the browser has no full screen. */
-export const useFullScreen = () =>
-  useSyncExternalStore(
-    subscribeFullScreen,
-    () => (document.fullscreenEnabled ? !!document.fullscreenElement : null),
-    () => null,
-  );
-
-const AWAY_EVENTS = ['blur', 'focus', 'visibilitychange'];
-const subscribeAway = (onChange: () => void) => {
-  // Capture: `visibilitychange` belongs to the document, and the window sees it here too.
-  AWAY_EVENTS.forEach((name) => window.addEventListener(name, onChange, true));
-  return () => AWAY_EVENTS.forEach((name) => window.removeEventListener(name, onChange, true));
-};
-const useIsAway = () =>
-  useSyncExternalStore(
-    subscribeAway,
-    () => document.hidden || !document.hasFocus(),
-    () => false,
-  );
-
-export type LockReason = 'full_screen' | 'away';
-
-/** Why the questions must be covered now, or null. A browser cannot stop people from leaving, only hide the step. */
-export function useScreenLock(isOn: boolean): LockReason | null {
-  const isFullScreen = useFullScreen();
-  const isAway = useIsAway();
-  if (!isOn) return null;
-  if (isFullScreen === false) return 'full_screen';
-  return isAway ? 'away' : null;
-}
+const warnPasteIsOff = () => notify.warning('You cannot paste here. Please type your answer.', 'paste-off');
 
 const selectedLength = () => {
   const field = document.activeElement;
@@ -79,10 +27,12 @@ type ScreenChecksOptions = {
 
 /**
  * Notices what the monitoring notice lists: leaving the page, another window, closing full screen, copy and paste.
- * Copy, paste, dropping text and the right-click menu do not work during a step. Only the kind, time and length are kept, never what was copied. Returns the latest one to show it.
+ * Copy, paste, dropping text and the right-click menu do not work during a step. Only the kind, time and length are kept, never what was copied. `latest` is the last one, to show it.
+ * `finishAbsence` notes an absence that still goes on: after submitting, the server takes no more notes.
  */
-export function useScreenChecks({ place, offsetMs, onWarning }: ScreenChecksOptions): WarningType | null {
+export function useScreenChecks({ place, offsetMs, onWarning }: ScreenChecksOptions) {
   const [latest, setLatest] = useState<WarningType | null>(null);
+  const finishNow = useRef<() => void>(undefined);
 
   const report = useEffectEvent((type: WarningType, startedAt: number, extra: Partial<NewWarning> = {}) => {
     onWarning({ type, place, happened_at: new Date(startedAt + offsetMs).toISOString(), ...extra });
@@ -106,6 +56,7 @@ export function useScreenChecks({ place, offsetMs, onWarning }: ScreenChecksOpti
       if (type === 'other_window' && ms < MIN_OTHER_WINDOW_MS) return;
       report(type, since, { seconds: Math.round(ms / 1000) });
     };
+    finishNow.current = finish;
     const comeBack = () => {
       if (!document.hidden && document.hasFocus()) finish();
     };
@@ -121,6 +72,11 @@ export function useScreenChecks({ place, offsetMs, onWarning }: ScreenChecksOpti
     const onPaste = (event: ClipboardEvent) => {
       stop(event);
       report('pasted', Date.now(), { characters: event.clipboardData?.getData('text').length ?? 0 });
+      warnPasteIsOff();
+    };
+    const onDrop = (event: DragEvent) => {
+      stop(event);
+      warnPasteIsOff();
     };
 
     document.addEventListener('visibilitychange', onVisibility);
@@ -132,7 +88,7 @@ export function useScreenChecks({ place, offsetMs, onWarning }: ScreenChecksOpti
     document.addEventListener('copy', onCopy);
     document.addEventListener('cut', onCopy);
     document.addEventListener('paste', onPaste);
-    document.addEventListener('drop', stop);
+    document.addEventListener('drop', onDrop);
     document.addEventListener('contextmenu', stop);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
@@ -143,10 +99,10 @@ export function useScreenChecks({ place, offsetMs, onWarning }: ScreenChecksOpti
       document.removeEventListener('copy', onCopy);
       document.removeEventListener('cut', onCopy);
       document.removeEventListener('paste', onPaste);
-      document.removeEventListener('drop', stop);
+      document.removeEventListener('drop', onDrop);
       document.removeEventListener('contextmenu', stop);
     };
   }, []);
 
-  return latest;
+  return { latest, finishAbsence: () => finishNow.current?.() };
 }

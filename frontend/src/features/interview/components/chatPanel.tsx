@@ -1,11 +1,12 @@
 'use client';
 
 import { CircleAlertIcon, CodeIcon, SendIcon, XIcon } from 'lucide-react';
-import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 
 import { PillButton } from '@/components/pillButton';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 
 import { formatTime } from '../format';
@@ -68,6 +69,12 @@ export function ChatPanel({ chat, interviewers, isOpen, isModal, onClose, onClos
     if (!wasSent) return;
     setText('');
     setIsCode(false);
+  };
+
+  /** Answers are typed or spoken, the same as in a campaign's test and interview. */
+  const refusePaste = (event: SyntheticEvent) => {
+    event.preventDefault();
+    notify.warning('You cannot paste here. Please type your answer.', 'paste-off');
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -144,6 +151,8 @@ export function ChatPanel({ chat, interviewers, isOpen, isModal, onClose, onClos
           // Never below 16px: an iPhone zooms in on smaller fields.
           className={cn('max-h-32 min-h-15 lg:max-h-60 lg:min-h-24 short:max-h-15', isCode && 'font-mono')}
           onKeyDown={onKeyDown}
+          onPaste={refusePaste}
+          onDrop={refusePaste}
           onChange={(event) => {
             setText(event.target.value);
             setIsTooLong(false);
@@ -160,8 +169,8 @@ export function ChatPanel({ chat, interviewers, isOpen, isModal, onClose, onClos
             : !canSend
               ? 'You can send messages when your interviewers are here.'
               : isCode
-                ? 'Enter adds a line. Your code is read, never run.'
-                : 'Enter sends. Shift and Enter adds a line.'}
+                ? 'Enter adds a line. Your code is read, never run. You cannot paste here.'
+                : 'Enter sends. Shift and Enter adds a line. You cannot paste here.'}
         </p>
         <div className="mt-1 flex items-center justify-between gap-3">
           <PillButton pressed={isCode} onClick={() => setIsCode(!isCode)}>

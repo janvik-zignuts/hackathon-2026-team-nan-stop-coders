@@ -219,7 +219,7 @@ export function RoomView(props: RoomViewProps) {
         inert={isCovered}
       />
       <ConfirmDialog
-        open={isLeaving}
+        open={isLeaving && !props.isLocked}
         onOpenChange={setIsLeaving}
         title="End the interview?"
         description="Your answers so far are handed in, and you cannot come back. If you only need a moment, use Pause."

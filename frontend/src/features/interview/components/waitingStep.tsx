@@ -1,11 +1,13 @@
 'use client';
 
 import {
+  AppWindowIcon,
   ArrowRightIcon,
   CircleAlertIcon,
   ClockIcon,
   LayersIcon,
   LoaderCircleIcon,
+  MaximizeIcon,
   RotateCcwIcon,
   UserIcon,
   VolumeXIcon,
@@ -34,6 +36,11 @@ const TIPS = [
   { icon: LayersIcon, text: 'Close other apps and tabs.' },
   { icon: VolumeXIcon, text: 'Put your phone on silent.' },
   { icon: UserIcon, text: 'Sit alone in a quiet room.' },
+  { icon: MaximizeIcon, text: 'Stay in full screen. If you leave it, the interview is hidden and we make a note.' },
+  {
+    icon: AppWindowIcon,
+    text: 'Do not open another tab or window. You get one warning. The second time, the interview ends and you cannot come back. A pause and sharing your screen are fine.',
+  },
 ];
 
 type WaitingStepProps = {
@@ -43,6 +50,8 @@ type WaitingStepProps = {
   isJoining: boolean;
   /** Why the last try to enter failed. */
   refusal: ApiError | null;
+  /** The browser did not open full screen, so the interview did not start. */
+  isFullScreenRefused: boolean;
   onEnter: () => void;
   onTimeReached: () => void;
 };
@@ -95,7 +104,8 @@ function useCoolDown(refusal: ApiError | null): boolean {
   return isLimited && passed !== refusal;
 }
 
-export function WaitingStep({ info, clockOffsetMs, isJoining, refusal, onEnter, onTimeReached }: WaitingStepProps) {
+export function WaitingStep(props: WaitingStepProps) {
+  const { info, clockOffsetMs, isJoining, refusal, isFullScreenRefused, onEnter, onTimeReached } = props;
   const now = useClock(clockOffsetMs);
   const isCoolingDown = useCoolDown(refusal);
   const headingRef = useFocusOnMount<HTMLHeadingElement>();
@@ -148,6 +158,14 @@ export function WaitingStep({ info, clockOffsetMs, isJoining, refusal, onEnter, 
                 {shownRefusal.status === 429
                   ? 'Too many tries from your network. Please wait a few minutes, then try again.'
                   : shownRefusal.message}
+              </AlertDescription>
+            </Alert>
+          )}
+          {canEnter && isFullScreenRefused && (
+            <Alert variant="destructive">
+              <CircleAlertIcon aria-hidden />
+              <AlertDescription>
+                Your browser refused full screen. Allow it for this page, then enter again.
               </AlertDescription>
             </Alert>
           )}

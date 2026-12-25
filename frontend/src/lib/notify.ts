@@ -10,6 +10,7 @@ const PROBLEM_MS = 8000;
 export const notify = {
   success: (message: string) => void toast.success(message),
   info: (message: string) => void toast.info(message),
-  warning: (message: string) => void toast.warning(message, { duration: PROBLEM_MS }),
+  /** With an `id`, the same warning again replaces the one on the screen instead of adding another. */
+  warning: (message: string, id?: string) => void toast.warning(message, { id, duration: PROBLEM_MS }),
   danger: (message: string) => void toast.error(message, { duration: PROBLEM_MS }),
 };

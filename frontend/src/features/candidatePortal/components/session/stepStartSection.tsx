@@ -10,13 +10,13 @@ import { Panel } from '@/components/panel';
 import { PublicPage } from '@/components/publicPage';
 import { TextLink } from '@/components/textLink';
 import { Button } from '@/components/ui/button';
+import { closeFullScreen, openFullScreen } from '@/lib/hooks/useScreenLock';
 
 import { useCandidatePage } from '../../api/hooks/useCandidatePage';
 import { useStartStep } from '../../api/hooks/useStartStep';
 import { useStepNotice } from '../../api/hooks/useStepNotice';
 import { errorText, stepNames } from '../../display';
 import type { AttemptMode, StepNotice } from '../../types';
-import { closeFullScreen, openFullScreen } from '../../useScreenChecks';
 import { useCanListen } from '../../useSpeech';
 import { NoticeText } from '../noticeText';
 import { sessionProblem } from './sessionAccess';
@@ -58,6 +58,7 @@ const EXPECT = {
 };
 
 const FULL_SCREEN = [
+  'Stay on this page. If you open another tab or window, you get one warning. The second time, your answers are submitted and you cannot come back.',
   'It runs in full screen only. If you leave it, or open another tab or window, the questions are hidden and we make a note. The clock keeps running.',
   'Close other programs and messages first. Copy, paste and the right-click menu do not work.',
 ];

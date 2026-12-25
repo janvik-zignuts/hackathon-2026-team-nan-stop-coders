@@ -4,13 +4,17 @@ import { BookmarkIcon } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 import { ConfirmDialog } from '@/components/confirmDialog';
+import { LeaveNotice } from '@/components/leaveNotice';
 import { OptionCard } from '@/components/optionCard';
 import { Panel } from '@/components/panel';
+import { ScreenCover } from '@/components/screenCover';
 import { SplitLayout } from '@/components/splitLayout';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { useLeaveLimit } from '@/lib/hooks/useLeaveLimit';
+import { useScreenLock } from '@/lib/hooks/useScreenLock';
 import { notify } from '@/lib/notify';
 import { plural } from '@/lib/plural';
 import { cn } from '@/lib/utils';
@@ -22,11 +26,10 @@ import { useSubmitAttempt } from '../../api/hooks/useSubmitAttempt';
 import { errorText } from '../../display';
 import type { AnswerValue, Attempt, TestQuestion } from '../../types';
 import { useCameraChecks } from '../../useCameraChecks';
-import { useScreenChecks, useScreenLock } from '../../useScreenChecks';
+import { useScreenChecks } from '../../useScreenChecks';
 import { clockOffset, clockText, useSecondsLeft } from '../../useServerClock';
 import { ChecksPanel } from './checksPanel';
 import { CodeAnswer } from './codeAnswer';
-import { ScreenCover } from './screenCover';
 
 const MAX_TEXT = 10_000;
 const LOW_TIME_SECONDS = 5 * 60;
@@ -69,14 +72,32 @@ export function TestRoom({ attempt, receivedAt }: { attempt: Attempt; receivedAt
     offsetMs: clockOffset(reading),
     onWarning: warnings.add.bind(warnings),
   };
-  const latest = useScreenChecks(checks);
+  const { latest, finishAbsence } = useScreenChecks(checks);
   const camera = useCameraChecks({ ...checks, isEnabled: attempt.monitoring === 'screen_camera' });
 
   // Not at the end: then there is nothing left to hide, and the person has to see what happens.
-  const lock = useScreenLock(!!questions.length && !isTimeUp && !submit.isPending);
+  const isRunning = !!questions.length && !isTimeUp && !submit.isPending;
+  const lock = useScreenLock(isRunning);
+
+  const handIn = () => submit.mutate(undefined, { onError: () => void reload() });
+  const {
+    count: leaves,
+    isOverLimit,
+    warning,
+  } = useLeaveLimit({
+    id: attempt.id,
+    isOn: isRunning,
+    isAsking: camera.state === 'starting',
+    onLimit: () => {
+      finishAbsence();
+      handIn();
+    },
+  });
+
+  const hasWarning = warning.isOpen && isRunning;
 
   // The server closes the test by itself. This saves the last words and shows the next screen.
-  const endByTime = useEffectEvent(() => submit.mutate(undefined, { onError: () => void reload() }));
+  const endByTime = useEffectEvent(handIn);
   useEffect(() => {
     if (isTimeUp) endByTime();
   }, [isTimeUp]);
@@ -123,7 +144,12 @@ export function TestRoom({ attempt, receivedAt }: { attempt: Attempt; receivedAt
   const isMarked = marked.has(question.id);
 
   return (
-    <ScreenCover reason={lock} kind="test">
+    <ScreenCover
+      reason={lock}
+      kind="test"
+      warning={{ ...warning, isOpen: hasWarning }}
+      handIn={isOverLimit ? { isFailed: submit.isError, onRetry: handIn } : null}
+    >
       <div className="sticky top-0 z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b bg-background px-4 py-3">
         <p role="status" className={cn(saveState === 'failed' && 'font-bold text-destructive')}>
           {SAVE_TEXT[saveState]}
@@ -134,6 +160,7 @@ export function TestRoom({ attempt, receivedAt }: { attempt: Attempt; receivedAt
           </strong>{' '}
           left
         </p>
+        <LeaveNotice count={leaves} kind="test" />
       </div>
       {/* Read aloud once, not every second. */}
       <p className="sr-only" aria-live="assertive">
@@ -230,7 +257,7 @@ export function TestRoom({ attempt, receivedAt }: { attempt: Attempt; receivedAt
       </SplitLayout>
 
       <ConfirmDialog
-        open={isFinishing && !lock}
+        open={isFinishing && !lock && !hasWarning && !isOverLimit}
         onOpenChange={setIsFinishing}
         title="Finish the test?"
         description={
