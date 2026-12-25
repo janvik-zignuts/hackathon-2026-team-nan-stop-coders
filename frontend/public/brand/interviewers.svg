@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" id="speaking" viewBox="0 0 400 230">
-  <!-- Moves only when opened as interviewers.svg#speaking, so the page can leave it still for reduced motion. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 230">
+  <!-- The voice bars pulse when the picture loads, and stay still for reduced motion. -->
   <style>
     .voice{transform-box:fill-box;transform-origin:center}
-    #speaking:target .voice{animation:beat .45s ease-in-out 6 alternate}
+    @media (prefers-reduced-motion:no-preference){.voice{animation:beat .45s ease-in-out 6 alternate}}
     @keyframes beat{to{transform:scale(1.1)}}
   </style>
   <rect x="150" y="4" width="100" height="42" rx="21" fill="#ffd45e"/>

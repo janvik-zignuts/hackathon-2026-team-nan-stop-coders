@@ -5,6 +5,7 @@ import { useFormContext, useFormState, type FieldValues, type Path } from 'react
 
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
 
 export type TextFieldProps<T extends FieldValues> = Omit<ComponentProps<typeof Input>, 'name' | 'id'> & {
   name: Path<T>;
@@ -13,6 +14,8 @@ export type TextFieldProps<T extends FieldValues> = Omit<ComponentProps<typeof I
   description?: ReactNode;
   /** Shown at the end of the label's row, such as "Forgot password?". */
   labelAction?: ReactNode;
+  /** A button inside the end of the input, such as the one that shows a password. */
+  inputAction?: ReactNode;
 };
 
 /** Use inside FormProvider. */
@@ -21,6 +24,8 @@ export function TextField<T extends FieldValues>({
   label,
   description,
   labelAction,
+  inputAction,
+  className,
   ...inputProps
 }: TextFieldProps<T>) {
   const id = useId();
@@ -35,13 +40,17 @@ export function TextField<T extends FieldValues>({
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         {labelAction}
       </div>
-      <Input
-        {...inputProps}
-        id={id}
-        aria-invalid={!!error}
-        aria-describedby={describedBy || undefined}
-        {...register(name)}
-      />
+      <div className="relative">
+        <Input
+          {...inputProps}
+          className={cn(inputAction && 'pr-13', className)}
+          id={id}
+          aria-invalid={!!error}
+          aria-describedby={describedBy || undefined}
+          {...register(name)}
+        />
+        {inputAction && <div className="absolute inset-y-0 right-0.5 flex items-center">{inputAction}</div>}
+      </div>
       {description && <FieldDescription id={`${id}-description`}>{description}</FieldDescription>}
       <FieldError id={`${id}-error`} errors={[error]} />
     </Field>

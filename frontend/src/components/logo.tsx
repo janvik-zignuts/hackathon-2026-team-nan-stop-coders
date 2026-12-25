@@ -24,7 +24,7 @@ export function Logo({ tone = 'default', className }: LogoProps) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-[0.36em] text-[1.365rem] leading-none font-extrabold tracking-[-0.03em] whitespace-nowrap',
+        'group/logo inline-flex items-center gap-[0.36em] text-[1.365rem] leading-none font-extrabold tracking-[-0.03em] whitespace-nowrap',
         isOnPrimary ? 'text-primary-foreground' : 'text-foreground',
         className,
       )}
@@ -40,6 +40,8 @@ export function Logo({ tone = 'default', className }: LogoProps) {
             rx={3}
             className={cn(
               'origin-center animate-logo-bar [transform-box:fill-box] motion-reduce:animate-none',
+              // Hovering makes the bars speak, all together.
+              'motion-safe:group-hover/logo:animate-logo-say motion-safe:group-hover/logo:[animation-delay:0ms]!',
               index === MIDDLE && (isOnPrimary ? 'fill-sun' : 'fill-logo-accent'),
               index !== MIDDLE && (isOnPrimary ? 'fill-primary-foreground' : 'fill-primary'),
             )}

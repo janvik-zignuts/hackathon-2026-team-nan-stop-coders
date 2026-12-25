@@ -10,6 +10,7 @@ export default function RegisterPage() {
     <AuthLayout
       headline="Fair interviews, with a reason for every score"
       text="Three AI interviewers ask. You read the evidence and decide."
+      wide
     >
       <RegisterSection />
     </AuthLayout>

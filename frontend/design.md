@@ -107,7 +107,7 @@ Never put white text on sun, coral, mint or a status background. `border` (1.34 
 
 - Focus: a 2px `ring` outline with a 2px offset on every focusable element. On teal, use white (`outline-primary-foreground`).
 - Motion: keep it short and purposeful. Everything stops within 5 seconds, except the speaking wave, which has a pause button. All animation is off with `prefers-reduced-motion`.
-- The logo's bars rise once when it appears. The auth illustration's voice bars pulse for under 3 seconds.
+- The logo's bars rise once when it appears, and bounce when the pointer is over it. The auth illustration's voice bars pulse for under 3 seconds.
 - Test forced colors: controls keep a visible border.
 
 ## 6. Layout and geometry
@@ -136,7 +136,10 @@ Badge: round, 14px bold; `secondary` is neutral, `success`, `warning` and `dange
 
 ### Forms
 Use visible labels linked to controls; placeholders are examples, not labels. Use native input types, autocomplete and inputmode where appropriate. Group related fields with fieldset/legend. Mark the optional fields with "(optional)" in the label, and set `required` on the others. Provide concise instructions before input. On validation, retain entered values, identify errors in text, associate with aria-describedby and aria-invalid, and move focus to the first field with an error. Avoid validation on every keystroke. Provide correction suggestions. Handle server errors, duplicate submissions, pending state and retries; do not disable submit without explaining why.
-Password fields always have a "Show password" checkbox. A new password has 8 to 128 characters, the API's limits, with a badge that counts down to it. Never block paste or password managers.
+Password fields always have an eye button inside the field that shows and hides the password. A new password has 8 to 128 characters, the API's limits, with a line of small text under the field that counts down to it and turns into a green tick. Never block paste or password managers.
+
+### Buttons and submitting
+Buttons and checkboxes use the pointer cursor, and the not-allowed cursor when disabled. While a form submits, its fields and buttons are disabled: wrap them in `FormFields` (`components/form/formFields.tsx`).
 
 ### Navigation
 Use header, nav, main and footer landmarks; label multiple navs. Provide skip-to-content link. Indicate the current page with aria-current=page and a filled `sun-soft` pill. Use descriptive link names. On client-side navigation update document title and manage focus to main heading or equivalent. Mobile menu has an accessible name, expanded state, Escape dismissal and focus return.

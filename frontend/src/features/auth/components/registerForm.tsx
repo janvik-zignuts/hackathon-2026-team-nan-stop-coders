@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { FormProvider, useForm } from 'react-hook-form';
 
 import { FormError } from '@/components/form/formError';
+import { FormFields } from '@/components/form/formFields';
 import { PasswordField } from '@/components/form/passwordField';
 import { PasswordLengthHint } from '@/components/form/passwordLengthHint';
 import { SubmitButton } from '@/components/form/submitButton';
@@ -41,36 +42,42 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
   return (
     <FormProvider {...form}>
       <form method="post" noValidate onSubmit={form.handleSubmit(onSubmit)}>
-        <FieldGroup>
-          <TextField<RegisterInput>
-            name="organisation_name"
-            label="Organisation name"
-            autoComplete="organization"
-            required
-          />
-          <TextField<RegisterInput> name="name" label="Your full name" autoComplete="name" required />
-          <TextField<RegisterInput> name="email" type="email" label="Work email" autoComplete="email" required />
-          <PasswordField<RegisterInput>
-            name="password"
-            label="Password"
-            autoComplete="new-password"
-            required
-            description={<PasswordLengthHint<RegisterInput> name="password" minLength={NEW_PASSWORD_MIN_LENGTH} />}
-          />
-          <TextField<RegisterInput> name="industry" label="Industry (optional)" autoComplete="off" />
-          <div className="grid items-start gap-6 sm:grid-cols-2 sm:gap-4">
-            <TextField<RegisterInput>
-              name="website"
-              type="url"
-              label="Website (optional)"
-              placeholder="example.com"
-              autoComplete="url"
-            />
-            <TextField<RegisterInput> name="phone" type="tel" label="Phone (optional)" autoComplete="tel" />
-          </div>
-          <FormError />
-          <SubmitButton pendingLabel="Sending your request…">Send request</SubmitButton>
-        </FieldGroup>
+        <FormFields>
+          <FieldGroup className="gap-4">
+            <div className="grid items-start gap-4 @sm/field-group:grid-cols-2">
+              <TextField<RegisterInput>
+                name="organisation_name"
+                label="Organisation name"
+                autoComplete="organization"
+                required
+              />
+              <TextField<RegisterInput> name="name" label="Your full name" autoComplete="name" required />
+              <TextField<RegisterInput> name="email" type="email" label="Work email" autoComplete="email" required />
+              <PasswordField<RegisterInput>
+                name="password"
+                label="Password"
+                autoComplete="new-password"
+                required
+                description={<PasswordLengthHint<RegisterInput> name="password" minLength={NEW_PASSWORD_MIN_LENGTH} />}
+              />
+            </div>
+            <div className="grid items-start gap-4 @sm/field-group:grid-cols-2 @lg/field-group:grid-cols-3">
+              <div className="@sm/field-group:col-span-2 @lg/field-group:col-span-1">
+                <TextField<RegisterInput> name="industry" label="Industry (optional)" autoComplete="off" />
+              </div>
+              <TextField<RegisterInput>
+                name="website"
+                type="url"
+                label="Website (optional)"
+                placeholder="example.com"
+                autoComplete="url"
+              />
+              <TextField<RegisterInput> name="phone" type="tel" label="Phone (optional)" autoComplete="tel" />
+            </div>
+            <FormError />
+            <SubmitButton pendingLabel="Sending your request…">Send request</SubmitButton>
+          </FieldGroup>
+        </FormFields>
       </form>
     </FormProvider>
   );

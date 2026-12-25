@@ -5,6 +5,7 @@ import { FormProvider, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
 import { FormError } from '@/components/form/formError';
+import { FormFields } from '@/components/form/formFields';
 import { PasswordField } from '@/components/form/passwordField';
 import { SubmitButton } from '@/components/form/submitButton';
 import { TextField } from '@/components/form/textField';
@@ -34,28 +35,30 @@ export function LoginForm() {
   return (
     <FormProvider {...form}>
       <form method="post" noValidate onSubmit={form.handleSubmit(onSubmit)}>
-        <FieldGroup>
-          <TextField<LoginInput> name="email" type="email" label="Work email" autoComplete="email" required />
-          <PasswordField<LoginInput>
-            name="password"
-            label="Password"
-            autoComplete="current-password"
-            required
-            labelAction={
-              // Placeholder: becomes a link when the reset pages are built.
-              <Button
-                type="button"
-                variant="link"
-                className="px-0 font-bold"
-                onClick={() => toast.info("Password reset isn't available yet.")}
-              >
-                Forgot password?
-              </Button>
-            }
-          />
-          <FormError />
-          <SubmitButton pendingLabel="Logging in…">Log in</SubmitButton>
-        </FieldGroup>
+        <FormFields>
+          <FieldGroup>
+            <TextField<LoginInput> name="email" type="email" label="Work email" autoComplete="email" required />
+            <PasswordField<LoginInput>
+              name="password"
+              label="Password"
+              autoComplete="current-password"
+              required
+              labelAction={
+                // Placeholder: becomes a link when the reset pages are built.
+                <Button
+                  type="button"
+                  variant="link"
+                  className="px-0 font-bold"
+                  onClick={() => toast.info("Password reset isn't available yet.")}
+                >
+                  Forgot password?
+                </Button>
+              }
+            />
+            <FormError />
+            <SubmitButton pendingLabel="Logging in…">Log in</SubmitButton>
+          </FieldGroup>
+        </FormFields>
       </form>
     </FormProvider>
   );

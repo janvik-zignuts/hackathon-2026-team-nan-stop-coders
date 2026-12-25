@@ -119,6 +119,13 @@
   --text-display--line-height: 1.1;
   --text-display--letter-spacing: -0.02em;
   --animate-logo-bar: logo-bar 0.8s cubic-bezier(0.3, 1.5, 0.5, 1) backwards;
+  --animate-logo-say: logo-say 0.5s ease-in-out 6 alternate;
+
+  @keyframes logo-say {
+    to {
+      transform: scaleY(0.5);
+    }
+  }
 
   /* Each bar starts level with the others and moves to its place in the V. */
   @keyframes logo-bar {
@@ -157,5 +164,12 @@
 
   :focus-visible {
     @apply outline-2 outline-offset-2;
+  }
+
+  /* Tailwind leaves buttons with the arrow cursor. The design uses a pointer on anything clickable. */
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  [role='checkbox']:not([data-disabled]) {
+    cursor: pointer;
   }
 }
