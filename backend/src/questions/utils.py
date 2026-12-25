@@ -1,6 +1,6 @@
 from typing import Any
 
-from src.campaigns.constants import CampaignTemplate, SkillNeed, StepKind
+from src.campaigns.constants import CampaignTemplate, Proof, SkillNeed
 from src.questions.constants import (
     MIN_OPTIONS,
     CodeLanguage,
@@ -17,7 +17,6 @@ from src.questions.schemas import (
     SuggestedSetup,
     SuggestedSkill,
     SuggestedStarter,
-    SuggestedStep,
     SuggestedTestQuestion,
     TestQuestionContent,
 )
@@ -70,6 +69,9 @@ def _skill(
         need=need,
         weight=weight,
         reason=reason,
+        topics=[],
+        # The caller corrects it for skills that have test questions
+        proof=Proof.EXPLAIN,
         score_guide=SuggestedScoreGuide(low=low, middle=middle, high=high),
     )
 
@@ -121,11 +123,8 @@ def _ask(
     )
 
 
-def _setup(
-    skills: list[SuggestedSkill], *, test: tuple[int, int], interview: tuple[int, int]
-) -> SuggestedSetup:
-    """Steps are given as (minutes, share). There are no rules: a prepared text cannot
-    know what the job description asks for."""
+def _setup(skills: list[SuggestedSkill]) -> SuggestedSetup:
+    """There are no rules: a prepared text cannot know what the description asks for."""
     return SuggestedSetup(
         skills=skills,
         rules=SuggestedRules(
@@ -136,17 +135,6 @@ def _setup(
             min_experience=None,
             locations=[],
         ),
-        steps=[
-            SuggestedStep(
-                kind=StepKind.TEST, minutes=test[0], weight=test[1], pass_mark=50
-            ),
-            SuggestedStep(
-                kind=StepKind.INTERVIEW,
-                minutes=interview[0],
-                weight=interview[1],
-                pass_mark=60,
-            ),
-        ],
     )
 
 
@@ -219,8 +207,6 @@ _CAMPUS = (
                 need=PREFERRED,
             ),
         ],
-        test=(20, 40),
-        interview=(15, 60),
     ),
     SuggestedQuestions(
         test_questions=[
@@ -467,8 +453,6 @@ _LATERAL = (
                 need=PREFERRED,
             ),
         ],
-        test=(20, 30),
-        interview=(20, 70),
     ),
     SuggestedQuestions(
         test_questions=[
@@ -675,8 +659,6 @@ _SALES = (
                 need=REQUIRED,
             ),
         ],
-        test=(20, 40),
-        interview=(15, 60),
     ),
     SuggestedQuestions(
         test_questions=[
@@ -872,8 +854,6 @@ _BLANK = (
                 need=PREFERRED,
             ),
         ],
-        test=(20, 40),
-        interview=(15, 60),
     ),
     SuggestedQuestions(
         test_questions=[

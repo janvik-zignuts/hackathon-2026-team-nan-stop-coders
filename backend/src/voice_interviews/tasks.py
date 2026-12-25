@@ -21,7 +21,11 @@ from src.background_jobs.models import BackgroundJob
 from src.candidates.models import Application, Resume
 from src.database import async_session_factory
 from src.exceptions import AppError, ExternalServiceError
-from src.interviews.models import InterviewTurn, InterviewWindow
+from src.interviews.models import (
+    CandidateQuestion,
+    InterviewTurn,
+    InterviewWindow,
+)
 from src.livekit import client as livekit_client
 from src.models import generate_id
 from src.questions.models import InterviewQuestion, TestQuestion
@@ -133,6 +137,7 @@ async def _load_material(session_id: str) -> _Material | None:
                     InterviewTurn,
                     InterviewQuestion.expected_points,
                     TestQuestion.expected_points,
+                    CandidateQuestion.expected_points,
                 )
                 .outerjoin(
                     InterviewQuestion,
@@ -146,6 +151,13 @@ async def _load_material(session_id: str) -> _Material | None:
                     and_(
                         TestQuestion.id == InterviewTurn.test_question_id,
                         TestQuestion.deleted_at.is_(None),
+                    ),
+                )
+                .outerjoin(
+                    CandidateQuestion,
+                    and_(
+                        CandidateQuestion.id == InterviewTurn.candidate_question_id,
+                        CandidateQuestion.deleted_at.is_(None),
                     ),
                 )
                 .where(
@@ -199,7 +211,7 @@ async def _load_material(session_id: str) -> _Material | None:
 
     answers: dict[str, list[str]] = {}
     questions = []
-    for turn, points, test_points in turns:
+    for turn, points, test_points, resume_points in turns:
         # What was said can already hold the chat message
         extra = [text for text in written[turn.id] if text not in turn.answer]
         answers[turn.id] = [turn.answer, *extra]
@@ -209,7 +221,7 @@ async def _load_material(session_id: str) -> _Material | None:
                 "follow_up_to": turn.parent_id,
                 "question": turn.body,
                 "skill": turn.skill_name,
-                "expected_points": points or test_points or [],
+                "expected_points": points or test_points or resume_points or [],
                 "answer": turn.answer,
                 "written_answer": "\n\n".join(extra),
                 # What the interviewers read on the shared screen, not the candidate
@@ -232,7 +244,7 @@ async def _load_material(session_id: str) -> _Material | None:
         skills={question["skill"] for question in questions if question["skill"]},
         limitations=limitations,
         hints=sum(event.type == "hint" for event in events),
-        unanswered=sum(turn.status == "unanswered" for turn, _, _ in turns),
+        unanswered=sum(turn.status == "unanswered" for turn, *_ in turns),
     )
 
 

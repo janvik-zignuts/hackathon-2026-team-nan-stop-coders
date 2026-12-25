@@ -1,53 +1,73 @@
-import { BriefcaseIcon, CircleCheckBigIcon, GaugeIcon } from 'lucide-react';
+import { BriefcaseIcon, CirclePauseIcon, TicketIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { BarList } from '@/components/barList';
+import { EmptyState } from '@/components/emptyState';
 import { HeroBand } from '@/components/heroBand';
+import { PageHeader } from '@/components/pageHeader';
 import { Panel } from '@/components/panel';
-import { ProgressBar } from '@/components/progressBar';
 import { StatPanel } from '@/components/statPanel';
 import { TextLink } from '@/components/textLink';
 import { Button } from '@/components/ui/button';
-import { candidateStatusDisplay } from '@/lib/candidateStatus';
+import { STAGES, stageDisplay } from '@/lib/candidateStage';
 import { REVEAL_GROUP } from '@/lib/motion/useRevealOnScroll';
+import { plural } from '@/lib/plural';
 import { Can } from '@/lib/rbac/can';
 
 import type { DashboardSummary } from '../types';
 import { RecentInterviewsTable } from './recentInterviewsTable';
 
 export function DashboardView({ summary }: { summary: DashboardSummary }) {
-  const { statusCounts, openJobs, draftJobs, averageScore, invitedCount, finishedCount, recentInterviews } = summary;
-  const waiting = statusCounts.find(({ status }) => status === 'completed')?.count ?? 0;
-  const total = statusCounts.reduce((sum, { count }) => sum + count, 0);
-  const largest = Math.max(1, ...statusCounts.map(({ count }) => count));
-  const completionRate = invitedCount ? Math.round((finishedCount / invitedCount) * 100) : 0;
+  if (!summary.has_campaigns) {
+    return (
+      <>
+        <PageHeader title="Dashboard" />
+        <EmptyState
+          title="No campaigns yet"
+          description="Your numbers show up here when the first campaign has candidates."
+          actions={
+            <Can permissions={['campaigns.create']}>
+              <Button nativeButton={false} render={<Link href="/campaigns/new" />}>
+                Create your first campaign
+              </Button>
+            </Can>
+          }
+        />
+      </>
+    );
+  }
+
+  const { open_jobs, open_campaigns, draft_campaigns, candidates, on_hold, stages, actions, credits_left } = summary;
+  const largest = Math.max(1, ...STAGES.map((stage) => stages[stage]));
 
   return (
     <>
       <HeroBand
         title={
-          waiting === 0
-            ? 'No candidates are waiting for your decision'
-            : `${waiting} ${waiting === 1 ? 'candidate is' : 'candidates are'} ready for your decision`
+          actions.total === 0
+            ? 'Nothing is waiting for you'
+            : `${plural(actions.total, 'candidate')} ${actions.total === 1 ? 'needs' : 'need'} you`
         }
         description={
-          waiting === 0
-            ? 'Finished interviews show up here with their scores.'
-            : 'Their interviews are scored. Read the reasons, then shortlist, hold or reject.'
+          actions.total === 0
+            ? 'Candidates show up here when they need your decision or your help.'
+            : 'Open them under “Waiting for you” to decide, approve or answer.'
         }
         actions={
           <>
-            <Button variant="sun" nativeButton={false} render={<Link href="/candidates?status=completed" />}>
-              Review reports
-            </Button>
+            <Can anyPermission={['campaigns.read', 'candidates.review']}>
+              <Button variant="sun" nativeButton={false} render={<Link href="/campaigns" />}>
+                See campaigns
+              </Button>
+            </Can>
             <Can permissions={['campaigns.create']}>
               <Button
                 variant="outline"
                 className="text-foreground"
                 nativeButton={false}
-                render={<Link href="/openings/new" />}
+                render={<Link href="/campaigns/new" />}
               >
-                Create an opening
+                Create a campaign
               </Button>
             </Can>
           </>
@@ -59,21 +79,22 @@ export function DashboardView({ summary }: { summary: DashboardSummary }) {
       {/* Follows the room beside the sidebar, not the screen. Both halves are always equally tall. */}
       <div className="@container">
         <div {...REVEAL_GROUP} className="grid gap-4 @4xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-          <Panel aria-labelledby="status-title">
+          <Panel aria-labelledby="stages-title">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 id="status-title">Candidates by status</h2>
-              <span className="text-muted-foreground tabular-nums">{total} in total</span>
+              <h2 id="stages-title">Candidates by stage</h2>
+              <span className="text-muted-foreground tabular-nums">{candidates} in total</span>
             </div>
             <BarList
               className="grow justify-between panel:[&>li]:grid-cols-[7.5rem_minmax(0,1fr)_2rem]"
-              items={statusCounts.map(({ status, count }) => {
-                const { label } = candidateStatusDisplay[status];
+              items={STAGES.map((stage) => {
+                const { label } = stageDisplay[stage];
+                const count = stages[stage];
                 return {
-                  key: status,
+                  key: stage,
                   label,
                   percent: (count / largest) * 100,
                   value: count,
-                  barLabel: `${label}: ${count} ${count === 1 ? 'candidate' : 'candidates'}`,
+                  barLabel: `${label}: ${plural(count, 'candidate')}`,
                 };
               })}
             />
@@ -83,44 +104,44 @@ export function DashboardView({ summary }: { summary: DashboardSummary }) {
               tone="mint"
               icon={<BriefcaseIcon />}
               title="Active openings"
-              value={openJobs}
-              description={
-                draftJobs > 0 ? `${draftJobs} more ${draftJobs === 1 ? 'is' : 'are'} saved as a draft.` : null
-              }
+              value={open_jobs}
+              description={[
+                `In ${plural(open_campaigns, 'open campaign')}.`,
+                draft_campaigns > 0 &&
+                  `${draft_campaigns} more ${draft_campaigns === 1 ? 'is' : 'are'} saved as a draft.`,
+              ]
+                .filter(Boolean)
+                .join(' ')}
             />
             <StatPanel
               tone="sun"
-              icon={<GaugeIcon />}
-              title="Average score"
-              value={averageScore}
-              unit="of 100"
-              description={`Across ${finishedCount} finished assessments.`}
+              icon={<CirclePauseIcon />}
+              title="On hold"
+              value={on_hold}
+              description="Not decided yet."
             />
-            <StatPanel
-              tone="coral"
-              icon={<CircleCheckBigIcon />}
-              title="Completion rate"
-              value={`${completionRate}%`}
-              description={`${finishedCount} of ${invitedCount} invited candidates finished.`}
-              className="@md:col-span-2"
-            >
-              <ProgressBar value={completionRate} label="Completion rate" className="my-2" />
-            </StatPanel>
+            {credits_left !== null && (
+              <StatPanel
+                tone="coral"
+                icon={<TicketIcon />}
+                title="Interview credits left"
+                value={credits_left}
+                className="@md:col-span-2"
+              />
+            )}
           </div>
         </div>
       </div>
 
-      <section aria-labelledby="recent-title" className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-x-3">
-          <h2 id="recent-title">Recent interviews</h2>
-          <TextLink href="/candidates">See all candidates</TextLink>
-        </div>
-        {recentInterviews.length ? (
-          <RecentInterviewsTable interviews={recentInterviews} />
-        ) : (
-          <p className="text-muted-foreground">No interviews are finished yet.</p>
-        )}
-      </section>
+      <Can permissions={['candidates.read']}>
+        <section aria-labelledby="recent-title" className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-3">
+            <h2 id="recent-title">Recent interviews</h2>
+            <TextLink href="/candidates">See all candidates</TextLink>
+          </div>
+          <RecentInterviewsTable interviews={summary.recent_interviews} />
+        </section>
+      </Can>
     </>
   );
 }

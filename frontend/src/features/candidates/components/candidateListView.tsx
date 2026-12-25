@@ -45,6 +45,12 @@ function getColumns(): DataTableColumn<CandidateListItem>[] {
       ),
     },
     {
+      id: 'campaign',
+      header: 'Campaign',
+      cell: ({ campaign }) => campaign?.name ?? 'Added directly',
+      skeleton: <Skeleton className="h-4 w-28" />,
+    },
+    {
       id: 'match',
       header: 'Match with role',
       align: 'end',
@@ -70,13 +76,19 @@ function getColumns(): DataTableColumn<CandidateListItem>[] {
       id: 'actions',
       header: 'Actions',
       align: 'end',
-      cell: ({ application_id, name }) => (
+      cell: ({ application_id, campaign, name }) => (
         <RowActions>
           <Button
             variant="outline"
             size="sm"
             nativeButton={false}
-            render={<Link href={`/candidates/${application_id}`} />}
+            render={
+              <Link
+                href={
+                  campaign ? `/campaigns/${campaign.id}/candidates/${application_id}` : `/candidates/${application_id}`
+                }
+              />
+            }
           >
             Open profile
             <span className="sr-only"> of {name}</span>

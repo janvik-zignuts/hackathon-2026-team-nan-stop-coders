@@ -33,7 +33,7 @@ const roundOptions = [
 ];
 
 export function TranscriptView({
-  transcript: { candidateId, name, jobTitle, finishedAt, duration, turns },
+  transcript: { name, jobTitle, finishedAt, duration, turns },
   filters: { q, round, scored },
   onFiltersChange,
   onResetFilters,
@@ -54,7 +54,6 @@ export function TranscriptView({
       <PageHeader
         title={`${name}, full transcript`}
         description={`${jobTitle}. ${formatDay(finishedAt)}, ${Math.round(duration / 60)} minutes.`}
-        backLink={{ href: `/reports/${encodeURIComponent(candidateId)}`, label: 'Back to the report' }}
         actions={
           <Button type="button" variant="outline" onClick={onDownload}>
             <DownloadIcon aria-hidden />

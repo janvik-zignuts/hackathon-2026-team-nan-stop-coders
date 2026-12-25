@@ -46,8 +46,6 @@ const TAB_LABELS: Record<OrganisationTab, string> = {
   history: 'History',
 };
 
-const BACK = { href: LIST_PATH, label: 'Back to organisations' };
-
 type Dialog =
   'edit' | 'activate' | 'deactivate' | 'delete' | 'renew' | 'cancel' | 'transfer' | 'modules' | 'plan' | null;
 
@@ -73,7 +71,7 @@ export function OrganisationDetailSection({ organisationId }: { organisationId: 
 
   return (
     <>
-      <PageHeader title="Organisation" backLink={BACK} />
+      <PageHeader title="Organisation" />
       <AsyncContent data={data} error={error} onRetry={() => void refetch()}>
         {() => null}
       </AsyncContent>
@@ -112,10 +110,6 @@ function Detail({ organisation }: { organisation: OrganisationDetail }) {
 
   return (
     <>
-      <TextLink href={LIST_PATH} className="-mb-4 self-start">
-        {BACK.label}
-      </TextLink>
-
       <Panel as="div" className="flex-row flex-wrap items-center justify-between">
         <div className="flex min-w-0 items-center gap-4">
           <Initials className="size-14 text-lg">{getInitials(name)}</Initials>

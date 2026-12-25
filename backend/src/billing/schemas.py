@@ -22,7 +22,7 @@ from src.billing.constants import (
     OrderTerms,
     PackStatus,
     PaymentMethod,
-    PaymentStatus,
+    PaymentResult,
 )
 from src.billing.utils import today
 
@@ -210,9 +210,15 @@ class PaymentRead(BaseModel):
     currency: str
     method: PaymentMethod
     reference: str
-    paid_on: date
+    paid_on: date = Field(description="`failed`: the day the customer tried")
     note: str
-    status: PaymentStatus
+    status: PaymentResult = Field(
+        description="`received` also when it was refunded later: then `refund_minor` "
+        "is above 0"
+    )
+    failure_reason: str | None = Field(
+        default=None, description="Only for `failed`, in the words of Razorpay"
+    )
     refund_minor: int = Field(description="Paid back, in paise; 0 without a refund")
     refund_reference: str | None
     refund_reason: str | None

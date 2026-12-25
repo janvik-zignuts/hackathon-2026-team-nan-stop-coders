@@ -43,12 +43,24 @@ export const ROUTE_RULES: readonly RouteRule[] = [
 
   { path: '/account', accountType: 'organisation' },
   { path: '/dashboard', accountType: 'organisation', module: 'dashboard' },
+  // Interviewers have only `candidates.review`. The API shows them the campaigns they are assigned to.
+  { path: '/campaigns', accountType: 'organisation', anyPermission: ['campaigns.read', 'candidates.review'] },
+  { path: '/campaigns/new', accountType: 'organisation', permissions: ['campaigns.create'] },
+  {
+    path: '/campaigns/candidates',
+    accountType: 'organisation',
+    module: 'candidates',
+    permissions: ['candidates.read'],
+  },
+  { path: '/campaigns/messages', accountType: 'organisation', permissions: ['candidates.read'] },
+  // The page itself shows it only to the owner, who is the only one the API answers.
+  { path: '/campaigns/deletion-requests', accountType: 'organisation', permissions: ['candidates.read'] },
   { path: '/openings', accountType: 'organisation', module: 'campaigns' },
   // This same page creates an opening or edits one (?id=), so it needs module access only here: it
   // adds campaigns.create or campaigns.update itself, depending on which one it is.
   { path: '/openings/new', accountType: 'organisation', module: 'campaigns' },
   // Pages below a candidate have the ID in the middle, so the edit page adds its permission itself.
-  { path: '/candidates', accountType: 'organisation', module: 'candidates' },
+  { path: '/candidates', accountType: 'organisation', module: 'candidates', permissions: ['candidates.read'] },
   { path: '/candidates/new', accountType: 'organisation', permissions: ['candidates.create'] },
   { path: '/templates', accountType: 'organisation', module: 'templates' },
   { path: '/discussions', accountType: 'organisation', module: 'group_discussions' },
@@ -69,6 +81,7 @@ const NAV_ITEMS = [
   { href: '/admin/activity', label: 'Activity' },
   { href: '/dashboard', label: 'Dashboard' },
   { href: '/openings', label: 'Openings' },
+  { href: '/campaigns', label: 'Campaigns' },
   { href: '/candidates', label: 'Candidates', alsoCovers: ['/reports'] },
   { href: '/templates', label: 'Templates' },
   { href: '/discussions', label: 'Discussions' },

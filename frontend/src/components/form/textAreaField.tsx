@@ -30,7 +30,7 @@ export function TextAreaField<T extends FieldValues>({
 
   return (
     <Field data-invalid={!!error}>
-      <FieldLabel htmlFor={id}>
+      <FieldLabel htmlFor={id} required={textareaProps.required}>
         {label}
         {isOptional && <span className="font-normal text-muted-foreground">(optional)</span>}
       </FieldLabel>

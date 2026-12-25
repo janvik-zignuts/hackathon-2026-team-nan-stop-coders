@@ -24,7 +24,6 @@ async function NewJobEntry({ searchParams }: Pick<PageProps<'/openings/new'>, 's
   return (
     <RouteGuard rule={{ permissions: [isEditing ? 'campaigns.update' : 'campaigns.create'] }}>
       <PageHeader
-        backLink={{ href: '/openings', label: 'Back to openings' }}
         title={isEditing ? 'Edit opening' : 'Create an opening'}
         description="Tell us about the opening, then add the skills to assess."
       />

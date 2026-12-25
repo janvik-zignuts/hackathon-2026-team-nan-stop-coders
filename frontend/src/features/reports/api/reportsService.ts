@@ -1,6 +1,4 @@
-import { DEMO_COMPARISON, DEMO_REPORTS, DEMO_TRANSCRIPTS, DEMO_WAITING_FOR_SCORE } from '@/constants/demo/reports';
-import { ApiError } from '@/lib/api/errors';
-import { demoResponse } from '@/lib/demo/demoResponse';
+import { notConnected } from '@/lib/api/notConnected';
 
 import type { DecisionInput } from '../schema';
 import type { Comparison, Report, Transcript } from '../types';
@@ -9,31 +7,18 @@ type RequestOptions = { signal?: AbortSignal };
 
 export type SaveDecisionVariables = { candidateId: string; input: DecisionInput };
 
-// Demo data until the API is ready. Changes last until the page is reloaded.
-let reports = DEMO_REPORTS;
-
-function findReport(candidateId: string): Report {
-  const report = reports.find((item) => item.candidateId === candidateId);
-  if (report) return report;
-  if (DEMO_WAITING_FOR_SCORE.includes(candidateId)) throw new ApiError(409, 'This interview is not scored yet.');
-  throw new ApiError(404, 'This report was not found.');
-}
-
-export const reportsService = {
-  detail: async (candidateId: string, options?: RequestOptions): Promise<Report> =>
-    demoResponse(findReport(candidateId), options),
-
+type ReportsService = {
+  detail: (candidateId: string, options?: RequestOptions) => Promise<Report>;
   /** null when the report exists but its transcript does not. */
-  transcript: async (candidateId: string, options?: RequestOptions): Promise<Transcript | null> => {
-    const { candidateId: id } = findReport(candidateId);
-    return demoResponse(DEMO_TRANSCRIPTS.find((item) => item.candidateId === id) ?? null, options);
-  },
+  transcript: (candidateId: string, options?: RequestOptions) => Promise<Transcript | null>;
+  comparison: (options?: RequestOptions) => Promise<Comparison>;
+  saveDecision: (variables: SaveDecisionVariables) => Promise<Report>;
+};
 
-  comparison: (options?: RequestOptions): Promise<Comparison> => demoResponse(DEMO_COMPARISON, options),
-
-  saveDecision: async ({ candidateId, input }: SaveDecisionVariables): Promise<Report> => {
-    const report = { ...findReport(candidateId), decision: { value: input.decision, note: input.note } };
-    reports = reports.map((item) => (item.candidateId === candidateId ? report : item));
-    return demoResponse(report);
-  },
+// The backend has no endpoints for this yet. Answers, marks and decisions are on the candidate's campaign profile.
+export const reportsService: ReportsService = {
+  detail: notConnected,
+  transcript: notConnected,
+  comparison: notConnected,
+  saveDecision: notConnected,
 };

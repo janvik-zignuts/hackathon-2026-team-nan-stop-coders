@@ -12,6 +12,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.models import ID_LENGTH, AuditedBase
@@ -48,6 +49,12 @@ class Job(AuditedBase):
     )
     description: Mapped[str] = mapped_column(
         Text, server_default=text("''"), comment="Plain text, never shown as HTML"
+    )
+    industry: Mapped[str] = mapped_column(
+        String(200), server_default=text("''"), comment="Such as Healthcare or Retail"
+    )
+    requirements: Mapped[list[str]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb"), comment="What a person must have"
     )
     department: Mapped[str] = mapped_column(
         String(100), server_default=text("''"), comment="Department"

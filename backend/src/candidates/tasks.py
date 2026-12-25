@@ -22,6 +22,7 @@ from src.candidates.constants import (
     RESUME_MATCH_PROMPT_VERSION,
     RESUME_REPLACED_CODE,
     MatchStatus,
+    Stage,
 )
 from src.candidates.models import Application, Candidate, Resume
 from src.candidates.schemas import ResumeMatchAnswer
@@ -35,6 +36,7 @@ from src.candidates.utils import (
 )
 from src.database import async_session_factory
 from src.files.models import FileAsset
+from src.interviews import service as interview_service
 from src.jobs import service as job_service
 from src.storage import client as storage_client
 
@@ -68,6 +70,7 @@ async def match_resume(job: BackgroundJob) -> None:
                 # Deleted, or the person withdrew. Nothing is left to do
                 return
             if await _match(job, resume):
+                await _prepare_questions(job)
                 return
         raise JobFailedError(RESUME_REPLACED_CODE, can_retry=True)
     except (Exception, asyncio.CancelledError) as exc:
@@ -78,6 +81,24 @@ async def match_resume(job: BackgroundJob) -> None:
             with contextlib.suppress(SQLAlchemyError, OSError):
                 await _mark_failed(job)
         raise
+
+
+async def _prepare_questions(job: BackgroundJob) -> None:
+    """A resume that arrives after the interview was offered still gets its questions."""
+    async with async_session_factory() as session:
+        application = await session.scalar(
+            select(Application).where(
+                Application.id == job.subject_id,
+                Application.organisation_id == job.organisation_id,
+                Application.stage == Stage.INTERVIEW,
+                Application.deleted_at.is_(None),
+            )
+        )
+        if application is not None:
+            await interview_service.queue_resume_questions(
+                session, application, job.created_by
+            )
+            await session.commit()
 
 
 async def _load(job: BackgroundJob) -> ResumeToMatch | None:

@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 
-import { CodingTestSection } from '@/features/codingTests/components/codingTestSection';
+import { ComingSoon } from '@/components/comingSoon';
 import { RouteGuard } from '@/lib/rbac/routeGuard';
 
 export const metadata: Metadata = { title: 'Set up a coding test' };
@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: 'Set up a coding test' };
 export default function CodingTestPage() {
   return (
     <RouteGuard rule={{ permissions: ['templates.update'] }}>
-      <CodingTestSection />
+      <ComingSoon title="Set up a coding test" description="You will put coding problems into one timed test here." />
     </RouteGuard>
   );
 }

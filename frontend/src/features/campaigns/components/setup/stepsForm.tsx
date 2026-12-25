@@ -1,0 +1,152 @@
+'use client';
+
+import { zodResolver } from '@hookform/resolvers/zod';
+import { FormProvider, useForm, useFormState, useWatch } from 'react-hook-form';
+
+import { FormError } from '@/components/form/formError';
+import { FormFields } from '@/components/form/formFields';
+import { SubmitButton } from '@/components/form/submitButton';
+import { TextField } from '@/components/form/textField';
+import { OptionCard } from '@/components/optionCard';
+import { Panel } from '@/components/panel';
+import { FieldError } from '@/components/ui/field';
+import { notify } from '@/lib/notify';
+
+import { useSaveSteps } from '../../api/hooks/useSaveSteps';
+import { stepLabels } from '../../display';
+import { applyApiErrors } from '../../formErrors';
+import { stepsSchema, type StepsInput } from '../../schema';
+import { isSuggested } from '../../suggested';
+import type { Campaign, CampaignJob, JobSetup, Setup, Step, StepKind } from '../../types';
+import { ApprovalBar } from './approvalBar';
+import { useUnsavedChanges } from './unsavedChanges';
+
+// The online test always comes first.
+const KINDS: readonly StepKind[] = ['test', 'interview'];
+
+function toRow(steps: Step[], kind: StepKind) {
+  const step = steps.find((item) => item.kind === kind);
+  return {
+    isOn: !!step,
+    minutes: String(step?.minutes ?? 30),
+    weight: String(step?.weight ?? 0),
+    passMark: String(step?.pass_mark ?? 50),
+  };
+}
+
+type StepsFormProps = { campaign: Campaign; setup: Setup; job: JobSetup; steps: CampaignJob['steps'] };
+
+export function StepsForm({ campaign, setup, job, steps }: StepsFormProps) {
+  const form = useForm<StepsInput>({
+    resolver: zodResolver(stepsSchema),
+    mode: 'all',
+    defaultValues: { test: toRow(steps, 'test'), interview: toRow(steps, 'interview') },
+  });
+  // Every value has a default, so none is missing: the watch's type only allows for it.
+  const values = useWatch({ control: form.control }) as StepsInput;
+  const { isDirty } = form.formState;
+  const isBoth = values.test.isOn && values.interview.isOn;
+  // One step is the whole score.
+  const total = isBoth ? (Number(values.test.weight) || 0) + (Number(values.interview.weight) || 0) : 100;
+  const needsReview = isSuggested(job);
+  const save = useSaveSteps(campaign.id, job.job_id, setup.updated_at, !needsReview);
+  useUnsavedChanges(isDirty, () => ['hiring steps']);
+
+  const submit = async (input: StepsInput) => {
+    const chosen = KINDS.filter((kind) => input[kind].isOn);
+    try {
+      await save.mutateAsync(
+        chosen.map((kind) => ({
+          kind,
+          minutes: Number(input[kind].minutes),
+          weight: chosen.length === 1 ? 100 : Number(input[kind].weight),
+          pass_mark: Number(input[kind].passMark),
+        })),
+      );
+      form.reset(input);
+      notify.success('Steps saved.');
+    } catch (error) {
+      applyApiErrors(error, {}, form.setError);
+    }
+  };
+
+  return (
+    <Panel aria-labelledby="steps-title">
+      <h2 id="steps-title">Hiring steps</h2>
+      <p>
+        What people do for this job. <strong>Share of score</strong> is how much a step counts, and the shares together
+        make 100. <strong>Pass mark</strong> only labels people below it. No one is rejected automatically.
+      </p>
+      <FormProvider {...form}>
+        <form method="post" noValidate onSubmit={form.handleSubmit(submit)}>
+          <FormFields>
+            <div className="flex flex-col gap-4">
+              {KINDS.map((kind) => (
+                <fieldset key={kind} className="flex min-w-0 flex-col gap-3 rounded-lg border p-3">
+                  <legend className="sr-only">{stepLabels[kind]}</legend>
+                  <OptionCard {...form.register(`${kind}.isOn`)} disabled={job.is_locked}>
+                    {stepLabels[kind]}
+                  </OptionCard>
+                  {values[kind].isOn && (
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(9rem,100%),1fr))] items-start gap-3">
+                      <TextField<StepsInput>
+                        name={`${kind}.minutes`}
+                        inputMode="numeric"
+                        label="Minutes"
+                        required
+                        readOnly={job.is_locked}
+                      />
+                      {isBoth && (
+                        <TextField<StepsInput>
+                          name={`${kind}.weight`}
+                          inputMode="numeric"
+                          label="Share of score %"
+                          required
+                          readOnly={job.is_locked}
+                        />
+                      )}
+                      <TextField<StepsInput>
+                        name={`${kind}.passMark`}
+                        inputMode="numeric"
+                        label="Pass mark"
+                        required
+                        readOnly={job.is_locked}
+                      />
+                    </div>
+                  )}
+                </fieldset>
+              ))}
+              <KeepOneError />
+              <p role="status" className={total === 100 ? 'text-success-foreground' : 'text-destructive'}>
+                Total: {total} of 100
+              </p>
+              <FormError />
+              {!job.is_locked && (
+                <SubmitButton pendingLabel="Saving…" variant="outline" className="self-start max-sm:w-full">
+                  Save steps
+                </SubmitButton>
+              )}
+            </div>
+          </FormFields>
+        </form>
+      </FormProvider>
+      <ApprovalBar
+        campaignId={campaign.id}
+        part="steps"
+        jobId={job.job_id}
+        approval={job.approvals.find((approval) => approval.part === 'steps')}
+        updatedAt={setup.updated_at}
+        isDirty={isDirty}
+        isLocked={job.is_locked}
+        needsReview={needsReview}
+        saveLabel="Save steps"
+        blockedReason={total !== 100 ? 'The shares must total 100 before you approve.' : undefined}
+      />
+    </Panel>
+  );
+}
+
+function KeepOneError() {
+  const { errors } = useFormState<StepsInput>();
+  return <FieldError errors={[errors.interview?.isOn]} />;
+}

@@ -1,5 +1,8 @@
 import { createParser } from 'nuqs/server'; // this entry works on the server and the client
 
+/** One page of a list, as the API answers it. */
+export type Paged<T> = { items: T[]; total: number; page: number; page_size: number };
+
 export const DEFAULT_PAGE_SIZE = 20;
 /** The choices for "Rows per page". */
 export const PAGE_SIZES = [10, 20, 30, 40] as const;
@@ -22,6 +25,9 @@ export const getPaginationSearchParams = (defaultPageSize = DEFAULT_PAGE_SIZE) =
   page: parseAsIntegerUpTo(MAX_PAGE).withDefault(1).withOptions({ history: 'push' }),
   page_size: parseAsIntegerUpTo(MAX_PAGE_SIZE).withDefault(defaultPageSize),
 });
+
+/** The same keys with the default page size, for lists that keep all their filters in one place. */
+export const paginationSearchParams = getPaginationSearchParams();
 
 const clampInteger = (value: number, max: number, fallback: number) =>
   Number.isNaN(value) ? fallback : Math.min(Math.max(Math.trunc(value), 1), max);

@@ -349,6 +349,43 @@ class Payment(AuditedBase):
     )
 
 
+class FailedPayment(AuditedBase):
+    """An online payment that did not work. The customer can try again."""
+
+    __tablename__ = "failed_payment"
+    __table_args__ = (
+        Index("ix_failed_payment_failed_at", "failed_at"),
+        {"comment": "Online payments that failed, as Razorpay reported them"},
+    )
+
+    organisation_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("organisation.id"),
+        index=True,
+        comment="Who tried to pay",
+    )
+    order_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH),
+        ForeignKey("billing_order.id"),
+        index=True,
+        comment="What it was for. One order can have several",
+    )
+    amount_minor: Mapped[int] = mapped_column(Integer, comment="In paise")
+    currency: Mapped[str] = mapped_column(String(3), comment="Currency code")
+    reference: Mapped[str] = mapped_column(
+        String(100), unique=True, comment="Razorpay payment number"
+    )
+    note: Mapped[str] = mapped_column(
+        Text, server_default=text("''"), comment="Such as paid by card"
+    )
+    reason: Mapped[str] = mapped_column(
+        Text, server_default=text("''"), comment="Why it failed, from Razorpay"
+    )
+    failed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), comment="When the customer tried"
+    )
+
+
 class BillingProfile(AuditedBase):
     """Who the invoices of an organisation are for."""
 

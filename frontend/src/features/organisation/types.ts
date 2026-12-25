@@ -1,8 +1,9 @@
-export type Credits = { total: number; used: number; /** ISO date */ useBy: string };
-
+/** The part of the API's answer that the page shows. */
 export type OrganisationOverview = {
+  id: string;
   name: string;
-  contactEmail: string;
-  plan: string;
-  credits: Credits;
+  /** Company contact email. */
+  email: string | null;
+  /** null when there are no running credits. */
+  plan: { name: string } | null;
 };

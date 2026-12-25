@@ -4,13 +4,18 @@ import { TextLink } from '@/components/textLink';
 import { LoginView } from '@/features/auth/components/loginView';
 import { LOGIN_PATHS } from '@/lib/rbac/routes';
 
-export const metadata: Metadata = { title: 'Super admin log in' };
+export const metadata: Metadata = {
+  title: 'Admin log in',
+  // The admin pages are not advertised: the super admin types the address.
+  robots: { index: false, follow: false },
+};
 
 export default function AdminLoginPage() {
   return (
-    <LoginView portal="platform" title="Log in to the admin panel" description="For the Verviq AI super admin only.">
+    <LoginView portal="platform" title="Admin log in" description="For the Verviq AI platform administrator.">
       <p className="text-muted-foreground">
-        Not the super admin? <TextLink href={LOGIN_PATHS.organisation}>Go to the organisation log in</TextLink>
+        Not the platform administrator?{' '}
+        <TextLink href={LOGIN_PATHS.organisation}>Go to the organisation log in</TextLink>
       </p>
     </LoginView>
   );

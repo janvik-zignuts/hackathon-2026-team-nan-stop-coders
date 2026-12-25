@@ -17,8 +17,8 @@ const ALL = 'all';
 const TO_CHECK = 'check';
 
 const SECTION_OPTIONS: SelectOption<Section>[] = [
-  { value: 'orders', label: 'Orders' },
   { value: 'payments', label: 'Payments' },
+  { value: 'orders', label: 'Orders' },
   { value: 'invoices', label: 'Invoices' },
 ];
 

@@ -2,13 +2,13 @@
 
 import { useRef, useState } from 'react';
 
+import { Interviewer, type InterviewerId } from '@/components/interviewer';
 import { cn } from '@/lib/utils';
 
-import { FIELDS, INTERVIEWERS, type InterviewerId } from '../content';
+import { FIELDS, INTERVIEWERS } from '../content';
 import { gsap, MOTION_OK, playInView, useGSAP } from '../motion';
 import { AskSteps } from './askSteps';
 import { FieldArt } from './fieldArt';
-import { Interviewer } from './interviewer';
 
 const FACE_BACKGROUND: Record<InterviewerId, string> = {
   anaya: 'fill-coral-soft',

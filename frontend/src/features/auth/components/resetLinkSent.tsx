@@ -1,7 +1,7 @@
 'use client';
 
 import { CircleAlertIcon, LoaderCircleIcon, MailOpenIcon } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -13,7 +13,7 @@ import { AuthStatus } from './authStatus';
 const RESEND_AFTER_SECONDS = 60;
 
 /** The same words whether or not the email has an account, so that nobody can find out which. */
-export function ResetLinkSent({ email, children }: { email: string; children: ReactNode }) {
+export function ResetLinkSent({ email }: { email: string }) {
   const resend = useForgotPassword();
   const [secondsLeft, setSecondsLeft] = useState(RESEND_AFTER_SECONDS);
 
@@ -49,7 +49,6 @@ export function ResetLinkSent({ email, children }: { email: string; children: Re
       <p role="status" className="sr-only">
         {resend.isSuccess ? 'Sent again.' : ''}
       </p>
-      {children}
     </AuthStatus>
   );
 }

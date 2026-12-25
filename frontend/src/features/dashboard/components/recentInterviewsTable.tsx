@@ -1,50 +1,60 @@
 import Link from 'next/link';
+import type { ComponentProps } from 'react';
 
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
 import { RowActions } from '@/components/rowActions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { candidateStatusDisplay } from '@/lib/candidateStatus';
 import { formatRecent } from '@/lib/formatDate';
 
-import type { RecentInterview } from '../types';
+import type { InterviewState, RecentInterview } from '../types';
+
+const stateDisplay: Record<InterviewState, { label: string; variant: ComponentProps<typeof Badge>['variant'] }> = {
+  open: { label: 'In progress', variant: 'secondary' },
+  dropped: { label: 'Paused', variant: 'warning' },
+  needs_team: { label: 'Needs your team', variant: 'warning' },
+  submitted: { label: 'Finished', variant: 'success' },
+};
 
 const COLUMNS: DataTableColumn<RecentInterview>[] = [
   {
     id: 'candidate',
     header: 'Candidate',
     isRowHeader: true,
-    cell: ({ name, jobTitle }) => (
+    cell: ({ candidate_name, job_title, campaign_name }) => (
       <>
-        {name}
-        <span className="block font-normal text-muted-foreground">{jobTitle}</span>
+        {candidate_name}
+        <span className="block font-normal text-muted-foreground">
+          {job_title}, {campaign_name}
+        </span>
       </>
     ),
   },
-  { id: 'finished', header: 'Finished', cell: ({ finishedAt }) => formatRecent(finishedAt) },
+  { id: 'started', header: 'Started', cell: ({ started_at }) => formatRecent(started_at) },
   {
-    id: 'score',
-    header: 'Score',
-    align: 'end',
-    cell: ({ score }) => <span className="tabular-nums">{score} of 100</span>,
+    id: 'finished',
+    header: 'Finished',
+    cell: ({ submitted_at }) => (submitted_at ? formatRecent(submitted_at) : 'Not yet'),
   },
   {
-    id: 'status',
-    header: 'Status',
-    cell: ({ status }) => {
-      const { label, variant } = candidateStatusDisplay[status];
-      return <Badge variant={variant}>{label}</Badge>;
-    },
+    id: 'state',
+    header: 'State',
+    cell: ({ state }) => <Badge variant={stateDisplay[state].variant}>{stateDisplay[state].label}</Badge>,
   },
   {
     id: 'actions',
     header: 'Actions',
     align: 'end',
-    cell: ({ candidateId, name }) => (
+    cell: ({ application_id, campaign_id, candidate_name }) => (
       <RowActions>
-        <Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/reports/${candidateId}`} />}>
-          Open report<span className="sr-only"> of {name}</span>
+        <Button
+          variant="outline"
+          size="sm"
+          nativeButton={false}
+          render={<Link href={`/campaigns/${campaign_id}/candidates/${application_id}`} />}
+        >
+          Open profile<span className="sr-only"> of {candidate_name}</span>
         </Button>
       </RowActions>
     ),
@@ -56,7 +66,8 @@ export const RecentInterviewsTable = ({ interviews }: { interviews: RecentInterv
     caption="Recent interviews"
     columns={COLUMNS}
     data={interviews}
-    getRowId={({ candidateId }) => candidateId}
-    emptyState={<EmptyState title="No interviews yet" />}
+    // One person can have two interviews, after a second try.
+    getRowId={({ application_id, started_at }) => `${application_id} ${started_at}`}
+    emptyState={<EmptyState title="No interviews yet" description="They show up here when a candidate starts one." />}
   />
 );

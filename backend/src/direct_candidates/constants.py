@@ -80,6 +80,7 @@ class AuditAction(StrEnum):
     ADDED = "direct_candidate.added"
     IMPORTED = "direct_candidate.imported"
     UPDATED = "direct_candidate.updated"
+    INTERVIEW_PREPARED = "direct_candidate.interview_prepared"
 
 
 READ_RESUME_JOB = "read_resume"
@@ -161,4 +162,7 @@ class DirectMessage:
     CONSENT_NEEDED = "Confirm that the person agreed to share their details."
     SKILL_NEEDED = "Add at least one skill."
     SKILL_REPEATED = "Each skill can be listed only once."
+    INTERVIEW_PREPARED = "The interview is ready. Offer the candidate a time."
+    INTERVIEW_EXISTS = "This candidate already has an interview."
+    ALREADY_CLOSED = "This candidate is already decided, so no interview can be added."
     NOT_NULL = "This field cannot be empty."

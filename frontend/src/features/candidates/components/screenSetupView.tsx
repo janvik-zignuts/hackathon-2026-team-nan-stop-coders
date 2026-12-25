@@ -52,7 +52,7 @@ export function ScreenSetupView({
   const readyCount = stations.filter(({ isReady }) => isReady).length;
   const canStart = candidate.status === 'added' || candidate.status === 'invited';
 
-  let startNote = `Uses 1 credit. You have ${setup.creditsLeft} left.`;
+  let startNote = 'All three computers are ready.';
   if (candidate.status === 'in_progress') startNote = 'Started. All three computers are live.';
   else if (!canStart) startNote = `${firstName} has already finished the interview.`;
   else if (missing) startNote = `Connect computer ${missing.number} first.`;

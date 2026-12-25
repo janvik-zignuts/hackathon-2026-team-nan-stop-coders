@@ -1,103 +1,175 @@
 'use client';
 
-import { CircleAlertIcon } from 'lucide-react';
-import { useState } from 'react';
+import {
+  CaptionsIcon,
+  CircleAlertIcon,
+  CodeXmlIcon,
+  MessageCircleIcon,
+  ShieldCheckIcon,
+  SmileIcon,
+  UsersIcon,
+} from 'lucide-react';
+import { useId, useRef, useState } from 'react';
 
-import { Initials } from '@/components/initials';
+import { OptionCard } from '@/components/optionCard';
 import { Panel } from '@/components/panel';
 import { SplitLayout } from '@/components/splitLayout';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
+import { ApiError } from '@/lib/api/errors';
 
 import { useAcceptConsent } from '../api/hooks/useAcceptConsent';
 import { ROLE_LABELS } from '../format';
-import type { InterviewInfo, Notice } from '../types';
+import type { InterviewInfo, Notice, RecordingMode } from '../types';
+import { useFocusOnMount } from '../useFocusOnMount';
+import { InterviewerFace } from './interviewArt';
+import { LobbyList, type LobbyListItem } from './lobbyList';
 
-const RULES = [
-  'Only one interviewer speaks at a time. Answer out loud, as you would in a normal call.',
-  'The interviewers can ask a follow-up about your answer, so the number of questions is not fixed.',
-  'Want to read along? Turn on captions at any time.',
-  'For code or longer text, use the chat, or share your screen.',
-  'You can mute yourself or pause for a moment. If you leave the page, the interview pauses and the hiring team sees a note.',
-  'Please answer in English. Your accent and how you sound are not scored.',
+const getRules = (company: string): LobbyListItem[] => [
+  { icon: SmileIcon, text: 'The AI interviewers take turns. Only one speaks at a time.' },
+  {
+    icon: MessageCircleIcon,
+    text: 'Answer out loud, as you would in a normal call. They can ask a follow-up, so the number of questions is not fixed.',
+  },
+  { icon: CaptionsIcon, text: 'Want to read along? Turn on captions at any time.' },
+  { icon: CodeXmlIcon, text: 'For code or longer text, use the chat, or share your screen.' },
+  {
+    icon: ShieldCheckIcon,
+    text: 'You can mute yourself or pause for a moment. If you leave the page, the interview pauses and the hiring team sees a note.',
+  },
+  {
+    icon: UsersIcon,
+    text: `Please answer in English. Your accent and how you sound are not scored. A person at ${company} makes the decision.`,
+  },
 ];
+
+const AGREEMENTS: Record<RecordingMode, string> = {
+  off: 'I agree to what is saved.',
+  audio: 'I agree that my voice is recorded.',
+  video: 'I agree that my camera, my voice and any screen I share are recorded.',
+};
+
+/** The backend sends no reason when only the notice of the campaign step changed. */
+const isNoticeChanged = (error: Error | null) =>
+  error instanceof ApiError && error.status === 409 && (!error.reason || error.reason === 'consent_changed');
 
 export function ConsentStep({ info }: { info: InterviewInfo }) {
   const accept = useAcceptConsent();
   const [isAgreed, setIsAgreed] = useState(false);
-  const { consent, recording_mode: recording } = info;
+  const headingRef = useFocusOnMount<HTMLHeadingElement>();
+  const checkboxRef = useRef<HTMLInputElement>(null);
+  const id = useId();
+  const { consent } = info;
   const notices = [consent.notice, consent.data_notice, consent.monitoring_notice].filter((notice) => notice !== null);
 
+  const save = () => {
+    // The button keeps its focus while it is disabled, so a second press can still arrive here.
+    if (!isAgreed || accept.isPending) return;
+    accept.mutate(
+      {
+        version: consent.version,
+        accepted: true,
+        monitoring_version: consent.monitoring_notice?.version ?? null,
+      },
+      {
+        // By now the new notice has loaded.
+        onError: (error) => {
+          if (!isNoticeChanged(error)) return;
+          setIsAgreed(false);
+          checkboxRef.current?.focus();
+        },
+      },
+    );
+  };
+
   return (
-    <SplitLayout>
+    <SplitLayout className="duration-500 fade-in-0 slide-in-from-bottom-2 motion-safe:animate-in panel:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] panel:gap-8">
       <div className="flex min-w-0 flex-col gap-6">
         <div className="space-y-2">
-          <h1>Hello {info.first_name}, read how it works</h1>
-          <p className="text-muted-foreground">
-            It takes about {info.minutes} minutes. Sit somewhere quiet, on a computer.
+          <h1 ref={headingRef} tabIndex={-1} className="wrap-anywhere outline-none">
+            Hello {info.first_name}, read how it works
+          </h1>
+          <p className="text-lg">
+            It takes about {info.minutes} minutes. Sit somewhere quiet
+            {info.recording_mode === 'video' && ' with good light'}, on a computer.
           </p>
         </div>
-        <ul className="list-disc space-y-2 pl-5">
-          {RULES.map((rule) => (
-            <li key={rule}>{rule}</li>
-          ))}
-        </ul>
-        {notices.map((notice) => (
-          <NoticePanel key={notice.title} notice={notice} />
+        <div className="text-lg">
+          <LobbyList items={getRules(info.company)} />
+        </div>
+        {notices.length > 1 && (
+          <p className="font-bold">There are {notices.length} notices. Please read each one before you agree.</p>
+        )}
+        {notices.map((notice, index) => (
+          <NoticePanel
+            key={index}
+            notice={notice}
+            position={notices.length > 1 ? `Notice ${index + 1} of ${notices.length}` : null}
+          />
         ))}
-        <label className="flex min-h-11 cursor-pointer items-start gap-3 font-bold">
-          <Checkbox checked={isAgreed} onCheckedChange={setIsAgreed} />
-          {recording === 'off'
-            ? 'I understand that AI runs this interview, and I agree to what is saved.'
-            : 'I understand that AI runs this interview, and I agree to be recorded.'}
-        </label>
         {accept.error && (
-          <Alert variant="destructive">
+          <Alert variant="destructive" id={`${id}-error`}>
             <CircleAlertIcon aria-hidden />
-            <AlertDescription>{accept.error.message}</AlertDescription>
+            <AlertDescription>
+              {isNoticeChanged(accept.error)
+                ? 'The notice changed. Please read it again, then tick the box.'
+                : accept.error.message}
+            </AlertDescription>
           </Alert>
         )}
-        <Button
-          type="button"
-          size="lg"
-          className="self-start"
-          disabled={!isAgreed || accept.isPending}
-          aria-busy={accept.isPending}
-          onClick={() =>
-            accept.mutate({
-              version: consent.version,
-              accepted: true,
-              monitoring_version: consent.monitoring_notice?.version ?? null,
-            })
-          }
+        <OptionCard
+          ref={checkboxRef}
+          checked={isAgreed}
+          onChange={(event) => setIsAgreed(event.target.checked)}
+          aria-describedby={accept.error ? `${id}-error` : undefined}
         >
-          {accept.isPending ? 'Saving…' : 'Agree and continue'}
-        </Button>
+          I understand that AI runs this interview. {AGREEMENTS[info.recording_mode]}
+        </OptionCard>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <Button
+            type="button"
+            size="lg"
+            focusableWhenDisabled
+            disabled={!isAgreed || accept.isPending}
+            aria-busy={accept.isPending}
+            aria-describedby={isAgreed ? undefined : `${id}-hint`}
+            onClick={save}
+          >
+            {accept.isPending ? 'Saving…' : 'Agree and continue'}
+          </Button>
+          {!isAgreed && (
+            <p id={`${id}-hint`} className="text-muted-foreground">
+              Tick the box to continue.
+            </p>
+          )}
+        </div>
       </div>
-      <Panel as="aside" tone="mint">
+      <Panel as="aside">
         <h2>Who you will meet</h2>
-        <ul className="flex flex-col gap-4">
+        <ul className="flex flex-col gap-3.5">
           {info.interviewers.map(({ name, role }) => (
             <li key={name} className="flex items-center gap-3">
-              <Initials>{name[0]}</Initials>
-              <span>
+              <InterviewerFace role={role} />
+              <span className="min-w-0">
                 <span className="block font-bold">{name}</span>
-                {ROLE_LABELS[role]}
+                <span className="text-muted-foreground">{ROLE_LABELS[role]}</span>
               </span>
             </li>
           ))}
         </ul>
-        <p className="font-bold">They are AI, not people. A person at {info.company} makes the decision.</p>
+        <p>They are AI, not people.</p>
       </Panel>
     </SplitLayout>
   );
 }
 
-function NoticePanel({ notice }: { notice: Notice }) {
+function NoticePanel({ notice, position }: { notice: Notice; position: string | null }) {
   return (
-    <Panel>
-      <h2>{notice.title}</h2>
+    <Panel tone="muted">
+      <div>
+        {position && <p className="text-sm font-bold text-muted-foreground">{position}</p>}
+        <h2>{notice.title}</h2>
+      </div>
       {notice.sections.map(({ heading, items }) => (
         <div key={heading} className="space-y-1.5">
           <h3 className="text-base">{heading}</h3>

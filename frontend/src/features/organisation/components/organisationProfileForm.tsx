@@ -22,6 +22,7 @@ export function OrganisationProfileForm({ defaultValues, canEdit, onSubmit }: Or
   const form = useForm<OrganisationProfileInput>({
     resolver: zodResolver(organisationProfileSchema),
     defaultValues,
+    mode: 'all',
   });
 
   const submit = async (values: OrganisationProfileInput) => {
@@ -38,12 +39,7 @@ export function OrganisationProfileForm({ defaultValues, canEdit, onSubmit }: Or
         <FormFields>
           <div className="flex flex-col gap-4">
             <TextField<OrganisationProfileInput> name="name" label="Organisation name" readOnly={!canEdit} />
-            <TextField<OrganisationProfileInput>
-              name="contactEmail"
-              type="email"
-              label="Contact email"
-              readOnly={!canEdit}
-            />
+            <TextField<OrganisationProfileInput> name="email" type="email" label="Contact email" readOnly={!canEdit} />
             <FormError />
             {canEdit && (
               <SubmitButton pendingLabel="Saving…" className="self-start">

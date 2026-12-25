@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
 
-import { DiscussionSetupSection } from '@/features/discussions/components/discussionSetupSection';
+import { ComingSoon } from '@/components/comingSoon';
 
-export const metadata: Metadata = { title: 'Set up a group discussion' };
+export const metadata: Metadata = { title: 'Group discussions' };
 
 export default function DiscussionsPage() {
-  return <DiscussionSetupSection />;
+  return <ComingSoon title="Group discussions" description="You will set up group discussions here." />;
 }

@@ -1,0 +1,573 @@
+"""The rounds of a job: content, approval of each round, and finalising the job."""
+
+from collections.abc import Sequence
+from datetime import UTC, datetime
+
+from pydantic import TypeAdapter
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.audit import service as audit_service
+from src.auth.service import AuthContext
+from src.background_jobs import schemas as job_schemas
+from src.background_jobs import service as job_service
+from src.background_jobs.constants import JobStatus
+from src.background_jobs.models import BackgroundJob
+from src.campaigns import service as campaign_service
+from src.campaigns.constants import ApprovalPart, StepKind
+from src.campaigns.exceptions import (
+    EditsWouldBeLostError,
+    SetupFieldError,
+    SetupIncompleteError,
+    SuggestionsNotAllowedError,
+)
+from src.campaigns.models import Campaign, CampaignJob, CampaignStep
+from src.campaigns.schemas import InterviewSetup, StepRead
+from src.exceptions import NotFoundError
+from src.jobs import service as campaign_job_service
+from src.jobs.service import LinkedJob
+from src.questions import service as question_service
+from src.questions.models import InterviewQuestion, TestQuestion
+from src.questions.schemas import InterviewQuestionRead, TestQuestionRead
+from src.reviews.exceptions import InvalidFieldError
+from src.rounds import utils
+from src.rounds.constants import (
+    MATCH_ROUND_JOB,
+    QUESTION_KINDS,
+    REWRITE_QUESTION_JOB,
+    RUNNABLE_KINDS,
+    SUGGEST_ROUNDS_JOB,
+    WRITE_ROUND_JOB,
+    AuditAction,
+    RoundMessage,
+)
+from src.rounds.exceptions import (
+    JobPublishedError,
+    NotAnInterviewError,
+    NothingToWriteError,
+    PlanNotApprovedError,
+    RoundHasQuestionsError,
+    RoundNotReadyError,
+    SkillsNotApprovedError,
+)
+from src.rounds.schemas import (
+    JobRounds,
+    RoundContent,
+    RoundOption,
+    RoundRead,
+    RoundRequestRead,
+)
+
+CONTENT: TypeAdapter[RoundContent] = TypeAdapter(RoundContent)
+
+
+# Shared parts
+
+
+async def _lock_round(
+    session: AsyncSession,
+    context: AuthContext,
+    step_id: str,
+    *,
+    updated_at: datetime | None = None,
+) -> tuple[Campaign, LinkedJob, CampaignStep]:
+    """Lock the campaign of a round, and load the round after that."""
+    found = (
+        await session.execute(
+            select(CampaignJob.campaign_id, CampaignJob.job_id)
+            .join(CampaignStep, CampaignStep.campaign_job_id == CampaignJob.id)
+            .join(Campaign, Campaign.id == CampaignJob.campaign_id)
+            .where(
+                CampaignStep.id == step_id,
+                CampaignStep.deleted_at.is_(None),
+                CampaignJob.deleted_at.is_(None),
+                Campaign.organisation_id == context.organisation_id,
+                Campaign.deleted_at.is_(None),
+            )
+        )
+    ).one_or_none()
+    if found is None:
+        raise NotFoundError
+    campaign_id, job_id = found
+    campaign, linked = await campaign_service.prepare_setup_change(
+        session, context, campaign_id, job_id=job_id, updated_at=updated_at
+    )
+    steps = await campaign_service.list_job_steps(session, linked.link.id)
+    step = next((step for step in steps if step.id == step_id), None)
+    if step is None:
+        raise NotFoundError
+    return campaign, linked, step
+
+
+async def _check_can_suggest(
+    session: AsyncSession, campaign: Campaign, link: CampaignJob
+) -> None:
+    if not await campaign_service.can_suggest(session, campaign, link):
+        raise SuggestionsNotAllowedError
+
+
+async def _check_plan_approved(session: AsyncSession, link: CampaignJob) -> None:
+    if not await campaign_service.is_approved(session, link, ApprovalPart.STEPS):
+        raise PlanNotApprovedError
+
+
+async def _add_job(
+    session: AsyncSession,
+    context: AuthContext,
+    kind: str,
+    row: CampaignJob | CampaignStep | TestQuestion | InterviewQuestion,
+    payload: dict[str, object] | None = None,
+) -> BackgroundJob:
+    return await job_service.add_job(
+        session,
+        kind=kind,
+        subject_type=row.__tablename__,
+        subject_id=row.id,
+        organisation_id=context.organisation_id,
+        actor_id=context.user.id,
+        payload=payload,
+    )
+
+
+def _record(
+    session: AsyncSession,
+    context: AuthContext,
+    campaign: Campaign,
+    action: AuditAction,
+    details: dict[str, object],
+) -> None:
+    campaign_service.touch_campaign(campaign, context.user.id)
+    audit_service.record_event(
+        session,
+        action=action,
+        entity_type=Campaign.__tablename__,
+        entity_id=campaign.id,
+        organisation_id=campaign.organisation_id,
+        actor_id=context.user.id,
+        actor_label=context.user.name,
+        after=details,
+    )
+
+
+def _has_edits(steps: Sequence[CampaignStep]) -> bool:
+    """Whether a new plan would replace something that a person changed."""
+    return any(step.edited_at or step.content_edited_at for step in steps)
+
+
+def _read_job(job: BackgroundJob | None) -> job_schemas.JobRead | None:
+    return None if job is None else job_schemas.JobRead.model_validate(job)
+
+
+# Reading
+
+
+async def read_rounds(
+    session: AsyncSession, context: AuthContext, campaign_id: str, job_id: str | None
+) -> JobRounds:
+    campaign = await campaign_service.get_campaign(session, context, campaign_id)
+    linked = await campaign_job_service.find_job(session, campaign.id, job_id)
+    return await _read_job_rounds(session, campaign, linked)
+
+
+async def _read_job_rounds(
+    session: AsyncSession, campaign: Campaign, linked: LinkedJob
+) -> JobRounds:
+    link = linked.link
+    skills = await campaign_service.list_job_skills(session, link.id)
+    steps = await campaign_service.list_job_steps(session, link.id)
+    problems = await campaign_service.find_round_problems(
+        session, link.id, steps, skills
+    )
+    tests = await question_service.list_test_questions(session, link.id)
+    interviews = await question_service.list_interview_questions(session, link.id)
+    plan_jobs = await campaign_service.list_background_jobs(
+        session, campaign.organisation_id, SUGGEST_ROUNDS_JOB, [link.id]
+    )
+    writing_jobs = await campaign_service.list_background_jobs(
+        session,
+        campaign.organisation_id,
+        WRITE_ROUND_JOB,
+        [step.id for step in steps],
+    )
+    return JobRounds(
+        job_id=linked.job.id,
+        rounds=[
+            RoundRead(
+                **StepRead.model_validate(step).model_dump(),
+                content=utils.read_content(CONTENT, step),
+                test_questions=[
+                    TestQuestionRead.model_validate(row)
+                    for row in tests
+                    if row.step_id == step.id
+                ],
+                interview_questions=[
+                    InterviewQuestionRead.model_validate(row)
+                    for row in interviews
+                    if row.step_id == step.id
+                ],
+                has_edits=step.content_edited_at is not None,
+                problems=problems[step.id],
+                warnings=utils.find_interview_warnings(
+                    step, [row.asked_by for row in interviews if row.step_id == step.id]
+                )
+                if step.kind == StepKind.INTERVIEW
+                else [],
+                can_run=step.kind in RUNNABLE_KINDS,
+                writing_job=_read_job(writing_jobs.get(step.id)),
+            )
+            for step in steps
+        ],
+        skills_approved=await campaign_service.is_approved(
+            session, link, ApprovalPart.SKILLS
+        ),
+        rounds_approved=await campaign_service.is_approved(
+            session, link, ApprovalPart.STEPS
+        ),
+        plan_problems=utils.find_plan_problems(steps, skills),
+        plan_has_edits=_has_edits(steps),
+        plan_job=_read_job(plan_jobs.get(link.id)),
+        missing=(
+            []
+            if link.finalised_at is not None
+            else await campaign_service.find_missing_setup(session, linked)
+        ),
+        publish_problems=utils.find_run_problems(steps),
+        finalised_at=link.finalised_at,
+        is_locked=link.scoring_locked_at is not None,
+        campaign_updated_at=campaign.updated_at,
+    )
+
+
+# Requests to the AI
+
+
+async def request_plan(
+    session: AsyncSession,
+    context: AuthContext,
+    campaign_id: str,
+    job_id: str | None,
+    *,
+    replace_edits: bool,
+) -> BackgroundJob:
+    """Queue a new plan. It replaces the rounds and their content."""
+    campaign, linked = await campaign_service.prepare_setup_change(
+        session, context, campaign_id, job_id=job_id, updated_at=None
+    )
+    link = linked.link
+    await _check_can_suggest(session, campaign, link)
+    if not await campaign_service.is_approved(session, link, ApprovalPart.SKILLS):
+        raise SkillsNotApprovedError
+    steps = await campaign_service.list_job_steps(session, link.id)
+    if not replace_edits and _has_edits(steps):
+        raise EditsWouldBeLostError
+    job = await _add_job(session, context, SUGGEST_ROUNDS_JOB, link)
+    await session.commit()
+    return job
+
+
+async def request_all_content(
+    session: AsyncSession, context: AuthContext, campaign_id: str, job_id: str | None
+) -> list[BackgroundJob]:
+    """Queue the content of every round that has none yet."""
+    campaign, linked = await campaign_service.prepare_setup_change(
+        session, context, campaign_id, job_id=job_id, updated_at=None
+    )
+    link = linked.link
+    await _check_can_suggest(session, campaign, link)
+    await _check_plan_approved(session, link)
+    questions: list[TestQuestion | InterviewQuestion] = [
+        *await question_service.list_test_questions(session, link.id),
+        *await question_service.list_interview_questions(session, link.id),
+    ]
+    written = {question.step_id for question in questions}
+    empty = [
+        step
+        for step in await campaign_service.list_job_steps(session, link.id)
+        if not step.content and step.id not in written
+    ]
+    if not empty:
+        raise NothingToWriteError
+    jobs = [await _add_job(session, context, WRITE_ROUND_JOB, step) for step in empty]
+    await session.commit()
+    return jobs
+
+
+async def request_content(
+    session: AsyncSession, context: AuthContext, step_id: str, *, replace_edits: bool
+) -> BackgroundJob:
+    """Queue new content for one round. The other rounds stay as they are."""
+    campaign, linked, step = await _lock_round(session, context, step_id)
+    await _check_can_suggest(session, campaign, linked.link)
+    await _check_plan_approved(session, linked.link)
+    if not replace_edits and step.content_edited_at:
+        raise EditsWouldBeLostError
+    job = await _add_job(session, context, WRITE_ROUND_JOB, step)
+    await session.commit()
+    return job
+
+
+async def request_question(
+    session: AsyncSession, context: AuthContext, step_id: str, question_id: str
+) -> BackgroundJob:
+    """Queue a new version of one question of a round."""
+    campaign, linked, step = await _lock_round(session, context, step_id)
+    await _check_can_suggest(session, campaign, linked.link)
+    questions: list[TestQuestion | InterviewQuestion] = [
+        *await question_service.list_test_questions(
+            session, linked.link.id, step_id=step.id
+        ),
+        *await question_service.list_interview_questions(
+            session, linked.link.id, step_id=step.id
+        ),
+    ]
+    question = next((row for row in questions if row.id == question_id), None)
+    if question is None:
+        raise NotFoundError
+    job = await _add_job(session, context, REWRITE_QUESTION_JOB, question)
+    await session.commit()
+    return job
+
+
+async def request_match(
+    session: AsyncSession,
+    context: AuthContext,
+    campaign_id: str,
+    job_id: str | None,
+    request: str,
+) -> BackgroundJob:
+    """Queue a search for the kind of round that is closest to HR's own words."""
+    campaign, linked = await campaign_service.prepare_setup_change(
+        session, context, campaign_id, job_id=job_id, updated_at=None
+    )
+    await _check_can_suggest(session, campaign, linked.link)
+    job = await _add_job(
+        session, context, MATCH_ROUND_JOB, linked.link, {"request": request}
+    )
+    await session.commit()
+    return job
+
+
+async def read_match(
+    session: AsyncSession, context: AuthContext, job_id: str
+) -> RoundRequestRead:
+    job = await job_service.get_job(session, context, job_id)
+    if job.kind != MATCH_ROUND_JOB:
+        raise NotFoundError
+    return RoundRequestRead(
+        job_id=job.id,
+        status=JobStatus(job.status),
+        error_code=job.error_code,
+        request=job.payload["request"],
+        options=[
+            RoundOption.model_validate(option)
+            for option in job.payload.get("options", [])
+        ],
+    )
+
+
+# Content and approval of one round
+
+
+async def save_content(
+    session: AsyncSession,
+    context: AuthContext,
+    step_id: str,
+    content: RoundContent,
+    updated_at: datetime,
+) -> JobRounds:
+    campaign, linked, step = await _lock_round(
+        session, context, step_id, updated_at=updated_at
+    )
+    if step.kind in QUESTION_KINDS:
+        raise RoundHasQuestionsError
+    if StepKind(step.kind) != content.kind:
+        raise SetupFieldError("body.content.kind", RoundMessage.WRONG_KIND)
+    skills = await campaign_service.list_job_skills(session, linked.link.id)
+    known = {skill.id for skill in skills}
+    for index, criterion in enumerate(content.criteria):
+        if criterion.skill_id not in known:
+            raise SetupFieldError(
+                f"body.content.criteria.{index}.skill_id", RoundMessage.SKILL_UNKNOWN
+            )
+    values = content.model_dump(mode="json")
+    if values != step.content:
+        step.content = values
+        await campaign_service.reopen_round(
+            session, campaign, linked.link, step, context.user.id
+        )
+        _record(
+            session,
+            context,
+            campaign,
+            AuditAction.CONTENT_CHANGED,
+            {"step_id": step.id},
+        )
+    await session.commit()
+    return await _read_job_rounds(session, campaign, linked)
+
+
+async def save_interview_setup(
+    session: AsyncSession,
+    context: AuthContext,
+    step_id: str,
+    setup: InterviewSetup,
+    updated_at: datetime,
+) -> JobRounds:
+    """Save the interviewers and the mix. The questions stay as they are."""
+    campaign, linked, step = await _lock_round(
+        session, context, step_id, updated_at=updated_at
+    )
+    if step.kind != StepKind.INTERVIEW:
+        raise NotAnInterviewError
+    skills = await campaign_service.list_job_skills(session, linked.link.id)
+    if problem := utils.find_section_problem(setup, skills):
+        raise InvalidFieldError("body.interviewers", problem)
+    values = setup.model_dump(mode="json", include=set(InterviewSetup.model_fields))
+    if values != step.interview_setup:
+        step.interview_setup = values
+        is_live = await campaign_service.must_stay_complete(
+            session, campaign, linked.link
+        )
+        if is_live:
+            asked_by = [
+                question.asked_by
+                for question in await question_service.list_interview_questions(
+                    session, linked.link.id, step_id=step.id
+                )
+            ]
+            if problems := utils.find_interviewer_problems(step, asked_by):
+                raise RoundNotReadyError(f"{problems[0]}.", data={"problems": problems})
+        else:
+            step.approved_at = step.approved_by = None
+        # A new plan would replace this choice, so AI asks first
+        step.edited_at = datetime.now(UTC)
+        step.mark_updated(context.user.id)
+        _record(
+            session,
+            context,
+            campaign,
+            AuditAction.INTERVIEW_SETUP_CHANGED,
+            {
+                "step_id": step.id,
+                "roles": [lead.role for lead in setup.interviewers],
+                "resume_percent": setup.resume_percent,
+            },
+        )
+    await session.commit()
+    return await _read_job_rounds(session, campaign, linked)
+
+
+async def approve_round(
+    session: AsyncSession, context: AuthContext, step_id: str, updated_at: datetime
+) -> JobRounds:
+    """Approve the content a person has read, with every draft question in it."""
+    campaign, linked, step = await _lock_round(
+        session, context, step_id, updated_at=updated_at
+    )
+    link = linked.link
+    await _check_plan_approved(session, link)
+    skills = await campaign_service.list_job_skills(session, link.id)
+    problems = await campaign_service.find_round_problems(
+        session, link.id, [step], skills
+    )
+    if problems[step.id]:
+        raise RoundNotReadyError(
+            f"{problems[step.id][0]}.", data={"problems": problems[step.id]}
+        )
+    # A second click keeps the first approval
+    if step.approved_at is None:
+        now = datetime.now(UTC)
+        for question in await question_service.list_test_questions(
+            session, link.id, step_id=step.id
+        ):
+            if question.approved_at is None:
+                question.approved_at = now
+                question.approved_by = context.user.id
+                question.mark_updated(context.user.id)
+        step.approved_at = now
+        step.approved_by = context.user.id
+        step.mark_updated(context.user.id)
+        _record(session, context, campaign, AuditAction.APPROVED, {"step_id": step.id})
+    await session.commit()
+    return await _read_job_rounds(session, campaign, linked)
+
+
+async def reopen_round(
+    session: AsyncSession, context: AuthContext, step_id: str
+) -> JobRounds:
+    campaign, linked, step = await _lock_round(session, context, step_id)
+    if await campaign_service.must_stay_complete(session, campaign, linked.link):
+        raise JobPublishedError
+    if step.approved_at is not None:
+        step.approved_at = step.approved_by = None
+        step.mark_updated(context.user.id)
+        _record(session, context, campaign, AuditAction.REOPENED, {"step_id": step.id})
+    await session.commit()
+    return await _read_job_rounds(session, campaign, linked)
+
+
+# The whole job
+
+
+async def finalise_job(
+    session: AsyncSession,
+    context: AuthContext,
+    campaign_id: str,
+    job_id: str | None,
+    updated_at: datetime,
+) -> JobRounds:
+    """Confirm the whole setup of a job. It is read only until it is reopened."""
+    campaign, linked = await campaign_service.prepare_setup_change(
+        session,
+        context,
+        campaign_id,
+        job_id=job_id,
+        updated_at=updated_at,
+        allow_finalised=True,
+    )
+    # A second click keeps the first one
+    if linked.link.finalised_at is None:
+        missing = await campaign_service.find_missing_setup(session, linked)
+        if missing:
+            raise SetupIncompleteError(
+                RoundMessage.JOB_NOT_READY, data=campaign_service.missing_data(missing)
+            )
+        linked.link.finalised_at = datetime.now(UTC)
+        linked.link.finalised_by = context.user.id
+        linked.link.mark_updated(context.user.id)
+        _record(
+            session,
+            context,
+            campaign,
+            AuditAction.JOB_FINALISED,
+            {"job_id": linked.job.id},
+        )
+    await session.commit()
+    return await _read_job_rounds(session, campaign, linked)
+
+
+async def reopen_job(
+    session: AsyncSession, context: AuthContext, campaign_id: str, job_id: str | None
+) -> JobRounds:
+    campaign, linked = await campaign_service.prepare_setup_change(
+        session,
+        context,
+        campaign_id,
+        job_id=job_id,
+        updated_at=None,
+        allow_finalised=True,
+    )
+    if await campaign_service.must_stay_complete(session, campaign, linked.link):
+        raise JobPublishedError
+    if linked.link.finalised_at is not None:
+        linked.link.finalised_at = linked.link.finalised_by = None
+        linked.link.mark_updated(context.user.id)
+        _record(
+            session,
+            context,
+            campaign,
+            AuditAction.JOB_REOPENED,
+            {"job_id": linked.job.id},
+        )
+    await session.commit()
+    return await _read_job_rounds(session, campaign, linked)
