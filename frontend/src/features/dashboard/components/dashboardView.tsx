@@ -29,13 +29,23 @@ type DashboardViewProps = {
   filterBar: ReactNode;
   /** Everyone who waits, in place of the first few. */
   allWaiting: ReactNode;
+  /** Below the title, also before the first campaign. */
+  creditsNotice: ReactNode;
 };
 
-export function DashboardView({ summary, isFiltered, isUpdating, filterBar, allWaiting }: DashboardViewProps) {
+export function DashboardView({
+  summary,
+  isFiltered,
+  isUpdating,
+  filterBar,
+  allWaiting,
+  creditsNotice,
+}: DashboardViewProps) {
   if (!summary.has_campaigns) {
     return (
       <>
         <PageHeader title="Dashboard" />
+        {creditsNotice}
         <EmptyState
           title="No campaigns yet"
           description="Your numbers show up here when the first campaign has candidates."
@@ -89,6 +99,8 @@ export function DashboardView({ summary, isFiltered, isUpdating, filterBar, allW
         // eslint-disable-next-line @next/next/no-img-element -- next/image does not optimise SVG, and the file animates itself
         picture={<img src="/brand/interviewers.svg" alt="" width={400} height={230} className="h-auto w-full" />}
       />
+
+      {creditsNotice}
 
       <div {...REVEAL_GROUP} className="grid gap-4 sm:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]">
         <StatPanel

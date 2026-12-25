@@ -1,7 +1,6 @@
 'use client';
 
 import { SendIcon } from 'lucide-react';
-import { useState } from 'react';
 
 import { AsyncContent } from '@/components/asyncContent';
 import { PageControls } from '@/components/pageControls';
@@ -9,6 +8,7 @@ import { TextLink } from '@/components/textLink';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/formatDate';
+import { useLocalPagination } from '@/lib/hooks/useLocalPagination';
 import { notify } from '@/lib/notify';
 import { Can } from '@/lib/rbac/can';
 
@@ -17,12 +17,10 @@ import { useResendMessage } from '../api/hooks/useResendMessage';
 import { errorText, messageLabels, messageStatusDisplay } from '../display';
 import type { Message } from '../types';
 
-const PAGE_SIZE = 10;
-
 /** The emails to one person. The page "Messages" shows those to everyone. */
 export function MessageList({ applicationId }: { applicationId: string }) {
-  const [page, setPage] = useState(1);
-  const messages = useMessages({ application_id: applicationId, page, page_size: PAGE_SIZE });
+  const { page, pageSize, setPage, setPageSize } = useLocalPagination();
+  const messages = useMessages({ application_id: applicationId, page, page_size: pageSize });
   return (
     <AsyncContent
       data={messages.data}
@@ -34,7 +32,13 @@ export function MessageList({ applicationId }: { applicationId: string }) {
         items.length ? (
           <>
             <MessageItems items={items} />
-            <PageControls page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
+            <PageControls
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
+            />
           </>
         ) : (
           <p className="text-muted-foreground">No emails yet.</p>

@@ -21,7 +21,7 @@ const STEPS = [
   {
     art: <ScoreRing score={83} className="size-29" />,
     title: '4. Read the report',
-    text: 'See scores, reasons and quotes. Compare two or three candidates side by side.',
+    text: 'See scores, reasons and quotes. You make the final decision.',
   },
 ];
 

@@ -67,8 +67,9 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/templates', accountType: 'organisation', module: 'templates' },
   { path: '/discussions', accountType: 'organisation', module: 'group_discussions' },
   { path: '/reports', accountType: 'organisation', module: 'reports' },
-  { path: '/compare', accountType: 'organisation', module: 'reports' },
   { path: '/organisation', accountType: 'organisation', permissions: ['settings.read'] },
+  // Shown as "Payments". The API answers only the owner, and its emails link to this address.
+  { path: '/billing', accountType: 'organisation', ownerOnly: true },
 ];
 
 /** Shown in this order, after removing the ones the user cannot open. */
@@ -89,8 +90,8 @@ const NAV_ITEMS = [
   { href: '/candidates', label: 'Candidates', alsoCovers: ['/reports'] },
   { href: '/templates', label: 'Templates' },
   { href: '/discussions', label: 'Discussions' },
-  { href: '/compare', label: 'Compare' },
   { href: '/organisation', label: 'Organisation' },
+  { href: '/billing', label: 'Payments' },
 ] as const satisfies readonly NavItem[];
 
 export type NavGroup = 'Organisation management';

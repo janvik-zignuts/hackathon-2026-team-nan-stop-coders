@@ -10,6 +10,7 @@ import { PageControls } from '@/components/pageControls';
 import { SearchInput } from '@/components/searchInput';
 import { SelectField } from '@/components/selectField';
 import { Button } from '@/components/ui/button';
+import { useLocalPagination } from '@/lib/hooks/useLocalPagination';
 import { notify } from '@/lib/notify';
 import { plural } from '@/lib/plural';
 
@@ -18,8 +19,6 @@ import { useDeleteSavedQuestion } from '../../api/hooks/useDeleteSavedQuestion';
 import { useSavedQuestions } from '../../api/hooks/useSavedQuestions';
 import { errorText, questionTypeLabels } from '../../display';
 import type { SavedQuestion, Skill } from '../../types';
-
-const PAGE_SIZE = 10;
 
 type ChooserProps = { campaignId: string; jobId: string; skills: Skill[]; onClose: () => void };
 
@@ -40,13 +39,13 @@ export function SavedQuestionsDialog({ open, ...props }: ChooserProps & { open: 
 
 function Chooser({ campaignId, jobId, skills, onClose }: ChooserProps) {
   const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
+  const { page, pageSize, setPage, setPageSize } = useLocalPagination();
   /** The questions themselves, so that they stay chosen on another page. */
   const [chosen, setChosen] = useState<ReadonlyMap<string, SavedQuestion>>(new Map());
   const [skillId, setSkillId] = useState<string | null>(null);
   /** The question whose delete button was pressed once. */
   const [removing, setRemoving] = useState<string | null>(null);
-  const saved = useSavedQuestions({ search: search.trim(), page, page_size: PAGE_SIZE });
+  const saved = useSavedQuestions({ search: search.trim(), page, page_size: pageSize });
   const add = useAddFromSaved(campaignId, jobId);
   const remove = useDeleteSavedQuestion();
   const onError = (error: unknown) => notify.danger(errorText(error));
@@ -137,7 +136,13 @@ function Chooser({ campaignId, jobId, skills, onClose }: ChooserProps) {
                   : 'No saved questions yet. Press "Save for later" on a question.'}
               </p>
             )}
-            <PageControls page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} />
+            <PageControls
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
+            />
           </>
         )}
       </AsyncContent>

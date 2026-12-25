@@ -1,4 +1,4 @@
-import { DownloadIcon, EyeIcon, IndianRupeeIcon, SearchXIcon } from 'lucide-react';
+import { DownloadIcon, EyeIcon, IndianRupeeIcon, SearchXIcon, Undo2Icon } from 'lucide-react';
 import Link from 'next/link';
 
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
@@ -7,11 +7,15 @@ import { RowMenu, RowMenuItem, RowMenuSkeleton } from '@/components/rowActions';
 import { PAYMENT_METHODS } from '@/lib/forms/paymentFields';
 import { formatMoney } from '@/lib/platform/money';
 
-import { formatDate, hasReceipt } from '../display';
+import { canRefund, formatDate, hasReceipt } from '../display';
 import type { Payment } from '../types';
 import { TransactionStatusBadge } from './transactionStatusBadge';
 
-type TransactionActions = { onView: (payment: Payment) => void; onDownload: (payment: Payment) => void };
+type TransactionActions = {
+  onView: (payment: Payment) => void;
+  onDownload: (payment: Payment) => void;
+  onRefund: (payment: Payment) => void;
+};
 
 const getColumns = (actions?: TransactionActions): DataTableColumn<Payment>[] => [
   {
@@ -68,6 +72,11 @@ const getColumns = (actions?: TransactionActions): DataTableColumn<Payment>[] =>
             Download receipt
           </RowMenuItem>
         )}
+        {canRefund(payment) && (
+          <RowMenuItem icon={<Undo2Icon />} isDanger onClick={() => actions?.onRefund(payment)}>
+            Refund
+          </RowMenuItem>
+        )}
       </RowMenu>
     ),
     skeleton: <RowMenuSkeleton />,
@@ -87,6 +96,7 @@ export function TransactionsTableView({
   isFiltered,
   onView,
   onDownload,
+  onRefund,
   ...tableProps
 }: TransactionsTableViewProps) {
   return (
@@ -94,7 +104,7 @@ export function TransactionsTableView({
       {...tableProps}
       caption="Transactions"
       stackWhenNarrow
-      columns={getColumns({ onView, onDownload })}
+      columns={getColumns({ onView, onDownload, onRefund })}
       data={payments}
       getRowId={(payment) => payment.id}
       emptyState={

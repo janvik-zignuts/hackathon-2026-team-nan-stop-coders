@@ -19,8 +19,8 @@ export const NAV_ICONS: Record<NavHref, NavIconName> = {
   '/candidates': 'users',
   '/templates': 'layers',
   '/discussions': 'message',
-  '/compare': 'scale',
   '/organisation': 'building',
+  '/billing': 'card',
 };
 
 export const NAV_GROUP_ICONS: Record<NavGroup, NavIconName> = {

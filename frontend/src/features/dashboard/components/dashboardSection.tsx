@@ -10,8 +10,14 @@ import { useDashboardSummary } from '../api/hooks/useDashboardSummary';
 import { useJobOptions } from '../api/hooks/useJobOptions';
 import { DashboardView } from './dashboardView';
 
-/** `allWaiting` is the full list behind "Show all". It loads only when asked for. */
-export function DashboardSection({ allWaiting }: { allWaiting: ReactNode }) {
+type DashboardSectionProps = {
+  /** The full list behind "Show all". It loads only when asked for. */
+  allWaiting: ReactNode;
+  /** What the owner needs to know about the credits. */
+  creditsNotice: ReactNode;
+};
+
+export function DashboardSection({ allWaiting, creditsNotice }: DashboardSectionProps) {
   const { filters, isFiltered, setFilters, reset } = useAnalyticsFilters();
   const { data, error, isPlaceholderData, refetch } = useDashboardSummary(filters);
   const jobs = useJobOptions().data?.items ?? [];
@@ -24,6 +30,7 @@ export function DashboardSection({ allWaiting }: { allWaiting: ReactNode }) {
           isFiltered={isFiltered}
           isUpdating={isPlaceholderData}
           allWaiting={allWaiting}
+          creditsNotice={creditsNotice}
           filterBar={
             <AnalyticsFilterBar
               label="Filter candidates and interviews"

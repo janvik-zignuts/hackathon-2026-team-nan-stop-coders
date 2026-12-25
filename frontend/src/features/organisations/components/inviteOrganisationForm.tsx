@@ -8,18 +8,16 @@ import { FormFields } from '@/components/form/formFields';
 import { SubmitButton } from '@/components/form/submitButton';
 import { OrganisationAndAdminFields } from '@/components/form/organisationAndAdminFields';
 import { ModalCancel, ModalFooter } from '@/components/modal';
-import { FieldGroup, FieldSeparator } from '@/components/ui/field';
+import { Note } from '@/components/note';
+import { FieldGroup } from '@/components/ui/field';
 import { ApiError } from '@/lib/api/errors';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 import { EMPTY_ORGANISATION_AND_ADMIN, organisationAndAdminFields } from '@/lib/forms/organisationFields';
 
 import { useInviteOrganisation } from '../api/hooks/useInviteOrganisation';
 import { ALL_MODULE_CODES } from '../modules';
-import { toPlanFieldErrors } from '../planFieldErrors';
-import { EMPTY_PLAN_GRANT, FREE_PLAN_CODE, planGrantFields, toPlanGrant } from '../planGrant';
 import { inviteOrganisationSchema, type InviteOrganisationInput } from '../schema';
 import type { OrganisationInvite } from '../types';
-import { PlanGrantFields } from './planGrantFields';
 
 export function InviteOrganisationForm({
   onInvited,
@@ -30,21 +28,18 @@ export function InviteOrganisationForm({
   const form = useForm<InviteOrganisationInput>({
     resolver: zodResolver(inviteOrganisationSchema),
     mode: 'all',
-    defaultValues: { ...EMPTY_ORGANISATION_AND_ADMIN, modules: ALL_MODULE_CODES, plan: EMPTY_PLAN_GRANT },
+    defaultValues: { ...EMPTY_ORGANISATION_AND_ADMIN, modules: ALL_MODULE_CODES },
   });
 
-  const onSubmit = async ({ plan, ...values }: InviteOrganisationInput) => {
+  const onSubmit = async (values: InviteOrganisationInput) => {
     try {
-      // Left out, the API gives the Free plan.
-      const grant = plan.plan_code === FREE_PLAN_CODE ? undefined : toPlanGrant(plan);
-      onInvited(await inviteOrganisation.mutateAsync({ ...values, plan: grant }), values.admin.email);
+      onInvited(await inviteOrganisation.mutateAsync(values), values.admin.email);
     } catch (error) {
-      // The API answers 409 without a field: for a taken email, or a payment reference recorded before.
+      // The API answers 409 without a field when the email is taken.
       if (error instanceof ApiError && error.status === 409) {
-        const field = /reference/i.test(error.message) ? 'plan.payment.reference' : 'admin.email';
-        form.setError(field, { type: 'server', message: error.message }, { shouldFocus: true });
+        form.setError('admin.email', { type: 'server', message: error.message }, { shouldFocus: true });
       } else {
-        applyServerErrors(toPlanFieldErrors(error), [...organisationAndAdminFields, ...planGrantFields], form.setError);
+        applyServerErrors(error, organisationAndAdminFields, form.setError);
       }
     }
   };
@@ -55,8 +50,10 @@ export function InviteOrganisationForm({
         <FormFields>
           <FieldGroup>
             <OrganisationAndAdminFields />
-            <FieldSeparator />
-            <PlanGrantFields />
+            <Note>
+              They start on the Free plan and get its free credits when they set a password. After that they buy
+              credits. You can give another plan later, from the organisation&apos;s page.
+            </Note>
             <FormError />
             <ModalFooter isBusy={form.formState.isSubmitting}>
               <ModalCancel />

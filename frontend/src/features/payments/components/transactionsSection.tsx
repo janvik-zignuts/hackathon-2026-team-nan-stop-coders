@@ -19,6 +19,7 @@ import type { Payment } from '../types';
 import { usePaymentsParams } from '../usePaymentsParams';
 import { TransactionsHeader } from './billingHeaders';
 import { OrganisationFilter } from './organisationFilter';
+import { RefundForm } from './refundForm';
 import { TransactionStatusBadge } from './transactionStatusBadge';
 import { TransactionsTableView } from './transactionsTableView';
 
@@ -38,6 +39,8 @@ const toDetails = (payment: Payment) => {
     // Money that went back is not a status, but the record must still say so.
     ...(payment.refund_minor > 0 ? [{ label: 'Paid back', value: money(payment.refund_minor) }] : []),
     ...(payment.refunded_at ? [{ label: 'Paid back on', value: formatDate(payment.refunded_at) }] : []),
+    ...(payment.refund_reference ? [{ label: 'Refund reference', value: payment.refund_reference }] : []),
+    ...(payment.refund_reason ? [{ label: 'Reason for the refund', value: payment.refund_reason }] : []),
   ];
 };
 
@@ -52,6 +55,7 @@ export function TransactionsSection() {
   useClampPage(isPlaceholderData ? undefined : data?.total, DEFAULT_ROWS);
 
   const [viewing, setViewing] = useState<Payment | null>(null);
+  const [refunding, setRefunding] = useState<Payment | null>(null);
   const downloadReceipt = useDownloadReceipt();
   const download = (payment: Payment) =>
     downloadReceipt.mutate(payment, {
@@ -81,6 +85,7 @@ export function TransactionsSection() {
           onRetry={() => void refetch()}
           onView={setViewing}
           onDownload={download}
+          onRefund={setRefunding}
         />
         <PageControls
           page={page}
@@ -93,6 +98,27 @@ export function TransactionsSection() {
 
       <Modal open={!!viewing} onOpenChange={(open) => !open && setViewing(null)} title="Transaction details">
         {viewing && <KeyValueList items={toDetails(viewing)} />}
+      </Modal>
+
+      <Modal
+        open={!!refunding}
+        onOpenChange={(open) => !open && setRefunding(null)}
+        title="Refund payment"
+        description={
+          refunding
+            ? `${refunding.organisation_name}, order ${refunding.order_reference}. The unused credits are removed and a credit note is made. A payment can be refunded only once.`
+            : undefined
+        }
+      >
+        {refunding && (
+          <RefundForm
+            payment={refunding}
+            onRefunded={() => {
+              notify.success('Payment refunded. Unused credits were removed.');
+              setRefunding(null);
+            }}
+          />
+        )}
       </Modal>
     </>
   );

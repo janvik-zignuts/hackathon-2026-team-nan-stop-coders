@@ -108,14 +108,6 @@ const SHAPES = {
       d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"
     />
   ),
-  scale: (
-    <>
-      <path d="M12 3v18M7 21h10" />
-      <path d="M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1" />
-      <path className="ni-nod" d="m5 8 3 8a5 5 0 0 1-6 0zV7" />
-      <path className="ni-nod ni-d2" d="m19 8 3 8a5 5 0 0 1-6 0zV7" />
-    </>
-  ),
   userCog: (
     <>
       <g className="ni-nod">
