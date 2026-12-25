@@ -18,11 +18,12 @@ import { JoinForm } from './joinForm';
 import { JoinStatusView, type JoinStatus } from './joinStatusView';
 
 /** Checks the invite in the address (`/join#token=…`), then lets the person set up their account. */
-export function JoinSection() {
+export function JoinSection({ hasSessionCookie }: { hasSessionCookie: boolean }) {
   const router = useRouter();
   const token = useHashParam('token');
   // Accepting logs in as the invited person, which replaces whoever is signed in here.
-  const { session } = useAuth();
+  // Checked only when a session cookie exists, so a signed-out visitor never sees a 401 from it.
+  const { session } = useAuth({ enabled: hasSessionCookie });
   const [joined, setJoined] = useState<Extract<JoinStatus, 'opening' | 'ready'> | null>(null);
   // An accepted invite is used up, so checking it again would report a problem that is not there.
   const { data: invite, error, isFetching, refetch } = useInvitePreview(joined ? null : (token ?? null));

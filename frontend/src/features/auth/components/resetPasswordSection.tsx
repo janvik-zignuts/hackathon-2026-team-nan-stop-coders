@@ -16,17 +16,18 @@ import { AuthStatus } from './authStatus';
 import { ResetPasswordForm } from './resetPasswordForm';
 
 /** Reads the token from the address (`/reset-password#token=…`). */
-export function ResetPasswordSection() {
+export function ResetPasswordSection({ hasSessionCookie }: { hasSessionCookie: boolean }) {
   const token = useHashParam('token');
   // Not known until the page runs in the browser.
   if (token === undefined) return null;
   if (!token) return <LinkRefused />;
   // The key starts over when another link is opened in the same tab.
-  return <ResetPassword key={token} token={token} />;
+  return <ResetPassword key={token} token={token} hasSessionCookie={hasSessionCookie} />;
 }
 
-function ResetPassword({ token }: { token: string }) {
-  const { session } = useAuth();
+function ResetPassword({ token, hasSessionCookie }: { token: string; hasSessionCookie: boolean }) {
+  // Checked only when a session cookie exists, so a signed-out visitor never sees a 401 from it.
+  const { session } = useAuth({ enabled: hasSessionCookie });
   const [result, setResult] = useState<'saved' | 'refused' | null>(null);
 
   if (result === 'refused') return <LinkRefused />;
