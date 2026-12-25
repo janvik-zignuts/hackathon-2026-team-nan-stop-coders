@@ -23,6 +23,7 @@ from src.platform_admin.schemas import (
     OrganisationInvite,
     OrganisationInvited,
     OrganisationListItem,
+    OwnerUpdate,
     PaymentRecorded,
     PlanGiven,
     PlatformOverview,
@@ -174,6 +175,41 @@ async def update_organisation(
             session, admin.user, organisation_id, data
         )
         return success(PlatformMessage.UPDATED, organisation)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.patch(
+    "/organisations/{organisation_id}/owner",
+    operation_id="update_organisation_owner",
+    summary="Edit the owner of an organisation",
+    description=(
+        "Platform admin only. Send only the fields to change. A new email is the new "
+        "login: it logs the owner out everywhere and stops open password reset links. "
+        "The password stays, and no email is sent. Not for an `invited` organisation, "
+        "whose owner has not joined yet."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NOT_ADMIN,
+            404: NOT_FOUND,
+            409: "The email is already in use, or the owner has not joined yet",
+            422: INVALID,
+        }
+    ),
+)
+async def update_organisation_owner(
+    organisation_id: OrganisationId,
+    data: OwnerUpdate,
+    admin: PlatformAdmin,
+    session: DbSession,
+) -> ApiResponse[OrganisationDetail]:
+    try:
+        organisation = await service.update_owner(
+            session, admin.user, organisation_id, data
+        )
+        return success(PlatformMessage.OWNER_UPDATED, organisation)
     except Exception as exc:
         raise_api_error(exc)
 
