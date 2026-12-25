@@ -1,6 +1,6 @@
 export const NAV_LINKS = [
   { href: '#how', label: 'How it works' },
-  { href: '#ask', label: 'The interviewers' },
+  { href: '#fields', label: 'Fields' },
   { href: '#report', label: 'The report' },
   { href: '#plans', label: 'Plans' },
   { href: '#faq', label: 'Questions' },
@@ -151,40 +151,63 @@ export const FIELDS = [
 
 export type FieldId = (typeof FIELDS)[number]['id'];
 
-/** From the design. The API has no plans yet: read them from it once it does. Smallest first. */
-export const PLANS = [
-  { name: 'Starter', price: 6000, interviews: 50, validDays: 30, className: 'bg-secondary' },
-  { name: 'Growth', price: 18000, interviews: 200, validDays: 30, className: 'bg-sun-soft' },
-  { name: 'Scale', price: 45000, interviews: 600, validDays: 30, className: 'bg-coral-soft' },
-] as const;
+/** Examples for each field. A test can have all four kinds of question in any field. */
+export const FIELD_EXAMPLES: Record<FieldId, { jobs: string; test: string }> = {
+  it: { jobs: 'Developers, testers, support engineers', test: 'Write a short function' },
+  management: { jobs: 'Project, product and team managers', test: 'Plan a week with too few people' },
+  law: { jobs: 'Associates, contract managers', test: 'Find the risk in a clause' },
+  commerce: { jobs: 'Accountants, auditors, bank staff', test: 'Explain a wrong balance' },
+  marketing: { jobs: 'Sales, marketing and account teams', test: 'Answer an unhappy buyer' },
+  design: { jobs: 'Product, brand and interior designers', test: 'Improve a confusing screen' },
+  engineering: { jobs: 'Civil, mechanical, electrical engineers', test: 'Trace the cause of a fault' },
+  education: { jobs: 'Teachers, trainers, coordinators', test: 'Plan one lesson' },
+  healthcare: { jobs: 'Nurses, care staff, administrators', test: 'Choose what to do first' },
+};
 
 export const FAQS = [
   {
     question: 'Does the AI decide who gets hired?',
     answer:
-      'No. The AI asks, listens and scores, and gives a reason for each score. Only a person on your team can shortlist, hold or reject a candidate.',
-  },
-  {
-    question: 'Do candidates need an account?',
-    answer:
-      'No. They open the link in their invite, read that AI runs the interview, agree, check the microphone and start.',
-  },
-  {
-    question: 'What if the microphone stops working?',
-    answer: 'They can type their answers instead and carry on.',
+      'No. The AI asks, listens and suggests scores, with a reason for each one. Only a person on your team can move a candidate forward, hold, select or reject them. Your team can also change a mark.',
   },
   {
     question: 'Which jobs can we use it for?',
     answer:
-      'Jobs in nine fields: IT, management, law, commerce, marketing and sales, design, engineering, education and healthcare. Questions come from your job description and the candidate’s resume.',
+      'Any job you can describe. The skills, test and interview questions start from your own job description, and you can edit all of them. The nine fields on this page are examples.',
+  },
+  {
+    question: 'How do we get started?',
+    answer:
+      'Register your organisation and choose a plan. We email you a link to set your password. With a paid plan, you pay first and the link comes after the payment is confirmed. Nobody has to approve your registration.',
   },
   {
     question: 'How do credits work?',
     answer:
-      '1 credit is 1 interview. It is used when the candidate starts, so adding candidates and sending invites costs nothing. Credits are valid for 30 days.',
+      '1 credit is 1 candidate’s interview. It is used when the interview starts, so applications, resume matches and online tests cost nothing extra. Coming back after a lost connection, or a second try, does not use another credit.',
   },
   {
-    question: 'How do we get started?',
-    answer: 'Register your organisation. We review every request before the first log in.',
+    question: 'How long are credits valid?',
+    answer:
+      'It depends on the plan. Each plan on this page shows how long its credits last. If you buy another plan, the credits add up, and those that end first are used first.',
+  },
+  {
+    question: 'Do candidates need an account?',
+    answer:
+      'No. They apply through your link, and every email has a personal link to their own page. There they read what is checked and how AI is used, agree, and start.',
+  },
+  {
+    question: 'What if a candidate loses the connection?',
+    answer:
+      'They open their link again and continue at the same question. If they are away for more than 10 minutes, your team decides: let them continue, end the interview or offer a second try.',
+  },
+  {
+    question: 'Can candidates ask for help or a human interview?',
+    answer:
+      'Yes. They can ask for extra time, a text-only interview, fewer checks or an interview with a person. Your team reads each request and answers it.',
+  },
+  {
+    question: 'What happens to a candidate’s personal data?',
+    answer:
+      'It stays inside your organisation. Candidates can ask for deletion at any time from their page. When your team completes the request, their personal details, resume and answers are removed for good.',
   },
 ] as const;

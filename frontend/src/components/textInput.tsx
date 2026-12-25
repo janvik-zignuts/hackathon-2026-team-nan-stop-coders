@@ -3,6 +3,7 @@
 import { XIcon } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ChangeEvent, type ComponentProps, type ReactNode } from 'react';
 
+import { DateInput } from '@/components/dateInput';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -78,6 +79,9 @@ export function TextInput({
     document.getElementById(inputId)?.focus();
   };
 
+  // A date field gets the app's calendar, because the browser's cannot be styled.
+  const dateType = (['date', 'datetime-local'] as const).find((type) => type === inputProps.type);
+
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     onChange?.(event);
     const next = event.target.value;
@@ -85,6 +89,21 @@ export function TextInput({
     setDraft(next);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => onValueChange?.(next), debounceMs);
+  };
+
+  const controlProps = {
+    ...inputProps,
+    id: inputId,
+    className: cn(
+      startIcon && 'pl-12',
+      (endAction || isClearable) && 'pr-13',
+      isClearable && '[&::-webkit-search-cancel-button]:appearance-none',
+      className,
+    ),
+    value: shownValue,
+    onChange: handleChange,
+    'aria-invalid': !!error,
+    'aria-describedby': describedBy || undefined,
   };
 
   return (
@@ -106,20 +125,7 @@ export function TextInput({
             {startIcon}
           </span>
         )}
-        <Input
-          {...inputProps}
-          id={inputId}
-          className={cn(
-            startIcon && 'pl-12',
-            (endAction || isClearable) && 'pr-13',
-            isClearable && '[&::-webkit-search-cancel-button]:appearance-none',
-            className,
-          )}
-          value={shownValue}
-          onChange={handleChange}
-          aria-invalid={!!error}
-          aria-describedby={describedBy || undefined}
-        />
+        {dateType ? <DateInput {...controlProps} type={dateType} label={label} /> : <Input {...controlProps} />}
         {isClearable && (
           <div className="absolute inset-y-0 right-0.5 flex items-center">
             {/* Always there, so that it can animate out. `invisible` also takes it away from keyboard and screen reader. */}

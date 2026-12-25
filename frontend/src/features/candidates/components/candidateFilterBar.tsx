@@ -61,7 +61,7 @@ export function CandidateFilterBar({ positions, filters, onFiltersChange }: Cand
         )}
         <ChevronDownIcon aria-hidden />
       </PopoverTrigger>
-      <PopoverContent className="flex flex-col gap-3 sm:w-112">
+      <PopoverContent sideOffset={8} collisionPadding={16} className="flex w-80 flex-col gap-3 rounded-lg p-4 sm:w-112">
         <PopoverTitle>Filters</PopoverTitle>
         <div className="grid gap-3 sm:grid-cols-2">
           <FilterSelect

@@ -8,7 +8,7 @@ export function FaqSection() {
         {/* Follows the scroll beside the questions and stops at the last one. */}
         <div className="flex flex-col gap-4 lg:sticky lg:top-24">
           <SectionTitle id="faq-title">Questions before you start</SectionTitle>
-          <Lead>Short answers about hiring decisions, candidates and credits.</Lead>
+          <Lead>Short answers about decisions, candidates, credits and data.</Lead>
           <QuestionsArt />
         </div>
         <FaqList />
