@@ -11,6 +11,7 @@ from pydantic import (
     StringConstraints,
 )
 
+from src.attempts.constants import AttemptMode
 from src.auth.schemas import EmailAddress, LinkToken
 from src.campaigns.constants import Availability, StepKind
 from src.campaigns.schemas import Notice
@@ -182,6 +183,11 @@ class NextStep(BaseModel):
     closes_at: datetime | None = Field(description="End of the interview time")
     time_zone: str | None = Field(
         description="Show the interview time in this timezone"
+    )
+    interview_mode: AttemptMode | None = Field(
+        description="Only for an interview. `voice`: the button calls `POST "
+        "/candidate/voice-interview/open` and opens the interview page. `text`: it "
+        "starts or continues the attempt of `step_id` in writing"
     )
     meeting_url: str | None = Field(
         description="With `human_interview`: what the button opens"

@@ -37,6 +37,9 @@ LINK_MIN_LIFETIME = timedelta(days=7)
 SUBJECT_MAX_LENGTH = 300
 
 SEND_MESSAGE_JOB = "send_message"
+# A small email plan can need some days for a message to many people. After this the team
+# sees it as failed, and can send it again
+GIVE_UP_SENDING_AFTER = timedelta(days=3)
 
 # An email can be sent again only when it did not go out. `queued` too: its job can end
 # without an answer, for example when the worker stops. A waiting job is not added twice
@@ -55,6 +58,8 @@ class MessageErrorCode(StrEnum):
 
     NOT_FOUND = "message_not_found"
     NOT_SENT = "email_not_sent"
+    # The provider accepts no more emails right now. It is sent later
+    WAITING = "email_waits"
 
 
 class MessageText:
@@ -83,7 +88,9 @@ TIMES_PARAGRAPH = "\n\nFrom: {starts_at}\nUntil: {ends_at}"
 
 _HELLO = "Hello {first_name},\n\n"
 _GOODBYE = "\n\nKind regards,\n{organisation}"
-_KEEP_PRIVATE = " The link is only for you, so please do not share it."
+# Lines that start with "- " get a small icon in the email, and two or more lines such as
+# "From: ..." become a box
+_KEEP_PRIVATE = "\n\n- The link is only for you, so please do not share it."
 
 # Subject and body. Never a score, a reason, or that someone is on hold.
 # `link`, `times` and `meeting` are whole paragraphs, or empty
@@ -92,44 +99,50 @@ TEMPLATES: dict[MessageTemplate, tuple[str, str]] = {
         "We have your application for {campaign}",
         _HELLO
         + "Thank you for applying for {campaign} at {organisation}. Your personal "
-        "page shows what happens next." + _KEEP_PRIVATE + "{link}" + _GOODBYE,
+        "page shows what happens next.{link}" + _KEEP_PRIVATE + _GOODBYE,
     ),
     MessageTemplate.ADDED_BY_COMPANY: (
         "{organisation} invites you to {campaign}",
         _HELLO
         + "{organisation} added you as a candidate for {campaign}. Your personal "
-        "page shows what happens next." + _KEEP_PRIVATE + "\n\n"
-        "{organisation} uses your details only for hiring. Before you start, your page "
-        "explains how your data is used and asks you to accept it. You can also ask "
-        "there to have your data deleted.{link}" + _GOODBYE,
+        "page shows what happens next.{link}" + _KEEP_PRIVATE + "\n"
+        "- {organisation} uses your data only for hiring.\n"
+        "- Before you start, your page explains how your data is used and asks you to "
+        "accept it. You can also ask there to have your data deleted." + _GOODBYE,
     ),
     MessageTemplate.NEW_LINK: (
         "Your personal link for {campaign}",
         _HELLO
-        + "Here is a new link to your application for {campaign}."
+        + "Here is a new link to your application for {campaign}.{link}"
         + _KEEP_PRIVATE
-        + " If you did not ask for it, you can ignore this email.{link}"
+        + "\n- If you did not ask for it, you can ignore this email."
         + _GOODBYE,
     ),
     MessageTemplate.TEST_OPEN: (
         "Your online test for {campaign} is open",
-        _HELLO + "Your next step for {campaign} is an online test. Choose a quiet time "
-        "and use a computer with a good internet connection. Your page explains "
-        "everything before the test starts.{link}" + _GOODBYE,
+        _HELLO + "Your next step for {campaign} is an online test. Your page explains "
+        "everything before the test starts.{link}\n\n"
+        "- Choose a quiet time, so you can focus.\n"
+        "- Use a computer with a good internet connection." + _GOODBYE,
     ),
     MessageTemplate.INTERVIEW_INVITE: (
         "Your interview for {campaign}",
         _HELLO
         + "Your next step for {campaign} is an interview with an AI interviewer, "
-        "not a person. It takes about {minutes} minutes. You can answer by voice or by "
-        "text, and join at any moment in this time:{times}\n\nIf the time does not suit "
-        "you, ask for another one on your page.{link}" + _GOODBYE,
+        "not a person. You can join at any moment in this time:{times}\n"
+        "How long: About {minutes} minutes{link}\n\n"
+        "- You start it from your personal page.\n"
+        "- Use a computer with a camera and a microphone.\n"
+        "- Your camera and voice are recorded, unless you agreed with the company to "
+        "answer in writing.\n"
+        "- If the time does not suit you, ask for another one on your page." + _GOODBYE,
     ),
     MessageTemplate.WORK_TASK_OPEN: (
         "Your work task for {campaign} is open",
         _HELLO + "Your next step for {campaign} is a short work task. You read what is "
-        "needed and hand in your result. The time starts when you open the task, so "
-        "choose a quiet moment.{link}" + _GOODBYE,
+        "needed and hand in your result.{link}\n\n"
+        "- The time starts when you open the task, so choose a quiet moment."
+        + _GOODBYE,
     ),
     MessageTemplate.DISCUSSION_NEXT: (
         "Your group discussion for {campaign}",
@@ -155,22 +168,21 @@ TEMPLATES: dict[MessageTemplate, tuple[str, str]] = {
     ),
     MessageTemplate.CAMPAIGN_OPEN_AGAIN: (
         "You can continue your application for {campaign}",
-        _HELLO
-        + "{campaign} was paused for a while and is open again. You can continue "
-        "with your next step now.{link}" + _GOODBYE,
+        _HELLO + "{campaign} was paused for a while and is open again. Thank you for "
+        "waiting. You can continue with your next step now.{link}" + _GOODBYE,
     ),
     MessageTemplate.SELECTED: (
         "Good news about {campaign}",
         _HELLO
-        + "Good news: you are selected for {campaign}. {organisation} will contact "
-        "you about what happens next." + _GOODBYE,
+        + "Congratulations! You are selected for {campaign}. {organisation} will "
+        "contact you about what happens next." + _GOODBYE,
     ),
     MessageTemplate.NOT_SELECTED: (
         "Your application for {campaign}",
         _HELLO
         + "Thank you for your time and interest in {campaign}. This time we will "
-        "not continue with your application. We know how much effort it takes, and we "
-        "wish you all the best." + _GOODBYE,
+        "not continue with your application.\n\nWe know how much effort it takes, and "
+        "we wish you all the best." + _GOODBYE,
     ),
     # Without a name, because it stays after the personal data is gone
     MessageTemplate.DATA_DELETED: (
@@ -179,6 +191,25 @@ TEMPLATES: dict[MessageTemplate, tuple[str, str]] = {
         "for {campaign}. Your personal page no longer works, and you do not need to do "
         "anything." + _GOODBYE,
     ),
+}
+
+# The big line of the email, after its greeting: "Hello Sana, ...". It holds no details,
+# because the team can edit the text below it
+HEADINGS: dict[MessageTemplate, str] = {
+    MessageTemplate.APPLICATION_RECEIVED: "we have your application",
+    MessageTemplate.ADDED_BY_COMPANY: "you are invited to apply",
+    MessageTemplate.NEW_LINK: "here is your personal link",
+    MessageTemplate.TEST_OPEN: "your online test is open",
+    MessageTemplate.INTERVIEW_INVITE: "your interview is next",
+    MessageTemplate.WORK_TASK_OPEN: "your work task is open",
+    MessageTemplate.DISCUSSION_NEXT: "a group discussion is next",
+    MessageTemplate.NEW_TIME: "you have a new time",
+    MessageTemplate.SECOND_TRY: "you can try again",
+    MessageTemplate.HELP_REPLY: "here is our answer",
+    MessageTemplate.CAMPAIGN_OPEN_AGAIN: "you can continue now",
+    MessageTemplate.SELECTED: "we have good news",
+    MessageTemplate.NOT_SELECTED: "thank you for applying",
+    MessageTemplate.DATA_DELETED: "your data was deleted",
 }
 
 LINK_TEMPLATES = frozenset(

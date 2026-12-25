@@ -55,11 +55,13 @@ from src.rounds.constants import (
     DEFAULT_PASS_MARK,
     KIND_NAMES,
     KIND_OF_PROOF,
+    MAX_CODE_PROBLEMS,
     MAX_CRITERIA,
     MAX_GROUP,
     MAX_SUGGESTED_ROUNDS,
     MIN_GROUP,
     MIN_SUGGESTED_ROUNDS,
+    MINUTES_PER_PROBLEM,
     RUNNABLE_KINDS,
     AuditAction,
     JobErrorCode,
@@ -79,11 +81,12 @@ from src.rounds.utils import clamp, clean, clean_list, to_hundred
 logger = logging.getLogger(__name__)
 
 FEATURE = "round_setup"
-PROMPT_VERSION = "6"
+PROMPT_VERSION = "7"
 
 MIN_TEST_QUESTIONS = 3
 MAX_SUGGESTED_QUESTIONS = 12
 MAX_NAME_LENGTH = 120
+MAX_TITLE_LENGTH = 200
 MAX_SUGGESTED_TOPICS = 6
 MAX_TOPIC_LENGTH = 200
 MAX_LONG_TEXT = 5000
@@ -185,17 +188,25 @@ CRITERIA_RULE = """\
 RUN_LANGUAGES = [language.value for language in CodeLanguage if can_run_code(language)]
 CODE_TASK_RULE = (
     f"""\
-- `code_task`: only when people in this job write programs, and the task is one small program
-  in one file. Then `submit_as` is only `code`. For everything else it is null.
-  The program reads standard input and prints its answer. The brief says exactly what comes in
-  and what to print, so nobody has to guess, and names the special cases.
-  - `starter`: code for {", ".join(RUN_LANGUAGES)} that does not solve the task. A Java class
-    is called `Main`.
+- `code_tasks`: only when people in this job write programs, and small programs show what the
+  round checks. Then `submit_as` is only `code`. For everything else it is empty.
+  It is a list of coding problems. With `number_of_problems` in the message, write exactly so
+  many. Without it, choose the number yourself: plan about {MINUTES_PER_PROBLEM} minutes for
+  each, more for a hard one, and never more than `most_problems`. One problem that needs the
+  whole time is better than several that are too small to show anything.
+  Each problem is one small program in one file. The problems do not need each other, check
+  different things that this job needs, and get harder from the first to the last. `brief`
+  only introduces the round and says how many problems there are.
+  - `title`: a few words. `description`: the situation, exactly what comes in on standard
+    input and what to print, the limits of the input and the special cases, so nobody has to
+    guess.
+  - `starter`: code for {", ".join(RUN_LANGUAGES)} that does not solve the problem. A Java
+    class is called `Main`.
   - `sample_tests`: 2 examples that the candidate sees and can run.
-  - `hidden_tests`: 5 to 8 other inputs, also the special cases of the brief.
+  - `hidden_tests`: 5 to 8 other inputs, also the special cases of the description.
   - Work out every `output` step by step. It is exactly what a right program prints."""
     if RUN_LANGUAGES
-    else "- `code_task` is null."
+    else "- `code_tasks` is empty."
 )
 PROJECT_RULE = (
     """\
@@ -223,7 +234,10 @@ PROJECT_RULE = (
 BY_TESTS_RULE = """\
 - `by_tests` of a line in `criteria`: true when the hidden tests show it, such as whether the
   program works. False for what a person has to read or see, such as clear code or a good
-  layout. With hidden tests at least one line is true, and without them always false."""
+  layout. With hidden tests at least one line is true, and without them always false.
+- `problem` of a line: only with `code_tasks` and `by_tests` true: the number of the problem
+  whose hidden tests give the mark, from 1. Every problem has its own line, and a harder one
+  has more marks. For every other line it is null."""
 WORK_TASK_INSTRUCTIONS = f"""\
 You write one work task of a hiring process. The candidate makes something and hands it
 in. {ROUND_RULE}
@@ -256,7 +270,7 @@ with each other, and each person gets their own marks. {ROUND_RULE}
   speak, so plan at least 2 minutes for each person.
 {CRITERIA_RULE}
   Look at what one person says and how they react to others. Never at accent, how loud
-  they are or how often they speak. `by_tests` is always false.
+  they are or how often they speak. `by_tests` is always false, and `problem` is null.
 
 {campaign_tasks.FAIRNESS_RULE}"""
 REWRITE_INSTRUCTIONS = f"""\
@@ -612,7 +626,7 @@ async def write_round(job: BackgroundJob) -> None:
     elif kind == StepKind.GROUP_DISCUSSION:
         content = await _write_discussion(found)
     else:
-        content = await _write_content(found)
+        content = await _write_content(found, job.payload.get("number_of_problems"))
         if kept := _list_attachments(found.step):
             content["attachments"] = kept
 
@@ -879,12 +893,19 @@ def _clean_long(text: str) -> str:
     return text.replace("\x00", "").strip()[:MAX_LONG_TEXT]
 
 
-async def _write_content(found: RoundToWrite) -> dict[str, Any]:
+async def _write_content(
+    found: RoundToWrite, number_of_problems: int | None
+) -> dict[str, Any]:
+    """`number_of_problems` is what HR asked for. Without it, AI chooses."""
     if _is_demo():
         answer = utils.prepare_content([row.name for row in found.skills])
         return _require_content(answer, found)
     started = time.monotonic()
     message = _describe_round(found)
+    if number_of_problems:
+        message["number_of_problems"] = number_of_problems
+    else:
+        message["most_problems"] = utils.count_problems_that_fit(found.step.minutes)
     content = await _ask_content(found, message)
     problems = await _try_project(content)
     if problems and time.monotonic() - started < SECOND_TRY_BEFORE_SECONDS:
@@ -906,7 +927,7 @@ async def _ask_content(
 ) -> dict[str, Any]:
     answer = await ai_service.generate_checked(
         SuggestedWorkTask,
-        find_problems=lambda answer: _find_content_errors(answer, found),
+        find_problems=lambda answer: _find_content_errors(answer, found, message),
         instructions=WORK_TASK_INSTRUCTIONS,
         content=message,
         feature=FEATURE,
@@ -993,8 +1014,10 @@ async def check_project(job: BackgroundJob) -> None:
         await session.commit()
 
 
-def _find_content_errors(answer: SuggestedWorkTask, found: RoundToWrite) -> list[str]:
-    if problems := _find_code_errors(answer) + _find_project_errors(answer):
+def _find_content_errors(
+    answer: SuggestedWorkTask, found: RoundToWrite, message: dict[str, object]
+) -> list[str]:
+    if problems := _find_code_errors(answer, message) + _find_project_errors(answer):
         return problems
     return _find_guide_errors(answer, _check_content(answer, found.skills), found)
 
@@ -1017,21 +1040,45 @@ def _find_guide_errors(
     return problems
 
 
-def _find_code_errors(answer: SuggestedWorkTask) -> list[str]:
-    is_wanted = SubmitAs.CODE in answer.submit_as
-    if answer.code_task is None:
-        if is_wanted and RUN_LANGUAGES:
-            return ["`submit_as` has `code`, but `code_task` is null."]
+def _find_code_errors(
+    answer: SuggestedWorkTask, message: dict[str, object]
+) -> list[str]:
+    count, wanted = len(answer.code_tasks), message.get("number_of_problems")
+    if wanted is not None and count != wanted:
+        return [f"Give exactly {wanted} problems in `code_tasks`, not {count}."]
+    if not count:
+        if SubmitAs.CODE in answer.submit_as and RUN_LANGUAGES:
+            return ["`submit_as` has `code`, but `code_tasks` is empty."]
         return []
     if answer.submit_as != [SubmitAs.CODE]:
-        return ["Set `submit_as` to only `code`, or make `code_task` null."]
-    problems = [
-        f"`{name}` is empty."
-        for name in ("starter", "sample_tests", "hidden_tests")
-        if not getattr(answer.code_task, name)
-    ]
-    if not any(line.by_tests for line in answer.criteria):
-        problems.append("At least one line of `criteria` needs `by_tests` true.")
+        return ["Set `submit_as` to only `code`, or make `code_tasks` empty."]
+    problems = []
+    most = message.get("most_problems")
+    if isinstance(most, int) and count > most:
+        problems.append(f"Give at most {most} problems in `code_tasks`.")
+    marked = {line.problem for line in answer.criteria if line.by_tests}
+    for number, problem in enumerate(answer.code_tasks, start=1):
+        problems += [
+            f"Problem {number}: `{name}` is empty."
+            for name in (
+                "title",
+                "description",
+                "starter",
+                "sample_tests",
+                "hidden_tests",
+            )
+            if not getattr(problem, name)
+        ]
+        if number not in marked:
+            problems.append(
+                f"Problem {number} needs a line in `criteria` with `by_tests` true and "
+                f"`problem` {number}."
+            )
+    if any(
+        line.problem is not None and not 1 <= line.problem <= count
+        for line in answer.criteria
+    ):
+        problems.append("`problem` in `criteria` must be the number of a problem.")
     return problems
 
 
@@ -1070,6 +1117,7 @@ def _check_criteria(
             clean(item.text, MAX_SHORT_TEXT),
             item.marks,
             item.by_tests,
+            item.problem if item.by_tests else None,
         )
         for item in suggested
         if (name := clean(item.skill).casefold()) in known and clean(item.text)
@@ -1077,9 +1125,15 @@ def _check_criteria(
     if not rows:
         return []
     return [
-        {"skill_id": skill.id, "text": text, "marks": marks, "by_tests": by_tests}
-        for (skill, text, _, by_tests), marks in zip(
-            rows, to_hundred([marks for _, _, marks, _ in rows]), strict=True
+        {
+            "skill_id": skill.id,
+            "text": text,
+            "marks": marks,
+            "by_tests": by_tests,
+            "problem": problem,
+        }
+        for (skill, text, _, by_tests, problem), marks in zip(
+            rows, to_hundred([row[2] for row in rows]), strict=True
         )
     ]
 
@@ -1096,21 +1150,31 @@ def _check_content(
         values["file_types"] = []
     if SubmitAs.PROJECT not in values["submit_as"]:
         values["project"] = None
-    values["code_task"] = (
-        {
-            **answer.code_task.model_dump(exclude={"starter"}),
-            "starter": {row.language: row.code for row in answer.code_task.starter},
-        }
-        if answer.code_task and SubmitAs.CODE in values["submit_as"]
-        else None
+    values["code_tasks"] = (
+        [
+            {
+                **problem.model_dump(exclude={"starter"}),
+                "title": clean(problem.title, MAX_TITLE_LENGTH),
+                "description": _clean_long(problem.description),
+                "starter": {row.language: row.code for row in problem.starter},
+            }
+            for problem in answer.code_tasks[:MAX_CODE_PROBLEMS]
+        ]
+        if SubmitAs.CODE in values["submit_as"]
+        else []
     )
     criteria = _check_criteria(answer.criteria, skills)
     if not criteria:
         return None
-    if not any(
-        (values[name] or {}).get("hidden_tests") for name in ("code_task", "project")
-    ):
+    tests = [*values["code_tasks"], values["project"] or {}]
+    if not any(row.get("hidden_tests") for row in tests):
         criteria = [{**row, "by_tests": False} for row in criteria]
+    known = range(1, len(values["code_tasks"]) + 1)
+    # A line without a problem counts the tests of all problems
+    criteria = [
+        {**row, "problem": row["problem"] if row["problem"] in known else None}
+        for row in criteria
+    ]
     try:
         content = CONTENT.validate_python(
             {**values, "kind": StepKind.WORK_TASK, "criteria": criteria}

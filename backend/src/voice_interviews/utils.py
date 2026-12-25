@@ -99,6 +99,7 @@ def build_consent_notice(
             "any screen you choose to share.",
         )
     if mode == RecordingMode.OFF:
+        # Only a call that began before every interview was recorded
         saved.append("No sound or video is recorded.")
     people = ["The interviewers are AI, not people."]
     if has_discussion:
@@ -129,14 +130,34 @@ def build_consent_notice(
                 ],
             ),
             NoticeSection(heading="What is saved", items=saved),
+            *(
+                []
+                if mode == RecordingMode.OFF
+                else [
+                    NoticeSection(
+                        heading="The recording is required",
+                        items=[
+                            "The interview cannot take place without the recording.",
+                            (
+                                "If you do not agree, do not start. Please contact the "
+                                "company, and they will tell you what is possible."
+                            ),
+                        ],
+                    )
+                ]
+            ),
             NoticeSection(
                 heading="What is noticed",
                 items=[
-                    ("Leaving the interview page, muting, pasting, sharing your screen "
-                    "and lost connections are noted, but never the text you paste. They "
-                    "never change a mark."),
-                    ("If you share your screen, the interviewers may read what is on it "
-                    "to ask about your work. Close anything private first."),
+                    (
+                        "Leaving the interview page, muting, pasting, sharing your screen "
+                        "and lost connections are noted, but never the text you paste. They "
+                        "never change a mark."
+                    ),
+                    (
+                        "If you share your screen, the interviewers may read what is on it "
+                        "to ask about your work. Close anything private first."
+                    ),
                 ],
             ),
         ],

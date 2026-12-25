@@ -4,22 +4,30 @@ Status: implemented on `feat/interview-engine`, **not run**: no call, migration,
 
 ## One engine for everyone
 
-A voice interview is a way to do an attempt (`attempt.mode = voice`), next to the written one. People from a campaign and people added without a campaign use the same invitation, room, agent and evaluation.
+A voice interview is a way to do an attempt (`attempt.mode = voice`), next to the written one. It always belongs to an interview round of a job.
 
-| | In a campaign | Without a campaign |
-|---|---|---|
-| When | The interview time the team offered | `starts_at` and `ends_at` of the invitation |
-| Length | Minutes of the interview step | `minutes`, 5 to 90 |
-| Link | The team copies the link or the code | The same |
-| Marks | From the campaign's own rules | None; only the assessment |
+| | |
+|---|---|
+| When | The interview time the team offered |
+| Length | Minutes of the interview step, with approved extra time |
+| Start | The candidate's personal page. No link is copied by hand; the link and the code still work |
+| Recording | Camera and voice, always. Only voice for a person with approved help without camera (`camera_off`) |
+| In writing | Only a person with approved `text_only`. They get no invitation and nothing is recorded |
+
+An interview without a round cannot be made or started any more. One that had already started can still be finished, and old results stay readable.
 
 ## From invitation to result
 
-1. **Invitation.** Creates a link and a code of 6 characters. Only hashes are stored. Both are derived from the invitation's ID and `SECRET_KEY`, so people with `candidates.update` can read them again while the invitation is usable. After a change of `SECRET_KEY`, or for an invitation made before this, they cannot be shown again. A new invitation ends the earlier one.
-2. **Consent.** Nothing starts and nothing is recorded before the candidate agreed to the current notice. A setting that changes later never records more than they agreed to.
-3. **Join.** Creates the session, builds and checks the plan, uses a credit and sends one agent to the LiveKit room.
-4. **Call.** The agent claims the session and saves everything as [records](../../verviq-live-interview-contract.md).
-5. **End.** The answers are handed in and a job writes the assessment. A person decides.
+1. **Interview time.** Saving the time, one by one, in bulk or for a second try, also makes the invitation in the same transaction (`ensure_invitation`).
+   - A new time keeps the invitation and what the team changed in it. A second try gets a new one with the same choices. Another round replaces it.
+   - It copies the group discussion and the camera checks of the round. A topic that no longer exists, or a discussion that is too long, refuses the move with a clear message; in bulk only for that person.
+   - When the round leaves the topic to a choice for each person (`choose_at_plan`), no invitation is made until the team chooses the topic with `POST /applications/{id}/voice-invitation`. Until then the candidate sees `not_ready`.
+   - The link and the code of 6 characters are derived from the invitation's ID and `SECRET_KEY`; only hashes are stored.
+2. **Open.** `POST /candidate/voice-interview/open` with the session of the personal page finds the invitation and sets the interview cookie. It makes a missing one, for people whose time is older than this rule. A withdrawn one stays withdrawn until the team offers another time.
+3. **Consent.** Nothing starts and nothing is recorded before the candidate agreed to the current notice. The recording is required: without it there is no interview. Someone who agreed to an older notice, or to less than what is recorded now, is asked again.
+4. **Join.** Refused with 503 `recording_unavailable` when recording is off or has no storage, before a credit is used. Then it creates the session, builds and checks the plan, uses a credit and sends one agent to the LiveKit room.
+5. **Call.** The agent claims the session and saves everything as [records](../../verviq-live-interview-contract.md).
+6. **End.** The answers are handed in and a job writes the assessment. A person decides.
 
 A call can begin with a [group discussion with AI participants](group-discussions.md), which has [its own score](group-discussion-scores.md). The interview after it does not change.
 
@@ -48,7 +56,7 @@ Python runs the interview; the language model reads a reply and proposes. The or
 | Follow-ups | 0 or 1 for each question (`max_follow_ups`) |
 | Extra question | `extra_question_skill`. The agent makes up one question about it at the end of the section, also when other questions were about that skill. Only when at least 60 seconds of the section are left, and never at the cost of a must-ask question |
 
-Without a campaign there are no sections: one panel of three interviewers asks about the job's skills. There, the agent makes up questions only about skills that no question touched yet.
+Old interviews without a round have no sections: one panel of three interviewers asks about the job's skills.
 
 **Must-ask questions and time.** They are asked even after the time of a section is over. The agent keeps 90 seconds free for each one that waits (`must_ask_reserve_s`): with less, follow-ups and optional questions are skipped. Only the total time stops them. A must-ask question that was never asked leaves the round without a score; it is never a zero.
 
@@ -68,8 +76,15 @@ Without a campaign there are no sections: one panel of three interviewers asks a
 | Speech or model fails | Tried again, then the planned question is used |
 | Nobody joins | Marked as a no-show when the time is over |
 | Candidate's data is deleted during the call | The call and its recording stop, and the file is deleted |
-| Recording fails | The interview goes on; the recording shows as failed |
-| No recording was made | The interview goes on; the reason is saved and shown |
+| Recording cannot start | The call ends, see below |
+| Recording breaks off later | The interview goes on; what was recorded is kept and the part shows as failed |
+
+**No interview without a recording.** `stop_unrecorded` ends a live call when no part was ever recorded: the start failed, was refused for too many recordings at once, or the provider reported a failure in the first seconds.
+
+- The session becomes `failed` with `end_reason` = `recording_failed`, and the room closes. The agent also loses the ownership at its next heartbeat.
+- The attempt stays open. Joining again uses the same session, sends a new agent and tries to record again, without a second credit. As with every lost connection, this is possible for 10 minutes.
+- After 3 tries the attempt waits for the team (`needs_team`). When the team lets them continue, there are 3 more.
+- Tries are counted from the rows of `interview_recording`. A failed start is not one of the 3 parts of a recording.
 
 ## Jobs and regular work
 
@@ -111,7 +126,7 @@ Set up once:
 
 1. Put the variables of the voice section in `.env.example` into each process. `INTERNAL_SERVICE_TOKEN` must be the same in the API and the agent.
 2. In LiveKit, add the webhook `<backend>/api/v1/livekit/webhooks` with the same API key.
-3. For recordings: B2 must be configured, `RECORDING_ENABLED=true`, and FFmpeg installed for the worker (it is in the Docker image).
+3. Recording is required, so **no voice interview starts without it**: configure B2, set `RECORDING_ENABLED=true`, use a LiveKit project with Egress, and install FFmpeg for the worker (it is in the Docker image).
 4. If both `OPEN_AI_API_KEY` and `OPEN_AI_KEY` are set, `OPEN_AI_API_KEY` wins. Keep one.
 
 **The agent's disk.** `RECORDER_DIR` should be on a disk that survives a restart. LiveKit Cloud has none, so there an agent that dies while the API is also down can lose the last unsent records.

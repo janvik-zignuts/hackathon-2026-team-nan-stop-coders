@@ -1,5 +1,5 @@
 from collections.abc import Collection
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, or_, select, update
@@ -150,11 +150,26 @@ async def finish_job(session: AsyncSession, job: BackgroundJob) -> None:
 
 
 async def fail_job(
-    session: AsyncSession, job: BackgroundJob, *, code: str, can_retry: bool
+    session: AsyncSession,
+    job: BackgroundJob,
+    *,
+    code: str,
+    can_retry: bool,
+    retry_after: timedelta | None = None,
 ) -> None:
     """Queue another try after a delay, or record the final failure."""
     now = datetime.now(UTC)
-    if can_retry and job.attempts < job.max_attempts:
+    if retry_after is not None:
+        # The provider asked to wait, so this try does not count
+        await _release(
+            session,
+            job,
+            status=JobStatus.QUEUED,
+            error_code=code,
+            run_after=now + retry_after,
+            attempts=job.attempts - 1,
+        )
+    elif can_retry and job.attempts < job.max_attempts:
         delay = RETRY_DELAY * 2 ** (job.attempts - 1)
         await _release(
             session,

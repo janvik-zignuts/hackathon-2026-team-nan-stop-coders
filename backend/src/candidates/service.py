@@ -504,6 +504,8 @@ async def check_upload(
     data: UploadRequest,
 ) -> UploadCheck:
     campaign = await campaign_service.get_campaign(session, context, campaign_id)
+    if campaign.is_direct:
+        raise CandidatesNotOpenError(CandidateMessage.ADD_WITHOUT_CAMPAIGN)
     # Only checks that the job belongs to the campaign
     await campaign_job_service.choose_job(session, campaign.id, data.job_id)
     checked_rows = await _check_upload(session, campaign, data.rows)
@@ -529,6 +531,8 @@ async def confirm_upload(
     campaign = await campaign_service.get_campaign(
         session, context, campaign_id, for_update=True
     )
+    if campaign.is_direct:
+        raise CandidatesNotOpenError(CandidateMessage.ADD_WITHOUT_CAMPAIGN)
     if campaign.status != campaign_constants.CampaignStatus.PUBLISHED:
         raise CandidatesNotOpenError
     timezone = await _get_timezone(session, campaign.organisation_id)

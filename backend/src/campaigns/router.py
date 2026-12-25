@@ -26,6 +26,9 @@ from src.campaigns.schemas import (
     CampaignProgress,
     CampaignRead,
     CampaignUpdate,
+    JobAdded,
+    JobPick,
+    JobSync,
     MissingItems,
     MonitoringUpdate,
     QrCode,
@@ -58,7 +61,8 @@ NO_PERMISSION = "No permission for this action"
 NOT_FOUND = "Not found in your organisation, or not assigned to you"
 INVALID = "Validation failed. `data.errors` lists each `field` and `error`"
 CHANGED_OR_LOCKED = (
-    "Someone else saved first, the campaign is closed, or it is locked because someone "
+    "Skills, rounds and questions of a normal campaign change only in the job itself "
+    "(`POST /jobs/{job_id}/setup`). Or someone else saved first, the campaign is closed, or it is locked because someone "
     "has started. After publishing also when the setup would become incomplete: "
     "`data.missing` then lists `{step, job_id, text}`"
 )
@@ -114,9 +118,10 @@ async def list_campaigns(
     operation_id="list_campaign_templates",
     summary="List campaign templates",
     description=(
-        "Requires `campaigns.create`. The choices for a new campaign. `steps` is only an "
-        "example of its rounds: a new job starts without rounds, and AI suggests them."
+        "Do not use it any more: every campaign starts blank, so only that choice is "
+        "returned. Requires `campaigns.create`."
     ),
+    deprecated=True,
     responses=error_responses(
         {
             401: NOT_LOGGED_IN,
@@ -139,7 +144,8 @@ async def list_campaign_templates(_: CanCreate) -> ApiResponse[TemplateList]:
     summary="Create a draft campaign",
     description=(
         "Requires `campaigns.create`. The draft opens today and closes in 30 days, in the "
-        "organisation's timezone."
+        "organisation's timezone. It always starts blank: add a job, and AI suggests its "
+        "skills and rounds. The body can be empty (`{}`)."
     ),
     responses=error_responses(
         {
@@ -150,10 +156,10 @@ async def list_campaign_templates(_: CanCreate) -> ApiResponse[TemplateList]:
     ),
 )
 async def create_campaign(
-    data: CampaignCreate, context: CanCreate, session: DbSession
+    _: CampaignCreate, context: CanCreate, session: DbSession
 ) -> ApiResponse[CampaignRead]:
     try:
-        campaign = await service.create_campaign(session, context, data.template)
+        campaign = await service.create_campaign(session, context)
         return success(
             CampaignMessage.CREATED,
             await service.read_campaign(session, context, campaign),
@@ -200,20 +206,19 @@ async def get_campaign(
     summary="Save the details and jobs",
     description=(
         "Requires `campaigns.update`. Made for saving while typing: a draft accepts "
-        "incomplete values, and publishing checks them. `jobs` holds one or more jobs: send "
-        "`job_id` for a job that exists, or leave it out to create one. After publishing, "
-        "the values must be complete, and dates, openings and jobs can change until the "
-        "campaign closes. The name can change until the first application, and the details "
-        "of a job while nobody applied for it and no other campaign uses it. `setup_step` "
-        "can always be saved."
+        "incomplete values, and publishing checks them. `jobs` removes and orders the jobs "
+        "of the campaign, and sets their `openings` and `status`. It cannot add a job or "
+        "change its details. After publishing, the values must be complete, and dates, "
+        "openings and jobs can change until the campaign closes. The name can change until "
+        "the first application. `setup_step` can always be saved."
     ),
     responses=error_responses(
         {
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
             404: NOT_FOUND,
-            409: "Someone else saved first, the campaign is closed, someone has already "
-            "applied, or another campaign uses the job",
+            409: "Someone else saved first, the campaign is closed, or someone has already "
+            "applied",
             422: INVALID,
         }
     ),
@@ -225,6 +230,82 @@ async def update_campaign(
         campaign = await service.update_campaign(session, context, campaign_id, data)
         return success(
             CampaignMessage.SAVED,
+            await service.read_campaign(session, context, campaign),
+        )
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/{campaign_id}/jobs/from-opening",
+    status_code=status.HTTP_201_CREATED,
+    operation_id="add_job_from_opening",
+    summary="Pick a job for a campaign",
+    description=(
+        "Requires `campaigns.update`. Adds a job that is ready, with a copy of its skills, "
+        "rounds, questions and approvals, so nothing has to be reviewed again. When "
+        "nobody chose yet who can apply, it also fills that in from the job, still to be "
+        "approved. Changes of the job's setup do not reach the copy. Its details, such as "
+        "the title and description, are always those of the job."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: "The campaign or the job does not exist in your organisation",
+            409: "Someone else saved first, the campaign is closed, or the job is closed, "
+            "not ready, or already in the campaign",
+            422: "Validation failed, or the campaign has 20 jobs",
+        }
+    ),
+)
+async def add_job_from_opening(
+    campaign_id: IdStr, data: JobPick, context: CanUpdate, session: DbSession
+) -> ApiResponse[JobAdded]:
+    try:
+        campaign = await service.add_from_opening(session, context, campaign_id, data)
+        result = JobAdded(
+            job_id=data.job_id,
+            campaign=await service.read_campaign(session, context, campaign),
+        )
+        return success(CampaignMessage.JOB_ADDED, result, status.HTTP_201_CREATED)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/{campaign_id}/jobs/{job_id}/sync",
+    operation_id="update_job_from_opening",
+    summary="Update a job of a draft campaign from its opening",
+    description=(
+        "Requires `campaigns.update`. Replaces the skills, rounds, questions and "
+        "approvals of this job in the campaign with those the job has now. Offer it when "
+        "`setup.jobs[].can_update_from_opening` is true."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: "The campaign or the job does not exist in your organisation",
+            409: "Someone else saved first, the campaign is not a draft, someone was "
+            "already added for the job, or the job is closed or not ready",
+            422: "Validation failed, or the job is not in the campaign",
+        }
+    ),
+)
+async def update_job_from_opening(
+    campaign_id: IdStr,
+    job_id: IdStr,
+    data: JobSync,
+    context: CanUpdate,
+    session: DbSession,
+) -> ApiResponse[CampaignRead]:
+    try:
+        campaign = await service.update_from_opening(
+            session, context, campaign_id, job_id, data.updated_at
+        )
+        return success(
+            CampaignMessage.UPDATED_FROM_OPENING,
             await service.read_campaign(session, context, campaign),
         )
     except Exception as exc:
@@ -631,7 +712,8 @@ async def get_campaign_missing(
     operation_id="publish_campaign",
     summary="Publish a campaign",
     description=(
-        "Requires `campaigns.update`. Creates the public link. Every active job must be "
+        "Requires `campaigns.update`. Not for the hiring setup of one job "
+        "(`/jobs/{job_id}/setup`): finalising opens that. Creates the public link. Every active job must be "
         "finalised, and candidates must be able to take each of its rounds on Verviq. When something is missing, the answer is 409 and `data.missing` lists "
         "`{step, job_id, text}`."
     ),
@@ -664,7 +746,7 @@ async def publish_campaign(
     summary="Pause, resume or close a campaign",
     description=(
         "Requires `campaigns.update`. Resuming sends a message to people with an open step. "
-        "A closed campaign cannot open again: copy it."
+        "A closed campaign cannot open again: create a new one."
     ),
     responses=error_responses(
         {
@@ -686,39 +768,6 @@ async def change_campaign_status(
         return success(
             CampaignMessage.STATUS_CHANGED,
             await service.read_campaign(session, context, campaign),
-        )
-    except Exception as exc:
-        raise_api_error(exc)
-
-
-@router.post(
-    "/{campaign_id}/copy",
-    status_code=status.HTTP_201_CREATED,
-    operation_id="copy_campaign",
-    summary="Copy a campaign",
-    description=(
-        "Requires `campaigns.create`. Makes a draft with the same job, skills, rules, steps, "
-        "questions and reviewers, and new dates. Candidates and approvals of the setup are "
-        "not copied. Approved test questions stay approved."
-    ),
-    responses=error_responses(
-        {
-            401: NOT_LOGGED_IN,
-            403: NO_PERMISSION,
-            404: NOT_FOUND,
-            422: INVALID,
-        }
-    ),
-)
-async def copy_campaign(
-    campaign_id: IdStr, context: CanCreate, session: DbSession
-) -> ApiResponse[CampaignRead]:
-    try:
-        campaign = await service.copy_campaign(session, context, campaign_id)
-        return success(
-            CampaignMessage.COPIED,
-            await service.read_campaign(session, context, campaign),
-            status.HTTP_201_CREATED,
         )
     except Exception as exc:
         raise_api_error(exc)

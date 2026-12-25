@@ -70,6 +70,7 @@ from src.reviews.schemas import (
     WarningReviewRequest,
     WarningReviewResult,
 )
+from src.voice_interviews import service as voice_service
 
 logger = logging.getLogger(__name__)
 
@@ -201,7 +202,7 @@ async def _set_window(
     """Save the interview time and return its values for the message."""
     if window is None:
         raise InvalidFieldError("body.window", ReviewMessage.WINDOW_REQUIRED)
-    await interview_service.set_window(
+    saved = await interview_service.set_window(
         session,
         application=application,
         step=step,
@@ -210,6 +211,7 @@ async def _set_window(
         time_zone=window.time_zone,
         actor_id=context.user.id,
     )
+    await voice_service.ensure_invitation(session, application, step, saved, context)
     minutes = step.minutes
     if application.extra_time:
         minutes = math.ceil(minutes * EXTRA_TIME_FACTOR)

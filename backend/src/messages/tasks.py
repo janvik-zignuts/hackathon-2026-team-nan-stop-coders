@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -9,7 +10,10 @@ from src.candidates.models import Application
 from src.database import async_session_factory
 from src.email import service as email_service
 from src.email.config import email_settings
+from src.email.exceptions import EmailNotSentError
 from src.messages.constants import (
+    GIVE_UP_SENDING_AFTER,
+    HEADINGS,
     LINK_PLACEHOLDER,
     MessageErrorCode,
     MessageStatus,
@@ -17,6 +21,8 @@ from src.messages.constants import (
 )
 from src.messages.models import Message
 from src.messages.service import create_personal_link
+
+logger = logging.getLogger(__name__)
 
 
 async def send_message(job: BackgroundJob) -> None:
@@ -57,6 +63,7 @@ async def send_message(job: BackgroundJob) -> None:
             await session.commit()
             return
         to, subject, body, link = message.to_email, message.subject, message.body, None
+        heading = HEADINGS[MessageTemplate(message.template)]
         if LINK_PLACEHOLDER in body:
             link, _ = await create_personal_link(
                 session,
@@ -68,17 +75,35 @@ async def send_message(job: BackgroundJob) -> None:
         # The link must work before the email arrives
         await session.commit()
 
-    sent = await email_service.send_candidate_message(
-        to=to, subject=subject, body=body, link=link
-    )
+    failure: EmailNotSentError | None = None
+    try:
+        await email_service.send_candidate_message(
+            message_id=job.subject_id,
+            to=to,
+            subject=subject,
+            heading=heading,
+            body=body,
+            link=link,
+        )
+    except EmailNotSentError as exc:
+        # Only the reason: never the link or the recipient
+        logger.warning("Email not sent: %s", exc)
+        failure = exc
+        if exc.retry_after is not None:
+            if datetime.now(UTC) - job.created_at < GIVE_UP_SENDING_AFTER:
+                # The message stays queued
+                raise JobFailedError(
+                    MessageErrorCode.WAITING, retry_after=exc.retry_after
+                ) from exc
+        elif exc.can_retry and job.attempts < job.max_attempts:
+            raise JobFailedError(MessageErrorCode.NOT_SENT, can_retry=True) from exc
 
     async with async_session_factory() as session:
         message = await session.get_one(Message, job.subject_id, with_for_update=True)
-        _finish(message, MessageStatus.SENT if sent else MessageStatus.FAILED)
+        _finish(message, MessageStatus.FAILED if failure else MessageStatus.SENT)
         await session.commit()
-    if not sent:
-        # Without a retry: the email service may have accepted it before the error
-        raise JobFailedError(MessageErrorCode.NOT_SENT)
+    if failure is not None:
+        raise JobFailedError(MessageErrorCode.NOT_SENT) from failure
 
 
 def _finish(message: Message, status: MessageStatus) -> None:

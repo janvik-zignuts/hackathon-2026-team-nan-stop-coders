@@ -13,6 +13,7 @@ from src.attempts.constants import (
     EXTRA_TIME_FACTOR,
     LATE_ANSWER_ALLOWANCE,
     RECONNECT_LIMIT,
+    AttemptMode,
     AttemptState,
     SubmittedBy,
 )
@@ -89,7 +90,6 @@ from src.candidates import service as candidate_service
 from src.candidates.constants import (
     MAX_RESUME_SIZE,
     CandidateSource,
-    CandidateType,
     Stage,
 )
 from src.candidates.exceptions import ResumeNotSupportedError, ResumeTooLargeError
@@ -177,6 +177,8 @@ class CandidateFacts:
     attempts: dict[str, Attempt] = field(default_factory=dict)
     second_tries: set[str] = field(default_factory=set)
     window: InterviewWindow | None = None
+    # Attempts that are done in a call with the AI interviewers
+    calls: set[str] = field(default_factory=set)
     # Newest first
     help_requests: Sequence[HelpRequest] = ()
 
@@ -352,9 +354,9 @@ async def apply(
     )
     if not is_new:
         # Their application in this campaign, or one in progress elsewhere. The answer
-        # is the same either way, so nobody learns where this email applied. A direct
-        # application has no candidate page yet, so it gets no link
-        if application.type == CandidateType.CAMPAIGN:
+        # is the same either way, so nobody learns where this email applied. Someone who
+        # still waits for the job's setup has no candidate page yet, so gets no link
+        if application.campaign_id is not None:
             await _queue_new_link(session, application)
         await session.commit()
         return ApplyResult(status=ApplyStatus.CHECK_EMAIL, resume_saved=None), None
@@ -482,6 +484,12 @@ async def _load_facts(
             InterviewWindow.deleted_at.is_(None),
         )
     )
+    calls = await session.scalars(
+        select(VoiceSession.attempt_id).where(
+            VoiceSession.application_id == application.id,
+            VoiceSession.deleted_at.is_(None),
+        )
+    )
     help_requests = await session.scalars(
         select(HelpRequest)
         .where(
@@ -496,6 +504,7 @@ async def _load_facts(
         attempts={attempt.step_id: attempt for attempt in attempts},
         second_tries=set(second_tries),
         window=window,
+        calls=set(calls),
         help_requests=list(help_requests),
     )
 
@@ -549,12 +558,18 @@ def _find_open_step(
     return None
 
 
+def _find_running_mode(facts: CandidateFacts, attempt: Attempt) -> AttemptMode:
+    """An interview goes on where it began. `mode` can also mean dictated answers."""
+    return AttemptMode.VOICE if attempt.id in facts.calls else AttemptMode.TEXT
+
+
 def _build_next_step(
     code: NextStepCode,
     *,
     step: CampaignStep | None = None,
     attempt: Attempt | None = None,
     window: InterviewWindow | None = None,
+    interview_mode: AttemptMode | None = None,
     meeting_url: str | None = None,
 ) -> NextStep:
     heading, text, button = NEXT_STEPS[code]
@@ -570,6 +585,7 @@ def _build_next_step(
         opens_at=window.starts_at if window else None,
         closes_at=window.ends_at if window else None,
         time_zone=window.time_zone if window else None,
+        interview_mode=interview_mode,
         meeting_url=meeting_url,
         can_ask_for_time=window is not None,
         time_requested=window is not None and window.new_time_request is not None,
@@ -598,7 +614,14 @@ def _find_next_step(
         ):
             return _build_next_step(NextStepCode.INTERVIEW_STOPPED, step=step)
         return _build_next_step(
-            RUNNING_CODES[StepKind(step.kind)], step=step, attempt=attempt
+            RUNNING_CODES[StepKind(step.kind)],
+            step=step,
+            attempt=attempt,
+            interview_mode=(
+                _find_running_mode(facts, attempt)
+                if step.kind == StepKind.INTERVIEW
+                else None
+            ),
         )
 
     open_step = None if application.on_hold else _find_open_step(application, facts)
@@ -639,7 +662,14 @@ def _find_next_step(
         WindowState.OPEN: NextStepCode.INTERVIEW_OPEN,
         WindowState.PASSED: NextStepCode.INTERVIEW_TIME_PASSED,
     }[window_state(facts.window, now)]
-    return _build_next_step(code, step=open_step, window=facts.window)
+    return _build_next_step(
+        code,
+        step=open_step,
+        window=facts.window,
+        interview_mode=(
+            AttemptMode.TEXT if application.text_only else AttemptMode.VOICE
+        ),
+    )
 
 
 def _find_progress(
@@ -1275,6 +1305,7 @@ async def _remove_results(
         body="",
         link="",
         code="",
+        code_answers=None,
         project_files=None,
         deleted_at=now,
         deleted_by=actor_id,
