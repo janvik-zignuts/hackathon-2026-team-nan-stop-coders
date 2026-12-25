@@ -3,7 +3,7 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 
 from fastapi import UploadFile
-from sqlalchemy import exists, func, select, update
+from sqlalchemy import ColumnElement, and_, case, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +19,7 @@ from src.campaigns import utils as campaign_utils
 from src.campaigns.models import Campaign, CampaignReviewer
 from src.candidates.constants import (
     APPLICATION_SUBJECT,
+    FINAL_STAGES,
     MATCH_RESUME_JOB,
     MAX_RESUME_SIZE,
     RECHECK_BATCH_SIZE,
@@ -39,6 +40,7 @@ from src.candidates.exceptions import (
     ResumeNotSupportedError,
     ResumeTooLargeError,
     RulesAlreadyMetError,
+    UploadChangedError,
 )
 from src.candidates.models import Application, Candidate, Resume
 from src.candidates.schemas import (
@@ -57,6 +59,7 @@ from src.candidates.schemas import (
 )
 from src.candidates.utils import (
     CheckedRow,
+    SkillToMatch,
     check_rows,
     check_rules,
     clean_line,
@@ -153,11 +156,12 @@ async def _ensure_candidates(
     actor_id: str | None,
     *,
     sources: Mapping[str, CandidateSource],
+    candidate_type: CandidateType = CandidateType.CAMPAIGN,
 ) -> dict[str, str]:
     """Return the candidate ID for each email, and add the people who are new.
 
     `names` and `sources` have emails in small letters as keys. Someone who exists
-    already keeps their name, email, type and source.
+    already keeps their name, email, type and source. `candidate_type` is for the new.
     """
     await session.execute(
         insert(Candidate)
@@ -168,7 +172,7 @@ async def _ensure_candidates(
                     "organisation_id": organisation_id,
                     "email": email,
                     "name": name,
-                    "type": CandidateType.CAMPAIGN,
+                    "type": candidate_type,
                     "source": sources[email],
                     "created_by": actor_id,
                     "updated_by": actor_id,
@@ -190,15 +194,32 @@ async def _ensure_candidates(
     return {email: candidate_id for email, candidate_id in rows}
 
 
-async def _find_application(
-    session: AsyncSession, campaign_job_id: str, candidate_id: str
+def _in_progress() -> ColumnElement[bool]:
+    """Not selected, rejected or withdrawn. Matches `uq_application_active_candidate`."""
+    return and_(
+        Application.withdrawn_at.is_(None), Application.stage.not_in(FINAL_STAGES)
+    )
+
+
+async def _find_blocking_application(
+    session: AsyncSession, organisation_id: str, candidate_id: str, campaign_id: str
 ) -> Application | None:
+    """The application that stops this person from applying here, or None.
+
+    Their application in this campaign comes first, whatever its stage. Otherwise the
+    one they have in progress anywhere in the organisation.
+    """
+    in_this_campaign = Application.campaign_id == campaign_id
     return await session.scalar(
-        select(Application).where(
-            Application.campaign_job_id == campaign_job_id,
+        select(Application)
+        .where(
+            Application.organisation_id == organisation_id,
             Application.candidate_id == candidate_id,
             Application.deleted_at.is_(None),
+            or_(in_this_campaign, _in_progress()),
         )
+        .order_by(case((in_this_campaign, 0), else_=1))
+        .limit(1)
     )
 
 
@@ -215,7 +236,10 @@ async def add_application(
 ) -> tuple[Application, bool]:
     """Add one person for one job, or return `(existing, False)`. Does not commit.
 
-    The same person can apply for several jobs of a campaign, once for each.
+    A person applies for one job in a campaign, and has one application in progress
+    in the organisation. `existing` is the application that stops them: the one in
+    this campaign, or the one in progress elsewhere, which can be `NORMAL`. Callers
+    must not show its details to the person applying.
     Check that the campaign accepts applications before calling this.
     """
     # Waits for a change of the campaign or its rules that is being saved. Both are read
@@ -237,7 +261,9 @@ async def add_application(
         sources={email: source},
     )
     candidate_id = candidates[email]
-    existing = await _find_application(session, linked.link.id, candidate_id)
+    existing = await _find_blocking_application(
+        session, campaign.organisation_id, candidate_id, campaign.id
+    )
     if existing is not None:
         return existing, False
 
@@ -253,8 +279,10 @@ async def add_application(
         async with session.begin_nested():
             await _save_applications(session, campaign, [application], actor_id)
     except IntegrityError:
-        # The same person applied twice at the same moment
-        existing = await _find_application(session, linked.link.id, candidate_id)
+        # The same person was added twice at the same moment, here or elsewhere
+        existing = await _find_blocking_application(
+            session, campaign.organisation_id, candidate_id, campaign.id
+        )
         if existing is None:
             raise
         return existing, False
@@ -431,14 +459,16 @@ async def accept_anyway(
 
 
 async def _list_existing_emails(
-    session: AsyncSession, campaign_job_id: str, emails: Collection[str]
+    session: AsyncSession, campaign: Campaign, emails: Collection[str]
 ) -> set[str]:
+    """Emails of people already in this campaign, or in progress anywhere else."""
     rows = await session.scalars(
         select(func.lower(Candidate.email))
         .join(Application, Application.candidate_id == Candidate.id)
         .where(
-            Application.campaign_job_id == campaign_job_id,
+            Application.organisation_id == campaign.organisation_id,
             Application.deleted_at.is_(None),
+            or_(Application.campaign_id == campaign.id, _in_progress()),
             Candidate.deleted_at.is_(None),
             func.lower(Candidate.email).in_(emails),
         )
@@ -447,10 +477,10 @@ async def _list_existing_emails(
 
 
 async def _check_upload(
-    session: AsyncSession, campaign_job_id: str, rows: Sequence[UploadRow]
+    session: AsyncSession, campaign: Campaign, rows: Sequence[UploadRow]
 ) -> list[CheckedRow]:
     emails = {normalise_email(row.email) for row in rows} - {""}
-    existing = await _list_existing_emails(session, campaign_job_id, emails)
+    existing = await _list_existing_emails(session, campaign, emails)
     return check_rows(rows, existing)
 
 
@@ -471,8 +501,9 @@ async def check_upload(
     data: UploadRequest,
 ) -> UploadCheck:
     campaign = await campaign_service.get_campaign(session, context, campaign_id)
-    linked = await campaign_job_service.choose_job(session, campaign.id, data.job_id)
-    checked_rows = await _check_upload(session, linked.link.id, data.rows)
+    # Only checks that the job belongs to the campaign
+    await campaign_job_service.choose_job(session, campaign.id, data.job_id)
+    checked_rows = await _check_upload(session, campaign, data.rows)
     ready = sum(not row.problems for row in checked_rows)
     return UploadCheck(
         rows=[_row_read(row) for row in checked_rows],
@@ -504,7 +535,7 @@ async def confirm_upload(
 
     actor_id = context.user.id
     linked = await campaign_job_service.choose_job(session, campaign.id, data.job_id)
-    checked_rows = await _check_upload(session, linked.link.id, data.rows)
+    checked_rows = await _check_upload(session, campaign, data.rows)
     good = {
         row.email: (row.details, row.source)
         for row in checked_rows
@@ -529,7 +560,12 @@ async def confirm_upload(
             data_notice_accepted=False,
             actor_id=actor_id,
         )
-        await _save_applications(session, campaign, applications, actor_id)
+        try:
+            await _save_applications(session, campaign, applications, actor_id)
+        except IntegrityError as exc:
+            # The campaign is locked, so someone in the list was added elsewhere at
+            # this moment. Nothing is saved, and checking again shows who
+            raise UploadChangedError from exc
         template = message_constants.MessageTemplate.ADDED_BY_COMPANY
         for application in applications:
             await message_service.queue_message(
@@ -798,14 +834,28 @@ async def _get_resume(
     return row[0], row[1]
 
 
+async def _list_skills_to_match(
+    session: AsyncSession, application: Application
+) -> list[SkillToMatch]:
+    """The campaign's skills for its job, or the job's own without a campaign."""
+    if application.campaign_job_id is None:
+        return await campaign_job_service.list_skills_to_match(
+            session, application.organisation_id, application.job_id
+        )
+    return [
+        SkillToMatch(id=skill.id, name=skill.name, weight=skill.weight)
+        for skill in await campaign_service.list_job_skills(
+            session, application.campaign_job_id
+        )
+    ]
+
+
 async def read_resume(
     session: AsyncSession, context: AuthContext, application_id: str
 ) -> ResumeRead:
     application = await get_application(session, context, application_id)
     resume, file = await _get_resume(session, application)
-    skills = await campaign_service.list_job_skills(
-        session, application.campaign_job_id
-    )
+    skills = await _list_skills_to_match(session, application)
     saved = {item["skill_id"]: item for item in resume.match_items}
     is_ready = resume.match_status == MatchStatus.READY
     return ResumeRead(

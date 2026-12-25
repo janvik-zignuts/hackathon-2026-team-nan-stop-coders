@@ -67,4 +67,5 @@ class AuthMessage:
     SESSION_ENDED = "Your session has ended. Please log in again."
     ORIGIN_NOT_ALLOWED = "Requests from this address are not allowed."
     RESET_NOT_VALID = "This reset link is not valid any more. Please ask for a new one."
+    PASSWORD_REUSED = "Choose a password that is different from your current one."
     EMAIL_IN_USE = "This email is already in use."

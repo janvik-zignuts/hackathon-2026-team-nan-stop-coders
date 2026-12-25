@@ -56,6 +56,10 @@ class MessageErrorCode(StrEnum):
 
 
 class MessageText:
+    NO_CAMPAIGN = (
+        "This person was added without a campaign. Messages for them are not "
+        "available yet."
+    )
     LISTED = "Messages fetched successfully."
     RESEND_STARTED = "The message will be sent again."
     LINK_CREATED = "Personal link created. Share it only with this person."

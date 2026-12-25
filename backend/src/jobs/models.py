@@ -3,6 +3,7 @@ from decimal import Decimal
 from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -65,4 +66,46 @@ class Job(AuditedBase):
     )
     status: Mapped[str] = mapped_column(
         String(30), server_default=text("'draft'"), comment="draft / active / closed"
+    )
+
+
+class JobSkill(AuditedBase):
+    """A skill a job needs. Resumes of people added without a campaign match these.
+
+    A campaign has its own skills for each of its jobs, in `campaign_skill`.
+    """
+
+    __tablename__ = "job_skill"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["job_id", "organisation_id"],
+            ["job.id", "job.organisation_id"],
+            name="fk_job_skill_job_id_organisation_id",
+        ),
+        CheckConstraint(
+            "need IN ('required', 'preferred')", name="ck_job_skill_need_allowed"
+        ),
+        # Also the index for finding the skills of a job
+        Index(
+            "uq_job_skill_job_id_name",
+            "job_id",
+            text("lower(name)"),
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        {"comment": "Skills of a job, for people added without a campaign"},
+    )
+
+    organisation_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), ForeignKey("organisation.id"), comment="Owner organisation"
+    )
+    job_id: Mapped[str] = mapped_column(String(ID_LENGTH), comment="Job")
+    name: Mapped[str] = mapped_column(String(120), comment="Skill name")
+    need: Mapped[str] = mapped_column(
+        String(20),
+        server_default=text("'required'"),
+        comment="required / preferred. A required skill counts twice in the match",
+    )
+    position: Mapped[int] = mapped_column(
+        Integer, server_default=text("0"), comment="Order on screen"
     )

@@ -1,5 +1,6 @@
 """The only place that calls OpenAI."""
 
+import base64
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -9,6 +10,15 @@ from pydantic import BaseModel, ValidationError
 from src.ai.config import ai_settings
 from src.ai.constants import MAX_OUTPUT_TOKENS, TIMEOUT_SECONDS, AIErrorCode
 from src.ai.exceptions import AIError
+
+
+@dataclass
+class InputFile:
+    """A file the model reads itself, such as a scanned PDF with no text in it."""
+
+    filename: str
+    content_type: str
+    data: bytes
 
 
 @dataclass
@@ -27,15 +37,42 @@ def _get_client() -> openai.AsyncOpenAI:
     return openai.AsyncOpenAI(api_key=api_key, timeout=TIMEOUT_SECONDS, max_retries=0)
 
 
+def _build_input(content: str, file: InputFile | None) -> str | list[dict]:
+    if file is None:
+        return content
+    encoded = base64.b64encode(file.data).decode("ascii")
+    return [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "input_file",
+                    "filename": file.filename,
+                    "file_data": f"data:{file.content_type};base64,{encoded}",
+                },
+                {"type": "input_text", "text": content},
+            ],
+        }
+    ]
+
+
 async def generate[T: BaseModel](
-    output_type: type[T], *, model: str, instructions: str, content: str
+    output_type: type[T],
+    *,
+    model: str,
+    instructions: str,
+    content: str,
+    file: InputFile | None = None,
 ) -> Answer[T]:
-    """Ask for an answer in the shape of `output_type`. `output` is None if declined."""
+    """Ask for an answer in the shape of `output_type`. `output` is None if declined.
+
+    `file` is sent inline, so OpenAI keeps no copy of it.
+    """
     try:
         response = await _get_client().responses.parse(
             model=model,
             instructions=instructions,
-            input=content,
+            input=_build_input(content, file),
             text_format=output_type,
             max_output_tokens=MAX_OUTPUT_TOKENS,
             # Resumes are personal data, so OpenAI should not keep the answer

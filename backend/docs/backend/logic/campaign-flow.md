@@ -16,9 +16,9 @@
 | `candidate` | Each person in an organisation |
 | `application` | Each person and job. `campaign_job_id` says in which campaign |
 
-- `application.type` is `CAMPAIGN` with a `campaign_job_id`, or `NORMAL` without one. A check constraint keeps this true. Nothing creates `NORMAL` applications yet.
+- `application.type` is `CAMPAIGN` with a `campaign_job_id`, or `NORMAL` without one. A check constraint keeps this true. `NORMAL` applications are made by HR without a campaign: see [direct-candidates.md](direct-candidates.md).
 - `application.campaign_id` repeats the campaign of `campaign_job_id`, so lists need no extra join. One foreign key covers the campaign job, campaign, job and organisation together, so they always match.
-- A person can apply once for each job of a campaign. Links, attempts, scores and decisions belong to the application.
+- A person applies for one job in a campaign, and has **one application in progress in the organisation**, from any channel. Selected, rejected and withdrawn ones do not count, so they can apply again later. Two partial unique indexes keep this true: `uq_application_campaign_id_candidate_id` and `uq_application_active_candidate`. Links, attempts, scores and decisions belong to the application.
 - `candidate.type` and `candidate.source` are set when the person is first added, and never change after that. The application has its own `type` and `source`.
 - Skills, steps, questions and their approvals belong to a job in a campaign (`campaign_job_id`). The same job in another campaign has its own setup.
 - Who can apply, dates, monitoring and reviewers belong to the campaign and are the same for all its jobs.
@@ -43,7 +43,7 @@
 
 - The server owns the clock. The worker submits tests that ran out of time.
 - An interview pauses after 20 seconds without contact. After 10 minutes the state is `needs_team`, and a person chooses: continue (24 hours to come back), end, or a second try.
-- The plan of the organisation can limit interviews: the free plan allows 2 candidates in total. The next candidate gets `interview_limit_reached` when starting. Another try of the same candidate is free.
+- An interview needs 1 credit of the organisation, see [billing](billing.md). Without one, the candidate gets `interview_limit_reached` when starting. Another try of the same candidate is free.
 - A person on hold cannot start a step, but can finish one that is already running. The API answers `step_not_available`, so the hold stays hidden.
 - Approved extra time is 1.5 times the minutes, for steps that start later.
 

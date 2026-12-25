@@ -23,6 +23,11 @@ SOURCES = (
     "'HR_MANUAL', 'PUBLIC_LINK', 'CSV_IMPORT', 'REFERRAL', 'LINKEDIN', 'JOB_PORTAL', "
     "'ATS_IMPORT', 'OTHER'"
 )
+# Not selected, rejected, withdrawn or deleted. The same text as in migration c6a4e8d2f9b1
+ACTIVE_APPLICATION = (
+    "deleted_at IS NULL AND withdrawn_at IS NULL "
+    "AND stage NOT IN ('selected', 'rejected')"
+)
 
 
 class Candidate(AuditedBase):
@@ -64,7 +69,8 @@ class Candidate(AuditedBase):
 class Application(AuditedBase):
     """One person and one job, with the details given for it.
 
-    `CAMPAIGN`: the person applied inside a campaign. `NORMAL`: without one.
+    `CAMPAIGN`: the person applied inside a campaign. `NORMAL`: without one. A person
+    has one job in a campaign, and one application in progress in the organisation.
     """
 
     __tablename__ = "application"
@@ -100,12 +106,22 @@ class Application(AuditedBase):
             "rule_result IN ('met', 'not_met', 'unknown')",
             name="ck_application_rule_result_allowed",
         ),
+        # One job for each person in a campaign
         Index(
-            "uq_application_campaign_job_id_candidate_id",
-            "campaign_job_id",
+            "uq_application_campaign_id_candidate_id",
+            "campaign_id",
             "candidate_id",
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
+        ),
+        # One application in progress for each person, from any channel. A decision
+        # is final, so a closed application never counts again
+        Index(
+            "uq_application_active_candidate",
+            "organisation_id",
+            "candidate_id",
+            unique=True,
+            postgresql_where=text(ACTIVE_APPLICATION),
         ),
         Index("ix_application_campaign_id_stage", "campaign_id", "stage"),
         {"comment": "One person and one job, inside a campaign or without one"},

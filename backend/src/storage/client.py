@@ -90,6 +90,25 @@ async def delete(key: str) -> None:
     )
 
 
+async def create_pdf_preview_link(key: str, *, filename: str) -> str:
+    """Make a link that shows a PDF in the browser, and stops working after
+    LINK_LIFETIME. Only for PDFs: the type is fixed, so no file opens as a page."""
+    return await _run(
+        lambda client: client.generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": storage_settings.B2_BUCKET,
+                "Key": key,
+                "ResponseContentDisposition": (
+                    f"inline; filename*=UTF-8''{quote(filename, safe='')}"
+                ),
+                "ResponseContentType": "application/pdf",
+            },
+            ExpiresIn=int(LINK_LIFETIME.total_seconds()),
+        )
+    )
+
+
 async def create_link(key: str, *, filename: str, mime_type: str) -> str:
     """Make a download link that stops working after LINK_LIFETIME."""
     return await _run(
