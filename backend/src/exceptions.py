@@ -1,5 +1,6 @@
 import logging
 import uuid
+from typing import NoReturn
 
 from fastapi import Request, status
 from fastapi.exceptions import RequestValidationError
@@ -68,6 +69,6 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     )
 
 
-def raise_api_error(exc: Exception) -> None:
+def raise_api_error(exc: Exception) -> NoReturn:
     """Re-raise a caught exception so a registered handler can format the response."""
     raise exc

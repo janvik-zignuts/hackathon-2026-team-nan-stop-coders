@@ -57,3 +57,11 @@ class AuditedBase(Base):
         nullable=False,
         comment="Set by the database from deleted_at; never write to it",
     )
+
+    # The database sets created_at, and onupdate sets updated_at.
+    # The actor is None only for system actions with no logged-in user.
+    def mark_created(self, actor_id: str | None) -> None:
+        self.created_by = self.updated_by = actor_id
+
+    def mark_updated(self, actor_id: str | None) -> None:
+        self.updated_by = actor_id

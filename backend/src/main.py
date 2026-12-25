@@ -1,11 +1,14 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Response, status
+from fastapi import APIRouter, Depends, FastAPI, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from src.auth.dependencies import verify_origin
+from src.auth.exceptions import SessionEndedError, session_ended_handler
+from src.auth.router import router as auth_router
 from src.config import settings
 from src.constants import ResponseMessage
 from src.database import check_database_connection, engine
@@ -38,6 +41,7 @@ app.add_middleware(
 )
 
 app.add_exception_handler(AppError, app_error_handler)
+app.add_exception_handler(SessionEndedError, session_ended_handler)
 app.add_exception_handler(StarletteHTTPException, http_exception_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(Exception, unhandled_exception_handler)
@@ -61,6 +65,7 @@ async def health_check(response: Response) -> ApiResponse[dict]:
     )
 
 
-# Domain routers are included here under settings.API_V1_PREFIX once the first module exists, e.g.:
-# from src.auth.router import router as auth_router
-# app.include_router(auth_router, prefix=settings.API_V1_PREFIX)
+# Every domain router is included here, so all of them get the prefix and the origin check
+api_v1 = APIRouter(prefix=settings.API_V1_PREFIX, dependencies=[Depends(verify_origin)])
+api_v1.include_router(auth_router)
+app.include_router(api_v1)
