@@ -5,8 +5,8 @@ import type { Metadata } from 'next';
 import { AppProviders } from '@/providers/appProviders';
 
 export const metadata: Metadata = {
-  title: 'Next.js Starter',
-  description: 'Next.js starter',
+  title: 'Verviq AI',
+  description: 'Verviq AI',
 };
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
