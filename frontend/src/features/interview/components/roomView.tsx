@@ -3,6 +3,7 @@
 import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type RefObject } from 'react';
 
 import { ConfirmDialog } from '@/components/confirmDialog';
+import { Badge } from '@/components/ui/badge';
 import { gsap, prefersReducedMotion, useGSAP } from '@/lib/motion/gsap';
 import { cn } from '@/lib/utils';
 
@@ -69,7 +70,7 @@ export function RoomView(props: RoomViewProps) {
 
   return (
     <div ref={room} className="flex h-dvh flex-col overflow-hidden" style={side}>
-      <RoomHeader info={info} isRecording={isRecording} time={time} inert={isCovered} />
+      <RoomHeader info={info} isRecording={isRecording} time={time} limitMinutes={info.minutes} inert={isCovered} />
       {sharing?.isOn && <RoomShareBar sharing={sharing} inert={isCovered} />}
       <div
         className={cn(
@@ -89,7 +90,7 @@ export function RoomView(props: RoomViewProps) {
           <p role="status" id="room-unread" className="sr-only">
             {unread > 0 && `${unread} new ${unread === 1 ? 'message' : 'messages'} in the chat`}
           </p>
-          <div data-lenis-prevent className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+          <div data-lenis-prevent className="min-h-0 flex-1 scrollbar-slim overflow-x-hidden overflow-y-auto">
             {/* The chat lies over the free part at the side, so the colours of the room never stop short of it. */}
             <div className="@container mr-(--room-side) flex min-h-full flex-col">
               <RoomNotices notices={props.notices} />
@@ -125,14 +126,16 @@ export function RoomView(props: RoomViewProps) {
                     aria-label="Current question"
                     tabIndex={0}
                     data-lenis-prevent
-                    className="max-h-40 overflow-y-auto rounded-lg bg-background px-4 py-3 text-foreground focus-visible:outline-current motion-safe:animate-room-pop"
+                    className="flex max-h-40 scrollbar-slim flex-col gap-2 overflow-y-auto rounded-lg bg-background px-4 py-3.5 text-foreground focus-visible:outline-current motion-safe:animate-room-pop @3xl:px-5"
                   >
                     {/* No total: follow-up questions change it. */}
-                    <p className="text-sm font-bold text-muted-foreground">
-                      Question {question.number}
-                      {question.is_practical && ', practical task'}
+                    <p className="flex flex-wrap gap-2">
+                      <Badge>Question {question.number}</Badge>
+                      {question.is_practical && <Badge variant="sun">Practical task</Badge>}
                     </p>
-                    <p className="wrap-anywhere whitespace-pre-wrap @3xl:text-lg">{question.text}</p>
+                    <p className="wrap-anywhere whitespace-pre-wrap @3xl:text-lg @3xl:leading-normal">
+                      {question.text}
+                    </p>
                   </section>
                 </div>
               )}

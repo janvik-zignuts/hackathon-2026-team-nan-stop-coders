@@ -216,6 +216,7 @@ export const decisionSchema = z
     needsWindow: z.boolean(),
     reason: text(2000),
     message,
+    isProctored: z.boolean(),
     ...windowFields,
   })
   .superRefine((values, context) => {
@@ -236,7 +237,7 @@ export const bulkSchema = z
 export type BulkFormInput = z.infer<typeof bulkSchema>;
 
 export const windowSchema = z
-  .object({ ...windowFields, notify: z.boolean(), message })
+  .object({ ...windowFields, notify: z.boolean(), isProctored: z.boolean(), message })
   .superRefine((values, context) =>
     checkWindow(values, (path, text) => context.addIssue({ code: 'custom', path: [path], message: text })),
   );

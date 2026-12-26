@@ -100,9 +100,19 @@ export function RoomStage(props: RoomStageProps) {
 
       {/* The front of the table. It goes on behind the chat, so nothing is uncovered while the chat slides. */}
       <div className="relative z-10 bg-primary-hover text-primary-foreground before:absolute before:inset-y-0 before:left-full before:w-(--room-side) before:bg-primary-hover">
-        <ul className="mx-auto grid max-w-5xl pt-2 pb-3.5 text-center @3xl:pb-5 short:py-2" style={columns}>
+        <ul
+          className="mx-auto grid max-w-5xl gap-x-1 px-1 pt-1 pb-2 text-center @3xl:gap-x-3 @3xl:pb-3.5 short:py-0.5"
+          style={columns}
+        >
           {people.map(({ name, role, state }) => (
-            <li key={name} data-glide className="flex min-w-0 flex-col items-center gap-0.5 px-1.5">
+            <li
+              key={name}
+              data-glide
+              className={cn(
+                'flex min-w-0 flex-col items-center gap-0.5 rounded-lg px-1.5 py-1.5 transition-colors duration-250 motion-reduce:transition-none',
+                state === 'speaking' && 'bg-primary',
+              )}
+            >
               <strong className="max-w-full leading-[1.3] break-words @3xl:text-xl">{name}</strong>
               <span className={cn('text-sm leading-tight @3xl:text-base', isCrowded && 'sr-only @3xl:not-sr-only')}>
                 {ROLE_LABELS[role]}, AI

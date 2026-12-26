@@ -31,23 +31,21 @@ const USABLE_STATES: Invitation['state'][] = ['upcoming', 'open', 'running'];
 
 type InvitationPanelProps = {
   applicationId: string;
-  /** Set it where the page knows it. Otherwise the panel asks the API how far the person is. */
-  isCampaign?: boolean;
+  /** Set it where the page knows that the person is in an interview round. Otherwise the panel asks the API. */
+  isInInterview?: boolean;
 };
 
-/** Invites one person to the interview with AI by voice. The team hands over the link, because no email is sent. */
-export function InvitationPanel({ applicationId, isCampaign }: InvitationPanelProps) {
+/** The link of one person's interview with AI. The API makes it when the interview gets a time. */
+export function InvitationPanel({ applicationId, isInInterview }: InvitationPanelProps) {
   const id = useId();
   const invitation = useInvitation(applicationId);
   const invite = useInvite(applicationId);
   const { can } = usePermissions();
   const [isInviting, setIsInviting] = useState(false);
   const canInvite = can('candidates.update');
-  const { data: hiring, isError: isHiringUnknown } = useHiringState(applicationId, canInvite && !isCampaign);
+  const { data: hiring, isError: isHiringUnknown } = useHiringState(applicationId, canInvite && !isInInterview);
   // The API refuses a link without an interview round. When the check itself fails, let the API decide.
-  const canCreate =
-    isCampaign ||
-    (hiring ? !!hiring.campaignId && !hiring.isClosed && (hiring.isInInterview || !!invitation.data) : isHiringUnknown);
+  const canCreate = isInInterview || (hiring ? hiring.hasRounds && !hiring.isClosed : isHiringUnknown);
 
   const close = () => {
     setIsInviting(false);
@@ -57,7 +55,7 @@ export function InvitationPanel({ applicationId, isCampaign }: InvitationPanelPr
 
   return (
     <Panel aria-labelledby={id}>
-      <h2 id={id}>Voice interview</h2>
+      <h2 id={id}>Interview</h2>
       <AsyncContent
         data={invitation.data}
         error={invitation.error}
@@ -80,17 +78,13 @@ export function InvitationPanel({ applicationId, isCampaign }: InvitationPanelPr
             {canInvite && current?.state === 'running' && (
               <p className="text-muted-foreground">The invitation cannot change while the interview is going on.</p>
             )}
-            {canInvite && !current && hiring && !hiring.isClosed && (
-              <InviteNextStep applicationId={applicationId} hiring={hiring} />
+            {canInvite && !current && hiring && !hiring.hasRounds && !hiring.isClosed && (
+              <InviteNextStep hiring={hiring} />
             )}
             {canInvite && current?.state !== 'running' && (
               <div className="flex flex-wrap gap-3 empty:hidden">
                 {canCreate && (
-                  <Button
-                    type="button"
-                    variant={current || hiring ? 'outline' : 'default'}
-                    onClick={() => setIsInviting(true)}
-                  >
+                  <Button type="button" variant={current ? 'outline' : 'default'} onClick={() => setIsInviting(true)}>
                     <SendIcon aria-hidden />
                     {current ? 'Create a new link' : 'Create an interview link'}
                   </Button>
@@ -120,7 +114,7 @@ export function InvitationPanel({ applicationId, isCampaign }: InvitationPanelPr
         {invite.data ? (
           <InviteCreatedView created={invite.data} onDone={close} />
         ) : (
-          <InviteForm onSubmit={invite.mutateAsync} />
+          <InviteForm current={invitation.data} onSubmit={invite.mutateAsync} />
         )}
       </Modal>
     </Panel>
@@ -139,7 +133,7 @@ function InvitationDetails({ invitation }: { invitation: Invitation }) {
           { label: 'Closes', value: formatDateTime(ends_at, time_zone) },
           { label: 'Length', value: plural(minutes, 'minute') },
           { label: 'Recording', value: RECORDING_MODES[recording_mode] },
-          { label: 'Camera checks', value: proctoring?.is_enabled ? 'On' : 'Off' },
+          { label: 'Proctoring', value: proctoring?.is_enabled ? 'On' : 'Off' },
           ...(questions.length ? [{ label: 'Your own questions', value: questions.length }] : []),
           { label: 'Notice', value: consented_at ? `Accepted ${formatDateTime(consented_at)}` : 'Not accepted yet' },
         ]}

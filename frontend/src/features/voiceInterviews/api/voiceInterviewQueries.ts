@@ -64,14 +64,8 @@ export const voiceInterviewQueries = {
     queryOptions({
       queryKey: [...all, 'hiringState', applicationId],
       queryFn: isEnabled ? ({ signal }) => voiceInterviewsService.getHiringState(applicationId, { signal }) : skipToken,
-      // The rounds, the stage and the time change on other pages, so each visit asks again.
+      // The rounds are set up on the page of the opening, so each visit asks again.
       staleTime: 0,
-    }),
-
-  proctoringOptions: () =>
-    queryOptions({
-      queryKey: [...all, 'proctoringOptions'],
-      queryFn: ({ signal }) => voiceInterviewsService.getProctoringOptions({ signal }),
     }),
 
   /** The first try is not seen here: `useInvitation` asks again when the candidate has joined. */
@@ -107,6 +101,16 @@ export const voiceInterviewQueries = {
         if (state.data?.status === 'processing') return EVALUATION_POLL_MS;
         // It opens as soon as this person has rated, which happens in another part of the page.
         return state.data?.marks_hidden ? SLOW_POLL_MS : false;
+      },
+    }),
+
+  discussionScore: (id: string) =>
+    queryOptions({
+      queryKey: [...all, 'discussionScore', id],
+      queryFn: ({ signal }) => voiceInterviewsService.getDiscussionScore(id, { signal }),
+      refetchInterval: ({ state }) => {
+        if (state.data?.state === 'processing') return EVALUATION_POLL_MS;
+        return state.data?.marks_hidden || state.data?.state === 'waiting' ? SLOW_POLL_MS : false;
       },
     }),
 

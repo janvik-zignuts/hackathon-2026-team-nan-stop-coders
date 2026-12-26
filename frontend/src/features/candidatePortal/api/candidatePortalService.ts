@@ -17,6 +17,8 @@ export const candidatePortalService = {
   signOut: () => api.post<unknown>(CANDIDATE.LOGOUT),
   me: (options?: Options) => api.get<CandidatePage>(CANDIDATE.ME, options),
   acceptDataNotice: () => api.post<unknown>(CANDIDATE.DATA_NOTICE),
+  /** Sets the cookie of the interview page for the open round. It starts nothing and uses no credit. */
+  openCall: () => api.post<unknown>(urls.INTERVIEW.OPEN_OWN),
   requestDeletion: () => api.post<unknown>(CANDIDATE.DELETION_REQUEST),
   askForHelp: (type: HelpType, note: string) => api.post<unknown>(CANDIDATE.HELP_REQUESTS, { type, note }),
   askNewTime: (text: string) => api.post<unknown>(CANDIDATE.ASK_NEW_TIME, { text }),

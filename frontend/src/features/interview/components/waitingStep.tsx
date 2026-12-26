@@ -22,7 +22,7 @@ import type { ApiError } from '@/lib/api/errors';
 
 import { useFullScreen } from '@/lib/hooks/useScreenLock';
 
-import { formatDuration, formatMoment } from '../format';
+import { formatDuration, formatMoment, getCallWord } from '../format';
 import { isReloadRefusal } from '../refusals';
 import type { InterviewInfo, StepPosition } from '../types';
 import { useClock } from '../useClock';
@@ -41,10 +41,10 @@ const TIPS = [
   { icon: LayersIcon, text: 'Close other apps and tabs.' },
   { icon: VolumeXIcon, text: 'Put your phone on silent.' },
   { icon: UserIcon, text: 'Sit alone in a quiet room.' },
-  { icon: MaximizeIcon, text: 'Stay in full screen. If you leave it, the interview is hidden and we make a note.' },
+  { icon: MaximizeIcon, text: 'Stay in full screen. If you leave it, the call is hidden and we make a note.' },
   {
     icon: AppWindowIcon,
-    text: 'Do not open another tab or window. You get one warning. The second time, the interview ends and you cannot come back. Sharing your screen is fine.',
+    text: 'Do not open another tab or window. You get one warning. The second time, the call ends and you cannot come back. Sharing your screen is fine.',
   },
 ];
 
@@ -75,28 +75,29 @@ function getStage({ state, starts_at, ends_at, waiting_room_at }: InterviewInfo,
 
 function getText(stage: Stage, info: InterviewInfo): { title: string; text: string } {
   const startsAt = formatMoment(info.starts_at, info.time_zone);
+  const call = getCallWord(info);
   switch (stage) {
     case 'early':
       return {
         title: 'You are early. Nice',
-        text: `Your interview starts on ${startsAt}. You can close this page and come back with the same link.`,
+        text: `Your ${call} starts on ${startsAt}. You can close this page and come back with the same link.`,
       };
     case 'waiting_room':
       return {
         title: 'You are in the waiting room',
-        text: `Your interview starts on ${startsAt}. Keep this page open. The button appears by itself.`,
+        text: `Your ${call} starts on ${startsAt}. Keep this page open. The button appears by itself.`,
       };
     case 'opening':
       return { title: 'The room opens in a moment', text: 'Take a breath. The button appears by itself.' };
     case 'open':
       return {
         title: 'The room is open',
-        text: `Start any time until ${formatMoment(info.ends_at, info.time_zone)}. The time starts when the first interviewer speaks.`,
+        text: `Start any time until ${formatMoment(info.ends_at, info.time_zone)}. The time starts when the first ${call === 'interview' ? 'interviewer' : 'person'} speaks.`,
       };
     case 'running':
-      return { title: 'Your interview is waiting for you', text: 'You go on where you stopped.' };
+      return { title: `Your ${call} is waiting for you`, text: 'You go on where you stopped.' };
     case 'over':
-      return { title: 'The interview time is over', text: 'We are checking your interview.' };
+      return { title: `The time of the ${call} is over`, text: `We are checking your ${call}.` };
   }
 }
 
@@ -139,7 +140,7 @@ export function WaitingStep(props: WaitingStepProps) {
   const enterLabel = shownRefusal
     ? 'Try again'
     : stage === 'running'
-      ? 'Go back to the interview'
+      ? 'Go back to the call'
       : info.discussion
         ? 'Join the discussion'
         : 'Enter the interview room';
@@ -193,7 +194,7 @@ export function WaitingStep(props: WaitingStepProps) {
           <h2>Good to know</h2>
           <LobbyList
             items={[
-              { icon: ClockIcon, text: `The whole interview takes about ${info.minutes} minutes.` },
+              { icon: ClockIcon, text: `The whole call takes about ${info.minutes} minutes.` },
               {
                 icon: RotateCcwIcon,
                 text: 'If your connection drops, open this page again. You go on where you stopped.',
@@ -213,8 +214,8 @@ export function WaitingStep(props: WaitingStepProps) {
           stage === 'running'
             ? 'You go on where you stopped.'
             : stage === 'over'
-              ? 'The time for this interview is over.'
-              : 'The time starts when the first interviewer speaks.'
+              ? 'The time for this call is over.'
+              : `The time starts when the first ${info.interviewers.length ? 'interviewer' : 'person'} speaks.`
         }
         onBack={stage === 'over' ? undefined : props.onTestAgain}
         isBackDisabled={isJoining}
@@ -252,6 +253,7 @@ export function WaitingStep(props: WaitingStepProps) {
         )}
       </StepFooter>
       <StartDialog
+        title={`Get ready for your ${getCallWord(info)}`}
         isOpen={isAsking && canEnter}
         onOpenChange={setIsAsking}
         onStart={() => {

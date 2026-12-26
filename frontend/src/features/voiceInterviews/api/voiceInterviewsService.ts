@@ -1,8 +1,10 @@
 import { api } from '@/lib/api/client';
+import { ApiError } from '@/lib/api/errors';
 import { urls } from '@/lib/api/urls';
 
 import type {
   CreatedInvitation,
+  DiscussionScore,
   EvaluationResult,
   EventReviewInput,
   HiringState,
@@ -10,7 +12,6 @@ import type {
   Invitation,
   InvitationLinkResult,
   InvitationInput,
-  ProctoringOptions,
   Recording,
   RecordingLink,
   Transcript,
@@ -33,9 +34,6 @@ export const voiceInterviewsService = {
   getInvitationLink: (applicationId: string, options?: Options) =>
     api.get<InvitationLinkResult>(urls.VOICE_INTERVIEWS.INVITATION_LINK(applicationId), options),
 
-  getProctoringOptions: (options?: Options) =>
-    api.get<ProctoringOptions>(urls.VOICE_INTERVIEWS.PROCTORING_OPTIONS, options),
-
   /** An earlier invitation stops working. No email is sent. */
   invite: (applicationId: string, input: InvitationInput) =>
     api.post<CreatedInvitation>(urls.VOICE_INTERVIEWS.INVITATION(applicationId), input),
@@ -43,21 +41,14 @@ export const voiceInterviewsService = {
   revokeInvitation: (applicationId: string) =>
     api.post<Record<string, never>>(urls.VOICE_INTERVIEWS.REVOKE_INVITATION(applicationId)),
 
-  /** How far the person is on the way to an interview. */
+  /** Whether the person has rounds, and which opening gives them. */
   getHiringState: async (applicationId: string, options?: Options): Promise<HiringState> => {
-    const { job, campaign, setup_campaign_id, stage, is_closed } = await api.get<{
+    const { job, has_interview, is_closed } = await api.get<{
       job: { id: string } | null;
-      campaign: { id: string } | null;
-      setup_campaign_id: string | null;
-      stage: string;
+      has_interview: boolean;
       is_closed: boolean;
     }>(urls.CANDIDATES.DETAIL(applicationId), options);
-    return {
-      jobId: job?.id ?? null,
-      campaignId: campaign?.id ?? setup_campaign_id,
-      isInInterview: stage === 'interview',
-      isClosed: is_closed,
-    };
+    return { jobId: job?.id ?? null, hasRounds: has_interview, isClosed: is_closed };
   },
 
   list: async (applicationId: string, options?: Options) =>
@@ -74,6 +65,16 @@ export const voiceInterviewsService = {
 
   getEvaluation: (id: string, options?: Options) =>
     api.get<EvaluationResult>(urls.VOICE_INTERVIEWS.EVALUATION(id), options),
+
+  /** Null for a call without a group discussion. */
+  getDiscussionScore: async (id: string, options?: Options) => {
+    try {
+      return await api.get<DiscussionScore>(urls.VOICE_INTERVIEWS.DISCUSSION(id), options);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  },
 
   /** For an assessment that failed, or an interview that broke off. */
   evaluateAgain: (id: string) => api.post<EvaluationResult>(urls.VOICE_INTERVIEWS.EVALUATION(id)),

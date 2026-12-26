@@ -2,9 +2,10 @@
 
 import { Panel } from '@/components/panel';
 import { notify } from '@/lib/notify';
+import { stepLabels } from '@/lib/roundKind';
 
 import { useFinalisePosition } from '../../api/hooks/useChangeRounds';
-import { count, getErrorText, getStepLabel, getTitle, joinWords } from '../../display';
+import { count, getErrorText, getTitle, joinWords } from '../../display';
 import { readMissing } from '../../missing';
 import type { PositionRounds } from '../../types';
 import { WithRounds, type PositionStepParts } from './positionParts';
@@ -57,13 +58,13 @@ function Review({ campaign, position, setup, plan }: PositionStepParts & { plan:
           <strong>Skills:</strong> {joinWords(setup.skills.map(({ name }) => name)) || 'none yet'}
         </p>
         <ol className="flex flex-col gap-2 empty:hidden">
-          {rounds.map(({ id, name, kind, interview_setup, minutes, weight }, index) => (
+          {rounds.map(({ id, name, kind, minutes, weight }, index) => (
             <li key={id}>
               <strong className="wrap-anywhere">
                 {index + 1}. {name}
               </strong>
               <p className="text-muted-foreground">
-                {getStepLabel({ kind, interview_setup })} · {minutes} min · {weight}% of the score
+                {stepLabels[kind]} · {minutes} min · {weight}% of the score
               </p>
             </li>
           ))}

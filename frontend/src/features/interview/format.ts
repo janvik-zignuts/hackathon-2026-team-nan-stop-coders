@@ -1,6 +1,6 @@
 import type { InterviewerId } from '@/components/interviewer';
 
-import type { DiscussionStance, InterviewerRole } from './types';
+import type { DiscussionStance, InterviewerRole, InterviewInfo } from './types';
 
 export const ROLE_LABELS: Record<InterviewerRole, string> = {
   hr: 'HR interviewer',
@@ -9,6 +9,11 @@ export const ROLE_LABELS: Record<InterviewerRole, string> = {
   technical: 'Technical interviewer',
   culture: 'Culture interviewer',
 };
+
+/** A group discussion is a call of its own, without interviewers. */
+export const getCallWord = ({ interviewers }: Pick<InterviewInfo, 'interviewers'>) =>
+  interviewers.length > 0 ? 'interview' : 'discussion';
+export type CallWord = ReturnType<typeof getCallWord>;
 
 /** The side that the candidate takes in a group discussion. */
 export const STANCE_LABELS: Record<Exclude<DiscussionStance, 'free'>, string> = {

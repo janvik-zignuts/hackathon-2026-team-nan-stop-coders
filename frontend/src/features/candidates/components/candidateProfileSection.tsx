@@ -18,13 +18,21 @@ import { CandidateProfileView } from './candidateProfileView';
 
 type CandidateProfileSectionProps = {
   candidateId: string;
-  /** Invites the person. Not shown for someone who withdrew. */
+  /** While the person has no rounds: what is missing for an interview. */
   invitation?: ReactNode;
-  /** What came out of the interview. */
   interviewResults?: ReactNode;
+  /** Once the person has rounds: the next steps, and how the rounds went. */
+  hiringActions?: ReactNode;
+  hiringProgress?: ReactNode;
 };
 
-export function CandidateProfileSection({ candidateId, invitation, interviewResults }: CandidateProfileSectionProps) {
+export function CandidateProfileSection({
+  candidateId,
+  invitation,
+  interviewResults,
+  hiringActions,
+  hiringProgress,
+}: CandidateProfileSectionProps) {
   const { data, error, refetch } = useCandidate(candidateId);
   const match = useResumeMatch(candidateId, !!data?.has_resume);
   const matchAgain = useMatchAgain(candidateId);
@@ -69,8 +77,8 @@ export function CandidateProfileSection({ candidateId, invitation, interviewResu
             canEdit={can('candidates.update') && candidate.type === 'NORMAL' && !isWithdrawn(candidate)}
             isOpeningResume={resumePdf.isPending}
             onOpenResume={openResume}
-            interviewResults={interviewResults}
-            aside={!isWithdrawn(candidate) && invitation}
+            progress={candidate.has_interview ? hiringProgress : interviewResults}
+            aside={!isWithdrawn(candidate) && (candidate.has_interview ? hiringActions : invitation)}
           />
           <Modal open={!!pdfUrl} onOpenChange={() => setPdfUrl('')} title={`Resume of ${candidate.name}`} size="xl">
             <PdfViewer url={pdfUrl} title={`Resume of ${candidate.name}`} className="h-[calc(100dvh-11rem)]" />

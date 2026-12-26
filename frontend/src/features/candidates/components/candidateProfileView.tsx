@@ -38,8 +38,8 @@ type CandidateProfileViewProps = {
   canEdit: boolean;
   isOpeningResume: boolean;
   onOpenResume: () => void;
-  /** Under the details. */
-  interviewResults?: ReactNode;
+  /** Under the details: the rounds, or an interview without rounds. */
+  progress?: ReactNode;
   /** The side column, such as the invite. */
   aside: ReactNode;
 };
@@ -83,7 +83,7 @@ export function CandidateProfileView({
   canEdit,
   isOpeningResume,
   onOpenResume,
-  interviewResults,
+  progress,
   aside,
 }: CandidateProfileViewProps) {
   const { current_role, current_company, linkedin_url, portfolio_url, team_note } = candidate;
@@ -172,7 +172,7 @@ export function CandidateProfileView({
             )}
           </Panel>
 
-          {interviewResults}
+          {progress}
 
           {match?.match_status === 'ready' && !isMatching && (
             <section aria-labelledby="why-title" className="flex flex-col gap-4">

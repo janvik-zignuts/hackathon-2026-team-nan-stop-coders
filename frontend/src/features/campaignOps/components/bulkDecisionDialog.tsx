@@ -140,9 +140,9 @@ function BulkDecision({
               <>
                 <OptionCard
                   {...form.register('hasWindow')}
-                  description="Needed for everyone whose next step is the interview."
+                  description="Needed for everyone whose next step is an AI interview or a group discussion."
                 >
-                  Set an interview time
+                  Set a time for the call
                 </OptionCard>
                 {hasWindow && <WindowFields<BulkFormInput> />}
               </>

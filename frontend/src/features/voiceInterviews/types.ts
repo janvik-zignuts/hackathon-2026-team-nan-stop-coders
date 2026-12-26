@@ -22,14 +22,13 @@ export type Invitation = {
   is_no_show: boolean;
 };
 
-/** The time, the minutes and the questions come from the interview round. */
+/** The time and the minutes come from the interview round. It replaces everything, so send what should stay. */
 export type InvitationInput = {
   /** Without `settings`: they are part of the round, and the API refuses them here. */
   proctoring: { is_enabled: boolean };
+  /** Extra ones for this person. */
+  questions: InvitationQuestion[];
 };
-
-/** `can_proctor` is false when this server is not set up for camera checks. */
-export type ProctoringOptions = { can_proctor: boolean };
 
 /** Whoever has one of these can take the interview. Never store them in the browser. */
 export type InvitationLink = { url: string; code: string };
@@ -47,14 +46,22 @@ export type InvitationLinkResult = {
 /** What decides whether a person can be invited. */
 export type HiringState = {
   jobId: string | null;
-  /** Holds the person's rounds: a campaign, or the hidden one of their opening. Null while there are no rounds. */
-  campaignId: string | null;
-  isInInterview: boolean;
+  hasRounds: boolean;
   /** Selected, rejected or withdrawn. */
   isClosed: boolean;
 };
 
 export type EvaluationStatus = 'none' | 'processing' | 'ready' | 'failed';
+
+/** The score of a group discussion, with only what this page shows. */
+export type DiscussionScore = {
+  state: 'waiting' | 'processing' | 'ready' | 'insufficient_evidence' | 'failed' | 'no_consent';
+  /** An interviewer has to rate first. `score` is null then. */
+  marks_hidden: boolean;
+  topic: string;
+  /** Each score is from 1 to 5. */
+  score: { overall: number | null; competencies: { code: string; name: string; score: number }[] } | null;
+};
 
 /** One try of the interview. */
 export type VoiceInterview = {

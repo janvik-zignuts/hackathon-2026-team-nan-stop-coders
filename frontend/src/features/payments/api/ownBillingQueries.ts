@@ -1,11 +1,13 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 
 import { MAX_PAGE_SIZE } from '@/lib/pagination';
+import { OWN_BILLING_OVERVIEW_KEY } from '@/lib/platform/ownCredits';
+import { PLATFORM_KEYS } from '@/lib/platform/queryKeys';
 
 import type { Order } from '../types';
 import { ownBillingService, type PageParams } from './ownBillingService';
 
-const ROOT = ['own-billing'] as const;
+const ROOT = PLATFORM_KEYS.ownBilling;
 const POLL_MS = 5000;
 /** Two minutes. After that the email tells the owner. */
 const MAX_POLLS = 24;
@@ -17,7 +19,7 @@ export const ownBillingQueries = {
   all: () => ROOT,
   overview: () =>
     queryOptions({
-      queryKey: [...ROOT, 'overview'],
+      queryKey: OWN_BILLING_OVERVIEW_KEY,
       queryFn: ({ signal }) => ownBillingService.overview({ signal }),
     }),
   orders: (params: PageParams) =>

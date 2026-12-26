@@ -61,7 +61,7 @@ const EXPECT: Record<StepKind, string[]> = {
     'You read what is needed and hand in your result. You can change it until the time ends.',
     'Your work saves by itself. If the time ends, we submit what is saved.',
   ],
-  group_discussion: ['You discuss a topic with other candidates.'],
+  group_discussion: ['You discuss a topic with AI people. No other candidate is there.'],
 };
 
 const FULL_SCREEN = [

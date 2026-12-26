@@ -18,6 +18,7 @@ import { FieldGroup } from '@/components/ui/field';
 import { ApiError } from '@/lib/api/errors';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 import { notify } from '@/lib/notify';
+import { isCall } from '@/lib/roundKind';
 
 import { useDecideForPeople } from '../api/hooks/useDecideForPeople';
 import { countPeople, likelyNextStep } from '../display';
@@ -137,7 +138,7 @@ function DecisionForm({
 }) {
   // The server has the last word: it asks for a time when this guess is wrong.
   const [needsTime, setNeedsTime] = useState(
-    action === 'move_forward' && people.some((person) => likelyNextStep(person) === 'interview'),
+    action === 'move_forward' && people.some((person) => isCall(likelyNextStep(person))),
   );
   const form = useForm<BulkDecisionForm>({
     resolver: zodResolver(bulkDecisionSchema(needsTime)),
@@ -193,7 +194,7 @@ function DecisionForm({
             />
             {needsTime && (
               <fieldset className="flex min-w-0 animate-in flex-col gap-3 duration-200 fade-in motion-reduce:animate-none">
-                <legend className="mb-2 font-bold">When can they join the interview?</legend>
+                <legend className="mb-2 font-bold">When can they join the call?</legend>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <TextField<BulkDecisionForm> name="starts_at" label="From" type="datetime-local" required />
                   <TextField<BulkDecisionForm> name="ends_at" label="Until" type="datetime-local" required />

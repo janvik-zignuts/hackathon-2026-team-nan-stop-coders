@@ -4,8 +4,9 @@ import { useState } from 'react';
 
 import { Modal } from '@/components/modal';
 import { Button } from '@/components/ui/button';
+import { stepLabels } from '@/lib/roundKind';
 
-import { getStepLabel, getTitle, joinWords } from '../../display';
+import { getTitle, joinWords } from '../../display';
 import type { Position, PositionSetup } from '../../types';
 import { useSetupNavigation } from './setupContext';
 
@@ -33,14 +34,16 @@ export function PositionSetupView({ campaignId, position, setup }: PositionSetup
       <div className="flex flex-col gap-1">
         <p className="font-bold">Rounds</p>
         <ol className="list-decimal space-y-1 pl-5 empty:hidden">
-          {steps.map(({ id, name, kind, interview_setup, minutes, weight, skill_ids }) => (
+          {steps.map(({ id, name, kind, minutes, weight, skill_ids }) => (
             <li key={id} className="wrap-anywhere">
-              {name}: {getStepLabel({ kind, interview_setup })}, {minutes} min, {weight}% of the score
-              <span className="block text-muted-foreground">
-                Checks{' '}
-                {joinWords(setup.skills.filter((skill) => skill_ids.includes(skill.id)).map((skill) => skill.name)) ||
-                  'all skills'}
-              </span>
+              {name}: {stepLabels[kind]}, {minutes} min, {weight}% of the score
+              {kind !== 'group_discussion' && (
+                <span className="block text-muted-foreground">
+                  Checks{' '}
+                  {joinWords(setup.skills.filter((skill) => skill_ids.includes(skill.id)).map((skill) => skill.name)) ||
+                    'all skills'}
+                </span>
+              )}
             </li>
           ))}
         </ol>

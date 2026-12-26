@@ -7,7 +7,8 @@ import { AppShell } from '@/components/layout/appShell';
 import { useAuth } from '@/lib/auth/useAuth';
 import { getParentPage } from '@/lib/navigation/getParentPage';
 import { getAccountType, getRoleLabel } from '@/lib/rbac/roles';
-import { getNavItems } from '@/lib/rbac/routes';
+import { getNavItems, needsCredits } from '@/lib/rbac/routes';
+import { useCreditLock } from '@/lib/rbac/useCreditLock';
 
 import { HeaderAccount } from './headerAccount';
 import { NAV_GROUP_ICONS, NAV_ICONS } from './navIcons';
@@ -16,6 +17,7 @@ import { NAV_GROUP_ICONS, NAV_ICONS } from './navIcons';
 export function AuthenticatedShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { session } = useAuth();
+  const { lockedHref } = useCreditLock();
   if (!session) return null;
 
   const navItems = getNavItems(session);
@@ -37,6 +39,7 @@ export function AuthenticatedShell({ children }: { children: ReactNode }) {
         label,
         icon: NAV_ICONS[href],
         group: group && { label: group, icon: NAV_GROUP_ICONS[group] },
+        lock: lockedHref && needsCredits(href) ? { href: lockedHref, hint: 'Purchase credits' } : undefined,
       }))}
       currentHref={currentHref}
       parentPage={getParentPage(pathname)}
