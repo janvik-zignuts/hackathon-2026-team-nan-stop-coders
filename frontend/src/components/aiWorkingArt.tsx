@@ -18,9 +18,9 @@ const LINES = ['w-16', 'w-12', 'w-18', 'w-10', 'w-16', 'w-14'];
 /** Pieces of the text that leave the page, each in its own direction. */
 const PIECES = [
   'top-5 left-4 w-8 bg-sun [--lift-x:-70px] [--lift-y:-46px]',
-  'top-11 left-10 w-6 bg-coral [--lift-x:80px] [--lift-y:-30px] [animation-delay:0.8s]',
-  'top-18 left-4 w-7 bg-primary [--lift-x:-84px] [--lift-y:-8px] [animation-delay:1.6s]',
-  'top-8 left-9 w-8 bg-sun [--lift-x:62px] [--lift-y:-58px] [animation-delay:2.4s]',
+  'top-11 left-10 w-6 bg-coral [--lift-x:80px] [--lift-y:-30px] motion-safe:[animation-delay:0.8s]',
+  'top-18 left-4 w-7 bg-primary [--lift-x:-84px] [--lift-y:-8px] motion-safe:[animation-delay:1.6s]',
+  'top-8 left-9 w-8 bg-sun [--lift-x:62px] [--lift-y:-58px] motion-safe:[animation-delay:2.4s]',
 ];
 
 /**

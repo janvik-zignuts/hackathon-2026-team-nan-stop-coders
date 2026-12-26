@@ -1,3 +1,5 @@
+import type { WorkField } from '@/lib/workFields';
+
 export const CAMPAIGN_STATUSES = ['draft', 'published', 'paused', 'closed'] as const;
 export const PROOFS = ['know', 'explain', 'make'] as const;
 export const STEP_KINDS = ['test', 'interview', 'work_task', 'group_discussion'] as const;
@@ -60,11 +62,28 @@ export type Interviewer = {
   strictness: string;
   extra_question_skill: string;
 };
+/** One candidate discusses a topic with AI people, before the interview in the same call. */
+export type AiDiscussion = {
+  topic_source: 'fixed' | 'bank' | 'choose_at_plan';
+  topic_id: string | null;
+  topic: string;
+  brief: string;
+  /** Part of the minutes of the round. */
+  minutes: number;
+  /** Share of the score of the round, in percent. */
+  round_weight: number;
+  /** Only used when `participants` is empty. */
+  participant_count: number;
+  participants: unknown[];
+  /** Null: no moderator. Left out: the standard one. */
+  moderator?: unknown;
+};
 export type InterviewSetup = {
   interviewers: Interviewer[];
   resume_percent: number;
-  /** No screen shows these two yet. Saving sends them back as they were, because leaving them out removes them. */
-  group_discussion?: unknown;
+  /** Null: the round has none. */
+  group_discussion?: AiDiscussion | null;
+  /** No screen shows this yet. Saving sends it back as it was, because leaving it out removes it. */
   proctoring?: unknown;
 };
 
@@ -274,9 +293,21 @@ export type WorkTaskContent = {
   criteria: Criterion[];
 };
 
+/** What a group of candidates discusses. The time is `minutes` of the round. */
+export type DiscussionContent = {
+  kind: 'group_discussion';
+  topic: string;
+  background: string;
+  min_people: number;
+  max_people: number;
+  criteria: Criterion[];
+};
+
+export type RoundContent = WorkTaskContent | DiscussionContent;
+
 export type Round = HiringStep & {
   /** Only for a round without questions, once it is written. */
-  content: WorkTaskContent | { kind: 'group_discussion' } | null;
+  content: RoundContent | null;
   test_questions: { id: string }[];
   interview_questions: { id: string }[];
   problems: string[];
@@ -367,6 +398,18 @@ export type SavedPositionDetail = SavedPosition & {
 };
 
 export type SavedPositionQuery = { search: string; is_ready: true; page: number; page_size: number };
+
+/** A topic of Verviq or of the organisation itself, to copy into a group discussion. */
+export type DiscussionTopic = {
+  id: string;
+  title: string;
+  /** Background for the group. Can be empty. */
+  description: string;
+  /** Null: fits every field of work. */
+  field: WorkField | null;
+  minutes: number;
+};
+export type DiscussionTopicQuery = { search: string; page: number; page_size: number };
 
 /** `GET /jobs/{job_id}/setup`: where the skills, rounds and questions of an opening are. */
 export type OpeningSetup = {

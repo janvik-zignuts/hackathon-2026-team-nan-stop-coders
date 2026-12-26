@@ -4,6 +4,7 @@ import { useQueryStates } from 'nuqs';
 
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
+import { Note } from '@/components/note';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { notify } from '@/lib/notify';
@@ -11,16 +12,25 @@ import { notify } from '@/lib/notify';
 import { campaignsService } from '../../api/campaignsService';
 import { useApproveRound, useReopenRound } from '../../api/hooks/useChangeRounds';
 import { useFollowAllAi } from '../../api/hooks/useRounds';
-import { count, getErrorText, STEP_LABELS } from '../../display';
+import { count, getErrorText, getStepLabel } from '../../display';
 import { openingSearchParams } from '../../searchParams';
-import type { PositionRounds, Round } from '../../types';
+import type { PositionRounds, Round, StepKind } from '../../types';
 import { AiGate, AskAi, isWorking } from './askAi';
+import { DiscussionPanel } from './discussionPanel';
 import { InterviewersPanel } from './interviewersPanel';
 import { WithRounds, type PositionStepParts } from './positionParts';
 import { Hints, NotYetNote } from './roundsStep';
 import { useSetupNavigation } from './setupContext';
 import { ProblemNotice, StepFooter, StepIntro } from './setupParts';
 import { WorkTaskPanel } from './workTaskPanel';
+
+/** What AI writes for a round. */
+const CONTENT_WORDS: Record<StepKind, { first: string; again: string }> = {
+  test: { first: 'Let AI write the questions', again: 'Want new questions?' },
+  interview: { first: 'Let AI write the questions', again: 'Want new questions?' },
+  work_task: { first: 'Let AI write the task', again: 'Want another task?' },
+  group_discussion: { first: 'Let AI write the discussion', again: 'Want another discussion?' },
+};
 
 const hasContent = ({ content, test_questions, interview_questions }: Round) =>
   !!content || test_questions.length + interview_questions.length > 0;
@@ -66,7 +76,7 @@ function Content({ plan, ...parts }: PositionStepParts & { plan: PositionRounds 
 
   const round =
     rounds.find(({ id }) => id === params.round) ?? rounds.find(({ approved_at }) => !approved_at) ?? rounds[0];
-  const empty = rounds.filter((item) => item.can_run && !hasContent(item) && !isWorking(item.writing_job));
+  const empty = rounds.filter((item) => !hasContent(item) && !isWorking(item.writing_job));
   return (
     <>
       {intro}
@@ -110,8 +120,9 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
   const reopen = useReopenRound(campaign.id);
   const { id: stepId, kind, name, approved_at } = round;
   const isReady = isReadOnly || !!approved_at;
-  const isTask = kind === 'work_task' && round.can_run;
+  const isForm = kind === 'work_task' || kind === 'group_discussion';
   const isWritten = hasContent(round);
+  const discussion = round.interview_setup?.group_discussion;
 
   const goOn = () => {
     const next = plan.rounds.find((item) => item.id !== stepId && !item.approved_at);
@@ -122,7 +133,7 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
     <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-center gap-3">
         <h3 className="wrap-anywhere">{name}</h3>
-        <Badge variant="secondary">{STEP_LABELS[kind]}</Badge>
+        <Badge variant="secondary">{getStepLabel(round)}</Badge>
         <Badge variant={approved_at ? 'success' : 'warning'}>{approved_at ? 'Ready' : 'Not marked as ready'}</Badge>
         {approved_at && !isReadOnly && (
           <Button
@@ -137,8 +148,16 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
         )}
       </div>
       {!round.can_run && <NotYetNote />}
-      {!isReady && (isWritten || !round.can_run) && round.problems.length > 0 && <Hints items={round.problems} />}
+      {!isReady && isWritten && round.problems.length > 0 && <Hints items={round.problems} />}
       {round.warnings.length > 0 && <Hints items={round.warnings} />}
+      {discussion && (
+        <Note>
+          <strong>First, {discussion.minutes} minutes of group discussion:</strong>{' '}
+          {discussion.topic || 'you choose the topic for each person'}. With{' '}
+          {discussion.participants.length || discussion.participant_count} AI people. You can change it in Rounds. The
+          questions below are for the interview after it.
+        </Note>
+      )}
       {round.interview_setup && (
         <InterviewersPanel
           campaignId={campaign.id}
@@ -147,46 +166,36 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
           canEdit={!isReadOnly}
         />
       )}
-      {round.can_run && (
-        <>
-          {!isReadOnly && (
-            <AskAi
-              campaignId={campaign.id}
-              title={
-                isTask
-                  ? isWritten
-                    ? 'Want another task?'
-                    : 'Let AI write the task'
-                  : isWritten
-                    ? 'Want new questions?'
-                    : 'Let AI write the questions'
-              }
-              label={isWritten ? 'Write again with AI' : 'Write with AI'}
-              ask={(replaceEdits) => campaignsService.suggestContent(stepId, replaceEdits)}
-              isAgain={isWritten}
-              loses="The content of this round that you or your team changed is replaced. This cannot be undone."
-              job={round.writing_job}
-            >
-              {isWritten
-                ? 'It replaces the content of this round only.'
-                : 'AI writes it for the skills of this round. You check everything afterwards.'}
-            </AskAi>
-          )}
-          {isTask ? (
-            <WorkTaskPanel {...parts} round={round} onContinue={goOn} />
-          ) : (
-            slots.renderQuestions({
-              campaignId: campaign.id,
-              jobId: position.job_id,
-              stepId,
-              isLocked: setup.is_locked,
-              canEdit: !isReadOnly,
-            })
-          )}
-        </>
+      {!isReadOnly && (
+        <AskAi
+          campaignId={campaign.id}
+          title={CONTENT_WORDS[kind][isWritten ? 'again' : 'first']}
+          label={isWritten ? 'Write again with AI' : 'Write with AI'}
+          ask={(replaceEdits) => campaignsService.suggestContent(stepId, replaceEdits)}
+          isAgain={isWritten}
+          loses="The content of this round that you or your team changed is replaced. This cannot be undone."
+          job={round.writing_job}
+        >
+          {isWritten
+            ? 'It replaces the content of this round only.'
+            : 'AI writes it for the skills of this round. You check everything afterwards.'}
+        </AskAi>
       )}
-      {/* A task is a form, so it has its own footer that saves first. */}
-      {!isTask && (
+      {kind === 'work_task' ? (
+        <WorkTaskPanel {...parts} round={round} onContinue={goOn} />
+      ) : kind === 'group_discussion' ? (
+        <DiscussionPanel {...parts} round={round} onContinue={goOn} />
+      ) : (
+        slots.renderQuestions({
+          campaignId: campaign.id,
+          jobId: position.job_id,
+          stepId,
+          isLocked: setup.is_locked,
+          canEdit: !isReadOnly,
+        })
+      )}
+      {/* A form has its own footer that saves first. */}
+      {!isForm && (
         <>
           {approve.error && <ProblemNotice>{getErrorText(approve.error)}</ProblemNotice>}
           <StepFooter

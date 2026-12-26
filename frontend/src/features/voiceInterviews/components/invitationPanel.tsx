@@ -15,6 +15,7 @@ import { notify } from '@/lib/notify';
 import { plural } from '@/lib/plural';
 import { usePermissions } from '@/lib/rbac/usePermissions';
 
+import { useHiringState } from '../api/hooks/useHiringState';
 import { useInvitation } from '../api/hooks/useInvitation';
 import { useInvite } from '../api/hooks/useInvite';
 import { useRevokeInvitation } from '../api/hooks/useRevokeInvitation';
@@ -23,13 +24,14 @@ import type { Invitation } from '../types';
 import { InvitationLinkSection } from './invitationLinkSection';
 import { InviteCreatedView } from './inviteCreatedView';
 import { InviteForm } from './inviteForm';
+import { InviteNextStep } from './inviteNextStep';
 
 /** The candidate can still use the link, also to come back to an interview that goes on. */
 const USABLE_STATES: Invitation['state'][] = ['upcoming', 'open', 'running'];
 
 type InvitationPanelProps = {
   applicationId: string;
-  /** Set it where the page knows it. Otherwise the form asks the API. */
+  /** Set it where the page knows it. Otherwise the panel asks the API how far the person is. */
   isCampaign?: boolean;
 };
 
@@ -41,6 +43,11 @@ export function InvitationPanel({ applicationId, isCampaign }: InvitationPanelPr
   const { can } = usePermissions();
   const [isInviting, setIsInviting] = useState(false);
   const canInvite = can('candidates.update');
+  const { data: hiring, isError: isHiringUnknown } = useHiringState(applicationId, canInvite && !isCampaign);
+  // The API refuses a link without an interview round. When the check itself fails, let the API decide.
+  const canCreate =
+    isCampaign ||
+    (hiring ? !!hiring.campaignId && !hiring.isClosed && (hiring.isInInterview || !!invitation.data) : isHiringUnknown);
 
   const close = () => {
     setIsInviting(false);
@@ -73,12 +80,21 @@ export function InvitationPanel({ applicationId, isCampaign }: InvitationPanelPr
             {canInvite && current?.state === 'running' && (
               <p className="text-muted-foreground">The invitation cannot change while the interview is going on.</p>
             )}
+            {canInvite && !current && hiring && !hiring.isClosed && (
+              <InviteNextStep applicationId={applicationId} hiring={hiring} />
+            )}
             {canInvite && current?.state !== 'running' && (
-              <div className="flex flex-wrap gap-3">
-                <Button type="button" variant={current ? 'outline' : 'default'} onClick={() => setIsInviting(true)}>
-                  <SendIcon aria-hidden />
-                  {current ? 'Create a new link' : 'Create an interview link'}
-                </Button>
+              <div className="flex flex-wrap gap-3 empty:hidden">
+                {canCreate && (
+                  <Button
+                    type="button"
+                    variant={current || hiring ? 'outline' : 'default'}
+                    onClick={() => setIsInviting(true)}
+                  >
+                    <SendIcon aria-hidden />
+                    {current ? 'Create a new link' : 'Create an interview link'}
+                  </Button>
+                )}
                 {(current?.state === 'upcoming' || current?.state === 'open') && (
                   <WithdrawButton applicationId={applicationId} />
                 )}
@@ -104,7 +120,7 @@ export function InvitationPanel({ applicationId, isCampaign }: InvitationPanelPr
         {invite.data ? (
           <InviteCreatedView created={invite.data} onDone={close} />
         ) : (
-          <InviteForm applicationId={applicationId} isCampaign={isCampaign} onSubmit={invite.mutateAsync} />
+          <InviteForm onSubmit={invite.mutateAsync} />
         )}
       </Modal>
     </Panel>

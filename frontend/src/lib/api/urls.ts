@@ -23,6 +23,10 @@ export const urls = {
   FILES: {
     UPLOAD: '/files',
   },
+  /** The topics that an organisation can use: its own and those of Verviq. */
+  DISCUSSION_TOPICS: {
+    LIST: '/discussion-topics',
+  },
   /** Shown to users as "Candidates". Covers both direct ("NORMAL") and campaign candidates. */
   CANDIDATES: {
     LIST: '/candidates',

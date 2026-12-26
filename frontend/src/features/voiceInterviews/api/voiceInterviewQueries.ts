@@ -60,13 +60,11 @@ export const voiceInterviewQueries = {
       staleTime: ({ state }) => (state.data?.link ? Infinity : 0),
     }),
 
-  inviteContext: (applicationId: string, isEnabled: boolean) =>
+  hiringState: (applicationId: string, isEnabled: boolean) =>
     queryOptions({
-      queryKey: [...all, 'inviteContext', applicationId],
-      queryFn: isEnabled
-        ? ({ signal }) => voiceInterviewsService.getInviteContext(applicationId, { signal })
-        : skipToken,
-      // The skills can have changed on the page of the opening, so each opening of the pop-up asks again.
+      queryKey: [...all, 'hiringState', applicationId],
+      queryFn: isEnabled ? ({ signal }) => voiceInterviewsService.getHiringState(applicationId, { signal }) : skipToken,
+      // The rounds, the stage and the time change on other pages, so each visit asks again.
       staleTime: 0,
     }),
 

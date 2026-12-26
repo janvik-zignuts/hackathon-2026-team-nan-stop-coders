@@ -22,16 +22,9 @@ export type Invitation = {
   is_no_show: boolean;
 };
 
-/**
- * In a campaign, the times and the minutes come from the campaign and must be left out.
- * The form does not ask about recording or own questions, so the API uses its defaults: voice only, and none.
- */
+/** The time, the minutes and the questions come from the interview round. */
 export type InvitationInput = {
-  starts_at?: string;
-  ends_at?: string;
-  time_zone?: string;
-  minutes?: number;
-  /** Without `settings`: a campaign refuses them, and otherwise the standard ones apply. */
+  /** Without `settings`: they are part of the round, and the API refuses them here. */
   proctoring: { is_enabled: boolean };
 };
 
@@ -51,14 +44,14 @@ export type InvitationLinkResult = {
   unavailable_reason: 'none' | 'closed' | 'not_recoverable' | null;
 };
 
-/** What the invite form needs to know about a person. */
-export type InviteContext = {
-  isCampaign: boolean;
-  job: { id: string; name: string } | null;
-  /** Of the job. The interviewers ask about these. Empty for a campaign, which has its own. */
-  skills: string[];
-  /** The person's own, to choose from when the job has none. */
-  candidateSkills: string[];
+/** What decides whether a person can be invited. */
+export type HiringState = {
+  jobId: string | null;
+  /** Holds the person's rounds: a campaign, or the hidden one of their opening. Null while there are no rounds. */
+  campaignId: string | null;
+  isInInterview: boolean;
+  /** Selected, rejected or withdrawn. */
+  isClosed: boolean;
 };
 
 export type EvaluationStatus = 'none' | 'processing' | 'ready' | 'failed';

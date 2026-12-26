@@ -5,11 +5,11 @@ import type {
   CreatedInvitation,
   EvaluationResult,
   EventReviewInput,
+  HiringState,
   InterviewEvent,
   Invitation,
   InvitationLinkResult,
   InvitationInput,
-  InviteContext,
   ProctoringOptions,
   Recording,
   RecordingLink,
@@ -18,9 +18,6 @@ import type {
 } from '../types';
 
 type Options = { signal?: AbortSignal };
-
-const listJobSkills = async (jobId: string, options?: Options) =>
-  (await api.get<{ skills: { name: string; need: string }[] }>(urls.JOBS.DETAIL(jobId), options)).skills;
 
 export const voiceInterviewsService = {
   /** Null when nobody invited this person yet. It never holds the link or the code. */
@@ -46,27 +43,21 @@ export const voiceInterviewsService = {
   revokeInvitation: (applicationId: string) =>
     api.post<Record<string, never>>(urls.VOICE_INTERVIEWS.REVOKE_INVITATION(applicationId)),
 
-  /** Whether the person is in a campaign, and otherwise the skills of their job. */
-  getInviteContext: async (applicationId: string, options?: Options): Promise<InviteContext> => {
-    const { job, campaign, skills } = await api.get<{
-      job: InviteContext['job'];
+  /** How far the person is on the way to an interview. */
+  getHiringState: async (applicationId: string, options?: Options): Promise<HiringState> => {
+    const { job, campaign, setup_campaign_id, stage, is_closed } = await api.get<{
+      job: { id: string } | null;
       campaign: { id: string } | null;
-      skills: { name: string }[];
+      setup_campaign_id: string | null;
+      stage: string;
+      is_closed: boolean;
     }>(urls.CANDIDATES.DETAIL(applicationId), options);
-    const candidateSkills = skills.map(({ name }) => name);
-    if (campaign || !job) return { isCampaign: !!campaign, job, skills: [], candidateSkills };
-    const saved = await listJobSkills(job.id, options);
-    return { isCampaign: false, job, skills: saved.map(({ name }) => name), candidateSkills };
-  },
-
-  /** The API replaces the whole list, so what is there now is read first and kept. */
-  addJobSkills: async (jobId: string, names: readonly string[]) => {
-    const saved = await listJobSkills(jobId);
-    const known = new Set(saved.map(({ name }) => name.toLowerCase()));
-    const added = names.filter((name) => !known.has(name.toLowerCase())).map((name) => ({ name, need: 'required' }));
-    await api.patch(urls.JOBS.UPDATE(jobId), {
-      skills: [...saved.map(({ name, need }) => ({ name, need })), ...added],
-    });
+    return {
+      jobId: job?.id ?? null,
+      campaignId: campaign?.id ?? setup_campaign_id,
+      isInInterview: stage === 'interview',
+      isClosed: is_closed,
+    };
   },
 
   list: async (applicationId: string, options?: Options) =>

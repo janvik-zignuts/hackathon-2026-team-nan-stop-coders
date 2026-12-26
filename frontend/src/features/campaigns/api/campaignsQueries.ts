@@ -3,7 +3,7 @@ import { keepPreviousData, queryOptions, skipToken } from '@tanstack/react-query
 import { followJob } from '@/lib/api/followJob';
 import { CAMPAIGN_KEYS } from '@/lib/campaigns/keys';
 
-import type { CampaignListQuery, SavedPositionQuery } from '../types';
+import type { CampaignListQuery, DiscussionTopicQuery, SavedPositionQuery } from '../types';
 import { campaignsService } from './campaignsService';
 
 // What belongs to one campaign sits under its detail key, so a change of the questions refreshes it too.
@@ -53,6 +53,12 @@ export const campaignQueries = {
       queryFn: ({ signal }) => campaignsService.savedPositions(query, { signal }),
       placeholderData: keepPreviousData,
       staleTime: 0, // openings change in another tab, so coming back must load them again
+    }),
+  discussionTopics: (query: DiscussionTopicQuery) =>
+    queryOptions({
+      queryKey: ['discussion-topics', 'for-round', query],
+      queryFn: ({ signal }) => campaignsService.discussionTopics(query, { signal }),
+      placeholderData: keepPreviousData,
     }),
   savedPosition: (id: string) =>
     queryOptions({

@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { FormProvider, useController, useFieldArray, useFormContext, useFormState, useWatch } from 'react-hook-form';
 
 import { ConfirmDialog } from '@/components/confirmDialog';
@@ -22,8 +22,13 @@ import { useApprovePart } from '../../api/hooks/useApprovePart';
 import { useSaveSteps } from '../../api/hooks/useSaveSteps';
 import { joinWords, RUNNABLE_KINDS, STEP_ABOUT, STEP_LABELS, toOpeningWords } from '../../display';
 import {
+  addDiscussionSkills,
   FULL_SHARE,
+  getDiscussionRoundMinutes,
+  MAX_AI_BACKGROUND,
+  MAX_AI_TOPIC,
   MAX_ROUNDS,
+  NEW_AI_DISCUSSION,
   roundsSchema,
   splitEvenly,
   toRoundsInput,
@@ -31,7 +36,8 @@ import {
   type RoundsInput,
   type RoundsOutput,
 } from '../../schema';
-import type { PositionRounds, Skill, StepKind } from '../../types';
+import { STEP_KINDS, type PositionRounds, type Round, type Skill, type StepKind } from '../../types';
+import { AiDiscussionFields } from './aiDiscussionFields';
 import { AiGate, AskAi } from './askAi';
 import { WithRounds, type PositionStepParts } from './positionParts';
 import { showSaveProblem } from './saveProblem';
@@ -41,10 +47,11 @@ import { ShareTotal } from './shareTotal';
 import { useSectionForm } from './useSectionForm';
 
 const resolver = zodResolver(roundsSchema);
-const ADD_LABELS: Partial<Record<StepKind, string>> = {
+const ADD_LABELS: Record<StepKind, string> = {
   test: 'Add an online test',
   interview: 'Add an AI interview',
   work_task: 'Add a work task',
+  group_discussion: 'Add a group discussion',
 };
 
 export function RoundsStep(parts: PositionStepParts) {
@@ -65,6 +72,7 @@ function findBlockedReason(rounds: RoundsOutput['rounds'], skills: readonly Skil
   // One round always counts for everything.
   if (rounds.length > 1 && total !== FULL_SHARE) return `The shares add up to ${total}%. Make them ${FULL_SHARE}%.`;
   const without = rounds.find(({ skill_ids }) => !skill_ids.length);
+  if (without?.kind === 'group_discussion') return `Change "${without.name}" to a discussion with AI people first.`;
   if (without) return `Choose at least one skill for "${without.name}".`;
   const missing = skills.find(
     ({ id, need }) => need === 'required' && !rounds.some(({ skill_ids }) => skill_ids.includes(id)),
@@ -88,14 +96,19 @@ function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionSte
 
   const save = (markReady: boolean) =>
     form.handleSubmit(async (values) => {
-      const problem = findBlockedReason(values.rounds, setup.skills);
+      const rounds = addDiscussionSkills(values.rounds, setup.skills);
+      const problem = findBlockedReason(rounds, setup.skills);
       if (problem) {
         form.setError('root.server', { type: 'server', message: `Not saved. ${problem}` });
         return;
       }
       try {
         if (isDirty) {
-          const saved = await saveSteps.mutateAsync({ jobId, steps: toRoundsPayload(values) });
+          const saved = await saveSteps.mutateAsync({
+            jobId,
+            steps: toRoundsPayload({ rounds }),
+            discussions: rounds.map(({ discussion }) => discussion),
+          });
           const steps = saved.jobs.find((job) => job.job_id === jobId)?.steps ?? [];
           form.reset(toRoundsInput(steps, setup.skills));
         }
@@ -161,7 +174,7 @@ function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionSte
         >
           <fieldset disabled={isReadOnly} className="min-w-0">
             <FormFields>
-              <RoundRows skills={setup.skills} isReadOnly={isReadOnly} />
+              <RoundRows skills={setup.skills} saved={plan.rounds} isReadOnly={isReadOnly} />
               <div className="mt-4 empty:hidden">
                 <FormError />
               </div>
@@ -194,16 +207,19 @@ export function Hints({ items }: { items: readonly string[] }) {
 export function NotYetNote() {
   return (
     <p className="rounded-lg bg-warning px-3.5 py-2.5 text-warning-foreground">
-      Candidates cannot take this kind of round yet, so the opening cannot be finalised with it. Remove the round to go
-      on.
+      This round is for several candidates with each other, and they cannot take it yet. The opening cannot be finalised
+      with it. Change it in Rounds to a discussion with AI people, or remove it.
     </p>
   );
 }
 
-function RoundRows({ skills, isReadOnly }: { skills: Skill[]; isReadOnly: boolean }) {
+type RoundRowsProps = { skills: Skill[]; saved: readonly Round[]; isReadOnly: boolean };
+
+function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
   const { control, setValue } = useFormContext<RoundsInput>();
-  const { fields, append, remove, move } = useFieldArray({ control, name: 'rounds' });
+  const { fields, append, remove, move, update } = useFieldArray({ control, name: 'rounds' });
   const rounds = useWatch<RoundsInput, 'rounds'>({ name: 'rounds' });
+  const withSkills = addDiscussionSkills(rounds, skills);
   const { errors } = useFormState<RoundsInput>();
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
@@ -219,9 +235,12 @@ function RoundRows({ skills, isReadOnly }: { skills: Skill[]; isReadOnly: boolea
     if (fields.length === 2) setValue('rounds.0.weight', String(FULL_SHARE), { shouldDirty: true });
   };
   const addRound = (kind: StepKind) => {
+    const isDiscussion = kind === 'group_discussion';
     append({
       round_id: '',
-      kind,
+      // The API runs a discussion with AI people as the first part of an interview. Its own kind is for several
+      // candidates with each other, which nobody can take yet.
+      kind: isDiscussion ? 'interview' : kind,
       name: STEP_LABELS[kind],
       reason: '',
       skill_ids: [],
@@ -229,8 +248,26 @@ function RoundRows({ skills, isReadOnly }: { skills: Skill[]; isReadOnly: boolea
       minutes: '20',
       weight: fields.length ? '0' : String(FULL_SHARE),
       pass_mark: '50',
+      discussion: isDiscussion ? NEW_AI_DISCUSSION : null,
     });
     setOpenIndex(fields.length);
+  };
+  /** Keeps the topic and the background. The group size and the scoring guide have no use with AI people. */
+  const changeToAi = (index: number) => {
+    const round = rounds[index];
+    if (!round) return;
+    const content = saved.find(({ id }) => id === round.round_id)?.content;
+    const old = content?.kind === 'group_discussion' ? content : null;
+    update(index, {
+      ...round,
+      kind: 'interview',
+      discussion: {
+        ...NEW_AI_DISCUSSION,
+        topic: old?.topic.slice(0, MAX_AI_TOPIC) ?? '',
+        brief: old?.background.slice(0, MAX_AI_BACKGROUND) ?? '',
+      },
+    });
+    setOpenIndex(index);
   };
   const moveRound = (from: number, to: number) => {
     move(from, to);
@@ -248,8 +285,10 @@ function RoundRows({ skills, isReadOnly }: { skills: Skill[]; isReadOnly: boolea
           const round = rounds[index] ?? field;
           const canRun = RUNNABLE_KINDS.includes(field.kind);
           // A field with a mistake must not stay hidden.
-          const isOpen = openIndex === index || !!errors.rounds?.[index];
-          const names = skills.filter(({ id }) => round.skill_ids.includes(id)).map(({ name }) => name);
+          const isOpen = canRun && (openIndex === index || !!errors.rounds?.[index]);
+          const { skill_ids } = withSkills[index] ?? round;
+          const names = skills.filter(({ id }) => skill_ids.includes(id)).map(({ name }) => name);
+          const { discussion } = round;
           return (
             <li key={field.id}>
               <Panel as="div">
@@ -259,13 +298,20 @@ function RoundRows({ skills, isReadOnly }: { skills: Skill[]; isReadOnly: boolea
                       <h3 className="wrap-anywhere">
                         {index + 1}. {round.name || 'New round'}
                       </h3>
-                      <Badge variant="secondary">{STEP_LABELS[field.kind]}</Badge>
+                      <Badge variant="secondary">{STEP_LABELS[discussion ? 'group_discussion' : field.kind]}</Badge>
                     </div>
                     <p className="tabular-nums">
-                      {round.minutes} min · {round.weight}% of the score
+                      {discussion ? getDiscussionRoundMinutes(discussion) : round.minutes} min · {round.weight}% of the
+                      score
                     </p>
                     <p className="wrap-anywhere text-muted-foreground">
-                      {names.length ? `Checks ${joinWords(names)}` : 'Choose the skills that it checks'}
+                      {!canRun
+                        ? 'Several candidates with each other'
+                        : discussion
+                          ? `${discussion.topic || 'Choose a topic'} · ${discussion.people} AI people`
+                          : names.length
+                            ? `Checks ${joinWords(names)}`
+                            : 'Choose the skills that it checks'}
                     </p>
                   </div>
                   {!isReadOnly && (
@@ -299,7 +345,6 @@ function RoundRows({ skills, isReadOnly }: { skills: Skill[]; isReadOnly: boolea
                       >
                         <Trash2Icon aria-hidden />
                       </Button>
-                      {/* The other kinds stay as they are. */}
                       {canRun && (
                         <Button
                           type="button"
@@ -315,8 +360,22 @@ function RoundRows({ skills, isReadOnly }: { skills: Skill[]; isReadOnly: boolea
                   )}
                 </div>
                 {!canRun && <NotYetNote />}
+                {!canRun && !isReadOnly && (
+                  <Button type="button" className="self-start" onClick={() => changeToAi(index)}>
+                    Use AI people instead
+                  </Button>
+                )}
                 {isOpen && (
-                  <RoundFields index={index} skills={skills} hasShare={fields.length > 1} reason={field.reason} />
+                  <RoundFields index={index} skills={skills} hasShare={fields.length > 1} reason={field.reason}>
+                    {discussion && (
+                      <AiDiscussionFields
+                        index={index}
+                        hasShare={fields.length > 1}
+                        interviewMinutes={discussion.interview_minutes}
+                        skillNames={names}
+                      />
+                    )}
+                  </RoundFields>
                 )}
               </Panel>
             </li>
@@ -326,7 +385,7 @@ function RoundRows({ skills, isReadOnly }: { skills: Skill[]; isReadOnly: boolea
       <FieldError errors={[errors.rounds?.root ?? (Array.isArray(errors.rounds) ? undefined : errors.rounds)]} />
       {!isReadOnly && fields.length < MAX_ROUNDS && (
         <div className="flex flex-wrap gap-3">
-          {RUNNABLE_KINDS.map((kind) => (
+          {STEP_KINDS.map((kind) => (
             <Button key={kind} type="button" variant="outline" title={STEP_ABOUT[kind]} onClick={() => addRound(kind)}>
               <PlusIcon aria-hidden />
               {ADD_LABELS[kind]}
@@ -349,10 +408,16 @@ function RoundRows({ skills, isReadOnly }: { skills: Skill[]; isReadOnly: boolea
   );
 }
 
-type RoundFieldsProps = { index: number; skills: Skill[]; hasShare: boolean; reason: string };
+type RoundFieldsProps = {
+  index: number;
+  skills: Skill[];
+  hasShare: boolean;
+  reason: string;
+  /** Shown instead of the skills, times and topics. */
+  children?: ReactNode;
+};
 
-function RoundFields({ index, skills, hasShare, reason }: RoundFieldsProps) {
-  const { field } = useController<RoundsInput, `rounds.${number}.skill_ids`>({ name: `rounds.${index}.skill_ids` });
+function RoundFields({ index, reason, children, ...props }: RoundFieldsProps) {
   return (
     <div className="flex animate-in flex-col gap-4 border-t pt-4 duration-200 fade-in motion-reduce:animate-none">
       {reason && <p className="text-muted-foreground">Why AI suggests it: {reason}</p>}
@@ -363,6 +428,15 @@ function RoundFields({ index, skills, hasShare, reason }: RoundFieldsProps) {
         maxLength={120}
         required
       />
+      {children || <SkillRoundFields index={index} {...props} />}
+    </div>
+  );
+}
+
+function SkillRoundFields({ index, skills, hasShare }: Pick<RoundFieldsProps, 'index' | 'skills' | 'hasShare'>) {
+  const { field } = useController<RoundsInput, `rounds.${number}.skill_ids`>({ name: `rounds.${index}.skill_ids` });
+  return (
+    <>
       <FieldSet>
         <FieldLegend>Skills that it checks</FieldLegend>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -412,6 +486,6 @@ function RoundFields({ index, skills, hasShare, reason }: RoundFieldsProps) {
         placeholder="Pricing, discounts"
         description="Press Enter after each one."
       />
-    </div>
+    </>
   );
 }

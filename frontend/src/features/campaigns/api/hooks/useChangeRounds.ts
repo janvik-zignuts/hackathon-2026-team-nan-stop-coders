@@ -1,10 +1,16 @@
-import type { InterviewSetup } from '../../types';
+import type { InterviewSetup, RoundContent } from '../../types';
 import { useRoundsMutation } from '../campaignCache';
 import { campaignsService } from '../campaignsService';
 
 export const useSaveInterviewers = (id: string) =>
   useRoundsMutation(id, ({ stepId, setup }: { stepId: string; setup: InterviewSetup }, updated_at) =>
     campaignsService.saveInterviewers(stepId, { ...setup, updated_at }),
+  );
+
+/** The content of a round without questions. */
+export const useSaveContent = (id: string, stepId: string) =>
+  useRoundsMutation(id, (content: RoundContent, updated_at) =>
+    campaignsService.saveContent(stepId, { content, updated_at }),
   );
 
 export const useApproveRound = (id: string) =>

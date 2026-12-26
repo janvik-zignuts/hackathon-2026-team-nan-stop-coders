@@ -1,14 +1,13 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { FileTextIcon, PlusIcon, Trash2Icon } from 'lucide-react';
+import { FileTextIcon } from 'lucide-react';
 import { useState } from 'react';
-import { FormProvider, useController, useFieldArray, useFormContext, useFormState, useWatch } from 'react-hook-form';
+import { FormProvider, useController, useFormContext, useFormState, useWatch } from 'react-hook-form';
 
 import { FileDrop } from '@/components/fileDrop';
 import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
-import { SelectField } from '@/components/form/selectField';
 import { TextAreaField } from '@/components/form/textAreaField';
 import { TextField } from '@/components/form/textField';
 import { Note } from '@/components/note';
@@ -19,33 +18,24 @@ import { FieldError, FieldLegend, FieldSet } from '@/components/ui/field';
 
 import { useAskAi } from '../../api/campaignCache';
 import { campaignsService } from '../../api/campaignsService';
-import { useApproveRound } from '../../api/hooks/useChangeRounds';
-import { useSaveWorkTask, useUploadTaskFile } from '../../api/hooks/useWorkTask';
+import { useApproveRound, useSaveContent } from '../../api/hooks/useChangeRounds';
+import { useUploadTaskFile } from '../../api/hooks/useUploadTaskFile';
 import { count, FILE_TYPE_LABELS, getErrorText, KIT_LABELS, SUBMIT_DISPLAY } from '../../display';
 import {
   FULL_SHARE,
   MAX_BRIEF,
-  MAX_CRITERIA,
   MAX_TASK_FILES,
   toWorkTaskContent,
   toWorkTaskInput,
   workTaskSchema,
   type WorkTaskInput,
 } from '../../schema';
-import {
-  FILE_TYPES,
-  SUBMIT_WAYS,
-  type AiJob,
-  type CodeProblem,
-  type ProjectContent,
-  type Round,
-  type Skill,
-} from '../../types';
+import { FILE_TYPES, SUBMIT_WAYS, type AiJob, type CodeProblem, type ProjectContent, type Round } from '../../types';
 import { isWorking } from './askAi';
 import type { PositionStepParts } from './positionParts';
 import { showSaveProblem } from './saveProblem';
+import { ScoringGuide } from './scoringGuide';
 import { OutdatedNotice, ProblemNotice, StepFooter } from './setupParts';
-import { ShareTotal } from './shareTotal';
 import { useSectionForm } from './useSectionForm';
 
 const resolver = zodResolver(workTaskSchema);
@@ -63,7 +53,7 @@ type WorkTaskPanelProps = PositionStepParts & {
 export function WorkTaskPanel({ campaign, setup, isReadOnly, round, onContinue }: WorkTaskPanelProps) {
   const { id: stepId, approved_at } = round;
   const saved = round.content?.kind === 'work_task' ? round.content : null;
-  const saveTask = useSaveWorkTask(campaign.id, stepId);
+  const saveTask = useSaveContent(campaign.id, stepId);
   const approve = useApproveRound(campaign.id);
   // Only the skills of this round, which are the ones it is scored on.
   const skills = setup.skills.filter(({ id }) => round.skill_ids.includes(id));
@@ -340,97 +330,5 @@ function ProjectSummary({ campaignId, stepId, project, job, canCheck }: ProjectS
       )}
       {check.error && <ProblemNotice>{getErrorText(check.error)}</ProblemNotice>}
     </Panel>
-  );
-}
-
-function ScoringGuide({ skills, hasTests, isReadOnly }: { skills: Skill[]; hasTests: boolean; isReadOnly: boolean }) {
-  const { control, register } = useFormContext<WorkTaskInput>();
-  const { fields, append, remove } = useFieldArray({ control, name: 'criteria' });
-  const lines = useWatch<WorkTaskInput, 'criteria'>({ name: 'criteria' });
-  const options = skills.map(({ id, name }) => ({ value: id, label: name }));
-
-  return (
-    <section aria-label="Scoring guide" className="flex flex-col gap-3">
-      <div>
-        <h4 className="font-bold">Scoring guide</h4>
-        <p className="text-muted-foreground">
-          What to look for, and how many marks it gives. All marks together make {FULL_SHARE}.
-        </p>
-      </div>
-      {fields.length > 0 && <ShareTotal noun="marks" shares={lines.map(({ marks }) => marks)} />}
-      <ul className="flex flex-col gap-3 empty:hidden">
-        {fields.map((field, index) => (
-          <li key={field.id} className="flex flex-col gap-4 rounded-lg border p-4">
-            <TextField<WorkTaskInput>
-              name={`criteria.${index}.text`}
-              label="What to look for"
-              autoComplete="off"
-              maxLength={500}
-              required
-            />
-            <div className="grid items-start gap-4 sm:grid-cols-[minmax(0,1fr)_6.5rem]">
-              <SelectField<WorkTaskInput>
-                name={`criteria.${index}.skill_id`}
-                label="Skill"
-                options={options}
-                disabled={isReadOnly}
-                required
-              />
-              <TextField<WorkTaskInput>
-                name={`criteria.${index}.marks`}
-                label="Marks"
-                inputMode="numeric"
-                autoComplete="off"
-                required
-              />
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              {hasTests ? (
-                <OptionCard
-                  description={
-                    lines[index]?.by_tests && lines[index].problem ? `Only problem ${lines[index].problem}` : undefined
-                  }
-                  {...register(`criteria.${index}.by_tests`)}
-                >
-                  Hidden tests give this mark
-                </OptionCard>
-              ) : (
-                <span />
-              )}
-              {!isReadOnly && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="text-destructive hover:text-destructive"
-                  onClick={() => remove(index)}
-                >
-                  <Trash2Icon aria-hidden />
-                  Remove<span className="sr-only"> line {index + 1}</span>
-                </Button>
-              )}
-            </div>
-          </li>
-        ))}
-      </ul>
-      {!isReadOnly && fields.length < MAX_CRITERIA && (
-        <Button
-          type="button"
-          variant="outline"
-          className="self-start"
-          onClick={() =>
-            append({
-              skill_id: skills.length === 1 ? skills[0].id : '',
-              text: '',
-              marks: fields.length ? '' : String(FULL_SHARE),
-              by_tests: false,
-              problem: null,
-            })
-          }
-        >
-          <PlusIcon aria-hidden />
-          Add a line
-        </Button>
-      )}
-    </section>
   );
 }

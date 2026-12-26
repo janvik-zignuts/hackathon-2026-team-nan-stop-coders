@@ -11,6 +11,8 @@ import type {
   CampaignListQuery,
   CampaignNotice,
   CampaignProgress,
+  DiscussionTopic,
+  DiscussionTopicQuery,
   MissingItem,
   InterviewSetup,
   Monitoring,
@@ -18,6 +20,7 @@ import type {
   Page,
   PositionRounds,
   ReviewerOption,
+  RoundContent,
   RoundInput,
   Rules,
   SavedPosition,
@@ -25,7 +28,6 @@ import type {
   SavedPositionQuery,
   SkillInput,
   TaskFile,
-  WorkTaskContent,
 } from '../types';
 
 type RequestOptions = { signal?: AbortSignal };
@@ -73,8 +75,10 @@ export const campaignsService = {
   // Rounds
   rounds: (id: string, jobId: string, options?: RequestOptions) =>
     api.get<PositionRounds>(`${urls.CAMPAIGNS.ROUNDS(id)}${forPosition(jobId)}`, options),
-  saveContent: (stepId: string, body: { content: WorkTaskContent } & Version) =>
+  saveContent: (stepId: string, body: { content: RoundContent } & Version) =>
     api.put<PositionRounds>(urls.ROUNDS.CONTENT(stepId), body),
+  discussionTopics: (query: DiscussionTopicQuery, options?: RequestOptions) =>
+    api.get<Page<DiscussionTopic>>(`${urls.DISCUSSION_TOPICS.LIST}${toQuery(query)}`, options),
   checkProject: (stepId: string) => api.post(urls.ROUNDS.CHECK_PROJECT(stepId)),
   uploadTaskFile: (file: File) => {
     const body = new FormData();
