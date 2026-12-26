@@ -149,8 +149,7 @@ async def get_interview_window(
                 "Not in the interview stage, no AI interview for this candidate, "
                 "already started or finished without a second try, the campaign is "
                 "closed, or the person's data was deleted. `data.reason` is "
-                "`topic_not_found` or `discussion_too_long` when the group discussion "
-                "of the round cannot be held"
+                "`topic_not_found` when the topic of the group discussion was deleted"
             ),
             422: INVALID,
         }

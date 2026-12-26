@@ -155,9 +155,8 @@ async def delete_discussion_topic(
     description=(
         "Requires `group_discussions.read`, `campaigns.read` or `campaigns.update`. The "
         "organisation's own topics first, then those of Verviq. Only `owner=own` can be "
-        "changed. For a round of the kind `group_discussion`, copy `title` and "
-        "`description` into its content. For the discussion of an AI interview, send "
-        "`topic_id`."
+        "changed. For a round of the kind `group_discussion`, send "
+        "`topic_source: bank` and `topic_id` in its content."
     ),
     responses=error_responses(TEAM_ERRORS),
 )

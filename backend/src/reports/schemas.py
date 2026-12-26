@@ -59,7 +59,7 @@ class StepRef(BaseModel):
 
 
 class ScoreParts(BaseModel):
-    """What the score of an interview round is made of."""
+    """Only older interviews that had a discussion inside: what the score is made of."""
 
     interview: int | None = Field(description="0 to 100, without the discussion")
     discussion: int | None = Field(

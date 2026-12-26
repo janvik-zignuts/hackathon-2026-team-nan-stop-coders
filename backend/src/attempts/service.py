@@ -66,7 +66,12 @@ from src.audit.service import SYSTEM_ACTOR, record_event
 from src.background_jobs.service import add_job
 from src.billing import service as billing_service
 from src.campaigns import service as campaign_service
-from src.campaigns.constants import CampaignStatus, Monitoring, StepKind
+from src.campaigns.constants import (
+    CALL_KINDS,
+    CampaignStatus,
+    Monitoring,
+    StepKind,
+)
 from src.campaigns.models import Campaign, CampaignJob, CampaignStep
 from src.campaigns.utils import build_monitoring_notice
 from src.candidate_portal.dependencies import CandidateContext
@@ -185,7 +190,7 @@ def get_deadline(attempt: Attempt, kind: str, now: datetime) -> datetime:
 
     While the clock of an interview is paused, the time left stays the same.
     """
-    if kind == StepKind.INTERVIEW and attempt.state != AttemptState.SUBMITTED:
+    if kind in CALL_KINDS and attempt.state != AttemptState.SUBMITTED:
         return attempt.deadline_at + _paused_time(attempt, now)
     return attempt.deadline_at
 
@@ -245,6 +250,9 @@ async def finish_attempt(
         marks = await _build_test_marks(session, attempt, step)
     elif step.kind == StepKind.INTERVIEW:
         marks = await _build_interview_marks(session, attempt)
+    elif step.kind == StepKind.GROUP_DISCUSSION:
+        # It has a score of its own: `src/gd_evaluations`
+        marks = []
     else:
         marks = _build_criteria_marks(
             attempt, step, is_empty=not await _has_result(session, attempt, step)
@@ -456,7 +464,7 @@ async def _build_notice(
 ) -> StepNotice:
     monitoring = get_monitoring(candidate.application, step)
     invitation = checks = None
-    if step.kind == StepKind.INTERVIEW:
+    if step.kind in CALL_KINDS:
         invitation = await _find_invitation(session, candidate.application.id)
     if invitation is not None:
         checks = proctoring_utils.find_setup(invitation, candidate.application)
@@ -518,10 +526,12 @@ async def start_attempt(
     mode: AttemptMode,
     *,
     is_at_company: bool = False,
+    is_by_voice: bool = False,
 ) -> tuple[Attempt, CampaignStep, bool]:
     """Start a step, or return the attempt that is already running.
 
-    `is_at_company` is only for the hiring team's Start of an in-person interview.
+    `is_at_company` is only for the hiring team's Start of an in-person interview, and
+    `is_by_voice` for a live call. A group discussion has no written form.
 
     The last value tells if the attempt is new. Does not commit, so the first question
     of an interview can be saved in the same transaction.
@@ -538,7 +548,9 @@ async def start_attempt(
     # Hold is private, so the answer is the same as for any step that is not open
     if application.on_hold:
         raise StepNotStartedError(StartProblem.STEP_NOT_AVAILABLE)
-    if step.kind == StepKind.INTERVIEW and not is_at_company:
+    if step.kind == StepKind.GROUP_DISCUSSION and not is_by_voice:
+        raise StepNotStartedError(StartProblem.STEP_NOT_AVAILABLE)
+    if step.kind in CALL_KINDS and not is_at_company:
         invitation = await _find_invitation(session, application.id)
         if _is_held_in_person(invitation, step):
             raise StepNotStartedError(StartProblem.HELD_IN_PERSON)
@@ -604,7 +616,7 @@ async def start_attempt(
     if second_try is not None:
         second_try.used_at = now
         second_try.mark_updated(None)
-    if step.kind == StepKind.INTERVIEW:
+    if step.kind in CALL_KINDS:
         await _clear_time_request(session, application.id)
         if last_number is None:
             await billing_service.use_credit(
@@ -724,7 +736,7 @@ async def _find_start_problem(
         return StartProblem.DATA_NOTICE_NEEDED
     if not await _has_accepted_notice(session, application.id, step):
         return StartProblem.MONITORING_NOTICE_NEEDED
-    if step.kind == StepKind.INTERVIEW:
+    if step.kind in CALL_KINDS:
         open_window = await session.scalar(
             select(InterviewWindow.id).where(
                 InterviewWindow.application_id == application.id,
@@ -756,7 +768,7 @@ async def _finish_if_time_up(
 ) -> None:
     """End a step at its deadline. An interview may finish its current question."""
     if (
-        step.kind != StepKind.INTERVIEW
+        step.kind not in CALL_KINDS
         and attempt.state != AttemptState.SUBMITTED
         and is_time_up(attempt, now)
     ):
@@ -790,7 +802,7 @@ async def read_attempt(
     is_test = step.kind == StepKind.TEST
     now = datetime.now(UTC)
     if (
-        step.kind != StepKind.INTERVIEW
+        step.kind not in CALL_KINDS
         and attempt.state != AttemptState.SUBMITTED
         and is_time_up(attempt, now)
     ):
@@ -982,7 +994,7 @@ async def add_warnings(
                 )
 
     latest = datetime.now(UTC)
-    if step.kind != StepKind.INTERVIEW:
+    if step.kind not in CALL_KINDS:
         latest = min(latest, attempt.deadline_at)
     saved = await _list_warnings(session, attempt.id)
     client_ids = {warning.client_id for warning in saved}
@@ -1082,7 +1094,7 @@ async def save_contact(
         session, candidate, attempt_id, for_update=True
     )
     now = datetime.now(UTC)
-    if step.kind == StepKind.INTERVIEW:
+    if step.kind in CALL_KINDS:
         if attempt.state != AttemptState.SUBMITTED:
             await check_not_by_voice(session, attempt)
         note_contact(attempt, now)
@@ -1129,8 +1141,8 @@ async def submit_attempt(
     now = datetime.now(UTC)
     if attempt.state != AttemptState.SUBMITTED:
         await check_not_by_voice(session, attempt)
-        is_late = step.kind != StepKind.INTERVIEW and is_time_up(attempt, now)
-        if step.kind == StepKind.INTERVIEW:
+        is_late = step.kind not in CALL_KINDS and is_time_up(attempt, now)
+        if step.kind in CALL_KINDS:
             note_contact(attempt, now)
         if attempt.state == AttemptState.NEEDS_TEAM:
             await session.commit()

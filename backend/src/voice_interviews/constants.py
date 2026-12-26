@@ -30,13 +30,6 @@ class InterviewPlace(StrEnum):
     IN_PERSON = "in_person"
 
 
-class DiscussionChoice(StrEnum):
-    # What the interview round of the campaign says
-    USE_ROUND = "use_round"
-    OFF = "off"
-    CUSTOM = "custom"
-
-
 class EvaluationStatus(StrEnum):
     NONE = "none"
     PROCESSING = "processing"
@@ -253,9 +246,9 @@ class VoiceMessage:
     UNKNOWN_SKILL = "Choose a skill of this job for each question."
     TOPIC_NEEDED = "Choose the topic of the group discussion for this candidate."
     TOPIC_NOT_FOUND = "This topic does not exist any more. Choose another one."
-    DISCUSSION_TOO_LONG = (
-        "The group discussion must leave at least 5 minutes for the interview."
-    )
+    NOT_A_DISCUSSION = "This round is an interview, so it has no discussion topic."
+    NO_ANSWERS = "A group discussion has its own score. Open that one instead."
+    ONLY_A_TOPIC = "A group discussion has no interview questions."
     AT_COMPANY = (
         "This interview takes place at the company. Please go there at your time. You "
         "do not need a code or a device."
@@ -264,7 +257,7 @@ class VoiceMessage:
         "An in-person interview can have at most 3 interviewers, one for each computer."
     )
     NO_DISCUSSION_IN_PERSON = (
-        "A group discussion is not possible in person. Turn it off for this candidate."
+        "A group discussion is not possible in person. Choose an online call."
     )
     NO_PROCTORING_IN_PERSON = "Camera checks are not possible in person."
     NOT_IN_PERSON = "This is an online interview. Use the link from the invitation."

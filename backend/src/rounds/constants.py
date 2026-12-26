@@ -24,7 +24,7 @@ KIND_NAMES: dict[StepKind, str] = {
 }
 # What candidates can take today. Add a kind here once its candidate or scoring side is
 # built: publishing opens for it, and AI starts to suggest it
-RUNNABLE_KINDS = frozenset(StepKind) - {StepKind.GROUP_DISCUSSION}
+RUNNABLE_KINDS = frozenset(StepKind)
 QUESTION_KINDS = frozenset({StepKind.TEST, StepKind.INTERVIEW})
 
 MIN_SUGGESTED_ROUNDS = 2
@@ -38,10 +38,6 @@ MINUTES_PER_PROBLEM = 20
 # Files that HR gives to the candidates of a work task
 MAX_ATTACHMENTS = 5
 REQUEST_MAX_LENGTH = 300
-# People in one group of a group discussion
-MIN_GROUP = 3
-MAX_GROUP = 12
-DEFAULT_GROUP = (4, 8)
 # One interview question with its answer and a follow-up
 MINUTES_PER_QUESTION = 2
 MAX_RESUME_QUESTIONS = 10
@@ -99,9 +95,6 @@ class RoundMessage:
     REOPENED = "Round opened again."
     FINALISED = "Job finalised successfully."
     JOB_REOPENED = "Job opened again."
-    DISCUSSION_TOO_LONG = (
-        "The group discussion must leave at least 5 minutes for the interview."
-    )
     TOPIC_NOT_FOUND = "This topic does not exist any more. Choose another one."
 
     INTERVIEW_SETUP_SAVED = "Interviewers saved successfully."
@@ -110,7 +103,6 @@ class RoundMessage:
     SKILLS_FIRST = "Approve the skills first."
     PLAN_FIRST = "Approve the rounds first."
     HAS_QUESTIONS = "This round has questions. Change those instead."
-    GROUP_ORDER = "The largest group cannot be smaller than the smallest group."
     NOT_A_PROJECT = "Only a project has hidden tests to check."
     CHECK_NEEDS = "Add and save the hidden tests and a solution first."
     FILE_UNKNOWN = "This file was not found. Please upload it again."

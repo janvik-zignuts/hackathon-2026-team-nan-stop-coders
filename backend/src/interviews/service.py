@@ -117,7 +117,7 @@ def _question_key(row: "PlannedQuestion | InterviewTurn") -> str:
 async def find_interview_step(
     session: AsyncSession, application: Application
 ) -> CampaignStep | None:
-    """The interview that comes next for this candidate, or came last."""
+    """The interview or group discussion that comes next for them, or came last."""
     steps = await campaign_service.list_job_steps(session, application.campaign_job_id)
     second_tries = await session.scalars(
         select(SecondTry.step_id).where(
@@ -967,6 +967,8 @@ async def offer_window(
             template=(
                 MessageTemplate.NEW_TIME
                 if is_new_time
+                else MessageTemplate.DISCUSSION_NEXT
+                if step.kind == StepKind.GROUP_DISCUSSION
                 else MessageTemplate.INTERVIEW_INVITE
             ),
             # A repeated click keeps `updated_at`, so it does not send twice

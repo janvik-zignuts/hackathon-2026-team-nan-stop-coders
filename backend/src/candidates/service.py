@@ -16,6 +16,7 @@ from src.background_jobs import service as job_service
 from src.campaigns import constants as campaign_constants
 from src.campaigns import service as campaign_service
 from src.campaigns import utils as campaign_utils
+from src.campaigns.constants import CALL_KINDS
 from src.campaigns.models import Campaign, CampaignReviewer, CampaignStep
 from src.candidates.constants import (
     APPLICATION_SUBJECT,
@@ -343,7 +344,7 @@ async def _save_applications(
     session.add_all(applications)
     # Before the windows, which link to them
     await session.flush()
-    waiting = [item for item in applications if item.stage == Stage.INTERVIEW]
+    waiting = [item for item in applications if item.stage in CALL_KINDS]
     if not waiting:
         return
     timezone = await _get_timezone(session, campaign.organisation_id)

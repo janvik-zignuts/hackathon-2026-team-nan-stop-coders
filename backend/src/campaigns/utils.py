@@ -8,6 +8,7 @@ import segno
 from src.auth.utils import build_link
 from src.campaigns.constants import (
     BLOCKED_SKILL_WORDS,
+    CALL_KINDS,
     PUBLIC_PATH,
     Availability,
     CampaignStatus,
@@ -211,15 +212,15 @@ def build_monitoring_notice(
         "Copying and pasting: only the number of characters, never the text.",
     ]
     no_media = "No pictures, video or sound."
-    if kind == StepKind.INTERVIEW:
+    if kind in CALL_KINDS:
         no_media = (
             "No pictures, video or sound, unless you agree to a recording right before "
-            "the interview."
+            "it starts."
         )
         if has_camera_checks:
             no_media = (
                 "No pictures, video or sound, unless you agree to a recording or to "
-                "camera checks right before the interview."
+                "camera checks right before it starts."
             )
     not_saved = [no_media, "No copied or pasted text."]
     if monitoring == Monitoring.SCREEN_CAMERA:
@@ -229,7 +230,7 @@ def build_monitoring_notice(
         )
         if not has_camera_checks:
             not_saved.insert(0, "The camera picture never leaves your computer.")
-    if kind == StepKind.INTERVIEW:
+    if kind in CALL_KINDS:
         not_saved.append("Without a recording, only the text of what you say is saved.")
     if is_in_person:
         # Held on the computers of the company, so nothing of the candidate is checked

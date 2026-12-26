@@ -27,7 +27,7 @@ from src.code_runs.utils import can_run as can_run_code
 from src.discussion_topics import service as topic_service
 from src.exceptions import NotFoundError
 from src.files import service as file_service
-from src.group_discussions.constants import MIN_INTERVIEW_MINUTES, TopicSource
+from src.group_discussions.constants import TopicSource
 from src.jobs import service as campaign_job_service
 from src.jobs.service import LinkedJob
 from src.projects.exceptions import ProjectsNotAvailableError
@@ -62,6 +62,7 @@ from src.rounds.exceptions import (
 )
 from src.rounds.schemas import (
     Attachment,
+    DiscussionContent,
     JobRounds,
     RoundContent,
     RoundOption,
@@ -225,11 +226,9 @@ async def _read_job_rounds(
                 ],
                 has_edits=step.content_edited_at is not None,
                 problems=problems[step.id],
-                warnings=utils.find_interview_warnings(
+                warnings=_find_warnings(
                     step, [row.asked_by for row in interviews if row.step_id == step.id]
-                )
-                if step.kind == StepKind.INTERVIEW
-                else utils.find_work_task_warnings(step),
+                ),
                 can_run=step.kind in RUNNABLE_KINDS,
                 writing_job=_read_job(writing_jobs.get(step.id)),
                 checking_job=_read_job(checking_jobs.get(step.id)),
@@ -255,6 +254,14 @@ async def _read_job_rounds(
         is_locked=link.scoring_locked_at is not None,
         campaign_updated_at=campaign.updated_at,
     )
+
+
+def _find_warnings(step: CampaignStep, asked_by: list[str]) -> list[str]:
+    if step.kind == StepKind.INTERVIEW:
+        return utils.find_interview_warnings(step, asked_by)
+    if step.kind == StepKind.GROUP_DISCUSSION:
+        return utils.find_discussion_warnings(step)
+    return utils.find_work_task_warnings(step)
 
 
 # Requests to the AI
@@ -461,14 +468,17 @@ async def save_content(
         raise RoundHasQuestionsError
     if StepKind(step.kind) != content.kind:
         raise SetupFieldError("body.content.kind", RoundMessage.WRONG_KIND)
-    skills = await campaign_service.list_job_skills(session, linked.link.id)
-    known = {skill.id for skill in skills}
-    for index, criterion in enumerate(content.criteria):
-        if criterion.skill_id not in known:
-            raise SetupFieldError(
-                f"body.content.criteria.{index}.skill_id", RoundMessage.SKILL_UNKNOWN
-            )
-    if isinstance(content, WorkTaskContent):
+    if isinstance(content, DiscussionContent):
+        await _check_topic(session, context, content)
+    else:
+        skills = await campaign_service.list_job_skills(session, linked.link.id)
+        known = {skill.id for skill in skills}
+        for index, criterion in enumerate(content.criteria):
+            if criterion.skill_id not in known:
+                raise SetupFieldError(
+                    f"body.content.criteria.{index}.skill_id",
+                    RoundMessage.SKILL_UNKNOWN,
+                )
         await _fill_attachments(session, context, content)
         for index, criterion in enumerate(content.criteria):
             if (criterion.problem or 0) > len(content.code_tasks):
@@ -499,25 +509,16 @@ async def save_content(
     return await _read_job_rounds(session, campaign, linked)
 
 
-async def _check_discussion(
-    session: AsyncSession, context: AuthContext, setup: InterviewSetup, minutes: int
+async def _check_topic(
+    session: AsyncSession, context: AuthContext, content: DiscussionContent
 ) -> None:
-    """The topic must exist, and the interview needs time after the discussion."""
-    discussion = setup.group_discussion
-    if discussion is None:
+    if content.topic_source is not TopicSource.BANK:
         return
-    if minutes - discussion.minutes < MIN_INTERVIEW_MINUTES:
-        raise InvalidFieldError(
-            "body.group_discussion.minutes", RoundMessage.DISCUSSION_TOO_LONG
-        )
-    if discussion.topic_source is TopicSource.BANK:
-        topic = await topic_service.find_topic(
-            session, context.organisation_id, discussion.topic_id or ""
-        )
-        if topic is None:
-            raise InvalidFieldError(
-                "body.group_discussion.topic_id", RoundMessage.TOPIC_NOT_FOUND
-            )
+    topic = await topic_service.find_topic(
+        session, context.organisation_id, content.topic_id or ""
+    )
+    if topic is None:
+        raise SetupFieldError("body.content.topic_id", RoundMessage.TOPIC_NOT_FOUND)
 
 
 async def save_interview_setup(
@@ -537,12 +538,8 @@ async def save_interview_setup(
     if problem := utils.find_section_problem(setup, skills):
         raise InvalidFieldError("body.interviewers", problem)
     current = utils.read_interview_setup(step)
-    if "group_discussion" not in setup.model_fields_set:
-        # A page that does not know the discussion must not remove it
-        setup = setup.model_copy(update={"group_discussion": current.group_discussion})
     if "proctoring" not in setup.model_fields_set:
         setup = setup.model_copy(update={"proctoring": current.proctoring})
-    await _check_discussion(session, context, setup, step.minutes)
     fields = set(InterviewSetup.model_fields)
     values = setup.model_dump(mode="json", include=fields)
     # Read again, because older rows do not have every field
@@ -574,7 +571,6 @@ async def save_interview_setup(
                 "step_id": step.id,
                 "roles": [lead.role for lead in setup.interviewers],
                 "resume_percent": setup.resume_percent,
-                "has_group_discussion": setup.group_discussion is not None,
                 "has_proctoring": setup.proctoring is not None
                 and setup.proctoring.is_enabled,
             },

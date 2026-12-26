@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import TypeAdapter
 
 from src.campaigns.constants import (
+    CALL_KINDS,
     FULL_SHARE,
     MAX_ROUNDS,
     CampaignTemplate,
@@ -21,6 +22,9 @@ from src.campaigns.schemas import (
 )
 from src.code_runs.utils import can_run as can_run_code
 from src.code_runs.utils import list_hidden_tests, list_languages, list_problems
+from src.group_discussions.constants import MAX_MINUTES as MAX_DISCUSSION
+from src.group_discussions.constants import MIN_MINUTES as MIN_DISCUSSION
+from src.group_discussions.constants import TopicSource
 from src.projects.utils import can_run as can_run_project
 from src.questions import utils as question_utils
 from src.questions.constants import (
@@ -36,7 +40,6 @@ from src.questions.schemas import (
     SuggestedTestQuestion,
 )
 from src.rounds.constants import (
-    DEFAULT_GROUP,
     DEFAULT_PASS_MARK,
     KIND_NAMES,
     KIND_OF_PROOF,
@@ -58,6 +61,7 @@ from src.rounds.schemas import (
     SuggestedRound,
     SuggestedWorkTask,
 )
+from voice_agent.contract import TopicCategory
 
 MAX_TEXT_LENGTH = 1000
 
@@ -112,6 +116,12 @@ def find_plan_problems(
         problems.append(
             f"The shares of the rounds add up to {total}%. Make them {FULL_SHARE}%"
         )
+    problems += [
+        f"Give {quote_name(step)} {MIN_DISCUSSION} to {MAX_DISCUSSION} minutes"
+        for step in steps
+        if step.kind == StepKind.GROUP_DISCUSSION
+        and not MIN_DISCUSSION <= step.minutes <= MAX_DISCUSSION
+    ]
     known = {skill.id for skill in skills}
     covered: set[str] = set()
     for step in steps:
@@ -144,12 +154,14 @@ def choose_interview_step(
     current_step_id: str | None,
     second_tries: Collection[str] = (),
 ) -> CampaignStep | None:
-    """The interview that is about to happen for a candidate, or happened last.
+    """The live call that is about to happen for a candidate, or happened last.
+
+    It is an AI interview or a group discussion with AI people.
 
     One they may take again comes first, then the round they are in, then the next
     interview after it. `steps` are the rounds of their job, in order.
     """
-    interviews = [step for step in steps if step.kind == StepKind.INTERVIEW]
+    interviews = [step for step in steps if step.kind in CALL_KINDS]
     for step in interviews:
         if step.id in second_tries:
             return step
@@ -181,6 +193,9 @@ def find_content_problems(
     """What a round without questions still needs before a person can approve it."""
     if not step.content:
         return ["Add the content"]
+    if step.kind == StepKind.GROUP_DISCUSSION:
+        # Its form refuses anything that is not complete. It is scored by competencies
+        return []
     criteria = step.content.get("criteria", [])
     if not criteria:
         return ["Add the scoring guide"]
@@ -341,11 +356,6 @@ def choose_expert(roles: Sequence[InterviewerRole]) -> InterviewerRole:
     return roles[0]
 
 
-def count_discussion_minutes(setup: InterviewSetup) -> int:
-    """What the group discussion takes from the time of the round."""
-    return setup.group_discussion.minutes if setup.group_discussion else 0
-
-
 def count_resume_questions(setup: InterviewSetup, must_ask: int) -> int:
     """How many questions about the resume make the chosen mix."""
     if not setup.resume_percent or not must_ask:
@@ -356,7 +366,6 @@ def count_resume_questions(setup: InterviewSetup, must_ask: int) -> int:
 
 def count_must_ask(setup: InterviewSetup, minutes: int, skills: int) -> int:
     """How many must-ask questions AI should write, so that the mix fits the time."""
-    minutes -= count_discussion_minutes(setup)
     total = max(1, minutes // MINUTES_PER_QUESTION)
     wanted = round(total * (100 - setup.resume_percent) / 100)
     lowest = min(max(skills, len(setup.interviewers)), MAX_MUST_ASK)
@@ -394,12 +403,7 @@ def find_interview_warnings(step: CampaignStep, asked_by: Sequence[str]) -> list
     setup = read_interview_setup(step)
     warnings: list[str] = []
     needed = len(asked_by) * MINUTES_PER_QUESTION
-    minutes = step.minutes - count_discussion_minutes(setup)
-    if minutes < step.minutes:
-        warnings.append(
-            f"The group discussion takes {step.minutes - minutes} of the "
-            f"{step.minutes} minutes, so {minutes} are left for the interview"
-        )
+    minutes = step.minutes
     resume = count_resume_questions(setup, len(asked_by))
     if needed > minutes:
         warnings.append(
@@ -559,25 +563,23 @@ def prepare_content(skills: Sequence[str]) -> SuggestedWorkTask:
     )
 
 
-def prepare_discussion(skills: Sequence[str]) -> SuggestedDiscussion:
-    shares = to_hundred([1] * len(skills))
+def prepare_discussion() -> SuggestedDiscussion:
     return SuggestedDiscussion(
         topic="Should every team decide on its own how it works?",
-        background="Some companies let each team choose its own way of working. Others "
-        "have one way for everyone. Discuss both sides, and try to agree on one advice.",
-        min_people=DEFAULT_GROUP[0],
-        max_people=DEFAULT_GROUP[1],
-        criteria=[
-            SuggestedCriterion(
-                by_tests=False,
-                problem=None,
-                skill=skill,
-                text=f"Shows {skill} in what they say and how they answer others",
-                marks=marks,
-            )
-            for skill, marks in zip(skills, shares, strict=True)
-        ],
+        brief="Some companies let each team choose its own way of working. Others have "
+        "one way for everyone. Discuss both sides, and try to agree on one advice.",
+        category=TopicCategory.BUSINESS,
     )
+
+
+def find_discussion_warnings(step: CampaignStep) -> list[str]:
+    if (step.content or {}).get("topic_source") != TopicSource.CHOOSE_AT_PLAN:
+        return []
+    warning = (
+        "Choose the topic for each candidate after you set their time. Without a topic "
+        "they cannot start"
+    )
+    return [warning]
 
 
 def prepare_option(request: str) -> SuggestedOption:
