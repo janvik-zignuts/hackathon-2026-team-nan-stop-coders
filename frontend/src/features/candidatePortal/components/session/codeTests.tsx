@@ -30,8 +30,8 @@ export function CodeTests({ samples, runs, isLocked, onRunExamples, className }:
   const id = useId();
   // Without examples there is only the own input.
   const [selected, setSelected] = useState<number | typeof OWN>(samples.length ? 0 : OWN);
-  const [ownInput, setOwnInput] = useState('');
-  const { examples, own } = runs;
+  const { examples, own, waitsFor } = runs;
+  const [ownInput, setOwnInput] = useState(own.input ?? '');
   const isOwn = selected === OWN;
   const shown = isOwn ? own : examples;
   const sample = isOwn ? undefined : samples[selected];
@@ -68,6 +68,12 @@ export function CodeTests({ samples, runs, isLocked, onRunExamples, className }:
           </Button>
         )}
       </div>
+
+      {waitsFor !== null && (
+        <p role="status" className="text-muted-foreground">
+          Problem {waitsFor} is still running. You can run this one after it.
+        </p>
+      )}
 
       <div role="group" aria-label="Choose a test" className="flex flex-wrap gap-2">
         {samples.map((_, index) => {

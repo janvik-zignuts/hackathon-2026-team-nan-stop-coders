@@ -1,6 +1,14 @@
-import { parseAsArrayOf, parseAsBoolean, parseAsString, parseAsStringLiteral } from 'nuqs/server';
+import { parseAsArrayOf, parseAsBoolean, parseAsString, parseAsStringLiteral, type inferParserType } from 'nuqs/server';
 
 import { REPORT_ROUNDS } from './types';
+
+export const REPORT_LIST_SHOWS = ['all', 'open', 'decided'] as const;
+
+export const reportListSearchParams = {
+  q: parseAsString.withDefault(''),
+  show: parseAsStringLiteral(REPORT_LIST_SHOWS).withDefault('all'),
+};
+export type ReportListFilters = inferParserType<typeof reportListSearchParams>;
 
 export const transcriptSearchParams = {
   q: parseAsString.withDefault(''),

@@ -1,6 +1,8 @@
 import { api } from '@/lib/api/client';
 import { notConnected } from '@/lib/api/notConnected';
+import { toQuery } from '@/lib/api/toQuery';
 import { urls } from '@/lib/api/urls';
+import { MAX_PAGE_SIZE, type Paged } from '@/lib/pagination';
 
 import type {
   Answers,
@@ -12,6 +14,7 @@ import type {
   Discussion,
   Report,
   ReportCheck,
+  ReportPerson,
   TimeWindow,
   Transcript,
 } from '../types';
@@ -20,10 +23,28 @@ type RequestOptions = { signal?: AbortSignal };
 
 export type CompareQuery = { campaignId: string; jobId: string; ids: string[] };
 
-const { APPLICATIONS, CAMPAIGNS, REVIEW, VOICE_INTERVIEWS } = urls;
+const { APPLICATIONS, CAMPAIGNS, CANDIDATES, REVIEW, VOICE_INTERVIEWS } = urls;
+
+/** Not before the first round, and not after the person's data was removed, which closes them without a decision. */
+const canHaveReport = ({ has_interview, stage, is_closed }: ReportPerson) =>
+  has_interview && stage !== 'applied' && (!is_closed || stage === 'selected' || stage === 'rejected');
 
 /** Every `id` is the application's. */
 export const reportsService = {
+  /**
+   * Everyone who is in a round, or was, newest first. The API has no list of reports, and its list of candidates
+   * cannot leave out the others, so this reads every page of it.
+   */
+  people: async (options?: RequestOptions): Promise<ReportPerson[]> => {
+    const people: ReportPerson[] = [];
+    for (let page = 1, read = 0; ; page += 1) {
+      const query = toQuery({ include_closed: true, page, page_size: MAX_PAGE_SIZE });
+      const { items, total } = await api.get<Paged<ReportPerson>>(`${CANDIDATES.LIST}${query}`, options);
+      people.push(...items.filter(canHaveReport));
+      read += items.length;
+      if (!items.length || read >= total) return people;
+    }
+  },
   detail: (id: string, options?: RequestOptions) => api.get<Report>(APPLICATIONS.PART(id, 'report'), options),
   /** Also marks first when marking failed. The new report is ready some time later. */
   makeAgain: (id: string) => api.post<{ job_id: string }>(APPLICATIONS.PART(id, 'recommendation')),
