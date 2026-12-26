@@ -13,7 +13,7 @@ import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
 import { formatDay } from '@/lib/formatDate';
 import { notify } from '@/lib/notify';
-import type { StepKind } from '@/lib/roundKind';
+import { isCall, type StepKind } from '@/lib/roundKind';
 
 import { useDecide } from '../api/hooks/useDecide';
 import { useDecisions } from '../api/hooks/useDecisions';
@@ -86,7 +86,7 @@ function templateFor(outcome: DecisionOutcome, application: ApplicationDetail): 
 type FormProps = { application: ApplicationDetail; outcome: DecisionOutcome; onDone: () => void };
 
 export function DecisionForm({ application, outcome, onDone }: FormProps) {
-  const needsWindow = outcome === 'move_forward' && application.allowed.next_step?.kind === 'interview';
+  const needsWindow = outcome === 'move_forward' && isCall(application.allowed.next_step?.kind);
   const form = useForm<DecisionFormInput>({
     resolver: zodResolver(decisionSchema),
     mode: 'all',

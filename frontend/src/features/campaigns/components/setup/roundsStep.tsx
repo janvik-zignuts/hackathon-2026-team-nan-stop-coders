@@ -21,16 +21,14 @@ import { stepLabels, type StepKind } from '@/lib/roundKind';
 import { campaignsService } from '../../api/campaignsService';
 import { useApprovePart } from '../../api/hooks/useApprovePart';
 import { useSaveSteps } from '../../api/hooks/useSaveSteps';
-import { joinWords, RUNNABLE_KINDS, STEP_ABOUT, SUBMIT_DISPLAY, toOpeningWords } from '../../display';
+import { joinWords, STEP_ABOUT, SUBMIT_DISPLAY, toOpeningWords } from '../../display';
 import {
   addDiscussionSkills,
+  findContent,
   FULL_SHARE,
-  getDiscussionRoundMinutes,
-  getRoundTaskChange,
-  MAX_AI_BACKGROUND,
-  MAX_AI_TOPIC,
+  getRoundContentChange,
   MAX_ROUNDS,
-  NEW_AI_DISCUSSION,
+  NEW_DISCUSSION,
   roundsSchema,
   splitEvenly,
   toRoundsInput,
@@ -76,7 +74,6 @@ function findBlockedReason(rounds: RoundsOutput['rounds'], skills: readonly Skil
   // One round always counts for everything.
   if (rounds.length > 1 && total !== FULL_SHARE) return `The shares add up to ${total}%. Make them ${FULL_SHARE}%.`;
   const without = rounds.find(({ skill_ids }) => !skill_ids.length);
-  if (without?.kind === 'group_discussion') return `Change "${without.name}" to a discussion with AI people first.`;
   if (without) return `Choose at least one skill for "${without.name}".`;
   const missing = skills.find(
     ({ id, need }) => need === 'required' && !rounds.some(({ skill_ids }) => skill_ids.includes(id)),
@@ -84,10 +81,7 @@ function findBlockedReason(rounds: RoundsOutput['rounds'], skills: readonly Skil
   return missing && `Choose the required skill "${missing.name}" in a round.`;
 }
 
-const findTask = (saved: readonly Round[], id: string) => {
-  const content = saved.find((round) => round.id === id)?.content;
-  return content?.kind === 'work_task' ? content : null;
-};
+const findSaved = (saved: readonly Round[], id: string) => saved.find((round) => round.id === id)?.content ?? null;
 
 function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionStepParts & { plan: PositionRounds }) {
   const { goNext, goTo } = useSetupNavigation();
@@ -99,7 +93,7 @@ function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionSte
     toRoundsInput(
       position.steps,
       setup.skills,
-      position.steps.map(({ id }) => findTask(plan.rounds, id)),
+      position.steps.map(({ id }) => findSaved(plan.rounds, id)),
     ),
   );
   const approval = setup.approvals.find(({ part }) => part === 'steps');
@@ -117,20 +111,19 @@ function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionSte
       }
       try {
         if (isDirty) {
-          const savedTasks = rounds.map(({ round_id }) => findTask(plan.rounds, round_id));
-          const tasks = rounds.map(({ task }, index) => getRoundTaskChange(task, savedTasks[index], setup.skills));
+          const before = rounds.map(({ round_id }) => findSaved(plan.rounds, round_id));
+          const contents = rounds.map((round, index) => getRoundContentChange(round, before[index], setup.skills));
           const saved = await saveSteps.mutateAsync({
             jobId,
             steps: toRoundsPayload({ rounds }),
-            discussions: rounds.map(({ discussion }) => discussion),
-            tasks,
+            contents,
           });
           const steps = saved.jobs.find((job) => job.job_id === jobId)?.steps ?? [];
           form.reset(
             toRoundsInput(
               steps,
               setup.skills,
-              tasks.map((task, index) => task ?? savedTasks[index]),
+              contents.map((content, index) => content ?? before[index]),
             ),
           );
         }
@@ -226,20 +219,11 @@ export function Hints({ items }: { items: readonly string[] }) {
   );
 }
 
-export function NotYetNote() {
-  return (
-    <p className="rounded-lg bg-warning px-3.5 py-2.5 text-warning-foreground">
-      This round is for several candidates with each other, and they cannot take it yet. The opening cannot be finalised
-      with it. Change it in Rounds to a discussion with AI people, or remove it.
-    </p>
-  );
-}
-
 type RoundRowsProps = { skills: Skill[]; saved: readonly Round[]; isReadOnly: boolean };
 
 function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
   const { control, setValue } = useFormContext<RoundsInput>();
-  const { fields, append, remove, move, update } = useFieldArray({ control, name: 'rounds' });
+  const { fields, append, remove, move } = useFieldArray({ control, name: 'rounds' });
   const rounds = useWatch<RoundsInput, 'rounds'>({ name: 'rounds' });
   const withSkills = addDiscussionSkills(rounds, skills);
   const { errors } = useFormState<RoundsInput>();
@@ -257,40 +241,20 @@ function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
     if (fields.length === 2) setValue('rounds.0.weight', String(FULL_SHARE), { shouldDirty: true });
   };
   const addRound = (kind: StepKind) => {
-    const isDiscussion = kind === 'group_discussion';
     append({
       round_id: '',
-      // The API runs a discussion with AI people as the first part of an interview. Its own kind is for several
-      // candidates with each other, which nobody can take yet.
-      kind: isDiscussion ? 'interview' : kind,
+      kind,
       name: stepLabels[kind],
       reason: '',
       skill_ids: [],
       topics: [],
-      minutes: '20',
+      minutes: kind === 'group_discussion' ? '10' : '20',
       weight: fields.length ? '0' : String(FULL_SHARE),
       pass_mark: '50',
-      discussion: isDiscussion ? NEW_AI_DISCUSSION : null,
+      discussion: kind === 'group_discussion' ? NEW_DISCUSSION : null,
       task: kind === 'work_task' ? toRoundTaskInput(null) : null,
     });
     setOpenIndex(fields.length);
-  };
-  /** Keeps the topic and the background. The group size and the scoring guide have no use with AI people. */
-  const changeToAi = (index: number) => {
-    const round = rounds[index];
-    if (!round) return;
-    const content = saved.find(({ id }) => id === round.round_id)?.content;
-    const old = content?.kind === 'group_discussion' ? content : null;
-    update(index, {
-      ...round,
-      kind: 'interview',
-      discussion: {
-        ...NEW_AI_DISCUSSION,
-        topic: old?.topic.slice(0, MAX_AI_TOPIC) ?? '',
-        brief: old?.background.slice(0, MAX_AI_BACKGROUND) ?? '',
-      },
-    });
-    setOpenIndex(index);
   };
   const moveRound = (from: number, to: number) => {
     move(from, to);
@@ -306,9 +270,8 @@ function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
       <ol className="flex flex-col gap-3">
         {fields.map((field, index) => {
           const round = rounds[index] ?? field;
-          const canRun = RUNNABLE_KINDS.includes(field.kind);
           // A field with a mistake must not stay hidden.
-          const isOpen = canRun && (openIndex === index || !!errors.rounds?.[index]);
+          const isOpen = openIndex === index || !!errors.rounds?.[index];
           const { skill_ids } = withSkills[index] ?? round;
           const names = skills.filter(({ id }) => skill_ids.includes(id)).map(({ name }) => name);
           const { discussion, task } = round;
@@ -321,20 +284,17 @@ function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
                       <h3 className="wrap-anywhere">
                         {index + 1}. {round.name || 'New round'}
                       </h3>
-                      <Badge variant="secondary">{stepLabels[discussion ? 'group_discussion' : field.kind]}</Badge>
+                      <Badge variant="secondary">{stepLabels[field.kind]}</Badge>
                     </div>
                     <p className="tabular-nums">
-                      {discussion ? getDiscussionRoundMinutes(discussion) : round.minutes} min · {round.weight}% of the
-                      score
+                      {round.minutes} min · {round.weight}% of the score
                     </p>
                     <p className="wrap-anywhere text-muted-foreground">
-                      {!canRun
-                        ? 'Several candidates with each other'
-                        : discussion
-                          ? `${discussion.topic || 'Choose a topic'} · ${discussion.people} AI people`
-                          : names.length
-                            ? `Checks ${joinWords(names)}`
-                            : 'Choose the skills that it checks'}
+                      {discussion
+                        ? `${discussion.topic || 'No topic yet'} · ${discussion.people} AI people`
+                        : names.length
+                          ? `Checks ${joinWords(names)}`
+                          : 'Choose the skills that it checks'}
                     </p>
                     {task && (
                       <p className="text-muted-foreground">
@@ -375,43 +335,36 @@ function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
                       >
                         <Trash2Icon aria-hidden />
                       </Button>
-                      {canRun && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          aria-expanded={isOpen}
-                          onClick={() => setOpenIndex(openIndex === index ? null : index)}
-                        >
-                          {isOpen ? 'Done' : 'Change'}
-                          <span className="sr-only"> round {index + 1}</span>
-                        </Button>
-                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        aria-expanded={isOpen}
+                        onClick={() => setOpenIndex(openIndex === index ? null : index)}
+                      >
+                        {isOpen ? 'Done' : 'Change'}
+                        <span className="sr-only"> round {index + 1}</span>
+                      </Button>
                     </div>
                   )}
                 </div>
-                {!canRun && <NotYetNote />}
-                {!canRun && !isReadOnly && (
-                  <Button type="button" className="self-start" onClick={() => changeToAi(index)}>
-                    Use AI people instead
-                  </Button>
-                )}
                 {isOpen && (
                   <RoundFields
                     index={index}
                     skills={skills}
                     hasShare={fields.length > 1}
                     reason={field.reason}
-                    task={task && <RoundTaskFields index={index} saved={findTask(saved, round.round_id)} />}
-                  >
-                    {discussion && (
-                      <AiDiscussionFields
-                        index={index}
-                        hasShare={fields.length > 1}
-                        interviewMinutes={discussion.interview_minutes}
-                        skillNames={names}
-                      />
-                    )}
-                  </RoundFields>
+                    content={
+                      task ? (
+                        <RoundTaskFields
+                          index={index}
+                          saved={findContent(findSaved(saved, round.round_id), 'work_task')}
+                        />
+                      ) : (
+                        discussion && <AiDiscussionFields base={`rounds.${index}.discussion`} />
+                      )
+                    }
+                    isDiscussion={!!discussion}
+                  />
                 )}
               </Panel>
             </li>
@@ -449,13 +402,13 @@ type RoundFieldsProps = {
   skills: Skill[];
   hasShare: boolean;
   reason: string;
-  /** What only a work task has. */
-  task: ReactNode;
-  /** Shown instead of the skills, times and topics. */
-  children?: ReactNode;
+  /** What only a work task or a group discussion has. */
+  content: ReactNode;
+  /** It is not scored on skills, so there are none to choose. */
+  isDiscussion: boolean;
 };
 
-function RoundFields({ index, reason, task, children, ...props }: RoundFieldsProps) {
+function RoundFields({ index, skills, hasShare, reason, content, isDiscussion }: RoundFieldsProps) {
   return (
     <div className="flex animate-in flex-col gap-4 border-t pt-4 duration-200 fade-in motion-reduce:animate-none">
       {reason && <p className="text-muted-foreground">Why AI suggests it: {reason}</p>}
@@ -466,65 +419,76 @@ function RoundFields({ index, reason, task, children, ...props }: RoundFieldsPro
         maxLength={120}
         required
       />
-      {task}
-      {children || <SkillRoundFields index={index} {...props} />}
+      {content}
+      {!isDiscussion && <SkillsField index={index} skills={skills} />}
+      <NumberFields index={index} hasShare={hasShare} isDiscussion={isDiscussion} />
+      {!isDiscussion && (
+        <TagsField<RoundsInput>
+          name={`rounds.${index}.topics`}
+          label="Topics (optional)"
+          placeholder="Pricing, discounts"
+          description="Press Enter after each one."
+        />
+      )}
     </div>
   );
 }
 
-function SkillRoundFields({ index, skills, hasShare }: Pick<RoundFieldsProps, 'index' | 'skills' | 'hasShare'>) {
+function SkillsField({ index, skills }: Pick<RoundFieldsProps, 'index' | 'skills'>) {
   const { field } = useController<RoundsInput, `rounds.${number}.skill_ids`>({ name: `rounds.${index}.skill_ids` });
   return (
-    <>
-      <FieldSet>
-        <FieldLegend>Skills that it checks</FieldLegend>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {skills.map(({ id, name, need }) => (
-            <OptionCard
-              key={id}
-              checked={field.value.includes(id)}
-              description={need === 'required' ? 'Must have' : undefined}
-              onChange={(event) =>
-                field.onChange(event.target.checked ? [...field.value, id] : field.value.filter((item) => item !== id))
-              }
-            >
-              {name}
-            </OptionCard>
-          ))}
-        </div>
-      </FieldSet>
-      <div className="grid items-start gap-4 sm:grid-cols-3">
-        <TextField<RoundsInput>
-          name={`rounds.${index}.minutes`}
-          label="Time, in minutes"
-          inputMode="numeric"
-          autoComplete="off"
-          required
-        />
-        {hasShare && (
-          <TextField<RoundsInput>
-            name={`rounds.${index}.weight`}
-            label="Share of the score, %"
-            inputMode="numeric"
-            autoComplete="off"
-            required
-          />
-        )}
-        <TextField<RoundsInput>
-          name={`rounds.${index}.pass_mark`}
-          label="Pass mark, %"
-          description="Only a label. It never rejects anyone."
-          inputMode="numeric"
-          autoComplete="off"
-          required
-        />
+    <FieldSet>
+      <FieldLegend>Skills that it checks</FieldLegend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {skills.map(({ id, name, need }) => (
+          <OptionCard
+            key={id}
+            checked={field.value.includes(id)}
+            description={need === 'required' ? 'Must have' : undefined}
+            onChange={(event) =>
+              field.onChange(event.target.checked ? [...field.value, id] : field.value.filter((item) => item !== id))
+            }
+          >
+            {name}
+          </OptionCard>
+        ))}
       </div>
-      <TagsField<RoundsInput>
-        name={`rounds.${index}.topics`}
-        label="Topics (optional)"
-        placeholder="Pricing, discounts"
-        description="Press Enter after each one."
+    </FieldSet>
+  );
+}
+
+function NumberFields({
+  index,
+  hasShare,
+  isDiscussion,
+}: Pick<RoundFieldsProps, 'index' | 'hasShare' | 'isDiscussion'>) {
+  return (
+    <div className="grid items-start gap-4 sm:grid-cols-3">
+      <TextField<RoundsInput>
+        name={`rounds.${index}.minutes`}
+        label="Time, in minutes"
+        description={isDiscussion && 'From 5 to 20.'}
+        inputMode="numeric"
+        autoComplete="off"
+        required
       />
-    </>
+      {hasShare && (
+        <TextField<RoundsInput>
+          name={`rounds.${index}.weight`}
+          label="Share of the score, %"
+          inputMode="numeric"
+          autoComplete="off"
+          required
+        />
+      )}
+      <TextField<RoundsInput>
+        name={`rounds.${index}.pass_mark`}
+        label="Pass mark, %"
+        description="Only a label. It never rejects anyone."
+        inputMode="numeric"
+        autoComplete="off"
+        required
+      />
+    </div>
   );
 }

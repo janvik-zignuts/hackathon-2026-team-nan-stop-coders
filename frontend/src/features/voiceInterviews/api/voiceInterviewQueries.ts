@@ -110,6 +110,16 @@ export const voiceInterviewQueries = {
       },
     }),
 
+  discussionScore: (id: string) =>
+    queryOptions({
+      queryKey: [...all, 'discussionScore', id],
+      queryFn: ({ signal }) => voiceInterviewsService.getDiscussionScore(id, { signal }),
+      refetchInterval: ({ state }) => {
+        if (state.data?.state === 'processing') return EVALUATION_POLL_MS;
+        return state.data?.marks_hidden || state.data?.state === 'waiting' ? SLOW_POLL_MS : false;
+      },
+    }),
+
   recordings: (applicationId: string) =>
     queryOptions({
       queryKey: [...all, 'recordings', applicationId],

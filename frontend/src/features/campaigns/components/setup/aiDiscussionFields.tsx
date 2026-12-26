@@ -7,13 +7,17 @@ import { SelectField } from '@/components/form/selectField';
 import { TextAreaField } from '@/components/form/textAreaField';
 import { TextField } from '@/components/form/textField';
 import { Modal } from '@/components/modal';
-import { Note } from '@/components/note';
 import { OptionCard } from '@/components/optionCard';
 import { Button } from '@/components/ui/button';
 import { FieldLegend, FieldSet } from '@/components/ui/field';
 
-import { joinWords } from '../../display';
-import { AI_PEOPLE, MAX_AI_BACKGROUND, MAX_AI_TOPIC, type RoundsInput } from '../../schema';
+import {
+  AI_PEOPLE,
+  MAX_DISCUSSION_BRIEF,
+  MAX_DISCUSSION_TOPIC,
+  type DiscussionFormInput,
+  type RoundsInput,
+} from '../../schema';
 import type { DiscussionTopic } from '../../types';
 import { DiscussionTopicPicker } from './discussionTopicPicker';
 
@@ -22,97 +26,60 @@ const MODERATOR_OPTIONS = [
   { value: 'no', label: 'No moderator' },
 ];
 
-type AiDiscussionFieldsProps = {
-  index: number;
-  hasShare: boolean;
-  interviewMinutes: number;
-  /** What the interview after the discussion asks about. */
-  skillNames: string[];
-};
+/** The form of all rounds, or of one discussion. */
+type FormInput = RoundsInput & DiscussionFormInput;
+type AiDiscussionFieldsProps = { base: `rounds.${number}.discussion` | 'discussion' };
 
-/** One topic, the AI people at the table and the time. There are no skills to choose. */
-export function AiDiscussionFields({ index, hasShare, interviewMinutes, skillNames }: AiDiscussionFieldsProps) {
+/** One topic and the AI people at the table. There are no questions to prepare and no skills to choose. */
+export function AiDiscussionFields({ base }: AiDiscussionFieldsProps) {
   return (
     <>
-      <TopicFields index={index} />
-      <PeopleField index={index} />
-      <SelectField<RoundsInput>
-        name={`rounds.${index}.discussion.has_moderator`}
+      <TopicFields base={base} />
+      <PeopleField base={base} />
+      <SelectField<FormInput>
+        name={`${base}.has_moderator`}
         label="Who leads the discussion"
         options={MODERATOR_OPTIONS}
       />
-      <div className="grid items-start gap-4 sm:grid-cols-2">
-        <TextField<RoundsInput>
-          name={`rounds.${index}.discussion.minutes`}
-          label="Time for the discussion, in minutes"
-          description="From 5 to 20."
-          inputMode="numeric"
-          autoComplete="off"
-          required
-        />
-        <TextField<RoundsInput>
-          name={`rounds.${index}.discussion.share`}
-          label="Share of the discussion in this round, %"
-          description="From 0 to 50. The interview after it gives the rest."
-          inputMode="numeric"
-          autoComplete="off"
-          required
-        />
-        {hasShare && (
-          <TextField<RoundsInput>
-            name={`rounds.${index}.weight`}
-            label="Share of the score, %"
-            description="All rounds together make 100%."
-            inputMode="numeric"
-            autoComplete="off"
-            required
-          />
-        )}
-      </div>
-      <Note>
-        An AI interview of {interviewMinutes} minutes follows in the same call.
-        {skillNames.length > 0 && ` It asks about ${joinWords(skillNames)}.`} You prepare its questions in the next
-        step.
-      </Note>
     </>
   );
 }
 
-function TopicFields({ index }: { index: number }) {
-  const { setValue } = useFormContext<RoundsInput>();
+function TopicFields({ base }: AiDiscussionFieldsProps) {
+  const { setValue } = useFormContext<FormInput>();
   const [isChoosing, setIsChoosing] = useState(false);
 
   const choose = ({ title, description }: DiscussionTopic) => {
     const options = { shouldDirty: true, shouldValidate: true };
-    setValue(`rounds.${index}.discussion.topic`, title, options);
+    setValue(`${base}.topic`, title, options);
     // A topic of the list can have a longer background than the discussion takes. The API cuts it at the same place.
-    setValue(`rounds.${index}.discussion.brief`, description.slice(0, MAX_AI_BACKGROUND), options);
+    setValue(`${base}.brief`, description.slice(0, MAX_DISCUSSION_BRIEF), options);
     setIsChoosing(false);
   };
 
   return (
     <>
       <div className="flex flex-col gap-3">
-        <TextField<RoundsInput>
-          name={`rounds.${index}.discussion.topic`}
+        <TextField<FormInput>
+          name={`${base}.topic`}
           label="Topic"
           description="One topic, the same for every candidate."
           placeholder="Is a four-day work week practical?"
           autoComplete="off"
-          maxLength={MAX_AI_TOPIC}
+          maxLength={MAX_DISCUSSION_TOPIC}
           required
         />
         <Button type="button" variant="outline" className="self-start" onClick={() => setIsChoosing(true)}>
           Choose from the topic list
         </Button>
       </div>
-      <TextAreaField<RoundsInput>
-        name={`rounds.${index}.discussion.brief`}
+      <TextAreaField<FormInput>
+        name={`${base}.brief`}
         label="Background"
         isOptional
         description="Candidates read it before the call."
         rows={3}
-        maxLength={MAX_AI_BACKGROUND}
+        maxLength={MAX_DISCUSSION_BRIEF}
       />
       <Modal
         open={isChoosing}
@@ -127,9 +94,9 @@ function TopicFields({ index }: { index: number }) {
   );
 }
 
-function PeopleField({ index }: { index: number }) {
-  const { field } = useController<RoundsInput, `rounds.${number}.discussion.people`>({
-    name: `rounds.${index}.discussion.people`,
+function PeopleField({ base }: AiDiscussionFieldsProps) {
+  const { field } = useController<FormInput, `${typeof base}.people`>({
+    name: `${base}.people`,
   });
   return (
     <FieldSet>

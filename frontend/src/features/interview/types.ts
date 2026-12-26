@@ -13,7 +13,7 @@ export type Notice = {
 
 export type DiscussionStance = 'free' | 'assigned_for' | 'assigned_against';
 
-/** The group discussion with AI people that comes first in the call. Never says who takes which side. */
+/** The group discussion with AI people. In older calls an interview follows it. Never says who takes which side. */
 export type DiscussionInfo = {
   topic: string;
   brief: string;
@@ -21,7 +21,8 @@ export type DiscussionInfo = {
   minutes: number;
   format: 'free_flow' | 'structured';
   conclusion: 'candidate_summarises' | 'moderator_summarises' | 'none';
-  candidate_stance: DiscussionStance;
+  /** Only in older calls. Left out means free. */
+  candidate_stance?: DiscussionStance;
   people: { name: string; is_moderator: boolean; is_ai: boolean }[];
 };
 

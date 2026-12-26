@@ -21,6 +21,7 @@ import { ApiError } from '@/lib/api/errors';
 
 import { useAcceptConsent } from '../api/hooks/useAcceptConsent';
 import { requiresCamera } from '../cameraNeeds';
+import { getCallWord } from '../format';
 import type { InterviewInfo, Notice, RecordingMode, StepPosition } from '../types';
 import { LobbyList, type LobbyListItem } from './lobbyList';
 import { StepFooter } from './stepFooter';
@@ -30,7 +31,7 @@ const getRules = (hasCamera: boolean): LobbyListItem[] => [
   { icon: UserIcon, text: 'Be alone in a quiet room.' },
   ...(hasCamera ? [{ icon: CameraIcon, text: 'Keep your camera on and your face in the picture.' }] : []),
   { icon: SmartphoneIcon, text: 'Put your phone away, on silent.' },
-  { icon: MaximizeIcon, text: 'Stay in full screen. If you leave it, the interview is hidden until you are back.' },
+  { icon: MaximizeIcon, text: 'Stay in full screen. If you leave it, the call is hidden until you are back.' },
   { icon: RotateCcwIcon, text: 'If your connection drops, open this page again. You go on where you stopped.' },
 ];
 
@@ -104,7 +105,7 @@ export function ConsentStep({ info, position, hasCamera, onBack }: ConsentStepPr
       />
       <SplitLayout className="panel:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] panel:gap-8">
         <div className="flex min-w-0 flex-col gap-4">
-          <h2>During the interview</h2>
+          <h2>During the call</h2>
           <LobbyList items={getRules(hasCamera)} />
         </div>
         <Panel as="aside" tone="sun">
@@ -113,8 +114,8 @@ export function ConsentStep({ info, position, hasCamera, onBack }: ConsentStepPr
           </span>
           <h2>You get one warning</h2>
           <p>
-            Do not open another tab or window. The second time, the interview ends and you cannot come back. Sharing
-            your screen is fine.
+            Do not open another tab or window. The second time, the call ends and you cannot come back. Sharing your
+            screen is fine.
           </p>
         </Panel>
       </SplitLayout>
@@ -145,7 +146,7 @@ export function ConsentStep({ info, position, hasCamera, onBack }: ConsentStepPr
           onChange={(event) => setIsAgreed(event.target.checked)}
           aria-describedby={accept.error ? `${id}-error` : undefined}
         >
-          I understand that AI runs this interview. {AGREEMENTS[info.recording_mode]}
+          I understand that AI runs this {getCallWord(info)}. {AGREEMENTS[info.recording_mode]}
         </OptionCard>
         {checksNotice && (
           <>

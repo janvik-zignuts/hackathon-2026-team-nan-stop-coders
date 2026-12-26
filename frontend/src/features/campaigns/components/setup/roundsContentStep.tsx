@@ -5,23 +5,22 @@ import { useState } from 'react';
 
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
-import { Note } from '@/components/note';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { notify } from '@/lib/notify';
-import type { StepKind } from '@/lib/roundKind';
+import { stepLabels, type StepKind } from '@/lib/roundKind';
 
 import { campaignsService } from '../../api/campaignsService';
 import { useApproveRound, useReopenRound } from '../../api/hooks/useChangeRounds';
 import { useFollowAllAi } from '../../api/hooks/useRounds';
-import { count, getErrorText, getStepLabel } from '../../display';
+import { count, getErrorText } from '../../display';
 import { openingSearchParams } from '../../searchParams';
 import type { PositionRounds, Round } from '../../types';
 import { AiGate, AskAi, isWorking } from './askAi';
 import { DiscussionPanel } from './discussionPanel';
 import { InterviewersPanel } from './interviewersPanel';
 import { WithRounds, type PositionStepParts } from './positionParts';
-import { Hints, NotYetNote } from './roundsStep';
+import { Hints } from './roundsStep';
 import { useSetupNavigation } from './setupContext';
 import { ProblemNotice, StepFooter, StepIntro } from './setupParts';
 import { WorkTaskPanel } from './workTaskPanel';
@@ -31,7 +30,7 @@ const CONTENT_WORDS: Record<StepKind, { first: string; again: string }> = {
   test: { first: 'Let AI write the questions', again: 'Want new questions?' },
   interview: { first: 'Let AI write the questions', again: 'Want new questions?' },
   work_task: { first: 'Let AI write the task', again: 'Want another task?' },
-  group_discussion: { first: 'Let AI write the discussion', again: 'Want another discussion?' },
+  group_discussion: { first: 'Let AI write the topic', again: 'Want another topic?' },
 };
 
 /** What AI can be told about a work task: a number of coding problems, but not the other ways to hand it in. */
@@ -137,7 +136,6 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
   const isReady = isReadOnly || !!approved_at;
   const isForm = kind === 'work_task' || kind === 'group_discussion';
   const isWritten = hasContent(round);
-  const discussion = round.interview_setup?.group_discussion;
   const [chosenCount, setChosenCount] = useState<ProblemCount | null>(null);
   const problemCount = chosenCount ?? (needsProblem(round) ? '1' : 'automatic');
 
@@ -150,7 +148,7 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
     <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-center gap-3">
         <h3 className="wrap-anywhere">{name}</h3>
-        <Badge variant="secondary">{getStepLabel(round)}</Badge>
+        <Badge variant="secondary">{stepLabels[kind]}</Badge>
         <Badge variant={approved_at ? 'success' : 'warning'}>{approved_at ? 'Ready' : 'Not marked as ready'}</Badge>
         {approved_at && !isReadOnly && (
           <Button
@@ -164,18 +162,14 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
           </Button>
         )}
       </div>
-      {!round.can_run && <NotYetNote />}
+      {!round.can_run && (
+        <p className="rounded-lg bg-warning px-3.5 py-2.5 text-warning-foreground">
+          Candidates cannot take this kind of round yet. The opening cannot be finalised with it.
+        </p>
+      )}
       {!isReady && isWritten && round.problems.length > 0 && <Hints items={round.problems} />}
       {round.warnings.length > 0 && <Hints items={round.warnings} />}
-      {discussion && (
-        <Note>
-          <strong>First, {discussion.minutes} minutes of group discussion:</strong>{' '}
-          {discussion.topic || 'you choose the topic for each person'}. With{' '}
-          {discussion.participants.length || discussion.participant_count} AI people. You can change it in Rounds. The
-          questions below are for the interview after it.
-        </Note>
-      )}
-      {round.interview_setup && (
+      {kind === 'interview' && round.interview_setup && (
         <InterviewersPanel
           campaignId={campaign.id}
           stepId={stepId}
@@ -219,13 +213,15 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
         >
           {isWritten
             ? 'It replaces the content of this round only.'
-            : 'AI writes it for the skills of this round. You check everything afterwards.'}
+            : kind === 'group_discussion'
+              ? 'AI writes a topic and its background. You check everything afterwards.'
+              : 'AI writes it for the skills of this round. You check everything afterwards.'}
         </AskAi>
       )}
       {kind === 'work_task' ? (
         <WorkTaskPanel {...parts} round={round} onContinue={goOn} />
       ) : kind === 'group_discussion' ? (
-        <DiscussionPanel {...parts} round={round} onContinue={goOn} />
+        <DiscussionPanel campaign={campaign} isReadOnly={isReadOnly} round={round} onContinue={goOn} />
       ) : (
         slots.renderQuestions({
           campaignId: campaign.id,

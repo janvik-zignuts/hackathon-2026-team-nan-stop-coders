@@ -1,8 +1,11 @@
 import { api } from '@/lib/api/client';
+import { ApiError } from '@/lib/api/errors';
 import { urls } from '@/lib/api/urls';
+import { isCall } from '@/lib/roundKind';
 
 import type {
   CreatedInvitation,
+  DiscussionScore,
   EvaluationResult,
   EventReviewInput,
   HiringState,
@@ -55,7 +58,7 @@ export const voiceInterviewsService = {
     return {
       jobId: job?.id ?? null,
       campaignId: campaign?.id ?? setup_campaign_id,
-      isInInterview: stage === 'interview',
+      isInInterview: isCall(stage),
       isClosed: is_closed,
     };
   },
@@ -74,6 +77,16 @@ export const voiceInterviewsService = {
 
   getEvaluation: (id: string, options?: Options) =>
     api.get<EvaluationResult>(urls.VOICE_INTERVIEWS.EVALUATION(id), options),
+
+  /** Null for a call without a group discussion. */
+  getDiscussionScore: async (id: string, options?: Options) => {
+    try {
+      return await api.get<DiscussionScore>(urls.VOICE_INTERVIEWS.DISCUSSION(id), options);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  },
 
   /** For an assessment that failed, or an interview that broke off. */
   evaluateAgain: (id: string) => api.post<EvaluationResult>(urls.VOICE_INTERVIEWS.EVALUATION(id)),

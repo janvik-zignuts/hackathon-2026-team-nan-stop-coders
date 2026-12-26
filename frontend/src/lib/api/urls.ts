@@ -90,6 +90,8 @@ export const urls = {
   /** The candidate's voice interview. A cookie identifies the candidate; there is no login. */
   INTERVIEW: {
     OPEN: '/public/interview-invitations/open',
+    /** From the candidate's own page, without a link or a code. */
+    OPEN_OWN: '/candidate/voice-interview/open',
     INFO: '/candidate/voice-interview',
     CONSENT: '/candidate/voice-interview/consent',
     SESSION: '/candidate/voice-interview/session',

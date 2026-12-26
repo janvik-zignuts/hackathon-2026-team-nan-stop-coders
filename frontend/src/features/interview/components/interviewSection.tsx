@@ -13,6 +13,7 @@ import { useInterview } from '../api/hooks/useInterview';
 import { useInterviewSession } from '../api/hooks/useInterviewSession';
 import { useJoinInterview } from '../api/hooks/useJoinInterview';
 import { requiresCamera, usesCamera } from '../cameraNeeds';
+import { getCallWord } from '../format';
 import { createMediaStore } from '../media/mediaStore';
 import { useMedia } from '../media/useMedia';
 import { isFinalRefusal } from '../refusals';
@@ -193,6 +194,7 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
       ) : refusal && isFinalRefusal(refusal) ? (
         <RefusalScreen
           refusal={refusal}
+          call={getCallWord(info)}
           company={info.company}
           onRetry={() => {
             join.reset();
@@ -232,7 +234,7 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
               role="alert"
               icon={<TriangleAlertIcon />}
               title="This browser cannot make calls"
-              text="Your interview has not started. Turn off Lockdown Mode for this website, or open the same link in Chrome, Edge or Safari on another device."
+              text="Your call has not started. Turn off Lockdown Mode for this website, or open the same link in Chrome, Edge or Safari on another device."
             />
           )}
           {step === 'start' && canCall() && (

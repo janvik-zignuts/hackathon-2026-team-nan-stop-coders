@@ -190,13 +190,13 @@ export function ComputerStep({
   let title = 'Test your computer';
   let text = needsCamera
     ? 'We check your camera, internet and microphone, so nothing surprises you later. Your browser asks if we may use your camera and microphone. Press Allow.'
-    : 'We check your internet and microphone, so nothing surprises you later. Your browser asks if we may use your microphone. Press Allow. This interview does not use your camera.';
+    : 'We check your internet and microphone, so nothing surprises you later. Your browser asks if we may use your microphone. Press Allow. This call does not use your camera.';
   if (cannotHear || cannotSee) {
     title = `We cannot ${[cannotSee && 'see', cannotHear && 'hear'].filter(Boolean).join(' or ')} you yet`;
     text = 'The steps on this page help you to fix it.';
   } else if (isReady) {
     title = 'Everything works';
-    text = 'You are ready for the interview.';
+    text = 'You are ready for the call.';
   } else if (hasStarted) {
     title = 'Checking your computer';
     text = 'This takes less than a minute.';

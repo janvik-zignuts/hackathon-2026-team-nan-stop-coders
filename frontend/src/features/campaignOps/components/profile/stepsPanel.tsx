@@ -15,7 +15,7 @@ import { formatDateTime } from '@/lib/formatDate';
 import { labelOf } from '@/lib/labelOf';
 import { notify } from '@/lib/notify';
 import { plural } from '@/lib/plural';
-import { stepLabels } from '@/lib/roundKind';
+import { isCall, stepLabels } from '@/lib/roundKind';
 
 import { useAttemptAction } from '../../api/hooks/useAttemptAction';
 import { useLeaveOut } from '../../api/hooks/useLeaveOut';
@@ -199,7 +199,7 @@ function SecondTryForm({
   step: StepResult;
   onDone: () => void;
 }) {
-  const needsWindow = step.kind === 'interview';
+  const needsWindow = isCall(step.kind);
   const offer = useOfferSecondTry(applicationId);
   const form = useForm<SecondTryInput>({
     resolver: zodResolver(secondTrySchema),

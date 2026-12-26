@@ -5,7 +5,6 @@ import { isTestFile, MAX_PROJECT_LENGTH, type ProjectFile } from '@/lib/projectF
 
 import { FILE_TYPES, INTERVIEWER_ROLES, PROOFS, SKILL_NEEDS, STEP_KINDS, SUBMIT_WAYS } from './types';
 import type {
-  AiDiscussion,
   Campaign,
   CampaignChanges,
   CodeProblem,
@@ -16,6 +15,7 @@ import type {
   Interviewer,
   InterviewSetup,
   Position,
+  RoundContent,
   RoundInput,
   Rules,
   Skill,
@@ -216,79 +216,80 @@ export const sumShares = (shares: readonly string[]) => shares.reduce((sum, shar
 // Rounds
 
 export const MAX_ROUNDS = 10;
+const MAX_ROUND_MINUTES = 90;
+const MAX_DISCUSSION_MINUTES = 20;
 /** How many AI people can discuss with the candidate. */
 export const AI_PEOPLE = ['2', '3', '4', '5'] as const;
-export const MAX_AI_TOPIC = 200;
-export const MAX_AI_BACKGROUND = 1500;
-/** The interview after the discussion needs at least this long. */
-const MIN_INTERVIEW_MINUTES = 5;
-const MAX_ROUND_MINUTES = 90;
+export const MAX_DISCUSSION_TOPIC = 200;
+export const MAX_DISCUSSION_BRIEF = 1500;
 
-const aiDiscussionSchema = z.object({
-  topic: z
-    .string()
-    .trim()
-    .min(1, 'Write the topic, or choose one.')
-    .max(MAX_AI_TOPIC, `Use ${MAX_AI_TOPIC} characters or fewer.`),
-  brief: z.string().trim().max(MAX_AI_BACKGROUND, 'Use 1,500 characters or fewer.'),
-  people: z.enum(AI_PEOPLE),
-  has_moderator: z.enum(['yes', 'no']),
-  minutes: wholeNumber(5, 20),
-  /** The time of the interview after it. No screen changes it. */
-  interview_minutes: z.number(),
-  share: wholeNumber(0, 50),
-});
-export type AiDiscussionInput = z.input<typeof aiDiscussionSchema>;
-export type AiDiscussionOutput = z.output<typeof aiDiscussionSchema>;
+const discussionSchema = z
+  .object({
+    /** AI planned the round and nothing is written yet, so the topic can wait for the next step. */
+    can_wait: z.boolean(),
+    topic: z.string().trim().max(MAX_DISCUSSION_TOPIC, `Use ${MAX_DISCUSSION_TOPIC} characters or fewer.`),
+    brief: z.string().trim().max(MAX_DISCUSSION_BRIEF, 'Use 1,500 characters or fewer.'),
+    people: z.enum(AI_PEOPLE),
+    has_moderator: z.enum(['yes', 'no']),
+  })
+  .superRefine(({ can_wait, topic, ...others }, context) => {
+    if (topic) return;
+    const { brief, people, has_moderator } = NEW_DISCUSSION;
+    const isUntouched = others.brief === brief && others.people === people && others.has_moderator === has_moderator;
+    // The API saves the other settings only together with a topic.
+    if (can_wait && isUntouched) return;
+    context.addIssue({ code: 'custom', path: ['topic'], message: 'Write the topic, or choose one.' });
+  });
+type DiscussionInput = z.input<typeof discussionSchema>;
+type DiscussionOutput = z.output<typeof discussionSchema>;
 
-export const NEW_AI_DISCUSSION: AiDiscussionInput = {
+export const NEW_DISCUSSION: DiscussionInput = {
+  can_wait: false,
   topic: '',
   brief: '',
   people: '3',
   has_moderator: 'yes',
-  minutes: '10',
-  interview_minutes: 10,
-  share: '50',
 };
 
-/** What the round takes: the discussion and the interview after it. */
-export const getDiscussionRoundMinutes = ({ minutes, interview_minutes }: AiDiscussionInput | AiDiscussionOutput) =>
-  Math.min((Number(minutes) || 0) + interview_minutes, MAX_ROUND_MINUTES);
+/** The form of the content of one group discussion. */
+export const discussionFormSchema = z.object({ discussion: discussionSchema });
+export type DiscussionFormInput = z.input<typeof discussionFormSchema>;
 
-const toAiDiscussionInput = (saved: AiDiscussion, roundMinutes: number): AiDiscussionInput => {
-  const people = String(saved.participants.length || saved.participant_count);
+/** Null: nothing is written yet. */
+export const toDiscussionInput = (content: DiscussionContent | null): DiscussionInput => {
+  if (!content) return NEW_DISCUSSION;
+  const people = String(content.participants.length || content.participant_count);
   return {
-    topic: saved.topic,
-    brief: saved.brief,
-    people: AI_PEOPLE.find((value) => value === people) ?? NEW_AI_DISCUSSION.people,
-    has_moderator: saved.moderator === null ? 'no' : 'yes',
-    minutes: String(saved.minutes),
-    interview_minutes: Math.max(roundMinutes - saved.minutes, MIN_INTERVIEW_MINUTES),
-    share: String(saved.round_weight),
+    can_wait: false,
+    topic: content.topic,
+    brief: content.brief,
+    people: AI_PEOPLE.find((value) => value === people) ?? NEW_DISCUSSION.people,
+    has_moderator: content.moderator === null ? 'no' : 'yes',
   };
 };
 
 /** Null when nothing is different. The settings that the screen does not show stay as they were. */
-export function getAiDiscussionChange(values: AiDiscussionOutput, saved: AiDiscussion | null): AiDiscussion | null {
-  const { topic, brief, people, has_moderator, minutes, share } = values;
-  const before = saved && toAiDiscussionInput(saved, minutes);
+export function getDiscussionChange(
+  values: DiscussionOutput,
+  saved: DiscussionContent | null,
+): DiscussionContent | null {
+  const { topic, brief, people, has_moderator } = values;
+  if (!topic) return null;
+  const before = saved && toDiscussionInput(saved);
   const isSame =
     before?.topic === topic &&
     before.brief === brief &&
     before.people === people &&
-    before.has_moderator === has_moderator &&
-    before.minutes === String(minutes) &&
-    before.share === String(share);
+    before.has_moderator === has_moderator;
   if (isSame) return null;
   const { moderator, ...others } = saved ?? {};
   return {
     ...others,
+    kind: 'group_discussion',
     topic_source: 'fixed',
     topic_id: null,
     topic,
     brief,
-    minutes,
-    round_weight: share,
     participant_count: Number(people),
     // Without own settings, the API gives everyone a name, a voice and a side.
     participants: before?.people === people ? (saved?.participants ?? []) : [],
@@ -330,22 +331,27 @@ export const toRoundTaskInput = (content: WorkTaskContent | null): RoundTaskInpu
 export const roundsSchema = z.object({
   rounds: z
     .array(
-      z.object({
-        /** Empty for a new round. */
-        round_id: z.string(),
-        kind: z.enum(STEP_KINDS),
-        name: z.string().trim().min(1, 'Name the round.').max(120, 'Use 120 characters or fewer.'),
-        reason: z.string(),
-        skill_ids: z.array(z.string()),
-        topics: textList(10, 200),
-        minutes: wholeNumber(5, MAX_ROUND_MINUTES),
-        weight: wholeNumber(0, 100),
-        pass_mark: wholeNumber(0, 100),
-        /** Only in an `interview` that starts with a discussion with AI people. */
-        discussion: aiDiscussionSchema.nullable(),
-        /** Only in a `work_task`. */
-        task: roundTaskSchema.nullable(),
-      }),
+      z
+        .object({
+          /** Empty for a new round. */
+          round_id: z.string(),
+          kind: z.enum(STEP_KINDS),
+          name: z.string().trim().min(1, 'Name the round.').max(120, 'Use 120 characters or fewer.'),
+          reason: z.string(),
+          skill_ids: z.array(z.string()),
+          topics: textList(10, 200),
+          minutes: wholeNumber(5, MAX_ROUND_MINUTES),
+          weight: wholeNumber(0, 100),
+          pass_mark: wholeNumber(0, 100),
+          /** Only in a `group_discussion`. */
+          discussion: discussionSchema.nullable(),
+          /** Only in a `work_task`. */
+          task: roundTaskSchema.nullable(),
+        })
+        .refine(({ discussion, minutes }) => !discussion || minutes <= MAX_DISCUSSION_MINUTES, {
+          path: ['minutes'],
+          error: `Use a whole number from 5 to ${MAX_DISCUSSION_MINUTES}.`,
+        }),
     )
     .min(1, 'Add at least one round.')
     .max(MAX_ROUNDS),
@@ -353,14 +359,28 @@ export const roundsSchema = z.object({
 export type RoundsInput = z.input<typeof roundsSchema>;
 export type RoundsOutput = z.output<typeof roundsSchema>;
 
+/** The content of a round, or null when it has none of this kind. */
+export const findContent = <K extends RoundContent['kind']>(content: RoundContent | null | undefined, kind: K) =>
+  content?.kind === kind ? (content as Extract<RoundContent, { kind: K }>) : null;
+
+/** The whole content of a round with what was changed in Rounds, or null when nothing is different. */
+export function getRoundContentChange(
+  { discussion, task }: RoundsOutput['rounds'][number],
+  saved: RoundContent | null,
+  skills: readonly Skill[],
+): RoundContent | null {
+  if (discussion) return getDiscussionChange(discussion, findContent(saved, 'group_discussion'));
+  return getRoundTaskChange(task, findContent(saved, 'work_task'), skills);
+}
+
 /**
- * A skill that was removed in the meantime is left out, because the API refuses it. `tasks` has the saved work task
+ * A skill that was removed in the meantime is left out, because the API refuses it. `contents` has the saved content
  * of each round, in the same order.
  */
 export const toRoundsInput = (
   rounds: readonly HiringStep[],
   skills: readonly Skill[],
-  tasks: readonly (WorkTaskContent | null)[],
+  contents: readonly (RoundContent | null)[],
 ): RoundsInput => ({
   rounds: rounds.map((round, index) => ({
     round_id: round.id,
@@ -372,16 +392,17 @@ export const toRoundsInput = (
     minutes: String(round.minutes),
     weight: String(round.weight),
     pass_mark: String(round.pass_mark),
-    discussion: round.interview_setup?.group_discussion
-      ? toAiDiscussionInput(round.interview_setup.group_discussion, round.minutes)
-      : null,
-    task: round.kind === 'work_task' ? toRoundTaskInput(tasks[index] ?? null) : null,
+    discussion:
+      round.kind === 'group_discussion'
+        ? { ...toDiscussionInput(findContent(contents[index], 'group_discussion')), can_wait: !contents[index] }
+        : null,
+    task: round.kind === 'work_task' ? toRoundTaskInput(findContent(contents[index], 'work_task')) : null,
   })),
 });
 
 /**
- * Nobody chooses skills for a group discussion. But the API needs them for the short interview after it, so this
- * takes the one that counts most, and also every required skill when there is no other round to check them.
+ * Nobody chooses skills for a group discussion, because it is not scored on them. But the API needs one for each
+ * round, so this takes the one that counts most, and also every required skill when there is no other round to check them.
  */
 export function addDiscussionSkills<T extends { discussion: unknown; skill_ids: string[] }>(
   rounds: readonly T[],
@@ -398,13 +419,13 @@ export function addDiscussionSkills<T extends { discussion: unknown; skill_ids: 
 }
 
 export const toRoundsPayload = ({ rounds }: RoundsOutput): RoundInput[] =>
-  rounds.map(({ round_id, kind, name, skill_ids, topics, minutes, weight, pass_mark, discussion }) => ({
+  rounds.map(({ round_id, kind, name, skill_ids, topics, minutes, weight, pass_mark }) => ({
     ...(round_id && { id: round_id }),
     kind,
     name,
     skill_ids,
     topics,
-    minutes: discussion ? getDiscussionRoundMinutes(discussion) : minutes,
+    minutes,
     weight,
     pass_mark,
   }));
@@ -720,54 +741,6 @@ export function getRoundTaskChange(
     criteria: (saved?.criteria ?? []).filter(({ skill_id }) => skills.some(({ id }) => id === skill_id)),
   });
 }
-
-// Group discussion
-
-export const MAX_DISCUSSION_TOPIC = 500;
-export const MAX_BACKGROUND = 5000;
-const MIN_GROUP = 3;
-const MAX_GROUP = 12;
-
-const groupSizes = z.object({ min_people: z.number(), max_people: z.number() });
-
-export const discussionSchema = z
-  .object({
-    topic: z
-      .string()
-      .trim()
-      .min(1, 'Write the topic, or choose one.')
-      .max(MAX_DISCUSSION_TOPIC, 'Use 500 characters or fewer.'),
-    background: z
-      .string()
-      .trim()
-      .min(1, 'Write what everyone reads first.')
-      .max(MAX_BACKGROUND, 'Use 5,000 characters or fewer.'),
-    min_people: wholeNumber(MIN_GROUP, MAX_GROUP),
-    max_people: wholeNumber(MIN_GROUP, MAX_GROUP),
-    criteria: criteriaField,
-  })
-  .refine(({ min_people, max_people }) => max_people >= min_people, {
-    path: ['max_people'],
-    error: 'The largest group cannot be smaller than the smallest group.',
-    // Also while another field has a mistake, as long as both sizes are right.
-    when: ({ value }) => groupSizes.safeParse(value).success,
-  });
-export type DiscussionInput = z.input<typeof discussionSchema>;
-export type DiscussionOutput = z.output<typeof discussionSchema>;
-
-/** Null: nothing is written yet. */
-export const toDiscussionInput = (content: DiscussionContent | null, skills: readonly Skill[]): DiscussionInput => ({
-  topic: content?.topic ?? '',
-  background: content?.background ?? '',
-  min_people: String(content?.min_people ?? 4),
-  max_people: String(content?.max_people ?? 8),
-  criteria: toCriteriaInput(content?.criteria ?? [], skills),
-});
-
-export const toDiscussionContent = (values: DiscussionOutput): DiscussionContent => ({
-  ...values,
-  kind: 'group_discussion',
-});
 
 // Reviewers
 

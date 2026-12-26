@@ -21,6 +21,7 @@ import { formatDateTime, formatDay } from '@/lib/formatDate';
 import { notify } from '@/lib/notify';
 import { Can } from '@/lib/rbac/can';
 import { usePermissions } from '@/lib/rbac/usePermissions';
+import { isCall } from '@/lib/roundKind';
 
 import { useApplication } from '../api/hooks/useApplication';
 import { usePersonalLink } from '../api/hooks/usePersonalLink';
@@ -184,7 +185,7 @@ function Profile({ application, invitation, interviewResults }: InterviewSlots &
             {!isRemoved && (
               <>
                 <WindowPanel application={application} />
-                {application.stage === 'interview' && invitation}
+                {isCall(application.stage) && invitation}
                 <PersonalLink applicationId={application.id} />
               </>
             )}

@@ -34,14 +34,8 @@ export const STEP_ABOUT: Record<StepKind, string> = {
   test: 'Questions that people answer on their own, in the browser.',
   interview: 'A talk with an AI interviewer. It uses 1 credit when it starts.',
   work_task: 'People make something: a text, a file, a link, code or a project.',
-  group_discussion:
-    'The candidate discusses one topic with 2 to 5 AI people. A short interview follows in the same call. It uses 1 credit when it starts.',
+  group_discussion: 'The candidate discusses one topic with 2 to 5 AI people. It uses 1 credit when it starts.',
 };
-/** An interview that starts with a discussion with AI people is a group discussion for everyone who reads it. */
-export const getStepLabel = ({ kind, interview_setup }: Pick<HiringStep, 'kind' | 'interview_setup'>) =>
-  interview_setup?.group_discussion ? stepLabels.group_discussion : stepLabels[kind];
-/** Candidates cannot take the other kinds yet, but they can be prepared. For a saved round, the API says it with `can_run`. */
-export const RUNNABLE_KINDS: readonly StepKind[] = ['test', 'interview', 'work_task'];
 export const PROOF_LABELS: Record<Proof, string> = {
   know: 'Knows it (online test)',
   explain: 'Explains it (AI interview)',

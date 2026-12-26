@@ -56,6 +56,16 @@ export type HiringState = {
 
 export type EvaluationStatus = 'none' | 'processing' | 'ready' | 'failed';
 
+/** The score of a group discussion, with only what this page shows. */
+export type DiscussionScore = {
+  state: 'waiting' | 'processing' | 'ready' | 'insufficient_evidence' | 'failed' | 'no_consent';
+  /** An interviewer has to rate first. `score` is null then. */
+  marks_hidden: boolean;
+  topic: string;
+  /** Each score is from 1 to 5. */
+  score: { overall: number | null; competencies: { code: string; name: string; score: number }[] } | null;
+};
+
 /** One try of the interview. */
 export type VoiceInterview = {
   id: string;

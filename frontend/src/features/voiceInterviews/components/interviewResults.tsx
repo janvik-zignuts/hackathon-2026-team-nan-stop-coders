@@ -8,6 +8,7 @@ import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { formatDateTime } from '@/lib/formatDate';
 
+import { useDiscussionScore } from '../api/hooks/useDiscussionScore';
 import { useVoiceInterviews } from '../api/hooks/useVoiceInterviews';
 import { END_REASONS, INTERVIEW_BADGES, isEnded } from '../display';
 import type { VoiceInterview } from '../types';
@@ -22,6 +23,8 @@ const VIEWS = [
   { value: 'events', label: 'Notes about the call' },
 ] as const;
 type View = (typeof VIEWS)[number]['value'];
+/** A group discussion has a score instead of an assessment of answers. */
+const DISCUSSION_VIEWS = VIEWS.map((view) => (view.value === 'assessment' ? { ...view, label: 'Score' } : view));
 
 /** Everything about the voice interviews of one person. Shows nothing before the first one. */
 export function InterviewResults({ applicationId }: { applicationId: string }) {
@@ -46,6 +49,8 @@ function Tries({ applicationId, interviews }: { applicationId: string; interview
   const [view, setView] = useState<View>('assessment');
   const current = tries.find(({ id }) => id === chosenId) ?? tries[tries.length - 1];
   const badge = INTERVIEW_BADGES[current.status];
+  // Only a call without an assessment can be a discussion. Null for any other call.
+  const discussion = useDiscussionScore(current.id, isEnded(current) && current.evaluation_status === 'none');
 
   return (
     <>
@@ -72,7 +77,12 @@ function Tries({ applicationId, interviews }: { applicationId: string; interview
       <RecordingList applicationId={applicationId} />
       {isEnded(current) ? (
         <>
-          <FilterPills label="Show" options={VIEWS} value={view} onValueChange={setView} />
+          <FilterPills
+            label="Show"
+            options={discussion.data ? DISCUSSION_VIEWS : VIEWS}
+            value={view}
+            onValueChange={setView}
+          />
           {/* Each try starts fresh. Only the chosen view loads, because reading a transcript is recorded. */}
           <div key={current.id} className="flex min-w-0 flex-col gap-4">
             {view === 'assessment' && <EvaluationView interviewId={current.id} />}

@@ -71,27 +71,9 @@ export type Interviewer = {
   strictness: string;
   extra_question_skill: string;
 };
-/** One candidate discusses a topic with AI people, before the interview in the same call. */
-export type AiDiscussion = {
-  topic_source: 'fixed' | 'bank' | 'choose_at_plan';
-  topic_id: string | null;
-  topic: string;
-  brief: string;
-  /** Part of the minutes of the round. */
-  minutes: number;
-  /** Share of the score of the round, in percent. */
-  round_weight: number;
-  /** Only used when `participants` is empty. */
-  participant_count: number;
-  participants: unknown[];
-  /** Null: no moderator. Left out: the standard one. */
-  moderator?: unknown;
-};
 export type InterviewSetup = {
   interviewers: Interviewer[];
   resume_percent: number;
-  /** Null: the round has none. */
-  group_discussion?: AiDiscussion | null;
   /** No screen shows this yet. Saving sends it back as it was, because leaving it out removes it. */
   proctoring?: unknown;
 };
@@ -308,14 +290,21 @@ export type WorkTaskContent = {
   criteria: Criterion[];
 };
 
-/** What a group of candidates discusses. The time is `minutes` of the round. */
+/**
+ * One candidate discusses a topic with AI people. The time is `minutes` of the round. The API has more settings, which
+ * no screen shows. Saving sends them back as they were.
+ */
 export type DiscussionContent = {
   kind: 'group_discussion';
+  topic_source: 'fixed' | 'bank' | 'choose_at_plan';
+  topic_id: string | null;
   topic: string;
-  background: string;
-  min_people: number;
-  max_people: number;
-  criteria: Criterion[];
+  brief: string;
+  /** Only used when `participants` is empty. */
+  participant_count: number;
+  participants: unknown[];
+  /** Null: no moderator. Left out: the standard one. */
+  moderator?: unknown;
 };
 
 export type RoundContent = WorkTaskContent | DiscussionContent;
