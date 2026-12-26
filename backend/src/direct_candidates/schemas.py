@@ -15,7 +15,13 @@ from src.candidates.constants import (
     MatchStatus,
     Stage,
 )
-from src.candidates.schemas import Detail, RawValue, clean_line
+from src.candidates.schemas import (
+    ApplicantDetails,
+    Detail,
+    OptionalPhone,
+    RawValue,
+    clean_line,
+)
 from src.candidates.utils import normalise_email
 from src.direct_candidates.constants import (
     EMAIL_PATTERN,
@@ -32,6 +38,7 @@ from src.direct_candidates.constants import (
     NoticePeriod,
     PreviewKind,
     ReadingStatus,
+    ResumeItemStatus,
 )
 from src.schemas import IdStr
 
@@ -68,7 +75,8 @@ def _check_note(value: str) -> str:
 
 
 Name = Annotated[str, _limited(min_length=1, max_length=NAME_MAX_LENGTH)]
-Phone = Annotated[str, _limited(max_length=PHONE_MAX_LENGTH)]
+# For a change: the service checks the number, because an old one may stay as it is
+ChangedPhone = Annotated[str, _limited(max_length=PHONE_MAX_LENGTH)]
 Role = Annotated[str, _limited(max_length=ROLE_MAX_LENGTH)]
 Link = Annotated[str, AfterValidator(_check_link)]
 Note = Annotated[str, AfterValidator(_check_note)]
@@ -105,6 +113,11 @@ class ReadFields(BaseModel):
     linkedin_url: str
     portfolio_url: str
     skills: list[str] = Field(description="Show them as `From resume`")
+    degree: str = Field(description="For the rules of a campaign")
+    graduation_year: int | None
+    marks_percent: float | None = Field(
+        description="Only when written as a percentage, never from a CGPA"
+    )
 
 
 class ReadingQueued(BaseModel):
@@ -159,6 +172,9 @@ class ResumeReadResult(BaseModel):
     current_role: str
     current_company: str
     skills: list[str]
+    degree: str
+    graduation_year: int | None
+    marks_percent: float | None
 
 
 # Adding people
@@ -188,7 +204,7 @@ class CandidateFields(BaseModel):
     portfolio_url: Link = ""
     name: Name
     email: Email
-    phone: Phone = ""
+    phone: OptionalPhone = Field(default="", description="Empty, or at least 7 digits")
     city: Detail = ""
     experience_band: ExperienceBand
     current_role: Role = ""
@@ -243,6 +259,58 @@ class BulkResult(BaseModel):
     skipped: int
 
 
+# Adding people to a campaign from their resumes
+
+
+class CampaignResumeItem(ApplicantDetails):
+    """One resume, with the details that HR checked."""
+
+    reading_id: IdStr = Field(description="From `POST /resume-readings`")
+    email: Email
+    attach_to_existing: bool = Field(
+        default=False,
+        description="Someone already in this campaign gets this file as their resume, "
+        "in place of an earlier one. Their details do not change",
+    )
+
+
+class CampaignResumesCreate(BaseModel):
+    job_id: IdStr | None = Field(
+        default=None,
+        description="The job that new people are added for. Required when the campaign "
+        "has more than one active job",
+    )
+    items: Annotated[
+        list[CampaignResumeItem], Field(min_length=1, max_length=MAX_BULK_ITEMS)
+    ]
+
+
+class CampaignResumeResult(BaseModel):
+    index: int = Field(description="Position in `items`, from 0")
+    status: ResumeItemStatus = Field(
+        description="`added`: new in the campaign, and the email is queued. "
+        "`attached`: the resume of someone already there was saved. "
+        "`already_in_campaign`: nothing was saved, send the item again with "
+        "`attach_to_existing`. `refused`: nothing was saved, show `problem`"
+    )
+    application_id: str | None = Field(
+        description="The person's application. When `refused`, the one in progress "
+        "elsewhere, if that is the reason"
+    )
+    has_resume: bool = Field(
+        description="The person has a resume in this campaign now. With "
+        "`already_in_campaign`, attaching replaces it"
+    )
+    problem: str = Field(description="Ready to show. Empty when added or attached")
+
+
+class CampaignResumesResult(BaseModel):
+    items: list[CampaignResumeResult] = Field(description="In the order sent")
+    added: int
+    attached: int
+    not_added: int = Field(description="Neither added nor attached")
+
+
 # Importing a list
 
 
@@ -252,7 +320,9 @@ class ImportRow(BaseModel):
     name: RawValue = Field(default="", description="Required")
     email: RawValue = Field(default="", description="Required")
     job: RawValue = Field(default="", description="Required: the job title")
-    phone: RawValue = ""
+    phone: RawValue = Field(
+        default="", description="Empty, or at least 7 digits, else a problem"
+    )
     city: RawValue = ""
     experience: RawValue = Field(
         default="",
@@ -399,7 +469,10 @@ class CandidateUpdate(BaseModel):
         default=None,
         description="A new email means the invite must be sent again",
     )
-    phone: Phone | None = None
+    phone: ChangedPhone | None = Field(
+        default=None,
+        description="Empty, or at least 7 digits. The saved number is always accepted",
+    )
     city: Detail | None = None
     experience_band: ExperienceBand | None = None
     current_role: Role | None = None

@@ -58,7 +58,8 @@ REVIEW_ACCESS = (
     description=(
         "Requires `reports.decide`. The only way to change a stage. `move_forward` "
         "opens the next step that is not finished and not left out; the interview "
-        "needs `window`. Every outcome except `hold` ends a hold. The candidate gets "
+        "needs `window`, at least as long as the round with the candidate's extra time. "
+        "Every outcome except `hold` ends a hold. The candidate gets "
         "an email, except for `hold` and `end_hold`, and never sees the reason. If the "
         "409 has `data.needs_confirmation`, show `data.unchecked_warnings` and "
         "`data.score_status`, then send again with `confirm: true`. If it has "
@@ -74,7 +75,10 @@ REVIEW_ACCESS = (
                 "running, no step left, campaign closed (moving forward), or data "
                 "deleted"
             ),
-            422: "Validation failed, or `window` is missing for the interview",
+            422: (
+                "Validation failed, or `window` is missing for the interview. "
+                "`body.window.ends_at` when the slot is shorter than the round"
+            ),
         }
     ),
 )
@@ -96,7 +100,8 @@ async def decide_application(
         "Requires `reports.decide`. Each person is handled separately, so some can "
         "succeed while others do not: always read `data.items`. `move_forward` works "
         "only when all selected people wait for the same next step; otherwise nobody "
-        "is moved. Uses each person's current version."
+        "is moved. `window` must be long enough for everyone selected, also with extra "
+        "time; otherwise nobody is moved. Uses each person's current version."
     ),
     responses=error_responses(
         {
@@ -104,7 +109,10 @@ async def decide_application(
             403: NO_PERMISSION,
             404: NOT_FOUND,
             409: "Moving forward: different next steps, or the campaign is closed",
-            422: "Validation failed, or `window` is missing for the interview",
+            422: (
+                "Validation failed, or `window` is missing for the interview. "
+                "`body.window.ends_at` when the slot is shorter than the round"
+            ),
         }
     ),
 )
@@ -331,7 +339,8 @@ async def put_step_back(
     description=(
         "Requires `candidates.update`. The latest try must be finished or in "
         "`needs_team`; a stopped one is ended first. The step can be an earlier one "
-        "than the current stage. The interview needs `window`. The candidate gets an "
+        "than the current stage. The interview needs `window`, at least as long as the "
+        "round with the candidate's extra time. The candidate gets an "
         "email. The latest finished try counts, and earlier ones stay visible."
     ),
     responses=error_responses(
@@ -343,7 +352,10 @@ async def put_step_back(
                 "Not started or still running, left out, a second try is already "
                 "open, campaign closed, already decided, or data deleted"
             ),
-            422: "Validation failed, or `window` is missing for the interview",
+            422: (
+                "Validation failed, or `window` is missing for the interview. "
+                "`body.window.ends_at` when the slot is shorter than the round"
+            ),
         }
     ),
 )

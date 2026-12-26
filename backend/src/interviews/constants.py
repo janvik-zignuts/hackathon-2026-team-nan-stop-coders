@@ -131,3 +131,11 @@ class InterviewMessage:
         "This candidate has already started. Let them continue, or offer a second try."
     )
     ALREADY_DONE = "This candidate has finished the interview. Offer a second try."
+
+    @staticmethod
+    def window_too_short(minutes: int, *, extra_time: bool) -> str:
+        with_extra = " with extra time" if extra_time else ""
+        return (
+            f"This round takes {minutes} minutes{with_extra}. Choose a time slot of "
+            f"at least {minutes} minutes."
+        )

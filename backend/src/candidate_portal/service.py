@@ -103,6 +103,7 @@ from src.candidates.exceptions import ResumeNotSupportedError, ResumeTooLargeErr
 from src.candidates.models import Application, Candidate, Resume
 from src.candidates.schemas import ApplicantDetails
 from src.code_runs.models import CodeRun
+from src.direct_candidates.models import ApplicationProfile, ResumeReading
 from src.exceptions import (
     AppError,
     ExternalServiceError,
@@ -1541,6 +1542,11 @@ async def _remove_related_data(
             FileAsset.id.in_(
                 select(Resume.file_id).where(Resume.application_id == application_id)
             ),
+            FileAsset.id.in_(
+                select(ResumeReading.file_id).where(
+                    ResumeReading.application_id == application_id
+                )
+            ),
             # Files that a newer resume replaced: only the audit log still knows them
             FileAsset.id.in_(
                 select(AuditEvent.after["file_id"].astext).where(
@@ -1564,6 +1570,32 @@ async def _remove_related_data(
         match_score=None,
         deleted_at=now,
         deleted_by=actor_id,
+    )
+    await _overwrite(
+        session,
+        ResumeReading,
+        ResumeReading.application_id == application_id,
+        actor_id=actor_id,
+        text_content="",
+        fields={},
+        deleted_at=now,
+        deleted_by=actor_id,
+    )
+    # When HR confirmed the consent stays, as proof
+    await _overwrite(
+        session,
+        ApplicationProfile,
+        ApplicationProfile.application_id == application_id,
+        actor_id=actor_id,
+        current_job_title="",
+        current_company="",
+        experience_band=None,
+        notice_period=None,
+        found_via=None,
+        linkedin_url="",
+        portfolio_url="",
+        skills=[],
+        team_note="",
     )
 
 

@@ -27,11 +27,8 @@ from src.candidate_portal.constants import (
     ProgressState,
 )
 from src.candidates.constants import NAME_MAX_LENGTH, PHONE_MAX_LENGTH
-from src.candidates.schemas import clean_line
+from src.candidates.schemas import check_phone, clean_line
 from src.jobs.schemas import JobDetails
-
-MIN_PHONE_DIGITS = 7
-PHONE_CHARACTERS = set("0123456789+-() .")
 
 
 def _check_name(value: str) -> str:
@@ -39,14 +36,6 @@ def _check_name(value: str) -> str:
     if not name:
         raise ValueError("Please enter your name.")
     return name
-
-
-def _check_phone(value: str) -> str:
-    phone = clean_line(value)
-    digits = sum(character.isdigit() for character in phone)
-    if digits < MIN_PHONE_DIGITS or not PHONE_CHARACTERS.issuperset(phone):
-        raise ValueError("Please enter a phone number, such as +91 98765 43210.")
-    return phone
 
 
 def _check_meeting_url(value: str) -> str:
@@ -65,7 +54,7 @@ ApplicantName = Annotated[
     str, Field(max_length=NAME_MAX_LENGTH), AfterValidator(_check_name)
 ]
 PhoneNumber = Annotated[
-    str, Field(max_length=PHONE_MAX_LENGTH), AfterValidator(_check_phone)
+    str, Field(max_length=PHONE_MAX_LENGTH), AfterValidator(check_phone)
 ]
 # PostgreSQL cannot save the NUL character
 FreeText = Annotated[

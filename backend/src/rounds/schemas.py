@@ -19,11 +19,16 @@ from src.group_discussions.constants import MAX_BRIEF_LENGTH, TopicSource
 from src.group_discussions.constants import MAX_TOPIC_LENGTH as MAX_DISCUSSION_TOPIC
 from src.group_discussions.schemas import DiscussionSetup
 from src.projects.schemas import ProjectContent, SuggestedProject
-from src.questions.constants import MAX_HIDDEN_TESTS, MAX_SAMPLE_TESTS
+from src.questions.constants import (
+    MAX_HIDDEN_TESTS,
+    MAX_SAMPLE_TESTS,
+    CodeLanguage,
+)
 from src.questions.schemas import (
     CodeTest,
     InterviewQuestionRead,
     Starter,
+    StarterCode,
     SuggestedCodeTest,
     SuggestedStarter,
     TestQuestionRead,
@@ -111,6 +116,13 @@ class Attachment(BaseModel):
     size: int = Field(default=0, description=f"In bytes. {SET_BY_SERVER}")
 
 
+class CodeSolution(BaseModel):
+    """A right answer, only to check the tests. Never shown to a candidate."""
+
+    language: CodeLanguage
+    code: StarterCode
+
+
 class CodeProblem(BaseModel):
     """One program that reads standard input and prints its answer."""
 
@@ -140,6 +152,21 @@ class CodeProblem(BaseModel):
         description="Run after submitting. They mark the lines of the scoring guide with "
         "`by_tests`. Never shown to the candidate",
     )
+    solution: CodeSolution | None = Field(
+        default=None,
+        description="A right answer. The server runs every test with it, to find wrong "
+        "tests. Left out: the saved one stays. Never shown to the candidate",
+    )
+    test_count: int | None = Field(
+        default=None,
+        description="Set by the server: how many tests the solution passed, samples and "
+        "hidden ones. Null: not checked, or the check failed. What you send is ignored",
+    )
+    check_problems: list[str] = Field(
+        default=[],
+        description="Set by the server: what the last check found. The round cannot be "
+        "approved while there is any. What you send is ignored",
+    )
 
 
 class WorkTaskContent(BaseModel):
@@ -166,6 +193,11 @@ class WorkTaskContent(BaseModel):
     project: ProjectContent | None = Field(
         default=None,
         description="Only with `project`. Choose from `GET /project-kits`",
+    )
+    kind_note: str = Field(
+        default="",
+        description="One sentence from AI when the chosen `submit_as` does not fit the "
+        f"job well, else empty. Show it to HR. {SET_BY_SERVER}",
     )
     criteria: Criteria
 
@@ -330,6 +362,7 @@ class SuggestedRound(BaseModel):
     reason: str
     skills: list[str]
     topics: list[str]
+    submit_as: list[SubmitAs]
     minutes: int
     weight: int
     pass_mark: int
@@ -353,11 +386,13 @@ class SuggestedCodeProblem(BaseModel):
     starter: list[SuggestedStarter]
     sample_tests: list[SuggestedCodeTest]
     hidden_tests: list[SuggestedCodeTest]
+    solution: SuggestedStarter
 
 
 class SuggestedWorkTask(BaseModel):
     brief: str
     submit_as: list[SubmitAs]
+    kind_note: str
     file_types: list[FileType]
     code_tasks: list[SuggestedCodeProblem]
     project: SuggestedProject | None

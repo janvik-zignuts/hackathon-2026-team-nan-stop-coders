@@ -53,6 +53,11 @@ class AlreadyInProgressError(AppError):
         )
 
 
+class PersonRepeatedError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = DirectMessage.PERSON_REPEATED
+
+
 class EmailTakenError(AppError):
     status_code = status.HTTP_409_CONFLICT
     message = DirectMessage.EMAIL_TAKEN

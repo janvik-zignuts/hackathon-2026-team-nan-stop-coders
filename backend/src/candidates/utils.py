@@ -41,6 +41,7 @@ from src.candidates.schemas import (
     SkillMatch,
     UploadRow,
     clean_line,
+    is_phone,
 )
 from src.files.constants import FileExtension
 
@@ -196,6 +197,8 @@ def _check_row(number: int, raw: UploadRow) -> CheckedRow:
     ):
         if len(value) > limit:
             problems.append(problem)
+    if raw.phone and len(raw.phone) <= PHONE_MAX_LENGTH and not is_phone(raw.phone):
+        problems.append(RowProblem.PHONE_NOT_CORRECT)
 
     year = _read_number(raw.year)
     if raw.year and (year is None or year != year.to_integral_value()):

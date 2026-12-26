@@ -85,7 +85,6 @@ from src.campaigns.schemas import (
     StageCounts,
     StepInput,
     StepNotice,
-    StepRead,
     StepsUpdate,
 )
 from src.campaigns.utils import (
@@ -642,7 +641,7 @@ async def read_campaign(
             CampaignJobDetail(
                 **detail.model_dump(),
                 steps=[
-                    StepRead.model_validate(step)
+                    round_utils.read_step(step)
                     for step in steps.get(linked.link.id, [])
                 ],
             )
@@ -1228,6 +1227,7 @@ async def save_steps(
     saved = await list_job_steps(session, link.id)
     skills = await list_job_skills(session, link.id)
     matches = _match_steps(data.steps, saved, {skill.id for skill in skills})
+    _check_submit_as(data.steps, matches)
     before = [_step_values(step) for step in saved]
     # One choice for the whole campaign, so a new round gets it too
     monitoring = await get_monitoring(session, campaign.id)
@@ -1246,6 +1246,7 @@ async def save_steps(
                 reason="",
                 skill_ids=[],
                 topics=[],
+                submit_as=[],
                 content={},
                 interview_setup=round_utils.new_interview_setup(row.kind),
                 edited_at=datetime.now(UTC),
@@ -1261,6 +1262,7 @@ async def save_steps(
             await _check_step_unused(session, step)
             emptied.append(step.id)
             step.kind = row.kind
+            step.submit_as = []
             step.content = {}
             step.interview_setup = round_utils.new_interview_setup(row.kind)
             step.content_edited_at = None
@@ -1273,6 +1275,17 @@ async def save_steps(
             step.skill_ids = list(dict.fromkeys(row.skill_ids))
         if row.topics is not None:
             step.topics = row.topics
+        if row.submit_as is not None and set(row.submit_as) != set(
+            round_utils.read_submit_as(step)
+        ):
+            if step.content:
+                # A task that is handed in another way is another task
+                await _check_step_unused(session, step)
+                emptied.append(step.id)
+                step.content = {}
+                step.content_edited_at = None
+            step.submit_as = list(dict.fromkeys(row.submit_as))
+            step.reason = ""
         step.position = position
         step.minutes = row.minutes
         step.weight = FULL_SHARE if len(data.steps) == 1 else row.weight
@@ -1335,9 +1348,28 @@ def _match_steps(
     return matches
 
 
+def _check_submit_as(
+    rows: Sequence[StepInput], matches: Sequence[CampaignStep | None]
+) -> None:
+    """A choice that is already saved always stays possible."""
+    for index, (row, step) in enumerate(zip(rows, matches, strict=True)):
+        is_same_kind = step is not None and step.kind == row.kind
+        saved = round_utils.read_submit_as(step) if step and is_same_kind else []
+        if not row.submit_as or set(row.submit_as) == set(saved):
+            continue
+        if problem := round_utils.find_submit_as_problem(row.kind, row.submit_as):
+            raise SetupFieldError(f"body.steps.{index}.submit_as", problem)
+
+
 def _step_content(step: CampaignStep) -> tuple[object, ...]:
     """What the content of a round is based on."""
-    return str(step.kind), step.name, tuple(step.skill_ids), tuple(step.topics)
+    return (
+        str(step.kind),
+        step.name,
+        tuple(step.skill_ids),
+        tuple(step.topics),
+        frozenset(round_utils.read_submit_as(step)),
+    )
 
 
 def _step_values(step: CampaignStep) -> tuple[object, ...]:
@@ -2240,6 +2272,7 @@ async def _copy_setup(
                     skill_ids[row] for row in step.skill_ids if row in skill_ids
                 ],
                 topics=step.topics,
+                submit_as=step.submit_as,
                 content=copy_content(step.content, skill_ids),
                 interview_setup=step.interview_setup,
                 edited_at=step.edited_at,

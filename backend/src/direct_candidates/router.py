@@ -21,6 +21,8 @@ from src.direct_candidates.constants import (
 from src.direct_candidates.schemas import (
     BulkCreate,
     BulkResult,
+    CampaignResumesCreate,
+    CampaignResumesResult,
     CandidateAdded,
     CandidateCreate,
     CandidateListItem,
@@ -75,7 +77,8 @@ NO_MESSAGE = (
         "Requires `candidates.create`. Send `multipart/form-data` with one `file`: PDF or "
         "DOCX, up to 10 MB. The file is saved and read in the background, and nobody is "
         "added yet. Poll `GET /resume-readings/{reading_id}` until `status` is no longer "
-        "`waiting`, then fill the form with `fields`. Send several requests for several "
+        "`waiting`, then fill the form with `fields`. A phone that could not be read "
+        "correctly comes back empty. Send several requests for several "
         "resumes."
     ),
     responses=error_responses(
@@ -180,7 +183,8 @@ async def get_resume_reading(
     summary="Add one person to a job without a campaign",
     description=(
         "Requires `candidates.create`. Needs a resume (`resume_reading_id`) or a "
-        "LinkedIn or portfolio link, at least one skill and `consent: true`. A person "
+        "LinkedIn or portfolio link, at least one skill and `consent: true`. The phone is "
+        "optional, but must be a correct number when sent. A person "
         "has one application in progress in the organisation, from any channel. "
         "`interview` schedules the voice interview in the same step and also requires "
         "`candidates.update`. `send_email` sends one email: that they were added or, "
@@ -216,7 +220,9 @@ async def add_direct_candidate(
     description=(
         "Requires `candidates.create`. For several resumes read for one job. Each item "
         "has the same rules as adding one person. The answer is 200 even if some were "
-        "not added: check `added` and `problem` of each item." + NO_MESSAGE
+        "not added: check `added` and `problem` of each item. A field that is not "
+        "correct, such as a phone number, refuses the whole request with 422."
+        + NO_MESSAGE
     ),
     responses=error_responses(
         {
@@ -237,15 +243,51 @@ async def add_direct_candidates(
 
 
 @router.post(
+    "/campaigns/{campaign_id}/candidates/from-resumes",
+    operation_id="add_campaign_candidates_from_resumes",
+    summary="Add people to a campaign from their resumes",
+    description=(
+        "Requires `candidates.create`. First read each file with `POST "
+        "/resume-readings`, and let HR check the details. The phone is optional, but must "
+        "be a correct number when sent. Each new person becomes a "
+        "`CAMPAIGN` candidate with that resume, and gets an email with their personal "
+        "link. Someone already in this campaign is reported, or gets the file as their "
+        "resume with `attach_to_existing`; that sends no email. The answer is 200 even "
+        "if nobody was added: check the `status` of each item."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: "The campaign was not found in your organisation",
+            409: "The campaign is not published, or its closing date has passed",
+            422: f"{INVALID}. Also when the job is not chosen or not in the campaign",
+        }
+    ),
+)
+async def add_campaign_candidates_from_resumes(
+    campaign_id: IdStr,
+    data: CampaignResumesCreate,
+    context: CanCreate,
+    session: DbSession,
+) -> ApiResponse[CampaignResumesResult]:
+    try:
+        result = await service.add_campaign_resumes(session, context, campaign_id, data)
+        return success(DirectMessage.RESUMES_DONE, result)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
     "/candidates/imports/check",
     operation_id="check_candidate_import",
     summary="Check a list before adding it",
     description=(
         "Requires `candidates.create`. Read the CSV or Excel file in the browser, and "
         "send its rows as text. Each row names its job by title. Saves nothing. "
-        "Problems: `Needs name`, `Needs email`, `Needs job`, `Job not found`, `Job is "
-        "closed`, `Already added` (in progress anywhere in the organisation), `Same "
-        "email twice`, and `Could not read ...`."
+        "Problems: `Needs name`, `Needs email`, `Phone number is not correct`, `Needs "
+        "job`, `Job not found`, `Job is closed`, `Already added` (in progress anywhere "
+        "in the organisation), `Same email twice`, and `Could not read ...`."
     ),
     responses=error_responses({401: NOT_LOGGED_IN, 403: NO_PERMISSION, 422: INVALID}),
 )
@@ -368,7 +410,8 @@ async def get_candidate_profile(
     description=(
         "Requires `candidates.update`. Send only what changed. The job can change only "
         "at `applied` and before any round, and the resume is then matched again. A new "
-        "email means the invite must be sent again."
+        "email means the invite must be sent again. A new phone must be a correct number or "
+        "empty; the saved one is always accepted."
     ),
     responses=error_responses(
         {

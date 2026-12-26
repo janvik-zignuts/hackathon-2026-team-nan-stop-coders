@@ -19,6 +19,7 @@ from src.campaigns.schemas import (
     NEW_INTERVIEW_SETUP,
     OLD_INTERVIEW_SETUP,
     InterviewSetup,
+    StepRead,
 )
 from src.code_runs.utils import can_run as can_run_code
 from src.code_runs.utils import list_hidden_tests, list_languages, list_problems
@@ -26,6 +27,7 @@ from src.group_discussions.constants import MAX_MINUTES as MAX_DISCUSSION
 from src.group_discussions.constants import MIN_MINUTES as MIN_DISCUSSION
 from src.group_discussions.constants import TopicSource
 from src.projects.utils import can_run as can_run_project
+from src.projects.utils import is_same_project
 from src.questions import utils as question_utils
 from src.questions.constants import (
     LANGUAGE_NAMES,
@@ -48,6 +50,7 @@ from src.rounds.constants import (
     MINUTES_PER_QUESTION,
     RUNNABLE_KINDS,
     FileType,
+    RoundMessage,
     SubmitAs,
 )
 from src.rounds.schemas import (
@@ -192,6 +195,7 @@ def find_content_problems(
             f"The marks of the scoring guide add up to {total}. Make them {FULL_SHARE}"
         )
     problems += _find_test_problems(step.content)
+    problems += _find_failed_checks(step.content)
     known = {skill.id for skill in skills}
     scored_ids = {row["skill_id"] for row in criteria}
     if scored_ids - known:
@@ -245,6 +249,77 @@ def _find_test_problems(content: dict[str, Any]) -> list[str]:
     return problems
 
 
+def _find_failed_checks(content: dict[str, Any]) -> list[str]:
+    """Tests that a right solution does not pass would lower the marks of everyone."""
+    problems = [
+        f"Fix the tests or the solution of coding problem {number}. They do not fit "
+        "together"
+        for number, row in enumerate(list_problems(content), start=1)
+        if row.get("check_problems")
+    ]
+    if SubmitAs.PROJECT in content.get("submit_as", []) and (
+        content.get("project") or {}
+    ).get("check_problems"):
+        problems.append(
+            "Fix the hidden tests or the solution of the project. They do not fit together"
+        )
+    return problems
+
+
+def list_checkable_problems(content: dict[str, Any]) -> list[dict[str, Any]]:
+    """The coding problems whose tests can be run with their solution right now."""
+    return [
+        row
+        for row in list_problems(content)
+        if row.get("hidden_tests")
+        and (solution := row.get("solution"))
+        and can_run_code(solution["language"])
+    ]
+
+
+def is_same_code_check(new: dict[str, Any], old: dict[str, Any]) -> bool:
+    """Whether a check of the tests of one problem also counts for the other."""
+    return all(
+        (new.get(name) or None) == (old.get(name) or None)
+        for name in ("sample_tests", "hidden_tests", "solution")
+    )
+
+
+def keep_checks(content: dict[str, Any], old: dict[str, Any]) -> bool:
+    """Set what only the server knows about the tests. True when some need a new check."""
+    is_changed = False
+    old_problems = list_problems(old)
+    for row in content.get("code_tasks", []):
+        same = next((o for o in old_problems if is_same_code_check(row, o)), None)
+        row["test_count"] = same.get("test_count") if same else None
+        row["check_problems"] = same.get("check_problems", []) if same else []
+        is_changed |= same is None and bool(row["hidden_tests"] and row["solution"])
+    if project := content.get("project"):
+        old_project = old.get("project") or {}
+        is_same = is_same_project(project, old_project)
+        project["test_count"] = old_project.get("test_count") if is_same else None
+        project["check_problems"] = (
+            old_project.get("check_problems", []) if is_same else []
+        )
+        is_changed |= not is_same and bool(
+            project["hidden_tests"] and project["solution"]
+        )
+    return is_changed
+
+
+def can_check(content: dict[str, Any]) -> bool:
+    project = content.get("project")
+    return bool(
+        list_checkable_problems(content)
+        or (
+            project
+            and project["hidden_tests"]
+            and project["solution"]
+            and can_run_project()
+        )
+    )
+
+
 def find_work_task_warnings(step: CampaignStep) -> list[str]:
     content = step.content or {}
     submit_as = content.get("submit_as", [])
@@ -271,10 +346,14 @@ def _find_code_warnings(content: dict[str, Any], minutes: int) -> list[str]:
         )
     tests = list_hidden_tests(content)
     if tests:
-        warnings.append(
-            "Read the hidden tests of the code carefully. A wrong test lowers the marks "
-            "of everyone"
-        )
+        warnings += [
+            f"The tests of coding problem {number} are not checked yet. A wrong test "
+            "lowers the marks of everyone, so read them carefully"
+            for number, row in enumerate(problems, start=1)
+            if number in tests
+            and row.get("test_count") is None
+            and not row.get("check_problems")
+        ]
         warnings += [
             f"Coding problem {number} has no hidden tests, so AI only reads its code"
             for number in range(1, len(problems) + 1)
@@ -389,7 +468,42 @@ def read_content[T](adapter: TypeAdapter[T], step: CampaignStep) -> T | None:
     return adapter.validate_python(step.content) if step.content else None
 
 
+def read_submit_as(step: CampaignStep) -> list[SubmitAs]:
+    """How the work is handed in. Older rounds have it only in their content."""
+    if step.kind != StepKind.WORK_TASK:
+        return []
+    saved = step.submit_as or (step.content or {}).get("submit_as") or []
+    return [SubmitAs(value) for value in saved]
+
+
+def read_step(step: CampaignStep) -> StepRead:
+    return StepRead.model_validate(step).model_copy(
+        update={"submit_as": read_submit_as(step)}
+    )
+
+
+def find_submit_as_problem(kind: StepKind, chosen: Collection[SubmitAs]) -> str | None:
+    """Why a new choice cannot be saved."""
+    if kind != StepKind.WORK_TASK:
+        return RoundMessage.SUBMIT_AS_ONLY_WORK_TASK if chosen else None
+    if len(set(chosen)) > 1 and {SubmitAs.CODE, SubmitAs.PROJECT} & set(chosen):
+        return RoundMessage.SUBMIT_AS_ALONE
+    if SubmitAs.PROJECT in chosen and not can_run_project():
+        return RoundMessage.PROJECTS_NOT_READY
+    return None
+
+
+def simplify_submit_as(chosen: Sequence[SubmitAs]) -> list[SubmitAs]:
+    """AI writes one kind of task, so code or a project is never mixed."""
+    for alone in (SubmitAs.PROJECT, SubmitAs.CODE):
+        if alone in chosen:
+            return [alone]
+    return list(dict.fromkeys(chosen))
+
+
 # Prepared answers for AI_PROVIDER=demo. They go through the same checks as the AI's
+
+PREPARED_SUBMIT_AS = [SubmitAs.TEXT, SubmitAs.FILE, SubmitAs.LINK]
 
 
 def prepare_plan(skills: Sequence[CampaignSkill]) -> SuggestedPlan:
@@ -411,6 +525,7 @@ def prepare_plan(skills: Sequence[CampaignSkill]) -> SuggestedPlan:
                 reason="A prepared example. No AI was used.",
                 skills=[skill.name for skill in groups[kind]],
                 topics=[skill.name for skill in groups[kind]],
+                submit_as=PREPARED_SUBMIT_AS if kind == StepKind.WORK_TASK else [],
                 minutes=20,
                 weight=sum(skill.weight for skill in groups[kind]),
                 pass_mark=DEFAULT_PASS_MARK,
@@ -462,12 +577,15 @@ def prepare_test_question(skill: str, kind: QuestionType) -> SuggestedTestQuesti
     )
 
 
-def prepare_content(skills: Sequence[str]) -> SuggestedWorkTask:
+def prepare_content(
+    skills: Sequence[str], submit_as: Sequence[SubmitAs] = ()
+) -> SuggestedWorkTask:
     shares = to_hundred([1] * len(skills))
     return SuggestedWorkTask(
         brief="Prepare a short example of the work this job needs. Explain your "
         "choices in a few sentences.",
-        submit_as=[SubmitAs.TEXT, SubmitAs.FILE, SubmitAs.LINK],
+        submit_as=list(submit_as) or PREPARED_SUBMIT_AS,
+        kind_note="",
         file_types=list(FileType),
         code_tasks=[],
         project=None,

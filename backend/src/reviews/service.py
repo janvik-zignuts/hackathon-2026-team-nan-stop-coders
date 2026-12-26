@@ -1,5 +1,4 @@
 import logging
-import math
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
@@ -9,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.attempts import service as attempt_service
 from src.attempts.constants import (
-    EXTRA_TIME_FACTOR,
     AttemptState,
     MarkedBy,
     SubmittedBy,
@@ -41,6 +39,7 @@ from src.reviews.constants import (
     MIN_TIME_AFTER_CONTINUE,
     OPEN_TEMPLATES,
     RETURN_LIMIT_AFTER_CONTINUE,
+    WINDOW_END_FIELD,
     AuditAction,
     BulkAction,
     DecisionOutcome,
@@ -214,11 +213,10 @@ async def _set_window(
         ends_at=window.ends_at,
         time_zone=window.time_zone,
         actor_id=context.user.id,
+        field=WINDOW_END_FIELD,
     )
     await voice_service.ensure_invitation(session, application, step, saved, context)
-    minutes = step.minutes
-    if application.extra_time:
-        minutes = math.ceil(minutes * EXTRA_TIME_FACTOR)
+    minutes = interview_service.get_round_minutes(application, step)
     return {
         "starts_at": window.starts_at.isoformat(),
         "ends_at": window.ends_at.isoformat(),
@@ -531,6 +529,24 @@ async def _check_same_next_step(
         raise ReviewConflictError(ReviewMessage.DIFFERENT_STEPS)
     if CALL_KINDS & kinds and window is None:
         raise InvalidFieldError("body.window", ReviewMessage.WINDOW_REQUIRED)
+    if CALL_KINDS & kinds and window is not None:
+        # The longest first, so the message gives a length that works for everyone
+        people = [
+            (application, step)
+            for application in applications
+            if (step := overviews[application.id].next_step) is not None
+        ]
+        people.sort(
+            key=lambda item: interview_service.get_round_minutes(*item), reverse=True
+        )
+        application, step = people[0]
+        interview_service.check_window_length(
+            application,
+            step,
+            starts_at=window.starts_at,
+            ends_at=window.ends_at,
+            field=WINDOW_END_FIELD,
+        )
     # Read without a lock, so each person must be read again before the decision
     for application in applications:
         session.expunge(application)
