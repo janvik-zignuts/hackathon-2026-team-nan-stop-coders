@@ -104,13 +104,26 @@ class RoundMessage:
         "AI writes the questions of an interview while it runs. Nothing is prepared."
     )
     HAS_QUESTIONS = "This round has questions. Change those instead."
-    NOT_A_PROJECT = "Only a project has hidden tests to check."
+    NOT_A_PROJECT = "Only code and projects have tests to check."
     CHECK_NEEDS = "Add and save the hidden tests and a solution first."
+    CHECK_NOT_AVAILABLE = "Code cannot run right now, so the tests cannot be checked."
+    CHECK_RUNNING = "The tests are still being checked. Try again in a moment."
     FILE_UNKNOWN = "This file was not found. Please upload it again."
     WRONG_KIND = "This content does not fit this kind of round."
     SKILL_UNKNOWN = "This skill does not belong to this job."
     PROBLEM_UNKNOWN = "Choose a coding problem that this round has."
     NO_PROBLEMS = "Only a practical round has coding problems."
+    NOT_CODE = (
+        "This round is not a coding round. Change how candidates hand it in to code "
+        "first."
+    )
+    SUBMIT_AS_ONLY_WORK_TASK = "Only a work task has a way to hand in the work."
+    SUBMIT_AS_ALONE = (
+        "Choose only code, only a project, or any of text, file and link together."
+    )
+    PROJECTS_NOT_READY = (
+        "Projects are not available right now. Choose another way to hand in the work."
+    )
     CODE_NOT_AVAILABLE = (
         "Code cannot be run right now, so AI cannot write coding problems."
     )

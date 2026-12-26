@@ -136,7 +136,8 @@ async def get_interview_window(
     description=(
         "Requires `candidates.update`. Creates or replaces the time, clears the "
         "candidate's request for another one, and sends an email unless `notify` is "
-        "false. Sending the same times twice sends one email. The voice "
+        "false. The slot must be at least as long as the round, with the candidate's "
+        "extra time. Sending the same times twice sends one email. The voice "
         "interview is made ready too, so the candidate can start it from the personal "
         "page without a link. It does not change the stage or the `version` of the application."
     ),
@@ -151,7 +152,7 @@ async def get_interview_window(
                 "closed, or the person's data was deleted. `data.reason` is "
                 "`topic_not_found` when the topic of the group discussion was deleted"
             ),
-            422: INVALID,
+            422: f"{INVALID}. `body.ends_at` when the slot is shorter than the round",
         }
     ),
 )

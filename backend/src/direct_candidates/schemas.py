@@ -15,7 +15,13 @@ from src.candidates.constants import (
     MatchStatus,
     Stage,
 )
-from src.candidates.schemas import ApplicantDetails, Detail, RawValue, clean_line
+from src.candidates.schemas import (
+    ApplicantDetails,
+    Detail,
+    OptionalPhone,
+    RawValue,
+    clean_line,
+)
 from src.candidates.utils import normalise_email
 from src.direct_candidates.constants import (
     EMAIL_PATTERN,
@@ -69,7 +75,8 @@ def _check_note(value: str) -> str:
 
 
 Name = Annotated[str, _limited(min_length=1, max_length=NAME_MAX_LENGTH)]
-Phone = Annotated[str, _limited(max_length=PHONE_MAX_LENGTH)]
+# For a change: the service checks the number, because an old one may stay as it is
+ChangedPhone = Annotated[str, _limited(max_length=PHONE_MAX_LENGTH)]
 Role = Annotated[str, _limited(max_length=ROLE_MAX_LENGTH)]
 Link = Annotated[str, AfterValidator(_check_link)]
 Note = Annotated[str, AfterValidator(_check_note)]
@@ -197,7 +204,7 @@ class CandidateFields(BaseModel):
     portfolio_url: Link = ""
     name: Name
     email: Email
-    phone: Phone = ""
+    phone: OptionalPhone = Field(default="", description="Empty, or at least 7 digits")
     city: Detail = ""
     experience_band: ExperienceBand
     current_role: Role = ""
@@ -313,7 +320,9 @@ class ImportRow(BaseModel):
     name: RawValue = Field(default="", description="Required")
     email: RawValue = Field(default="", description="Required")
     job: RawValue = Field(default="", description="Required: the job title")
-    phone: RawValue = ""
+    phone: RawValue = Field(
+        default="", description="Empty, or at least 7 digits, else a problem"
+    )
     city: RawValue = ""
     experience: RawValue = Field(
         default="",
@@ -460,7 +469,10 @@ class CandidateUpdate(BaseModel):
         default=None,
         description="A new email means the invite must be sent again",
     )
-    phone: Phone | None = None
+    phone: ChangedPhone | None = Field(
+        default=None,
+        description="Empty, or at least 7 digits. The saved number is always accepted",
+    )
     city: Detail | None = None
     experience_band: ExperienceBand | None = None
     current_role: Role | None = None

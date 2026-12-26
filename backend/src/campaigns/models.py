@@ -348,6 +348,12 @@ class CampaignStep(AuditedBase):
     topics: Mapped[list[str]] = mapped_column(
         JSONB, server_default=text("'[]'::jsonb"), comment="What the round is about"
     )
+    submit_as: Mapped[list[str]] = mapped_column(
+        JSONB,
+        server_default=text("'[]'::jsonb"),
+        comment="work_task: text / file / link / code / project. Empty: not chosen "
+        "yet, or an older round that has it only in its content",
+    )
     content: Mapped[Any] = mapped_column(
         JSONB,
         server_default=text("'{}'::jsonb"),

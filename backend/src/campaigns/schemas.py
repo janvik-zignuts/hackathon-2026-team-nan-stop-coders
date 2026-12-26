@@ -47,6 +47,7 @@ from src.jobs.constants import MAX_CAMPAIGN_JOBS
 from src.jobs.schemas import CampaignJobInput, CampaignJobRead, JobBrief, JobCount
 from src.proctoring.schemas import ProctoringSetup
 from src.questions.constants import InterviewerRole
+from src.rounds.constants import SubmitAs
 from src.schemas import IdStr
 
 
@@ -271,6 +272,11 @@ class StepRead(BaseModel):
     reason: str = Field(description="Why AI suggested it. Empty when a person added it")
     skill_ids: list[str] = Field(description="Skills of this job that it checks")
     topics: list[str]
+    submit_as: list[SubmitAs] = Field(
+        description="Only for `work_task`: how the candidate hands it in. Empty for "
+        "other kinds, and while nothing is chosen: AI then chooses when it writes the "
+        "content"
+    )
     approved_at: datetime | None = Field(
         description="When a person approved its content, or null"
     )
@@ -570,6 +576,14 @@ class StepInput(BaseModel):
         "skills of the job",
     )
     topics: Topics | None = None
+    submit_as: Annotated[list[SubmitAs], Field(max_length=len(SubmitAs))] | None = (
+        Field(
+            default=None,
+            description="Only for `work_task`: only `code`, only `project`, or any of "
+            "`text`, `file` and `link` together. Empty: AI chooses when it writes the "
+            "content. Changing it on a saved round removes its content, so ask first",
+        )
+    )
     minutes: Annotated[int, Field(ge=MIN_MINUTES, le=MAX_MINUTES)]
     weight: Percent = Field(description="With one round this is always saved as 100")
     pass_mark: Percent

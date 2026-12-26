@@ -133,6 +133,7 @@ class ImportProblem:
     NAME_MISSING = "Needs name"
     EMAIL_MISSING = "Needs email"
     EMAIL_NOT_COMPLETE = "Could not read the email"
+    PHONE_NOT_CORRECT = "Phone number is not correct"
     JOB_MISSING = "Needs job"
     JOB_NOT_FOUND = "Job not found"
     JOB_CLOSED = "Job is closed"

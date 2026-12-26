@@ -99,6 +99,8 @@ APPLICATION_SUBJECT = "application"
 NAME_MAX_LENGTH = 200
 EMAIL_MAX_LENGTH = 200
 PHONE_MAX_LENGTH = 40
+MIN_PHONE_DIGITS = 7
+PHONE_CHARACTERS = frozenset("0123456789+-() .")
 DETAIL_MAX_LENGTH = 200
 MIN_YEAR = 1950
 MAX_YEAR = 2100
@@ -149,6 +151,7 @@ class RowProblem:
     EMAIL_TOO_LONG = "The email is too long"
     ALREADY_ADDED = "Already in this campaign, or has another application in progress"
     PHONE_TOO_LONG = "The phone number is too long"
+    PHONE_NOT_CORRECT = "The phone number is not correct"
     DEGREE_TOO_LONG = "The degree is too long"
     LOCATION_TOO_LONG = "The location is too long"
     YEAR_NOT_NUMBER = "The year is not a number"
@@ -165,6 +168,7 @@ class RowProblem:
 
 
 class CandidateMessage:
+    PHONE_NOT_CORRECT = "Please enter a phone number, such as +91 98765 43210."
     ROWS_CHECKED = "List checked successfully."
     CANDIDATES_ADDED = "Candidates added successfully."
     RESUMES_CHECKED = "Resumes processed successfully."

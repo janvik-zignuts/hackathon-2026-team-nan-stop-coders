@@ -22,8 +22,9 @@ from src.campaigns.exceptions import (
     SuggestionsNotAllowedError,
 )
 from src.campaigns.models import Campaign, CampaignJob, CampaignStep
-from src.campaigns.schemas import InterviewSetup, StepRead
+from src.campaigns.schemas import InterviewSetup
 from src.code_runs.utils import can_run as can_run_code
+from src.code_runs.utils import list_problems
 from src.discussion_topics import service as topic_service
 from src.exceptions import NotFoundError
 from src.files import service as file_service
@@ -32,7 +33,6 @@ from src.jobs import service as campaign_job_service
 from src.jobs.service import LinkedJob
 from src.projects.exceptions import ProjectsNotAvailableError
 from src.projects.utils import can_run as can_run_project
-from src.projects.utils import is_same_project
 from src.questions import service as question_service
 from src.questions.constants import CodeLanguage
 from src.questions.models import InterviewQuestion, TestQuestion
@@ -49,6 +49,7 @@ from src.rounds.constants import (
     WRITE_ROUND_JOB,
     AuditAction,
     RoundMessage,
+    SubmitAs,
 )
 from src.rounds.exceptions import (
     JobPublishedError,
@@ -56,6 +57,7 @@ from src.rounds.exceptions import (
     NothingToWriteError,
     PlanNotApprovedError,
     ProjectNotCheckableError,
+    ProjectRoundNotAvailableError,
     RoundHasQuestionsError,
     RoundNotReadyError,
     SkillsNotApprovedError,
@@ -213,7 +215,7 @@ async def _read_job_rounds(
         job_id=linked.job.id,
         rounds=[
             RoundRead(
-                **StepRead.model_validate(step).model_dump(),
+                **utils.read_step(step).model_dump(),
                 content=utils.read_content(CONTENT, step),
                 test_questions=[
                     TestQuestionRead.model_validate(row)
@@ -311,9 +313,17 @@ async def request_all_content(
     ]
     if not empty:
         raise NothingToWriteError
+    # The others can still be written
+    empty = [step for step in empty if not _is_blocked_project(step)]
+    if not empty:
+        raise ProjectRoundNotAvailableError
     jobs = [await _add_job(session, context, WRITE_ROUND_JOB, step) for step in empty]
     await session.commit()
     return jobs
+
+
+def _is_blocked_project(step: CampaignStep) -> bool:
+    return SubmitAs.PROJECT in utils.read_submit_as(step) and not can_run_project()
 
 
 async def request_content(
@@ -335,10 +345,14 @@ async def request_content(
         problem = None
         if step.kind != StepKind.WORK_TASK:
             problem = RoundMessage.NO_PROBLEMS
+        elif (chosen := utils.read_submit_as(step)) and SubmitAs.CODE not in chosen:
+            problem = RoundMessage.NOT_CODE
         elif not any(can_run_code(language) for language in CodeLanguage):
             problem = RoundMessage.CODE_NOT_AVAILABLE
         if problem:
             raise SetupFieldError("query.number_of_problems", problem)
+    if _is_blocked_project(step):
+        raise ProjectRoundNotAvailableError
     await _check_can_suggest(session, campaign, linked.link)
     await _check_plan_approved(session, linked.link)
     if not replace_edits and step.content_edited_at:
@@ -357,16 +371,20 @@ async def request_content(
 async def request_project_check(
     session: AsyncSession, context: AuthContext, step_id: str
 ) -> BackgroundJob:
-    """Queue a run of the saved hidden tests with the saved solution."""
+    """Queue a run of the saved tests of code or a project with the saved solution."""
     campaign, linked, step = await _lock_round(session, context, step_id)
     await _check_can_suggest(session, campaign, linked.link)
-    project = (step.content or {}).get("project")
-    if not project:
+    content = step.content or {}
+    project = content.get("project")
+    parts = [project] if project else list_problems(content)
+    if not parts:
         raise ProjectNotCheckableError(RoundMessage.NOT_A_PROJECT)
-    if not project["hidden_tests"] or not project["solution"]:
+    if not any(row.get("hidden_tests") and row.get("solution") for row in parts):
         raise ProjectNotCheckableError(RoundMessage.CHECK_NEEDS)
-    if not can_run_project():
+    if project and not can_run_project():
         raise ProjectsNotAvailableError
+    if not utils.can_check(content):
+        raise ProjectNotCheckableError(RoundMessage.CHECK_NOT_AVAILABLE)
     job = await _add_job(session, context, CHECK_PROJECT_JOB, step)
     await session.commit()
     return job
@@ -484,14 +502,23 @@ async def save_content(
                     RoundMessage.PROBLEM_UNKNOWN,
                 )
     values = content.model_dump(mode="json")
-    if project := values.get("project"):
-        # Only the server knows whether these tests were checked
-        old = (step.content or {}).get("project") or {}
-        is_same = is_same_project(project, old)
-        project["test_count"] = old.get("test_count") if is_same else None
-        project["check_problems"] = old.get("check_problems", []) if is_same else []
-    if values != step.content:
+    if isinstance(content, WorkTaskContent):
+        old_problems = list_problems(step.content or {})
+        for problem, row, old in zip(
+            content.code_tasks, values["code_tasks"], old_problems, strict=False
+        ):
+            # A client that does not know the solution must not remove it
+            if "solution" not in problem.model_fields_set:
+                row["solution"] = old.get("solution")
+        old_content = step.content or {}
+        is_same_kind = values["submit_as"] == old_content.get("submit_as")
+        values["kind_note"] = old_content.get("kind_note", "") if is_same_kind else ""
+    needs_check = utils.keep_checks(values, step.content or {})
+    # Older content misses newer fields, and that alone is no change
+    saved = utils.read_content(CONTENT, step)
+    if saved is None or values != saved.model_dump(mode="json"):
         step.content = values
+        step.submit_as = values.get("submit_as", [])
         await campaign_service.reopen_round(
             session, campaign, linked.link, step, context.user.id
         )
@@ -502,6 +529,8 @@ async def save_content(
             AuditAction.CONTENT_CHANGED,
             {"step_id": step.id},
         )
+        if needs_check and utils.can_check(values):
+            await _add_job(session, context, CHECK_PROJECT_JOB, step)
     await session.commit()
     return await _read_job_rounds(session, campaign, linked)
 
@@ -586,6 +615,12 @@ async def approve_round(
         )
     # A second click keeps the first approval
     if step.approved_at is None:
+        checks = await campaign_service.list_background_jobs(
+            session, campaign.organisation_id, CHECK_PROJECT_JOB, [step.id]
+        )
+        check = checks.get(step.id)
+        if check and check.status in (JobStatus.QUEUED, JobStatus.RUNNING):
+            raise RoundNotReadyError(RoundMessage.CHECK_RUNNING)
         now = datetime.now(UTC)
         for question in await question_service.list_test_questions(
             session, link.id, step_id=step.id
