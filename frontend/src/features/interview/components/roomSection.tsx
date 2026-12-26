@@ -321,6 +321,7 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
         if (phase === 'live') events.retryMessage(id);
       },
       onTyping: events.setTyping,
+      onPasteRefused: () => note('paste'),
     },
     pause: {
       reason: isPaused ? events.pauseReason : null,

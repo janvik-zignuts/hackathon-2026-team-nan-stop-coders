@@ -20,6 +20,7 @@ import { useMarkReviewed } from '../api/hooks/useMarkReviewed';
 import { getProfileHref } from '../display';
 import type { AnswerRef, Report, ReportReason } from '../types';
 import { AnswerList, type AnswerFilter } from './answerList';
+import { CameraCheckList } from './cameraCheckList';
 import { CheckList } from './checkList';
 import { DecisionPanel } from './decisionPanel';
 import { DiscussionPoints } from './discussionPoints';
@@ -32,7 +33,13 @@ type AnswersState = { isOpen: boolean; filter: AnswerFilter; target: { id: strin
 
 /** A report that is ready to read. */
 export function ReportView({ report, onPrint }: { report: Report; onPrint: () => void }) {
-  const { text, skills, rounds, marks_hidden: marksHidden, checks_to_review: checksToReview } = report;
+  const { text, skills, rounds, marks_hidden: marksHidden, camera_checks: cameraChecks = [] } = report;
+  const checksToReview = cameraChecks.reduce(
+    (sum, { unreviewed_count }) => sum + unreviewed_count,
+    report.checks_to_review,
+  );
+  const hasCameraNotes = cameraChecks.some(({ counts }) => counts.length > 0);
+  const hasChecks = report.checks.length > 0 || report.hints_used > 0;
   const [answers, setAnswers] = useState<AnswersState>({ isOpen: false, filter: 'all', target: null });
 
   const openAnswer = (answer: AnswerRef) => {
@@ -159,7 +166,9 @@ export function ReportView({ report, onPrint }: { report: Report; onPrint: () =>
           <h2 id="checks-title">Interview checks</h2>
           <p className="text-muted-foreground">What we noted while the rounds ran. It proves nothing by itself.</p>
         </div>
-        <CheckList checks={report.checks} hints_used={report.hints_used} />
+        {/* "Nothing was noted" would be wrong beside notes of the camera. */}
+        {(hasChecks || !hasCameraNotes) && <CheckList checks={report.checks} hints_used={report.hints_used} />}
+        {cameraChecks.length > 0 && <CameraCheckList report={report} checks={cameraChecks} />}
       </section>
 
       <section id="answers" aria-labelledby="answers-title" className="flex scroll-mt-24 flex-col gap-4">

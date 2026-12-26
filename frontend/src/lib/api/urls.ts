@@ -110,6 +110,11 @@ export const urls = {
     EVENTS: (id: string) => `/voice-interviews/${encodeURIComponent(id)}/events`,
     REVIEW_EVENT: (id: string, eventId: string) =>
       `/voice-interviews/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}/review`,
+    /** The camera checks in short. */
+    INTEGRITY: (id: string) => `/voice-interviews/${encodeURIComponent(id)}/integrity`,
+    INTEGRITY_TIMELINE: (id: string) => `/voice-interviews/${encodeURIComponent(id)}/integrity/timeline`,
+    REVIEW_INTEGRITY: (id: string, eventId: string) =>
+      `/voice-interviews/${encodeURIComponent(id)}/integrity/${encodeURIComponent(eventId)}/review`,
     EVALUATION: (id: string) => `/voice-interviews/${encodeURIComponent(id)}/evaluation`,
     /** The score of its group discussion. */
     DISCUSSION: (id: string) => `/voice-interviews/${encodeURIComponent(id)}/discussion-evaluation`,

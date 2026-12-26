@@ -23,6 +23,7 @@ from src.candidates.constants import (
 from src.code_runs.schemas import CodeResult, ProblemResult
 from src.interviews.constants import TurnKind
 from src.jobs.schemas import JobBrief
+from src.proctoring.schemas import InterviewCameraChecks
 from src.projects.schemas import ProjectResult
 from src.questions.constants import InterviewerRole, QuestionType
 from src.reports.constants import (
@@ -739,6 +740,11 @@ class ApplicationReport(BaseModel):
     hints_used: int = Field(description="Hints in voice interviews. Not a fault")
     checks: list[ReportCheck] = Field(description="Oldest first, from every try")
     checks_to_review: int
+    camera_checks: list[InterviewCameraChecks] = Field(
+        description="One for each voice interview with camera checks, the oldest first. "
+        "They are not in `checks` or `checks_to_review`, because they have their own "
+        "timeline with pictures. They change no mark"
+    )
     next_steps: list[str] = Field(description="Ready to show, in this order")
     next_action: NextAction
     reviewed_at: datetime | None = Field(

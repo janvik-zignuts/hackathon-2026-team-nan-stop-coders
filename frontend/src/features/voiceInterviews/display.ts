@@ -1,4 +1,7 @@
-import type { EventReview, Invitation, Level, Recording, RecordingMode, VoiceInterview } from './types';
+import { plural } from '@/lib/plural';
+
+import { integrityDetailsSchema } from './schema';
+import type { EventReview, IntegrityItem, Invitation, Level, Recording, RecordingMode, VoiceInterview } from './types';
 
 type BadgeInfo = { label: string; variant: 'secondary' | 'success' | 'warning' | 'destructive' | 'sun' | 'outline' };
 
@@ -66,11 +69,48 @@ const EVENT_LABELS: Record<string, string> = {
   device_removed: 'A microphone or camera was removed',
   screen_share_started: 'Started to share the screen',
   screen_share_stopped: 'Stopped sharing the screen',
+  paste: 'Tried to paste in the chat',
 };
 /** The interviewer can add categories, so an unknown one shows its own words. */
 export function eventLabel(category: string): string {
   const words = category.replaceAll('_', ' ').trim();
   return EVENT_LABELS[category] ?? (words ? words[0].toUpperCase() + words.slice(1) : 'Event');
+}
+
+export const INTEGRITY_REVIEWS: Record<IntegrityItem['review_status'], BadgeInfo> = {
+  unreviewed: { label: 'To check', variant: 'warning' },
+  confirmed: { label: 'Confirmed', variant: 'destructive' },
+  dismissed: { label: 'No problem', variant: 'success' },
+};
+
+/** Why there is no picture to show. */
+export const PICTURE_PROBLEMS: Partial<Record<IntegrityItem['evidence_status'], string>> = {
+  pending: 'The picture is still being saved.',
+  lost: 'The picture could not be saved.',
+  deleted: 'The picture was deleted, because its time to be kept is over.',
+};
+
+const DEVICES: Partial<Record<string, string>> = { 'cell phone': 'Phone', laptop: 'Laptop' };
+const DIRECTIONS: Partial<Record<string, string>> = {
+  left: 'To the left of the picture',
+  right: 'To the right of the picture',
+  up: 'Up',
+  down: 'Down',
+};
+const percent = (share: number) => `${Math.round(share * 100)}%`;
+
+/** What is known about a moment, in short sentences without a full stop. */
+export function describeIntegrityItem({ type, details, duration_ms }: IntegrityItem): string[] {
+  const { devices, people, faces, direction, confidence } = integrityDetailsSchema.parse(details);
+  const count = Math.max(people, faces);
+  return [
+    ...devices.map(({ label, score }) => `${DEVICES[label] ?? label}, ${percent(score)} sure`),
+    count > 1 && `${count} people`,
+    direction && DIRECTIONS[direction],
+    type.startsWith('gaze') &&
+      `Where someone looks is a weak sign${confidence === null ? '' : `, ${percent(confidence)} sure`}`,
+    duration_ms !== null && duration_ms >= 1000 && `For at least ${plural(Math.round(duration_ms / 1000), 'second')}`,
+  ].filter((part): part is string => Boolean(part));
 }
 
 export function recordingState({ status, processing_status, expires_at }: Recording): string {

@@ -85,6 +85,29 @@ class IntegritySummary(BaseModel):
     ended_at: datetime | None
 
 
+class InterviewCameraChecks(BaseModel):
+    """The camera checks of one interview, in short, for the report of a candidate."""
+
+    session_id: str = Field(
+        description="Voice interview. Open `GET /voice-interviews/{session_id}/integrity` "
+        "and its `/timeline` for the pictures and to review"
+    )
+    status: SessionState = Field(
+        description="`not_agreed`, `excused` and `unavailable`: there were no camera "
+        "checks, and that says nothing against the candidate"
+    )
+    is_review_suggested: bool = Field(
+        description="Someone should look at the timeline. Never proof of anything"
+    )
+    critical_count: int
+    unreviewed_count: int = Field(
+        description="Only of the camera. Page events are in `checks` of the report"
+    )
+    counts: list[EventCount]
+    started_at: datetime | None
+    ended_at: datetime | None
+
+
 class RecordingPlace(BaseModel):
     recording_id: str = Field(description="Ask for a playback link of this part")
     offset_ms: int = Field(description="Where to start in this part")

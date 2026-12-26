@@ -73,6 +73,19 @@ export function readAgentEvent(data: Uint8Array): AgentEvent | undefined {
   }
 }
 
+const proctorWarning = envelope('proctor.warning', z.object({ code: z.string(), text: z.string() })).extend({
+  sender: z.literal('proctor'),
+});
+
+/** A tip from the camera checks, such as a dark room or a phone in the picture. The server itself sends it. */
+export function readProctorWarning(data: Uint8Array) {
+  try {
+    return proctorWarning.safeParse(JSON.parse(new TextDecoder().decode(data))).data;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Every message from the page is a wish. The agent checks it and decides what happens. */
 export type PageEvent =
   | { type: 'candidate.ready'; payload: Record<string, never> }

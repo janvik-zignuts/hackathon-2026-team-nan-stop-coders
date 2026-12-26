@@ -6,6 +6,10 @@ import type {
   EvaluationResult,
   EventReviewInput,
   HiringState,
+  Integrity,
+  IntegrityItem,
+  IntegrityReviewInput,
+  IntegrityTimeline,
   InterviewEvent,
   Invitation,
   InvitationLinkResult,
@@ -71,6 +75,15 @@ export const voiceInterviewsService = {
 
   reviewEvent: (id: string, { eventId, review, note }: EventReviewInput) =>
     api.put<InterviewEvent>(urls.VOICE_INTERVIEWS.REVIEW_EVENT(id, eventId), { review, note }),
+
+  getIntegrity: (id: string, options?: Options) => api.get<Integrity>(urls.VOICE_INTERVIEWS.INTEGRITY(id), options),
+
+  /** Every call is written to the audit log. */
+  getIntegrityTimeline: (id: string, options?: Options) =>
+    api.get<IntegrityTimeline>(urls.VOICE_INTERVIEWS.INTEGRITY_TIMELINE(id), options),
+
+  reviewIntegrity: (id: string, { eventId, status, note }: IntegrityReviewInput) =>
+    api.put<IntegrityItem>(urls.VOICE_INTERVIEWS.REVIEW_INTEGRITY(id, eventId), { status, note }),
 
   getEvaluation: (id: string, options?: Options) =>
     api.get<EvaluationResult>(urls.VOICE_INTERVIEWS.EVALUATION(id), options),

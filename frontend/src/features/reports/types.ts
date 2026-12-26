@@ -1,4 +1,5 @@
 import type { CandidateType, Stage } from '@/lib/candidateStage';
+import type { CameraCheckStatus } from '@/lib/cameraChecks';
 import type { InterviewerRole } from '@/lib/interviewerRole';
 import type { StepKind } from '@/lib/roundKind';
 
@@ -111,6 +112,18 @@ export type ReportCheck = {
   review_note: string | null;
 };
 
+/** One for each voice interview with camera checks. They are not part of `checks`. */
+export type ReportCameraChecks = {
+  session_id: string;
+  status: CameraCheckStatus;
+  is_review_suggested: boolean;
+  critical_count: number;
+  unreviewed_count: number;
+  counts: { source: 'camera' | 'page'; type: string; severity: 'info' | 'warning' | 'critical'; count: number }[];
+  started_at: string | null;
+  ended_at: string | null;
+};
+
 export type Report = {
   id: string;
   campaign_id: string;
@@ -141,6 +154,8 @@ export type Report = {
   hints_used: number;
   checks: ReportCheck[];
   checks_to_review: number;
+  /** Left out by a backend from before this field. */
+  camera_checks?: ReportCameraChecks[];
   next_steps: string[];
   next_action: { code: string; text: string; who: 'team' | 'candidate' | 'nobody' };
   reviewed_at: string | null;

@@ -57,6 +57,7 @@ from src.interviews.models import CandidateQuestion, InterviewTurn, InterviewWin
 from src.jobs.models import Job
 from src.jobs.schemas import JobBrief
 from src.pagination import PaginatedData, PaginationParams
+from src.proctoring import service as proctoring_service
 from src.projects import service as project_service
 from src.projects.schemas import ProjectResult
 from src.questions.constants import InterviewerRole, QuestionType
@@ -1906,6 +1907,9 @@ async def get_report(
         limitations, hints_used = await _load_voice_notes(session, counted_ids)
     answered, asked = await _count_answers(session, counted_ids)
     checks = await _list_checks(session, context, application)
+    camera_checks = await proctoring_service.list_camera_checks(
+        session, application.organisation_id, application.id
+    )
     to_review = sum(check.review is None for check in checks)
     text = _read_report_text(detail.recommendation) if detail.recommendation else None
     return ApplicationReport(
@@ -1940,6 +1944,7 @@ async def get_report(
         hints_used=hints_used,
         checks=checks,
         checks_to_review=to_review,
+        camera_checks=camera_checks,
         next_steps=list_next_steps(
             detail, text, checks_to_review=to_review, is_scoring=is_scoring
         )

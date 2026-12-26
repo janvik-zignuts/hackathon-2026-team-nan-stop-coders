@@ -8,6 +8,8 @@ const SLOW_POLL_MS = 15_000;
 const EVALUATION_POLL_MS = 3_000;
 /** An invitation can stay open for weeks before the candidate joins. */
 const OPEN_POLL_MS = 60_000;
+/** The links to pictures end after 5 minutes. */
+const PICTURES_FRESH_MS = 4 * 60_000;
 /** The longest time a browser timer can wait. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -97,6 +99,22 @@ export const voiceInterviewQueries = {
     queryOptions({
       queryKey: [...all, 'events', id],
       queryFn: ({ signal }) => voiceInterviewsService.listEvents(id, { signal }),
+    }),
+
+  integrity: (id: string) =>
+    queryOptions({
+      queryKey: [...all, 'integrity', id],
+      queryFn: ({ signal }) => voiceInterviewsService.getIntegrity(id, { signal }),
+    }),
+
+  /** Read only when someone opens it, because each request is recorded as someone reading it. */
+  integrityTimeline: (id: string) =>
+    queryOptions({
+      queryKey: [...all, 'integrityTimeline', id],
+      queryFn: ({ signal }) => voiceInterviewsService.getIntegrityTimeline(id, { signal }),
+      staleTime: PICTURES_FRESH_MS,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
     }),
 
   evaluation: (id: string) =>

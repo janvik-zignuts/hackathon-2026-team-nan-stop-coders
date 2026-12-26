@@ -21,6 +21,14 @@ WARNINGS = {
     EventType.FACE_NOT_VISIBLE: "Please keep your face in view.",
     EventType.TOO_DARK: "It is too dark to see you. Please turn on a light.",
     EventType.CAMERA_OFF: "Your camera is off. Please turn it on.",
+    # The search can be wrong, so these never say that a rule was broken
+    EventType.DEVICE: (
+        "It looks like there is a phone or another computer in the picture. If you are "
+        "not using it for this interview, please put it away."
+    ),
+    EventType.MULTIPLE_PEOPLE: (
+        "It looks like someone else is in the picture. Please be alone in the room."
+    ),
 }
 
 

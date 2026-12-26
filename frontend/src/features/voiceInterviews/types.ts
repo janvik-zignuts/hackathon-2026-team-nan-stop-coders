@@ -1,6 +1,8 @@
 // Answers of the hiring team's voice interview endpoints (backend/src/voice_interviews/schemas.py and
 // backend/src/recordings/schemas.py). Every text in them is plain text: never show it as HTML.
 
+import type { CameraCheckStatus } from '@/lib/cameraChecks';
+
 export type RecordingMode = 'off' | 'audio' | 'video';
 export type InterviewerRole = 'hr' | 'domain' | 'manager' | 'technical' | 'culture';
 
@@ -121,6 +123,37 @@ export type InterviewEvent = {
   reviewed_at: string | null;
 };
 export type EventReviewInput = { eventId: string; review: EventReview; note: string };
+
+/** The camera checks of one interview, in numbers (backend/src/proctoring/schemas.py). */
+export type Integrity = {
+  status: CameraCheckStatus;
+  /** Someone should look at the timeline. Never a result. */
+  is_review_suggested: boolean;
+  camera_off_seconds: number;
+};
+export type IntegrityReview = 'confirmed' | 'dismissed';
+export type IntegrityItem = {
+  id: string;
+  source: 'camera' | 'page';
+  type: string;
+  occurred_at: string;
+  /** How long it had lasted when it was noted, not in total. */
+  duration_ms: number | null;
+  /** Depends on `type`. Read it through `describeIntegrityItem`. */
+  details: Record<string, unknown>;
+  /** Only a picture for context, not something noticed. */
+  is_snapshot: boolean;
+  evidence_status: 'none' | 'pending' | 'uploaded' | 'lost' | 'deleted';
+  /** Works for 5 minutes. Never store it. */
+  snapshot_url: string | null;
+  recording: { recording_id: string; offset_ms: number } | null;
+  can_review: boolean;
+  review_status: 'unreviewed' | IntegrityReview;
+  review_note: string | null;
+  reviewed_at: string | null;
+};
+export type IntegrityTimeline = { items: IntegrityItem[]; is_live: boolean; server_now: string };
+export type IntegrityReviewInput = { eventId: string; status: IntegrityReview; note: string };
 
 export type Level = 'strong' | 'adequate' | 'limited' | 'not_shown';
 export type Evaluation = {

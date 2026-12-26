@@ -61,6 +61,7 @@ from src.proctoring.schemas import (
     EventCount,
     IntegrityReview,
     IntegritySummary,
+    InterviewCameraChecks,
     ProctoringOptions,
     RecordingPlace,
     ReferencePhoto,
@@ -476,6 +477,94 @@ def _page_severity(kind: str) -> Severity:
     return Severity.INFO if kind == BrowserEvent.MICROPHONE_MUTED else Severity.WARNING
 
 
+def _suggests_review(kind: str, severity: str, review: str) -> bool:
+    is_strong = kind in STRONG_TYPES or (
+        severity == Severity.CRITICAL and kind not in WEAK_TYPES
+    )
+    return is_strong and review != ReviewState.DISMISSED
+
+
+async def list_camera_checks(
+    session: AsyncSession, organisation_id: str, application_id: str
+) -> list[InterviewCameraChecks]:
+    """Each interview of an application whose box was ticked, the oldest first.
+
+    The caller has checked that the person may see this application.
+    """
+    rows = (
+        await session.scalars(
+            select(ProctoringSession)
+            .join(VoiceSession, VoiceSession.id == ProctoringSession.session_id)
+            .where(
+                VoiceSession.application_id == application_id,
+                VoiceSession.organisation_id == organisation_id,
+                VoiceSession.deleted_at.is_(None),
+                ProctoringSession.deleted_at.is_(None),
+            )
+            .order_by(VoiceSession.created_at, VoiceSession.id)
+        )
+    ).all()
+    if not rows:
+        return []
+    found = await session.execute(
+        select(
+            ProctoringEvent.session_id,
+            ProctoringEvent.type,
+            ProctoringEvent.severity,
+            ProctoringEvent.review_status,
+            func.count(),
+        )
+        .where(
+            ProctoringEvent.session_id.in_([row.session_id for row in rows]),
+            ProctoringEvent.type.not_in(SNAPSHOT_TYPES),
+            ProctoringEvent.deleted_at.is_(None),
+        )
+        .group_by(
+            ProctoringEvent.session_id,
+            ProctoringEvent.type,
+            ProctoringEvent.severity,
+            ProctoringEvent.review_status,
+        )
+    )
+    counts: dict[str, dict[tuple[str, str], int]] = {}
+    unreviewed: dict[str, int] = {}
+    suggested: set[str] = set()
+    for session_id, kind, severity, review, count in found:
+        of_session = counts.setdefault(session_id, {})
+        of_session[kind, severity] = of_session.get((kind, severity), 0) + count
+        if review == ReviewState.UNREVIEWED:
+            unreviewed[session_id] = unreviewed.get(session_id, 0) + count
+        if _suggests_review(kind, severity, review):
+            suggested.add(session_id)
+    return [
+        InterviewCameraChecks(
+            session_id=row.session_id,
+            status=SessionState(row.status),
+            is_review_suggested=row.session_id in suggested,
+            critical_count=sum(
+                count
+                for (_, severity), count in counts.get(row.session_id, {}).items()
+                if severity == Severity.CRITICAL
+            ),
+            unreviewed_count=unreviewed.get(row.session_id, 0),
+            counts=[
+                EventCount(
+                    source=EventSource.CAMERA,
+                    type=kind,
+                    severity=Severity(severity),
+                    count=count,
+                )
+                for (kind, severity), count in sorted(
+                    counts.get(row.session_id, {}).items()
+                )
+            ],
+            started_at=row.started_at,
+            ended_at=row.ended_at,
+        )
+        for row in rows
+    ]
+
+
 async def read_summary(
     session: AsyncSession, context: AuthContext, session_id: str
 ) -> IntegritySummary:
@@ -521,10 +610,7 @@ async def read_summary(
         counts[kind, severity] = counts.get((kind, severity), 0) + count
         if review == ReviewState.UNREVIEWED:
             unreviewed += count
-        is_strong = kind in STRONG_TYPES or (
-            severity == Severity.CRITICAL and kind not in WEAK_TYPES
-        )
-        if is_strong and review != ReviewState.DISMISSED:
+        if _suggests_review(kind, severity, review):
             is_suggested = True
     return IntegritySummary(
         status=SessionState(row.status) if row else "off",

@@ -1,6 +1,7 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useQueryStates } from 'nuqs';
+import { useEffect, useId, useRef } from 'react';
 
 import { AsyncContent } from '@/components/asyncContent';
 import { FilterPills } from '@/components/filterPills';
@@ -10,7 +11,9 @@ import { formatDateTime } from '@/lib/formatDate';
 
 import { useVoiceInterviews } from '../api/hooks/useVoiceInterviews';
 import { END_REASONS, INTERVIEW_BADGES, isEnded } from '../display';
+import { interviewResultsSearchParams, type RESULT_VIEWS } from '../searchParams';
 import type { VoiceInterview } from '../types';
+import { CameraChecksView } from './cameraChecksView';
 import { EvaluationView } from './evaluationView';
 import { EventsView } from './eventsView';
 import { RecordingList } from './recordingList';
@@ -20,8 +23,8 @@ const VIEWS = [
   { value: 'assessment', label: 'Assessment' },
   { value: 'transcript', label: 'What was said' },
   { value: 'events', label: 'Notes about the call' },
-] as const;
-type View = (typeof VIEWS)[number]['value'];
+  { value: 'camera', label: 'Camera checks' },
+] as const satisfies { value: (typeof RESULT_VIEWS)[number]; label: string }[];
 
 /** Everything about the voice interviews of one person. Shows nothing before the first one. */
 export function InterviewResults({ applicationId }: { applicationId: string }) {
@@ -42,19 +45,25 @@ const byStart = (a: VoiceInterview, b: VoiceInterview) => (a.started_at ?? '9').
 
 function Tries({ applicationId, interviews }: { applicationId: string; interviews: VoiceInterview[] }) {
   const tries = [...interviews].sort(byStart);
-  const [chosenId, setChosenId] = useState<string | null>(null);
-  const [view, setView] = useState<View>('assessment');
+  const [{ interview: chosenId, results: view }, setParams] = useQueryStates(interviewResultsSearchParams);
   const current = tries.find(({ id }) => id === chosenId) ?? tries[tries.length - 1];
   const badge = INTERVIEW_BADGES[current.status];
 
+  // Someone who comes from the report wants to see this part, which is far down on the page.
+  const top = useRef<HTMLDivElement>(null);
+  const isLinked = useRef(chosenId !== null);
+  useEffect(() => {
+    if (isLinked.current) top.current?.scrollIntoView();
+  }, []);
+
   return (
-    <>
+    <div ref={top} className="flex min-w-0 scroll-mt-24 flex-col gap-4">
       {tries.length > 1 && (
         <FilterPills
           label="Try"
           options={tries.map(({ id }, index) => ({ value: id, label: `Try ${index + 1}` }))}
           value={current.id}
-          onValueChange={setChosenId}
+          onValueChange={(interview) => void setParams({ interview })}
         />
       )}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -72,17 +81,23 @@ function Tries({ applicationId, interviews }: { applicationId: string; interview
       <RecordingList applicationId={applicationId} />
       {isEnded(current) ? (
         <>
-          <FilterPills label="Show" options={VIEWS} value={view} onValueChange={setView} />
+          <FilterPills
+            label="Show"
+            options={VIEWS}
+            value={view}
+            onValueChange={(results) => void setParams({ results })}
+          />
           {/* Each try starts fresh. Only the chosen view loads, because reading a transcript is recorded. */}
           <div key={current.id} className="flex min-w-0 flex-col gap-4">
             {view === 'assessment' && <EvaluationView interviewId={current.id} />}
             {view === 'transcript' && <TranscriptView interviewId={current.id} />}
             {view === 'events' && <EventsView interviewId={current.id} />}
+            {view === 'camera' && <CameraChecksView applicationId={applicationId} interviewId={current.id} />}
           </div>
         </>
       ) : (
         <p role="status">The results show here when the interview has ended.</p>
       )}
-    </>
+    </div>
   );
 }

@@ -6,6 +6,7 @@ import { notify } from '@/lib/notify';
 import { useChatDelivery } from './room/useChatDelivery';
 import {
   readAgentEvent,
+  readProctorWarning,
   ROOM_TOPIC,
   writePageEvent,
   type DiscussionState,
@@ -193,9 +194,17 @@ export function useInterviewEvents(options: InterviewEventsOptions) {
         break;
     }
   });
+  // Only a tip: it can be wrong, so it never stops anything. With the text as the ID, a repeated one is shown once.
+  const onServerData = useEffectEvent((payload: Uint8Array) => {
+    const text = readProctorWarning(payload)?.payload.text;
+    if (text) notify.warning(text, text);
+  });
   useEffect(() => {
     const onData = (payload: Uint8Array, from?: RemoteParticipant, _kind?: unknown, topic?: string) => {
-      if (from?.isAgent && topic === ROOM_TOPIC) onMessage(payload, from);
+      if (topic !== ROOM_TOPIC) return;
+      // The server is not a person in the room, so its messages come without one.
+      if (!from) onServerData(payload);
+      else if (from.isAgent) onMessage(payload, from);
     };
     room.on(RoomEvent.DataReceived, onData);
     return () => {

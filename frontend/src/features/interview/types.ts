@@ -119,7 +119,9 @@ export type BrowserEventKind =
   | 'camera_blocked'
   | 'device_removed'
   | 'screen_share_started'
-  | 'screen_share_stopped';
+  | 'screen_share_stopped'
+  /** Only that they tried. Never the text. */
+  | 'paste';
 
 export type BrowserEvent = {
   id: string;
@@ -229,6 +231,8 @@ export type RoomChat = {
   onSend: (text: string) => boolean;
   onRetry: (id: string) => void;
   onTyping: (isTyping: boolean) => void;
+  /** They tried to paste, which the chat does not allow. */
+  onPasteRefused: () => void;
 };
 
 /** Someone at the table of the group discussion, without the candidate. No two have the same name. */

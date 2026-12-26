@@ -81,14 +81,16 @@ type PlayerProps = {
   link: RecordingLink;
   isVideo: boolean;
   name: string;
+  /** Where to start, for one moment of it. */
+  startMs?: number;
   /** Asks for a new link, which arrives as `link`. */
   onExpired: () => Promise<unknown>;
 };
 
 /** The link ends after a few minutes, so a long recording asks for a new one and goes on at the same second. */
-function Player({ link, isVideo, name, onExpired }: PlayerProps) {
+export function Player({ link, isVideo, name, startMs = 0, onExpired }: PlayerProps) {
   const [hasFailed, setHasFailed] = useState(false);
-  const position = useRef(0);
+  const position = useRef(startMs / 1000);
   const isRenewing = useRef(false);
 
   const onError = () => {

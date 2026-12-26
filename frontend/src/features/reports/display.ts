@@ -78,6 +78,7 @@ const checkLabels: Partial<Record<string, string>> = {
   fullscreen_left: 'Left full screen',
   copied: 'Copied text',
   pasted: 'Pasted text',
+  paste: 'Tried to paste in the chat',
   no_face: 'No face in view',
   many_faces: 'More than one face in view',
   possible_other_voice: 'Another voice may have been heard',

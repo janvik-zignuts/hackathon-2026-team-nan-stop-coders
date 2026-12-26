@@ -83,7 +83,8 @@ class ProctoringSettings(BaseModel):
     scan_seconds: Annotated[int, Field(ge=10, le=60)] = 20
     show_warnings: bool = Field(
         default=True,
-        description="Tell the candidate about things they can fix, such as a dark room",
+        description="Tell the candidate about things they can fix, such as a dark room, "
+        "a phone or another person in the picture",
     )
     snapshot_seconds: Annotated[int, Field(ge=0, le=600)] = Field(
         default=60, description="A picture every so many seconds. 0: none"

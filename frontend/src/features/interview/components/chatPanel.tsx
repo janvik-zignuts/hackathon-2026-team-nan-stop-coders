@@ -85,6 +85,7 @@ export function ChatPanel(props: ChatPanelProps) {
   const refusePaste = (event: SyntheticEvent) => {
     event.preventDefault();
     notify.warning('You cannot paste here. Please type your answer.', 'paste-off');
+    if (event.type === 'paste') chat.onPasteRefused();
   };
 
   const onKeyDown = (event: KeyboardEvent) => {

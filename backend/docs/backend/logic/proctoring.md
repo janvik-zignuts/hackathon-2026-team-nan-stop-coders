@@ -48,6 +48,14 @@ All numbers are in `proctor_worker/thresholds.py`. To tune them, run `python -m 
 
 **Gaze is weak evidence.** The worker learns each person's normal eye position from 12 samples (confidence 0.65, then 0.85). Gaze alone never sets `is_review_suggested`.
 
+## Messages to the candidate
+
+With `show_warnings`, the worker sends `proctor.warning` for things they can fix: nobody or no face in the picture, a dark room, the camera off, a phone or another computer, and another person. The same text comes at most once a minute. The words say "it looks like", because the search can be wrong. Gaze and a turned head are never mentioned. A message never stops the interview, and the note is saved with or without it.
+
+## In the candidate report
+
+`GET /applications/{id}/report` has `camera_checks`: status and counts for each interview whose box was ticked. They are not part of `checks`, `checks_to_review` or the score. The pictures and the review are in the integrity timeline of the interview.
+
 ## Scan
 
 With `is_scan_required`, joining opens the room without the interviewer. The interviewer is sent when the scan has a result, when no proctor came within 15 seconds, or 30 seconds after the scan should have ended. The page's check every 5 seconds does this; the job worker does it each minute for closed pages. Whoever saves `agent_sent_at` sends, so only one comes. Problems never stop the interview.
