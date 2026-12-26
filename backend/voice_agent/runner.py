@@ -53,7 +53,7 @@ from voice_agent.guardrails import (
 )
 from voice_agent.ids import new_id, utc_now
 from voice_agent.language import is_surely_not_english
-from voice_agent.lines import Line, says_yes
+from voice_agent.lines import Line, asks_to_end, leaves_for_misfit, says_yes
 from voice_agent.orchestrator import (
     Ask,
     Command,
@@ -764,8 +764,11 @@ class InterviewRunner:
             return self._flow.extend_last_answer(event.text, event.question_id)
         self._channel = event.channel
         if self._unheard is not None:
-            await self._ask_unheard(self._unheard, event.text)
-            return []
+            if not asks_to_end(event.text):
+                await self._ask_unheard(self._unheard, event.text)
+                return []
+            # They need not hear the question first
+            self._unheard = None
         if is_sound(event.text) or (
             is_filler(event.text) and not self._flow.expects_short_reply
         ):
@@ -980,6 +983,13 @@ class InterviewRunner:
         ):
             # Only the model can write a hint
             return None
+        if (
+            match is not None
+            and match.category is Category.DISTRESS
+            and leaves_for_misfit(text)
+        ):
+            # Not a pause: they want to stop, because the job is not for them
+            return None
         return match
 
     def _needs_model(self, text: str) -> bool:
@@ -1053,6 +1063,7 @@ class InterviewRunner:
             asking_agent_id=self._flow.current_agent.agent_id,
             instructions=self._agents[self._flow.current_agent.agent_id].persona_text,
             recent_turns=self._recent_turns(),
+            follow_up_agent_ids=self._flow.follow_up_agent_ids,
         )
 
     def _recent_turns(self) -> list[Turn]:

@@ -152,6 +152,8 @@ class Category(StrEnum):
     OFF_TOPIC = "off_topic"
     ABUSIVE = "abusive"
     DISTRESS = "distress"
+    # Wants to stop the whole interview. We always ask before it ends
+    END_REQUEST = "end_request"
 
 
 class Verdict(StrEnum):

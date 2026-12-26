@@ -84,6 +84,7 @@ from src.voice_interviews.constants import (
     CODE_TRIES,
     CONSENT_VERSION,
     EARLY_ARRIVAL,
+    END_EMAIL_JOB,
     EVALUATE_JOB,
     INTEGRITY_EVENTS,
     INVITATION_PATH,
@@ -1803,6 +1804,17 @@ async def end_session(
     if not discussion_score_service.is_own_round(voice):
         # A group discussion has no answers to assess, only its own score
         await queue_evaluation(session, voice, actor_id=None)
+        if end_reason == live_contract.EndReason.CANDIDATE_ENDED:
+            # A job of its own: an email also locks the application, and that must never
+            # happen after the session is locked
+            await add_job(
+                session,
+                kind=END_EMAIL_JOB,
+                subject_type=SESSION_SUBJECT,
+                subject_id=voice.id,
+                organisation_id=voice.organisation_id,
+                actor_id=None,
+            )
 
 
 async def stop_unrecorded(session: AsyncSession, session_id: str) -> None:

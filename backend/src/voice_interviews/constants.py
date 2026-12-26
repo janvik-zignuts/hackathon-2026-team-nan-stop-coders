@@ -143,6 +143,7 @@ RECORDING_FAILED = "recording_failed"
 RECORDING_TRIES = 3
 
 EVALUATE_JOB = "evaluate_interview"
+END_EMAIL_JOB = "email_interview_ended"
 REMOVED_REASON = "data_deleted"
 SESSION_SUBJECT = "voice_session"
 SWEEP_BATCH = 100

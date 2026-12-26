@@ -83,7 +83,7 @@ from src.rounds.utils import clamp, clean, clean_list, to_hundred
 logger = logging.getLogger(__name__)
 
 FEATURE = "round_setup"
-PROMPT_VERSION = "7"
+PROMPT_VERSION = "8"
 
 MIN_TEST_QUESTIONS = 3
 MAX_SUGGESTED_QUESTIONS = 12
@@ -171,7 +171,9 @@ You write the questions of one interview of a hiring process. {ROUND_RULE}
 - Everyone gets exactly these questions. Write `number_of_questions` of them. Every skill
   has a question. They are spoken aloud, so keep each to one or two sentences.
 - `interviewers` says who asks. `asked_by` is only a `role` from that list, every
-  interviewer has at least one question, and it fits their `section` and `focus`.
+  interviewer has at least one question, and it fits their `section` and `focus`. When
+  `technical` or `domain` is in the list, they get the questions about technical skills.
+{question_constants.ROLE_RULE}
 - Each has one `follow_up` question and 2 to 5 `expected_points`: what a good answer
   covers.
 - The text of a question must not give away its answer.
@@ -275,6 +277,8 @@ something clearly different from all of them.
   its index, starting at 0. Other types have no options and a null `correct_option`, and
   2 to 5 short `expected_points`: what a good answer covers.
 - `code` is null unless the old question has the type `code`. Then: {CODE_RULE}
+- These rules are only for a question with `asked_by`:
+{question_constants.ROLE_RULE}
 - The text of the question must not give away its answer.
 
 {campaign_tasks.FAIRNESS_RULE}"""

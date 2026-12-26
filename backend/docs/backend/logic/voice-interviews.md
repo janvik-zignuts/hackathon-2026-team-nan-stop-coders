@@ -50,6 +50,10 @@ A [group discussion with AI participants](group-discussions.md) is a round and a
 
 To tune on real computers: `ECHO_TAIL_S` (0.4 s) and `SPEAKER_DELAY_S` (0.2 s) in `voice_agent/runner.py`, and `SAME_LEVEL_DB` (3) in `src/interview_stations/constants.py`.
 
+## Email after an early end
+
+When the candidate ends the interview, by voice or with the End button, `email_interview_ended` adds the email `interview_ended`: thank you, the answers are saved, a person decides. It goes out once for each call. The page also ends the call like this when someone leaves it too often, so the text only says that the interview ended early. Other ends send no email, and neither does a group discussion.
+
 ## Emails about an invitation
 
 `voice_interview_virtual` has time, link and code; `voice_interview_in_person` has time, address and room. The message saves placeholders, and the worker fills in the link and the code. A message about a withdrawn invitation fails instead of going out.
@@ -61,11 +65,13 @@ While an in-person invitation is active, `interview_invite` and `new_time` becom
 Python runs the interview; the language model reads a reply and proposes. The orchestrator checks each proposal:
 
 - **Next question:** required questions first, then the skill that was just mentioned, then the interviewer who asked least. Nobody asks more than two main questions in a row.
-- **Follow-up:** must be a real question, about a known skill, not a repeat and not about a private matter. Otherwise the follow-up a person approved is used, or the next question.
+- **Follow-up:** must be a real question, about a known skill, not a repeat, not about a private matter, and asked by an interviewer of this part. Otherwise the follow-up a person approved is used, or the next question.
 - **Required questions** are asked word for word.
 - **Hints:** 2 per interview and 1 per question, counted in the saved state.
 - **Other language:** asks once for English, keeps the original text and leaves a note. An uncertain case is never a violation.
 - **Out of time:** goes to the closing part.
+- **Role:** only the technical interviewer and the domain expert ask how a technology works. Managers, HR and culture ask about the same skill from their own side. This is a rule in the prompts for follow-ups, the extra question, must-ask questions and resume questions (`ROLE_RULE`). A question that was already approved is never changed or moved: rewrite it in the round.
+- **Wish to end:** the candidate asks to stop, or says that the job is not for them, such as another field or tech stack. The agent asks once more, and only a yes ends the interview (`candidate_ended`). Lacking one skill is a normal answer. After "no" it asks the question again.
 
 ## The plan of a campaign interview
 
@@ -119,6 +125,7 @@ The existing worker (`python -m scripts.worker`) runs all of it. Jobs do not use
 | Job | Work |
 |---|---|
 | `evaluate_interview` | Assessment with evidence, missing points and limits |
+| `email_interview_ended` | Adds the email after the candidate ended the interview early |
 | `evaluate_discussion` | [Score of the group discussion](group-discussion-scores.md) |
 | `stop_recording` | Ends the recording at the provider |
 | `process_recording` | FFmpeg, private upload, deletes the original. The last try keeps the original, so it can always be played |
