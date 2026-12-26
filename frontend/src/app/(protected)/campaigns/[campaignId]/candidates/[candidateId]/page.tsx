@@ -25,7 +25,7 @@ async function CandidateEntry({ params }: PageParams) {
     <RouteGuard rule={{ anyPermission: ['candidates.read', 'candidates.review'] }}>
       <ApplicationProfileSection
         applicationId={candidateId}
-        invitation={<InvitationPanel applicationId={candidateId} isCampaign />}
+        invitation={<InvitationPanel applicationId={candidateId} isInInterview />}
         interviewResults={<InterviewResults applicationId={candidateId} />}
       />
     </RouteGuard>

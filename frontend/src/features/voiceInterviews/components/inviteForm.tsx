@@ -1,33 +1,38 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { FormProvider, useForm, useFormContext, useFormState } from 'react-hook-form';
+import { FormProvider, useForm, useFormState } from 'react-hook-form';
 
 import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
 import { SubmitButton } from '@/components/form/submitButton';
 import { ModalCancel, ModalFooter } from '@/components/modal';
 import { Note } from '@/components/note';
-import { OptionCard } from '@/components/optionCard';
+import { ProctoringOption } from '@/components/proctoringOption';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
+import { useProctoringOptions } from '@/lib/hooks/useProctoringOptions';
 
-import { useProctoringOptions } from '../api/hooks/useProctoringOptions';
 import { inviteSchema, type InviteFormInput } from '../schema';
-import type { InvitationInput } from '../types';
+import type { Invitation, InvitationInput } from '../types';
 
-type InviteFormProps = { onSubmit: (input: InvitationInput) => Promise<unknown> };
+type InviteFormProps = {
+  /** The invitation that the new one replaces. */
+  current: Invitation | null | undefined;
+  onSubmit: (input: InvitationInput) => Promise<unknown>;
+};
 
 /** Only for a person in a hiring process: the API takes the time and the length from their interview round. */
-export function InviteForm({ onSubmit }: InviteFormProps) {
+export function InviteForm({ current, onSubmit }: InviteFormProps) {
+  const proctoring = useProctoringOptions();
   const form = useForm<InviteFormInput>({
     resolver: zodResolver(inviteSchema),
     mode: 'all',
-    defaultValues: { isProctored: false },
+    defaultValues: { isProctored: !!current?.proctoring?.is_enabled },
   });
 
   const submit = async ({ isProctored }: InviteFormInput) => {
     try {
-      await onSubmit({ proctoring: { is_enabled: isProctored } });
+      await onSubmit({ proctoring: { is_enabled: isProctored }, questions: current?.questions ?? [] });
     } catch (error) {
       applyServerErrors(error, [], form.setError);
     }
@@ -39,7 +44,11 @@ export function InviteForm({ onSubmit }: InviteFormProps) {
         <FormFields>
           <div className="flex flex-col gap-4 pb-4">
             <Note>The time, the length and the questions come from the interview round.</Note>
-            <ProctoringOption />
+            <ProctoringOption
+              {...form.register('isProctored')}
+              canProctor={proctoring.data?.can_proctor}
+              hasError={!!proctoring.error}
+            />
             <FormError />
           </div>
           <Footer />
@@ -56,20 +65,5 @@ function Footer() {
       <ModalCancel />
       <SubmitButton pendingLabel="Creating…">Create link</SubmitButton>
     </ModalFooter>
-  );
-}
-
-/** Off until the server says that it can check a camera. */
-function ProctoringOption() {
-  const { register } = useFormContext<InviteFormInput>();
-  const { data, error } = useProctoringOptions();
-  let description =
-    'We ask the candidate to agree. Then software looks at their camera and notes things such as a second person or a phone, for you to review. They can say no and still take the interview.';
-  if (error) description = 'We could not load this option. Close this window and open it again to try once more.';
-  else if (data && !data.can_proctor) description = 'This server is not set up for camera checks.';
-  return (
-    <OptionCard {...register('isProctored')} disabled={!data?.can_proctor} description={description}>
-      Enable proctoring
-    </OptionCard>
   );
 }

@@ -1,8 +1,10 @@
 import { queryOptions } from '@tanstack/react-query';
 
+import { INTERVIEW_KEY } from '@/lib/interviewKey';
+
 import { interviewService } from './interviewService';
 
-const all = ['interview'] as const;
+const all = INTERVIEW_KEY;
 /** These requests use the candidate's cookie, not the session of a team member. */
 export const CANDIDATE = { isCandidate: true };
 

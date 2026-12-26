@@ -42,8 +42,11 @@ export type NextStepCode =
   | 'interview_stopped'
   | 'work_task_open'
   | 'work_task_in_progress'
-  | 'discussion_next'
+  | 'discussion_not_open'
+  | 'discussion_open'
   | 'discussion_in_progress'
+  | 'discussion_time_passed'
+  | 'discussion_stopped'
   | 'campaign_paused'
   | 'campaign_closed'
   | 'human_interview'
@@ -79,6 +82,8 @@ export type CandidatePage = {
     attempt_id: string | null;
     opens_at: string | null;
     closes_at: string | null;
+    /** `voice`: a live call on the interview page. `text`: the attempt here, in writing. */
+    interview_mode: AttemptMode | null;
     /** Show the interview time in this time zone. */
     time_zone: string | null;
     meeting_url: string | null;

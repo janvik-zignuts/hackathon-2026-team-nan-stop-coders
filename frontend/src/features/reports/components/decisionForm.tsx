@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api/errors';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 import { notify } from '@/lib/notify';
+import { isCall } from '@/lib/roundKind';
 
 import { useDecide } from '../api/hooks/useDecide';
 import { usePreviewEmail } from '../api/hooks/usePreviewEmail';
@@ -47,9 +48,9 @@ const toTimeWindow = ({ starts_at: start, ends_at: end }: DecisionInput['window'
 
 export function DecisionForm({ report, onDone }: { report: Report; onDone: () => void }) {
   const nextStep = report.allowed.next_step;
-  const opensInterview = nextStep?.kind === 'interview';
+  const opensCall = isCall(nextStep?.kind);
   const form = useForm<DecisionInput>({
-    resolver: zodResolver(createDecisionSchema(opensInterview)),
+    resolver: zodResolver(createDecisionSchema(opensCall)),
     mode: 'all',
     defaultValues: { reason: '', window: { starts_at: '', ends_at: '' } },
   });
@@ -59,7 +60,7 @@ export function DecisionForm({ report, onDone }: { report: Report; onDone: () =>
   /** The API asks for a second yes while checks are open or the score is not complete. */
   const [warning, setWarning] = useState('');
   const email = emailFor(outcome, nextStep);
-  const needsWindow = outcome === 'move_forward' && opensInterview;
+  const needsWindow = outcome === 'move_forward' && opensCall;
 
   const submit = async (values: DecisionInput) => {
     try {
@@ -119,7 +120,7 @@ export function DecisionForm({ report, onDone }: { report: Report; onDone: () =>
             />
             {needsWindow && (
               <fieldset className="grid gap-4 panel:grid-cols-2">
-                <legend className="mb-2">When can they join the interview? Times are in your time zone.</legend>
+                <legend className="mb-2">When can they join the call? Times are in your time zone.</legend>
                 <TextField<DecisionInput> name="window.starts_at" type="datetime-local" label="Opens" required />
                 <TextField<DecisionInput> name="window.ends_at" type="datetime-local" label="Closes" required />
               </fieldset>
@@ -152,7 +153,13 @@ function EmailPreview({ applicationId, template }: { applicationId: string; temp
   const preview = usePreviewEmail(applicationId);
   const show = () =>
     preview.mutate(
-      { template, window: template === 'interview_invite' ? toTimeWindow(getValues('window')) : undefined },
+      {
+        template,
+        window:
+          template === 'interview_invite' || template === 'discussion_next'
+            ? toTimeWindow(getValues('window'))
+            : undefined,
+      },
       { onError: (error) => notify.danger(error.message) },
     );
 

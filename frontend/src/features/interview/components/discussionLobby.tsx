@@ -58,12 +58,12 @@ export function DiscussionLobby({ discussion, minutes, headingRef, children }: D
           data-avoid
           className="relative flex flex-col items-start gap-3.5 panel:w-125 panel:max-w-full panel:rounded-xl panel:bg-background panel:px-7 panel:py-6.5"
         >
-          <p className="font-bold">First, a group discussion</p>
+          <p className="font-bold">{interviewMinutes > 0 ? 'First, a group discussion' : 'Group discussion'}</p>
           <h1 ref={headingRef} tabIndex={-1} className="text-3xl break-words outline-none">
             {discussion.topic}
           </h1>
           <p className="break-words whitespace-pre-wrap">{discussion.brief}</p>
-          {discussion.candidate_stance !== 'free' && (
+          {discussion.candidate_stance && discussion.candidate_stance !== 'free' && (
             <p className="rounded-lg bg-sun-soft px-4 py-2.5 font-bold text-sun-foreground">
               {STANCE_LABELS[discussion.candidate_stance]}
             </p>

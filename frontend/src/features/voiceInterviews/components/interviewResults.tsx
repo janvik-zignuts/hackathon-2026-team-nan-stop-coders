@@ -9,6 +9,7 @@ import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { formatDateTime } from '@/lib/formatDate';
 
+import { useDiscussionScore } from '../api/hooks/useDiscussionScore';
 import { useVoiceInterviews } from '../api/hooks/useVoiceInterviews';
 import { END_REASONS, INTERVIEW_BADGES, isEnded } from '../display';
 import { interviewResultsSearchParams, type RESULT_VIEWS } from '../searchParams';
@@ -25,15 +26,17 @@ const VIEWS = [
   { value: 'events', label: 'Notes about the call' },
   { value: 'camera', label: 'Camera checks' },
 ] as const satisfies { value: (typeof RESULT_VIEWS)[number]; label: string }[];
+/** A group discussion has a score instead of an assessment of answers. */
+const DISCUSSION_VIEWS = VIEWS.map((view) => (view.value === 'assessment' ? { ...view, label: 'Score' } : view));
 
-/** Everything about the voice interviews of one person. Shows nothing before the first one. */
+/** Everything about the interviews of one person. Shows nothing before the first one. */
 export function InterviewResults({ applicationId }: { applicationId: string }) {
   const id = useId();
   const interviews = useVoiceInterviews(applicationId);
   if (interviews.data?.length === 0 || (interviews.isPending && !interviews.error)) return null;
   return (
     <Panel aria-labelledby={id}>
-      <h2 id={id}>Voice interview results</h2>
+      <h2 id={id}>Interview results</h2>
       <AsyncContent data={interviews.data} error={interviews.error} onRetry={() => void interviews.refetch()}>
         {(items) => <Tries applicationId={applicationId} interviews={items} />}
       </AsyncContent>
@@ -48,6 +51,8 @@ function Tries({ applicationId, interviews }: { applicationId: string; interview
   const [{ interview: chosenId, results: view }, setParams] = useQueryStates(interviewResultsSearchParams);
   const current = tries.find(({ id }) => id === chosenId) ?? tries[tries.length - 1];
   const badge = INTERVIEW_BADGES[current.status];
+  // Only a call without an assessment can be a discussion. Null for any other call.
+  const discussion = useDiscussionScore(current.id, isEnded(current) && current.evaluation_status === 'none');
 
   // Someone who comes from the report wants to see this part, which is far down on the page.
   const top = useRef<HTMLDivElement>(null);
@@ -83,7 +88,7 @@ function Tries({ applicationId, interviews }: { applicationId: string; interview
         <>
           <FilterPills
             label="Show"
-            options={VIEWS}
+            options={discussion.data ? DISCUSSION_VIEWS : VIEWS}
             value={view}
             onValueChange={(results) => void setParams({ results })}
           />

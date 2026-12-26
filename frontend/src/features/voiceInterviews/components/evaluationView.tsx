@@ -15,6 +15,7 @@ import { useEvaluateAgain } from '../api/hooks/useEvaluateAgain';
 import { useEvaluation } from '../api/hooks/useEvaluation';
 import { LEVELS } from '../display';
 import type { Evaluation } from '../types';
+import { DiscussionScoreView } from './discussionScoreView';
 
 /** What the AI read in the answers. It never decides: a person does. */
 export function EvaluationView({ interviewId }: { interviewId: string }) {
@@ -46,7 +47,7 @@ export function EvaluationView({ interviewId }: { interviewId: string }) {
           );
         }
         if (result) return <EvaluationDetails evaluation={result} />;
-        return (
+        const noAssessment = (
           <div className="flex flex-col items-start gap-3">
             <p>
               {status === 'failed'
@@ -55,6 +56,11 @@ export function EvaluationView({ interviewId }: { interviewId: string }) {
             </p>
             <AssessButton interviewId={interviewId} label={status === 'failed' ? 'Try again' : 'Assess the answers'} />
           </div>
+        );
+        return status === 'none' ? (
+          <DiscussionScoreView interviewId={interviewId}>{noAssessment}</DiscussionScoreView>
+        ) : (
+          noAssessment
         );
       }}
     </AsyncContent>

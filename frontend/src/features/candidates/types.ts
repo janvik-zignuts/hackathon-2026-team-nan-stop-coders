@@ -71,6 +71,8 @@ export type CandidateListItem = {
   /** Swagger has this as always present; kept nullable here in case a record is missing one. */
   job: { id: string; name: string } | null;
   campaign: { id: string; name: string } | null;
+  /** True once the person has rounds, of a campaign or of the opening itself. */
+  has_interview: boolean;
   stage: Stage;
   on_hold: boolean;
   is_closed: boolean;

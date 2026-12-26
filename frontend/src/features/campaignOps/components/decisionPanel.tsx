@@ -10,14 +10,23 @@ import { FormFields } from '@/components/form/formFields';
 import { SubmitButton } from '@/components/form/submitButton';
 import { TextAreaField } from '@/components/form/textAreaField';
 import { Panel } from '@/components/panel';
+import { ProctoringOption } from '@/components/proctoringOption';
 import { Button } from '@/components/ui/button';
 import { formatDay } from '@/lib/formatDate';
+import { useProctoringOptions } from '@/lib/hooks/useProctoringOptions';
 import { notify } from '@/lib/notify';
-import type { StepKind } from '@/lib/roundKind';
+import { isCall, type StepKind } from '@/lib/roundKind';
 
 import { useDecide } from '../api/hooks/useDecide';
 import { useDecisions } from '../api/hooks/useDecisions';
-import { decisionLabels, refusalData, toTimeWindow, WINDOW_ERRORS } from '../display';
+import {
+  canUseCamera,
+  decisionLabels,
+  PROCTORING_NOT_SAVED,
+  refusalData,
+  toTimeWindow,
+  WINDOW_ERRORS,
+} from '../display';
 import { applyApiErrors } from '../formErrors';
 import { decisionSchema, type DecisionFormInput } from '../schema';
 import type { ApplicationDetail, DecisionOutcome, MessageTemplate } from '../types';
@@ -86,7 +95,10 @@ function templateFor(outcome: DecisionOutcome, application: ApplicationDetail): 
 type FormProps = { application: ApplicationDetail; outcome: DecisionOutcome; onDone: () => void };
 
 export function DecisionForm({ application, outcome, onDone }: FormProps) {
-  const needsWindow = outcome === 'move_forward' && application.allowed.next_step?.kind === 'interview';
+  const needsWindow = outcome === 'move_forward' && isCall(application.allowed.next_step?.kind);
+  const proctoring = useProctoringOptions();
+  const canProctor = proctoring.data?.can_proctor;
+  const hasProctoring = needsWindow && canUseCamera(application);
   const form = useForm<DecisionFormInput>({
     resolver: zodResolver(decisionSchema),
     mode: 'all',
@@ -97,6 +109,7 @@ export function DecisionForm({ application, outcome, onDone }: FormProps) {
       startsAt: '',
       endsAt: '',
       message: '',
+      isProctored: false,
     },
   });
   const decide = useDecide(application.id);
@@ -104,17 +117,19 @@ export function DecisionForm({ application, outcome, onDone }: FormProps) {
   /** The server asks for a second yes while warnings are unchecked or the score is not complete. */
   const [warning, setWarning] = useState('');
 
-  const submit = async ({ reason, startsAt, endsAt, message }: DecisionFormInput) => {
+  const submit = async ({ reason, startsAt, endsAt, message, isProctored }: DecisionFormInput) => {
     try {
-      await decide.mutateAsync({
+      const { isProctoringSaved } = await decide.mutateAsync({
         outcome,
         version: application.version,
         reason,
         ...(warning && { confirm: true }),
         ...(needsWindow && { window: toTimeWindow({ startsAt, endsAt }) }),
         ...(message && { message }),
+        ...(hasProctoring && canProctor && { isProctored }),
       });
       notify.success(`${decisionLabels[outcome]}.`);
+      if (!isProctoringSaved) notify.warning(PROCTORING_NOT_SAVED);
       onDone();
     } catch (error) {
       if (refusalData<{ needs_confirmation: boolean }>(error).needs_confirmation) {
@@ -140,6 +155,13 @@ export function DecisionForm({ application, outcome, onDone }: FormProps) {
               />
             )}
             {needsWindow && <WindowFields<DecisionFormInput> />}
+            {hasProctoring && (
+              <ProctoringOption
+                {...form.register('isProctored')}
+                canProctor={canProctor}
+                hasError={!!proctoring.error}
+              />
+            )}
             {template && (
               <MessageField<DecisionFormInput>
                 applicationId={application.id}

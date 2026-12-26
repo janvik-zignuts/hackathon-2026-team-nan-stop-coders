@@ -1,7 +1,7 @@
 # Camera checks: change 01, warnings for phones and other people, and camera checks in the candidate report
 
 - **Date:** 2026-12-26
-- **Status:** implemented in the working tree; not committed or deployed
+- **Status:** merged into `develop`; deployment not confirmed
 - **Verification:** static checks, the generated OpenAPI schema, and one read-only run of the new report query on saved data. The new warnings have not been tried in a real call
 - **Changes:** [initial note](2026-12-26-proctoring-initial.md), which stays the full reference, and [the candidate report](2026-12-26-campaign-flow-change-13.md)
 - **Base path:** `/api/v1`

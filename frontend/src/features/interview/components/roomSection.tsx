@@ -231,14 +231,14 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
       ending.hasFailed && {
         id: 'end',
         tone: 'danger',
-        text: 'We could not end your interview, so it is still open. Check your connection and try again.',
+        text: 'We could not end your call, so it is still open. Check your connection and try again.',
         action: { label: 'Try again', onClick: ending.leave },
       },
       // Stays after the warning of the first time is closed.
       leaves > 0 && {
         id: 'left',
         tone: 'warning',
-        text: `Times you left the interview: ${leaves}. If you leave again, it is submitted and you cannot come back.`,
+        text: `Times you left the call: ${leaves}. If you leave again, it is submitted and you cannot come back.`,
       },
       isConnected &&
         !canPlayAudio && {
@@ -272,7 +272,7 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
         scanCheck.isError && {
           id: 'scan',
           tone: 'warning',
-          text: 'We cannot reach the interview right now. Stay on this page. We keep trying.',
+          text: 'We cannot reach the call right now. Stay on this page. We keep trying.',
         },
       phase === 'waiting' &&
         scanCheck.data?.result?.status === 'issues_found' && {

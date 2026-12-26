@@ -3,6 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CheckIcon } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 
@@ -27,6 +28,7 @@ import { useAcceptDataNotice } from '../api/hooks/useAcceptDataNotice';
 import { useRequestDeletion } from '../api/hooks/useRequestDeletion';
 import { useAskNewTime } from '../api/hooks/useAskNewTime';
 import { useCandidatePage } from '../api/hooks/useCandidatePage';
+import { useOpenCall } from '../api/hooks/useOpenCall';
 import { useSignOut } from '../api/hooks/useSignOut';
 import { lastSlug } from '../lastSlug';
 import { newTimeSchema, type NewTimeInput } from '../schema';
@@ -89,6 +91,13 @@ function SignedOut({ wasSignedOut }: { wasSignedOut: boolean }) {
 const OPEN_CODES: readonly NextStepCode[] = ['test_open', 'interview_open', 'work_task_open'];
 const RUNNING_CODES: readonly NextStepCode[] = ['test_in_progress', 'interview_in_progress', 'work_task_in_progress'];
 
+/** A group discussion is always a live call on the interview page. An interview can also be in writing, on this page. */
+const DISCUSSION_CODES: readonly NextStepCode[] = ['discussion_open', 'discussion_in_progress'];
+const INTERVIEW_CODES: readonly NextStepCode[] = ['interview_open', 'interview_in_progress'];
+
+const isOpenCall = ({ code, interview_mode }: CandidatePage['next_step']) =>
+  DISCUSSION_CODES.includes(code) || (INTERVIEW_CODES.includes(code) && interview_mode === 'voice');
+
 type MineProps = { page: CandidatePage; isSigningOut: boolean; onSignOut: () => void };
 
 function Mine({ page, isSigningOut, onSignOut }: MineProps) {
@@ -100,6 +109,7 @@ function Mine({ page, isSigningOut, onSignOut }: MineProps) {
   const stepLink = RUNNING_CODES.includes(next.code)
     ? next.attempt_id && `/candidate/attempts/${next.attempt_id}`
     : OPEN_CODES.includes(next.code) && next.step_id && `/candidate/steps/${next.step_id}`;
+  const isCallOpen = isOpenCall(next);
 
   return (
     <>
@@ -126,7 +136,7 @@ function Mine({ page, isSigningOut, onSignOut }: MineProps) {
         </Panel>
       )}
 
-      {(stepLink || next.meeting_url || next.closes_at || next.can_ask_for_time) && (
+      {(stepLink || isCallOpen || next.meeting_url || next.closes_at || next.can_ask_for_time) && (
         <Panel tone="mint">
           {next.opens_at && next.closes_at && (
             <p>
@@ -144,13 +154,17 @@ function Mine({ page, isSigningOut, onSignOut }: MineProps) {
               Join the meeting
             </Button>
           )}
-          {stepLink &&
+          {(stepLink || isCallOpen) &&
             (page.must_accept_data_notice ? (
               <p>Read and accept the text above first. Then you can start.</p>
+            ) : isCallOpen ? (
+              <JoinCallButton label={next.button ?? 'Continue'} />
             ) : (
-              <Button className="self-start max-sm:w-full" nativeButton={false} render={<Link href={stepLink} />}>
-                {next.button ?? 'Continue'}
-              </Button>
+              stepLink && (
+                <Button className="self-start max-sm:w-full" nativeButton={false} render={<Link href={stepLink} />}>
+                  {next.button ?? 'Continue'}
+                </Button>
+              )
             ))}
           {next.can_ask_for_time &&
             (next.time_requested ? <p>You asked for a new time. The team will answer.</p> : <NewTimeForm />)}
@@ -195,6 +209,23 @@ function Mine({ page, isSigningOut, onSignOut }: MineProps) {
         onConfirm={() => deletion.mutate(undefined, { onError, onSettled: () => setIsConfirming(false) })}
       />
     </>
+  );
+}
+
+function JoinCallButton({ label }: { label: string }) {
+  const router = useRouter();
+  const open = useOpenCall();
+  return (
+    <Button
+      type="button"
+      className="self-start max-sm:w-full"
+      // Stays off after a success too, until the next page is there.
+      disabled={open.isPending || open.isSuccess}
+      aria-busy={open.isPending}
+      onClick={() => open.mutate(undefined, { onSuccess: () => router.push('/interview'), onError })}
+    >
+      {label}
+    </Button>
   );
 }
 

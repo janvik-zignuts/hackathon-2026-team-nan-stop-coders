@@ -1,7 +1,6 @@
 'use client';
 
 import { ClockIcon } from 'lucide-react';
-import { useState } from 'react';
 
 import { LeaveNotice } from '@/components/leaveNotice';
 import { Panel } from '@/components/panel';
@@ -26,7 +25,6 @@ type StepBarProps = {
 
 /** Stays at the top of a running step: is it saved, and how much time is left. */
 export function StepBar({ kind, seconds, saveState, savedText, leaves }: StepBarProps) {
-  const [isTimeHidden, setIsTimeHidden] = useState(false);
   const isLow = seconds <= LOW_TIME_SECONDS;
   const saveText = {
     saved: savedText,
@@ -40,21 +38,14 @@ export function StepBar({ kind, seconds, saveState, savedText, leaves }: StepBar
         <p role="status" className={cn(saveState === 'failed' && 'font-bold text-destructive')}>
           {saveText[saveState]}
         </p>
-        <div className="flex items-center gap-2">
-          {!isTimeHidden && (
-            <Badge
-              variant={isLow ? 'destructive' : 'sun'}
-              role="timer"
-              className="px-3.5 py-1.5 text-base tabular-nums [&>svg]:size-5!"
-            >
-              <ClockIcon aria-hidden />
-              {clockText(seconds)} left
-            </Badge>
-          )}
-          <Button type="button" variant="ghost" onClick={() => setIsTimeHidden((isHidden) => !isHidden)}>
-            {isTimeHidden ? 'Show time' : 'Hide time'}
-          </Button>
-        </div>
+        <Badge
+          variant={isLow ? 'destructive' : 'sun'}
+          role="timer"
+          className="px-3.5 py-1.5 text-base tabular-nums [&>svg]:size-5!"
+        >
+          <ClockIcon aria-hidden />
+          {clockText(seconds)} left
+        </Badge>
         <LeaveNotice count={leaves} kind={kind} />
       </div>
       {/* Read aloud once, not every second. */}

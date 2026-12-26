@@ -693,6 +693,19 @@
   }
 }
 
+/*
+ * For an area that scrolls by itself. `html` hands down its `scrollbar-color`, and with that Chrome draws its own bar
+ * with arrows. This brings back the round one above.
+ */
+@utility scrollbar-slim {
+  scrollbar-color: auto;
+
+  @supports not selector(::-webkit-scrollbar) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--input) transparent;
+  }
+}
+
 /* On paper: no menu, and blocks that wait for their entrance (lib/motion) are shown. */
 @media print {
   [data-slot='sidebar'] {

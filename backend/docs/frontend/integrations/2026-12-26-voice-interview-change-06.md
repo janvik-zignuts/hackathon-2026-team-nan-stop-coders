@@ -1,7 +1,7 @@
 # Voice interviews: change 06, AI writes every question, and skills are optional
 
 - **Date:** 2026-12-26
-- **Status:** implemented on `feat/live-interview-questions`; not merged or deployed
+- **Status:** merged into `develop`; deployment not confirmed
 - **Verification:** static checks, and a local check of the plan and the order of questions without a call or an AI request. Never tried in a real call
 - **Changes:** [change 01](2026-12-26-voice-interview-change-01.md) (own questions) and [campaign flow initial](2026-12-25-campaign-flow-initial.md)
 
