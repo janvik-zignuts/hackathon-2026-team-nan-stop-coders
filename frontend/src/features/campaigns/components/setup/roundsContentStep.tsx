@@ -7,11 +7,12 @@ import { FilterPills } from '@/components/filterPills';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { notify } from '@/lib/notify';
+import { stepLabels } from '@/lib/roundKind';
 
 import { campaignsService } from '../../api/campaignsService';
 import { useApproveRound, useReopenRound } from '../../api/hooks/useChangeRounds';
 import { useFollowAllAi } from '../../api/hooks/useRounds';
-import { count, getErrorText, STEP_LABELS } from '../../display';
+import { count, getErrorText } from '../../display';
 import { openingSearchParams } from '../../searchParams';
 import type { PositionRounds, Round } from '../../types';
 import { AiGate, AskAi, isWorking } from './askAi';
@@ -122,7 +123,7 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
     <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-center gap-3">
         <h3 className="wrap-anywhere">{name}</h3>
-        <Badge variant="secondary">{STEP_LABELS[kind]}</Badge>
+        <Badge variant="secondary">{stepLabels[kind]}</Badge>
         <Badge variant={approved_at ? 'success' : 'warning'}>{approved_at ? 'Ready' : 'Not marked as ready'}</Badge>
         {approved_at && !isReadOnly && (
           <Button

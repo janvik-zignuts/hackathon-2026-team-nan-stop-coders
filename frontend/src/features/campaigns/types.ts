@@ -1,7 +1,17 @@
+import type { CandidateSource, Stage } from '@/lib/candidateStage';
+import type { InterviewerRole } from '@/lib/interviewerRole';
+import type { StepKind } from '@/lib/roundKind';
+
 export const CAMPAIGN_STATUSES = ['draft', 'published', 'paused', 'closed'] as const;
 export const PROOFS = ['know', 'explain', 'make'] as const;
-export const STEP_KINDS = ['test', 'interview', 'work_task', 'group_discussion'] as const;
-export const INTERVIEWER_ROLES = ['hr', 'technical', 'domain', 'manager', 'culture'] as const;
+export const STEP_KINDS = ['test', 'interview', 'work_task', 'group_discussion'] as const satisfies readonly StepKind[];
+export const INTERVIEWER_ROLES = [
+  'hr',
+  'technical',
+  'domain',
+  'manager',
+  'culture',
+] as const satisfies readonly InterviewerRole[];
 export const SKILL_NEEDS = ['required', 'preferred'] as const;
 export const EMPLOYMENT_TYPES = ['full_time', 'part_time', 'contract', 'internship'] as const;
 
@@ -11,8 +21,6 @@ export type Proof = (typeof PROOFS)[number];
 export type SkillNeed = (typeof SKILL_NEEDS)[number];
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
 export type FirstStepAccess = 'open' | 'approval';
-/** The API calls a round a step. */
-export type StepKind = (typeof STEP_KINDS)[number];
 export type Monitoring = 'screen' | 'screen_camera';
 export type ApprovalPart = 'skills' | 'rules' | 'steps';
 /** Whether new people can apply for a position in this campaign. */
@@ -47,7 +55,7 @@ export type CampaignListQuery = {
 
 /** One interviewer, and the part of the interview that this one leads. */
 export type Interviewer = {
-  role: (typeof INTERVIEWER_ROLES)[number];
+  role: InterviewerRole;
   section: string;
   focus: string;
   minutes: number | null;
@@ -317,18 +325,6 @@ export type MissingItem = {
 export type Notice = { title: string; version: number; sections: { heading: string; items: string[] }[] };
 export type CampaignNotice = { data_notice: Notice; steps: { step_id: string; kind: StepKind; notice: Notice }[] };
 
-export const CANDIDATE_SOURCES = [
-  'HR_MANUAL',
-  'PUBLIC_LINK',
-  'CSV_IMPORT',
-  'REFERRAL',
-  'LINKEDIN',
-  'JOB_PORTAL',
-  'ATS_IMPORT',
-  'OTHER',
-] as const;
-export type CandidateSource = (typeof CANDIDATE_SOURCES)[number];
-
 export type CampaignProgress = {
   applied: number;
   /** Null when no position has this step. */
@@ -336,7 +332,7 @@ export type CampaignProgress = {
   interviewed: number | null;
   selected: number;
   on_hold: number;
-  stages: { applied: number; test: number; interview: number; selected: number; rejected: number };
+  stages: Partial<Record<Stage, number>>;
   sources: Record<CandidateSource, number>;
   jobs: (PositionBrief & { applied: number })[];
 };

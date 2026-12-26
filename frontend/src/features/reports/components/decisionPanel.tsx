@@ -6,11 +6,12 @@ import { AsyncContent } from '@/components/asyncContent';
 import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { getStageDisplay } from '@/lib/candidateStage';
 import { formatDateTime } from '@/lib/formatDate';
 import { usePermissions } from '@/lib/rbac/usePermissions';
 
 import { useDecisions } from '../api/hooks/useDecisions';
-import { decidedLabels, reportStageDisplay } from '../display';
+import { decidedLabels } from '../display';
 import type { Report } from '../types';
 import { DecisionForm } from './decisionForm';
 
@@ -27,7 +28,7 @@ export function DecisionPanel({ report }: { report: Report }) {
         <div className="flex min-w-0 flex-[1_1_17.5rem] flex-col gap-1">
           <div className="flex flex-wrap items-center gap-3">
             <h2 id="decision-title">Your decision</h2>
-            {isFinal && <Badge variant="plain">{reportStageDisplay[stage].label}</Badge>}
+            {isFinal && <Badge variant="plain">{getStageDisplay(stage).label}</Badge>}
             {!isFinal && isOnHold && <Badge variant="plain">On hold</Badge>}
           </div>
           {!isFinal && <p>Verviq AI does not decide. Read the report, then record what you chose.</p>}

@@ -8,8 +8,11 @@ import { RowActions } from '@/components/rowActions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { sourceLabels } from '@/lib/candidateStage';
+import { labelOf } from '@/lib/labelOf';
+import { stepWords } from '@/lib/roundKind';
 
-import { isFinal, matchText, RULE_DISPLAY, scoreText, SOURCE_LABELS, statusDisplay, STEP_LABELS } from '../display';
+import { isFinal, matchText, RULE_DISPLAY, scoreText, statusDisplay } from '../display';
 import type { CampaignPerson } from '../types';
 
 const checkboxClass = 'size-6 shrink-0 accent-primary';
@@ -79,7 +82,7 @@ export function PeopleTable({
     {
       id: 'source',
       header: 'Source',
-      cell: ({ source }) => SOURCE_LABELS[source],
+      cell: ({ source }) => labelOf(sourceLabels, source),
     },
     ...(showsMatch
       ? [
@@ -190,7 +193,7 @@ function ScoreCell({ person }: { person: CampaignPerson }) {
       <span className="tabular-nums">{scoreText(person)}</span>
       {low.length > 0 && (
         <span className="block text-sm text-muted-foreground">
-          Below the pass mark: {low.map(({ kind }) => STEP_LABELS[kind].toLowerCase()).join(' and ')}
+          Below the pass mark: {low.map(({ kind }) => labelOf(stepWords, kind).toLowerCase()).join(' and ')}
         </span>
       )}
     </div>

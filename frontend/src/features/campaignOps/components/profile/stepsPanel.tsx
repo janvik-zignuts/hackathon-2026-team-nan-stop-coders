@@ -12,14 +12,16 @@ import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/formatDate';
+import { labelOf } from '@/lib/labelOf';
 import { notify } from '@/lib/notify';
 import { plural } from '@/lib/plural';
+import { stepLabels } from '@/lib/roundKind';
 
 import { useAttemptAction } from '../../api/hooks/useAttemptAction';
 import { useLeaveOut } from '../../api/hooks/useLeaveOut';
 import { useOfferSecondTry } from '../../api/hooks/useOfferSecondTry';
 import { usePutBack } from '../../api/hooks/usePutBack';
-import { errorText, scoreText, stepLabels, toTimeWindow, WINDOW_ERRORS } from '../../display';
+import { errorText, scoreText, toTimeWindow, WINDOW_ERRORS } from '../../display';
 import { applyApiErrors } from '../../formErrors';
 import { secondTrySchema, type SecondTryInput } from '../../schema';
 import type { ApplicationDetail, AttemptInfo, StepResult } from '../../types';
@@ -61,7 +63,7 @@ function Step({ application, step }: { application: ApplicationDetail; step: Ste
     <li className="flex min-w-0 flex-col gap-3 rounded-lg border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>
-          <strong>{stepLabels[step.kind]}</strong>, {step.minutes} min, {step.weight}% of the score
+          <strong>{labelOf(stepLabels, step.kind)}</strong>, {step.minutes} min, {step.weight}% of the score
         </span>
         <strong>
           {step.left_out

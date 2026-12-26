@@ -49,7 +49,7 @@ export function CandidateListSection() {
   const candidates = useCandidates({
     search: filters.q.trim().slice(0, 200),
     stage: filters.stage === 'all' ? undefined : filters.stage,
-    // Without this the API leaves out everyone who is shortlisted or rejected.
+    // Without this the API leaves out everyone who is selected or rejected.
     include_closed: filters.closed || filters.stage === 'selected' || filters.stage === 'rejected',
     job_id: filters.job_id || undefined,
     type: filters.type === 'all' ? undefined : filters.type,

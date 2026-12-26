@@ -1,6 +1,8 @@
 import * as z from 'zod';
 
-import { INTERVIEWER_ROLES, LANGUAGES, VOICES, type InterviewerDetails } from './types';
+import { INTERVIEWER_ROLES } from '@/lib/interviewerRole';
+
+import { LANGUAGES, VOICES, type InterviewerDetails } from './types';
 
 export const interviewerSchema = z.object({
   name: z.string().trim().min(1, 'Enter a name.').max(120, 'Use 120 characters or fewer.'),

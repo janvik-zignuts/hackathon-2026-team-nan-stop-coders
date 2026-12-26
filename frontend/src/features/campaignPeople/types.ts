@@ -1,17 +1,5 @@
-export const STAGES = ['applied', 'test', 'interview', 'selected', 'rejected'] as const;
-export type Stage = (typeof STAGES)[number];
-
-export const SOURCES = [
-  'HR_MANUAL',
-  'PUBLIC_LINK',
-  'CSV_IMPORT',
-  'REFERRAL',
-  'LINKEDIN',
-  'JOB_PORTAL',
-  'ATS_IMPORT',
-  'OTHER',
-] as const;
-export type Source = (typeof SOURCES)[number];
+import type { CandidateSource, Stage } from '@/lib/candidateStage';
+import type { StepKind } from '@/lib/roundKind';
 
 /** For a person: how they were first added. For an application: how it was made. */
 export const PERSON_TYPES = ['NORMAL', 'CAMPAIGN'] as const;
@@ -20,8 +8,6 @@ export type PersonType = (typeof PERSON_TYPES)[number];
 /** Whether the person fits "who can apply". */
 export const RULE_RESULTS = ['met', 'not_met', 'unknown'] as const;
 export type RuleResult = (typeof RULE_RESULTS)[number];
-
-export type StepKind = 'test' | 'interview';
 
 /** A position of the campaign, given by the page. */
 export type CampaignJobOption = { id: string; title: string; status: 'active' | 'inactive' };
@@ -75,9 +61,9 @@ export type CampaignPerson = {
   /** ISO time */
   applied_at: string;
   type: PersonType;
-  source: Source;
+  source: CandidateSource;
   candidate_type: PersonType;
-  candidate_source: Source;
+  candidate_source: CandidateSource;
   stage: Stage;
   on_hold: boolean;
   version: number;
@@ -103,9 +89,9 @@ export type PeopleQuery = {
   on_hold?: boolean | null;
   rule_result?: RuleResult | null;
   job_id?: string;
-  source?: Source | null;
+  source?: CandidateSource | null;
   candidate_type?: PersonType | null;
-  candidate_source?: Source | null;
+  candidate_source?: CandidateSource | null;
   needs_action?: boolean | null;
   include_withdrawn?: boolean;
   sort: 'newest' | 'score';
@@ -207,7 +193,7 @@ export type CampaignResults = {
   campaign_id: string;
   has_candidates: boolean;
   funnel: { applied: number; invited: number; started: number; completed: number; selected: number };
-  stages: Record<Stage, number>;
+  stages: Partial<Record<Stage, number>>;
   /** Percent of the invited people. `null` when nobody was invited. */
   completion_rate: number | null;
   steps: StepAnalytics[];

@@ -11,12 +11,13 @@ import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api/errors';
+import { INTERVIEWER_ROLES, interviewerRoleLabels } from '@/lib/interviewerRole';
 import { notify } from '@/lib/notify';
 
 import { useRemoveInterviewQuestion } from '../api/hooks/useRemoveInterviewQuestion';
-import { countOf, DIFFICULTY_LABELS, ROLE_LABELS } from '../labels';
+import { countOf, DIFFICULTY_LABELS } from '../labels';
 import { MAX_QUESTIONS } from '../limits';
-import { INTERVIEWER_ROLES, type InterviewQuestion, type JobSkill, type QuestionRound } from '../types';
+import type { InterviewQuestion, JobSkill, QuestionRound } from '../types';
 import { InterviewQuestionForm } from './interviewQuestionForm';
 import { Disclosure, PointList } from './questionDetails';
 import { ReplaceQuestionDialog } from './replaceQuestionDialog';
@@ -93,7 +94,7 @@ export function InterviewQuestionsPanel({
 
       {groups.map(({ role, items }) => (
         <section key={role} aria-labelledby={`${headingId}-${role}`} className="flex flex-col gap-3">
-          <h3 id={`${headingId}-${role}`}>{ROLE_LABELS[role]}</h3>
+          <h3 id={`${headingId}-${role}`}>{interviewerRoleLabels[role]}</h3>
           <ul className="flex flex-col gap-3">
             {items.map((question) => (
               <li key={question.id}>

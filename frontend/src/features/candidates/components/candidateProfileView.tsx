@@ -12,6 +12,8 @@ import { ScoreRing } from '@/components/scoreRing';
 import { SplitLayout } from '@/components/splitLayout';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { sourceLabels } from '@/lib/candidateStage';
+import { labelOf } from '@/lib/labelOf';
 
 import {
   candidateStageDisplay,
@@ -19,7 +21,6 @@ import {
   formatAdded,
   FOUND_VIA_LABELS,
   NOTICE_PERIOD_LABELS,
-  SOURCE_LABELS,
 } from '../display';
 import type { CandidateProfile, ResumeMatch, ResumeMatchItem, ResumeMatchResult } from '../types';
 
@@ -134,7 +135,7 @@ export function CandidateProfileView({
               </Detail>
               <Detail label="Can start in">{notice_period && NOTICE_PERIOD_LABELS[notice_period]}</Detail>
               <Detail label="Source">
-                {candidate.campaign ? `Campaign: ${candidate.campaign.name}` : SOURCE_LABELS[candidate.source]}
+                {candidate.campaign ? `Campaign: ${candidate.campaign.name}` : labelOf(sourceLabels, candidate.source)}
               </Detail>
               <Detail label="How they found you">{found_via && FOUND_VIA_LABELS[found_via]}</Detail>
               {linkedin_url && (

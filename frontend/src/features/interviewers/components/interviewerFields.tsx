@@ -3,10 +3,11 @@
 import { SelectField } from '@/components/form/selectField';
 import { TextAreaField } from '@/components/form/textAreaField';
 import { TextField } from '@/components/form/textField';
+import { INTERVIEWER_ROLES } from '@/lib/interviewerRole';
 
 import { LANGUAGE_LABELS, ROLE_DISPLAY, VOICE_LABELS } from '../labels';
 import type { InterviewerInput } from '../schema';
-import { INTERVIEWER_ROLES, LANGUAGES, VOICES } from '../types';
+import { LANGUAGES, VOICES } from '../types';
 
 const ROLE_OPTIONS = INTERVIEWER_ROLES.map((value) => ({ value, label: ROLE_DISPLAY[value].label }));
 const VOICE_OPTIONS = VOICES.map((value) => ({ value, label: VOICE_LABELS[value] }));

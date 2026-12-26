@@ -4,8 +4,9 @@ import { useState } from 'react';
 
 import { Modal } from '@/components/modal';
 import { Button } from '@/components/ui/button';
+import { stepLabels } from '@/lib/roundKind';
 
-import { getTitle, joinWords, STEP_LABELS } from '../../display';
+import { getTitle, joinWords } from '../../display';
 import type { Position, PositionSetup } from '../../types';
 import { useSetupNavigation } from './setupContext';
 
@@ -35,7 +36,7 @@ export function PositionSetupView({ campaignId, position, setup }: PositionSetup
         <ol className="list-decimal space-y-1 pl-5 empty:hidden">
           {steps.map(({ id, name, kind, minutes, weight, skill_ids }) => (
             <li key={id} className="wrap-anywhere">
-              {name}: {STEP_LABELS[kind]}, {minutes} min, {weight}% of the score
+              {name}: {stepLabels[kind]}, {minutes} min, {weight}% of the score
               <span className="block text-muted-foreground">
                 Checks{' '}
                 {joinWords(setup.skills.filter((skill) => skill_ids.includes(skill.id)).map((skill) => skill.name)) ||

@@ -1,27 +1,12 @@
 import type { ComponentProps } from 'react';
 
 import type { Badge } from '@/components/ui/badge';
-import { stageDisplay } from '@/lib/candidateStage';
+import { getStageDisplay } from '@/lib/candidateStage';
+import type { StepKind } from '@/lib/roundKind';
 
-import type {
-  AskedBy,
-  CheckReview,
-  ComparedCandidate,
-  ComparedRecommendation,
-  DecisionEmail,
-  Outcome,
-  Report,
-  ReportStage,
-  StepKind,
-} from './types';
+import type { CheckReview, ComparedCandidate, ComparedRecommendation, DecisionEmail, Outcome, Report } from './types';
 
 type BadgeVariant = ComponentProps<typeof Badge>['variant'];
-
-export const reportStageDisplay: Record<ReportStage, { label: string; variant: BadgeVariant }> = {
-  ...stageDisplay,
-  work_task: { label: 'Work task', variant: 'secondary' },
-  group_discussion: { label: 'Group discussion', variant: 'secondary' },
-};
 
 export const outcomeLabels: Record<Outcome, string> = {
   move_forward: 'Move forward',
@@ -74,26 +59,11 @@ export const checkReviewDisplay: Record<CheckReview, { label: string; variant: B
   concern: { label: 'Concern', variant: 'destructive' },
 };
 
-export const askedByLabels: Record<AskedBy, string> = {
-  hr: 'HR interviewer',
-  domain: 'Field expert',
-  manager: 'Management',
-  technical: 'Technical interviewer',
-  culture: 'Culture interviewer',
-};
-
 /** Where this person's profile is. Someone without a campaign has theirs under Candidates. */
 export const getProfileHref = ({ id, campaign_id, type }: Pick<Report, 'id' | 'campaign_id' | 'type'>) =>
   type === 'CAMPAIGN'
     ? `/campaigns/${encodeURIComponent(campaign_id)}/candidates/${encodeURIComponent(id)}`
     : `/candidates/${encodeURIComponent(id)}`;
-
-export const stepNames: Record<StepKind, string> = {
-  test: 'Online test',
-  interview: 'Interview',
-  work_task: 'Work task',
-  group_discussion: 'Group discussion',
-};
 
 export const confidenceLabels: Record<ComparedRecommendation['confidence'], string> = {
   low: 'AI is not very sure',
@@ -105,5 +75,5 @@ export const confidenceLabels: Record<ComparedRecommendation['confidence'], stri
 export function getComparedStage({ stage, on_hold, withdrawn }: ComparedCandidate['application']) {
   if (withdrawn) return { label: 'Withdrawn', variant: 'secondary' as const };
   if (on_hold && stage !== 'selected' && stage !== 'rejected') return { label: 'On hold', variant: 'warning' as const };
-  return reportStageDisplay[stage];
+  return getStageDisplay(stage);
 }

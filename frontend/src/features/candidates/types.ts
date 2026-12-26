@@ -1,4 +1,5 @@
 import type { IllustrationName } from '@/components/illustration';
+import type { CandidateSource, Stage } from '@/lib/candidateStage';
 
 /** One row of an imported file. Every value is text, and may be empty or wrong. */
 export type ImportRow = {
@@ -59,13 +60,6 @@ export type ScreenSetup = {
   stations: Station[];
 };
 
-/** Where an application is in the hiring flow, in the real API. */
-export type CandidateStage = 'applied' | 'test' | 'interview' | 'selected' | 'rejected';
-
-/** How the candidate came in. */
-export type CandidateSource =
-  'HR_MANUAL' | 'PUBLIC_LINK' | 'CSV_IMPORT' | 'REFERRAL' | 'LINKEDIN' | 'JOB_PORTAL' | 'ATS_IMPORT' | 'OTHER';
-
 /** One row of `GET /candidates`. */
 export type CandidateListItem = {
   application_id: string;
@@ -77,7 +71,7 @@ export type CandidateListItem = {
   /** Swagger has this as always present; kept nullable here in case a record is missing one. */
   job: { id: string; name: string } | null;
   campaign: { id: string; name: string } | null;
-  stage: CandidateStage;
+  stage: Stage;
   on_hold: boolean;
   is_closed: boolean;
   /** 0 to 100. `null` until the resume is read. */
@@ -93,7 +87,7 @@ export type CandidateListQuery = {
   job_id?: string;
   campaign_id?: string;
   type?: 'NORMAL' | 'CAMPAIGN';
-  stage?: CandidateStage;
+  stage?: Stage;
   include_closed?: boolean;
   sort?: 'newest' | 'name';
   page?: number;

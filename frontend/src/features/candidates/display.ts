@@ -3,16 +3,11 @@ import type { ComponentProps } from 'react';
 
 import type { SelectOption } from '@/components/selectBox';
 import type { Badge } from '@/components/ui/badge';
+import { getStageDisplay } from '@/lib/candidateStage';
 import { formatDay } from '@/lib/formatDate';
+import { stepLabels } from '@/lib/roundKind';
 
-import type {
-  CandidateListItem,
-  CandidateProfile,
-  CandidateSource,
-  ExperienceBand,
-  FoundVia,
-  NoticePeriod,
-} from './types';
+import type { CandidateListItem, CandidateProfile, ExperienceBand, FoundVia, NoticePeriod } from './types';
 
 export const EXPERIENCE_BAND_LABELS: Record<ExperienceBand, string> = {
   under_1: 'Less than 1 year',
@@ -35,17 +30,6 @@ export const FOUND_VIA_LABELS: Record<FoundVia, string> = {
   campus: 'Campus',
   company_website: 'Company website',
   agency: 'Recruitment agency',
-};
-
-export const SOURCE_LABELS: Record<CandidateSource, string> = {
-  HR_MANUAL: 'Manual',
-  PUBLIC_LINK: 'Public link',
-  CSV_IMPORT: 'CSV import',
-  REFERRAL: 'Referral',
-  LINKEDIN: 'LinkedIn',
-  JOB_PORTAL: 'Job site',
-  ATS_IMPORT: 'ATS import',
-  OTHER: 'Other',
 };
 
 export const labelOptions = (labels: Record<string, string>): SelectOption[] =>
@@ -74,15 +58,7 @@ export function candidateStageDisplay(candidate: Pick<CandidateListItem, 'stage'
   const { stage, on_hold } = candidate;
   if (isWithdrawn(candidate)) return { label: 'Withdrawn', variant: 'secondary' };
   if (on_hold && stage !== 'rejected') return { label: 'On hold', variant: 'warning' };
-  switch (stage) {
-    case 'applied':
-      return { label: 'Added', variant: 'secondary' };
-    case 'test':
-    case 'interview':
-      return { label: 'In progress', variant: 'secondary' };
-    case 'selected':
-      return { label: 'Shortlisted', variant: 'sun' };
-    case 'rejected':
-      return { label: 'Rejected', variant: 'destructive' };
-  }
+  if (stage === 'applied') return { label: 'Added', variant: 'secondary' };
+  // The stage of someone in a round is the kind of that round. The design shows every kind as "In progress".
+  return stage in stepLabels ? { label: 'In progress', variant: 'secondary' } : getStageDisplay(stage);
 }

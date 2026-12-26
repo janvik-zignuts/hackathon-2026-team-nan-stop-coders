@@ -1,19 +1,17 @@
 import { format, isBefore, parseISO, startOfToday } from 'date-fns';
 
 import type { ApiError } from '@/lib/api/errors';
+import { stepLabels, type StepKind } from '@/lib/roundKind';
 
 import type {
   Campaign,
   CampaignListItem,
   CampaignStatus,
-  CandidateSource,
   EmploymentType,
   FileType,
   HiringStep,
-  Interviewer,
   PositionStatus,
   Proof,
-  StepKind,
   SubmitWay,
 } from './types';
 
@@ -32,12 +30,6 @@ export const POSITION_STATUS: Record<PositionStatus, { label: string; badge: 'se
   inactive: { label: 'Not taking new people', badge: 'secondary' },
 };
 
-export const STEP_LABELS: Record<StepKind, string> = {
-  test: 'Online test',
-  interview: 'AI interview',
-  work_task: 'Work task',
-  group_discussion: 'Group discussion',
-};
 export const STEP_ABOUT: Partial<Record<StepKind, string>> = {
   test: 'Questions that people answer on their own, in the browser.',
   interview: 'A talk with an AI interviewer. It uses 1 credit when it starts.',
@@ -64,30 +56,12 @@ export const FILE_TYPE_LABELS: Record<FileType, string> = {
   sheet: 'Excel and CSV',
 };
 export const KIT_LABELS: Record<string, string> = { frontend: 'Frontend', node: 'Node.js', python: 'Python' };
-export const ROLE_LABELS: Record<Interviewer['role'], string> = {
-  hr: 'HR',
-  technical: 'Technical expert',
-  domain: 'Job expert',
-  manager: 'Manager',
-  culture: 'Team and culture',
-};
 
 export const EMPLOYMENT_LABELS: Record<EmploymentType, string> = {
   full_time: 'Full-time',
   part_time: 'Part-time',
   contract: 'Contract',
   internship: 'Internship',
-};
-
-export const SOURCE_LABELS: Record<CandidateSource, string> = {
-  HR_MANUAL: 'Added by your team',
-  PUBLIC_LINK: 'Public link',
-  CSV_IMPORT: 'File upload',
-  REFERRAL: 'Referral',
-  LINKEDIN: 'LinkedIn',
-  JOB_PORTAL: 'Job portal',
-  ATS_IMPORT: 'Other hiring system',
-  OTHER: 'Other',
 };
 
 export const count = (value: number, one: string, many = `${one}s`) => `${value} ${value === 1 ? one : many}`;
@@ -122,7 +96,7 @@ export function describePositions({ jobs }: Pick<CampaignListItem, 'jobs'>): str
 export function describeSteps(steps: readonly HiringStep[]): string {
   if (!steps.length) return 'No rounds yet';
   const minutes = steps.reduce((sum, step) => sum + step.minutes, 0);
-  return `${steps.map((step) => step.name || STEP_LABELS[step.kind]).join(', then ')}, ${minutes} min`;
+  return `${steps.map((step) => step.name || stepLabels[step.kind]).join(', then ')}, ${minutes} min`;
 }
 
 export function describeExperience(min: number | null, max: number | null): string {

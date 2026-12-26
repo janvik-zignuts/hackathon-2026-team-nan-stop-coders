@@ -1,10 +1,16 @@
-import { askedByLabels } from './display';
-import type { AnswerRef, Answers, AskedBy } from './types';
+import { interviewerRoleLabels, type InterviewerRole } from '@/lib/interviewerRole';
+import { stepLabels } from '@/lib/roundKind';
+
+import type { AnswerRef, Answers } from './types';
 
 /** Who asked, or the kind of round without an interviewer. */
-export type AnswerGroup = AskedBy | 'test' | 'work_task';
+export type AnswerGroup = InterviewerRole | 'test' | 'work_task';
 
-export const groupLabels: Record<AnswerGroup, string> = { ...askedByLabels, test: 'Test', work_task: 'Work task' };
+export const groupLabels: Record<AnswerGroup, string> = {
+  ...interviewerRoleLabels,
+  test: stepLabels.test,
+  work_task: stepLabels.work_task,
+};
 
 export type AnswerItem = {
   /** Also the element's ID on the page. */

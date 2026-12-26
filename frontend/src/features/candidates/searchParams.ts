@@ -1,6 +1,8 @@
 import { parseAsBoolean, parseAsString, parseAsStringLiteral, type inferParserType } from 'nuqs/server';
 
-export const CANDIDATE_STAGE_FILTERS = ['all', 'interview', 'selected', 'rejected'] as const;
+import { STAGES } from '@/lib/candidateStage';
+
+export const CANDIDATE_STAGE_FILTERS = ['all', ...STAGES] as const;
 
 export const candidateSearchParams = {
   q: parseAsString.withDefault(''),
@@ -9,7 +11,7 @@ export const candidateSearchParams = {
   job_id: parseAsString.withDefault(''),
   type: parseAsStringLiteral(['all', 'NORMAL', 'CAMPAIGN'] as const).withDefault('all'),
   sort: parseAsStringLiteral(['newest', 'name'] as const).withDefault('newest'),
-  /** Also shows people who are shortlisted, rejected or withdrawn. */
+  /** Also shows people who are selected, rejected or withdrawn. */
   closed: parseAsBoolean.withDefault(false),
 };
 

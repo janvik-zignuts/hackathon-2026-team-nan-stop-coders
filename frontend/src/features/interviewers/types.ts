@@ -1,8 +1,8 @@
-export const INTERVIEWER_ROLES = ['hr', 'domain', 'manager'] as const;
+import type { InterviewerRole } from '@/lib/interviewerRole';
+
 export const VOICES = ['warm', 'clear', 'calm', 'lively'] as const;
 export const LANGUAGES = ['en-IN', 'hi-IN'] as const;
 
-export type InterviewerRole = (typeof INTERVIEWER_ROLES)[number];
 export type Voice = (typeof VOICES)[number];
 export type Language = (typeof LANGUAGES)[number];
 

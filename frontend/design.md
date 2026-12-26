@@ -174,7 +174,7 @@ A row action that takes something away uses the `outline-destructive` variant.
 
 ### Badges, notes and cards
 
-Badge: round, 14px bold; `secondary` is neutral, `success`, `warning` and `danger` carry status, `sun` highlights. `Note` (`src/components/note.tsx`): a `muted` box with a 16px radius for side information. Card: white with a border, or a `secondary`, `sun-soft`, `coral-soft` or `muted` fill without one.
+Badge: round, 14px bold; `secondary` is neutral, `success`, `warning` and `danger` carry status, `sun` highlights. Labels of API values have one home each: stages and sources in `src/lib/candidateStage.ts`, kinds of round in `src/lib/roundKind.ts`, interviewer roles in `src/lib/interviewerRole.ts`. Do not write them again in a feature. For a value that comes from the API, use `getStageDisplay` or `labelOf`, so one that the app does not know yet shows as plain words. `Note` (`src/components/note.tsx`): a `muted` box with a 16px radius for side information. Card: white with a border, or a `secondary`, `sun-soft`, `coral-soft` or `muted` fill without one.
 
 ### Forms
 

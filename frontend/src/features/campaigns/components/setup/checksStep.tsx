@@ -7,10 +7,11 @@ import { ConfirmDialog } from '@/components/confirmDialog';
 import { EmptyState } from '@/components/emptyState';
 import { OptionCard } from '@/components/optionCard';
 import { Button } from '@/components/ui/button';
+import { stepLabels } from '@/lib/roundKind';
 
 import { useNotice } from '../../api/hooks/useNotice';
 import { useSetMonitoring } from '../../api/hooks/useSetMonitoring';
-import { getErrorText, getTitle, STEP_LABELS } from '../../display';
+import { getErrorText, getTitle } from '../../display';
 import type { EditableCampaign, Monitoring, Notice, Position } from '../../types';
 import { PositionPicker } from './positionPicker';
 import { useSetupNavigation } from './setupContext';
@@ -121,7 +122,7 @@ function NoticePreview({ campaignId, position }: { campaignId: string; position:
           <div className="flex flex-col gap-3">
             <NoticeText label="Before applying" notice={data_notice} />
             {steps.map(({ step_id, kind, notice: stepNotice }) => (
-              <NoticeText key={step_id} label={`Before: ${STEP_LABELS[kind]}`} notice={stepNotice} />
+              <NoticeText key={step_id} label={`Before: ${stepLabels[kind]}`} notice={stepNotice} />
             ))}
           </div>
         )}

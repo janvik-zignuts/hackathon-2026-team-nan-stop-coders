@@ -16,11 +16,12 @@ import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FieldError, FieldLegend, FieldSet } from '@/components/ui/field';
+import { stepLabels, type StepKind } from '@/lib/roundKind';
 
 import { campaignsService } from '../../api/campaignsService';
 import { useApprovePart } from '../../api/hooks/useApprovePart';
 import { useSaveSteps } from '../../api/hooks/useSaveSteps';
-import { joinWords, RUNNABLE_KINDS, STEP_ABOUT, STEP_LABELS, toOpeningWords } from '../../display';
+import { joinWords, RUNNABLE_KINDS, STEP_ABOUT, toOpeningWords } from '../../display';
 import {
   FULL_SHARE,
   MAX_ROUNDS,
@@ -31,7 +32,7 @@ import {
   type RoundsInput,
   type RoundsOutput,
 } from '../../schema';
-import type { PositionRounds, Skill, StepKind } from '../../types';
+import type { PositionRounds, Skill } from '../../types';
 import { AiGate, AskAi } from './askAi';
 import { WithRounds, type PositionStepParts } from './positionParts';
 import { showSaveProblem } from './saveProblem';
@@ -222,7 +223,7 @@ function RoundRows({ skills, isReadOnly }: { skills: Skill[]; isReadOnly: boolea
     append({
       round_id: '',
       kind,
-      name: STEP_LABELS[kind],
+      name: stepLabels[kind],
       reason: '',
       skill_ids: [],
       topics: [],
@@ -259,7 +260,7 @@ function RoundRows({ skills, isReadOnly }: { skills: Skill[]; isReadOnly: boolea
                       <h3 className="wrap-anywhere">
                         {index + 1}. {round.name || 'New round'}
                       </h3>
-                      <Badge variant="secondary">{STEP_LABELS[field.kind]}</Badge>
+                      <Badge variant="secondary">{stepLabels[field.kind]}</Badge>
                     </div>
                     <p className="tabular-nums">
                       {round.minutes} min · {round.weight}% of the score

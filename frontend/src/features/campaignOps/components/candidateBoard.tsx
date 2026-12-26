@@ -6,7 +6,7 @@ import { AsyncContent } from '@/components/asyncContent';
 import { TextLink } from '@/components/textLink';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { type Stage, stageDisplay, STAGES } from '@/lib/candidateStage';
+import { getStageDisplay, type Stage, STAGES } from '@/lib/candidateStage';
 import { notify } from '@/lib/notify';
 import { usePermissions } from '@/lib/rbac/usePermissions';
 import { cn } from '@/lib/utils';
@@ -87,7 +87,7 @@ export function CandidateBoard({ campaignId, params }: { campaignId: string; par
                 }}
               >
                 <h3 id={`board-${stage}`} className="flex items-center justify-between gap-2 px-1">
-                  {stageDisplay[stage].label}
+                  {getStageDisplay(stage).label}
                   <span className="tabular-nums">{total}</span>
                 </h3>
                 <ul className="flex max-h-[32rem] flex-col gap-3 overflow-y-auto">

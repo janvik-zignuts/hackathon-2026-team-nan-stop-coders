@@ -3,17 +3,16 @@ import { useId } from 'react';
 import { FilterPopover } from '@/components/filterPopover';
 import { SelectBox, type SelectOption } from '@/components/selectBox';
 import { Field, FieldLabel } from '@/components/ui/field';
+import { getStageDisplay } from '@/lib/candidateStage';
 
 import { CANDIDATE_STAGE_FILTERS, type CandidateFilters } from '../searchParams';
 
-const STAGE_LABELS: Record<(typeof CANDIDATE_STAGE_FILTERS)[number], string> = {
-  all: 'All',
-  interview: 'Interview',
-  selected: 'Shortlisted',
-  rejected: 'Rejected',
-};
-
-const STAGE_OPTIONS = CANDIDATE_STAGE_FILTERS.map((stage) => ({ value: stage, label: STAGE_LABELS[stage] }));
+/** "Added" is what the status of someone without a round says in the list. */
+const STAGE_LABELS: Partial<Record<CandidateFilters['stage'], string>> = { all: 'All', applied: 'Added' };
+const STAGE_OPTIONS = CANDIDATE_STAGE_FILTERS.map((stage) => ({
+  value: stage,
+  label: STAGE_LABELS[stage] ?? getStageDisplay(stage).label,
+}));
 
 const TYPE_OPTIONS = [
   { value: 'all', label: 'Everyone' },
@@ -35,7 +34,7 @@ type CandidateFilterBarProps = {
 
 /** The button beside the search that holds every filter of the candidates list. A choice applies at once. */
 export function CandidateFilterBar({ positions, filters, onFiltersChange }: CandidateFilterBarProps) {
-  // Shortlisted and rejected people are closed, so those two filters always include them.
+  // Selected and rejected people are closed, so those two filters always include them.
   const canShowClosed = filters.stage !== 'selected' && filters.stage !== 'rejected';
   const activeCount = [
     filters.stage !== 'all',

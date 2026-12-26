@@ -11,12 +11,13 @@ import { ScoreRing } from '@/components/scoreRing';
 import { SplitLayout } from '@/components/splitLayout';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { getStageDisplay } from '@/lib/candidateStage';
 import { formatDateTime } from '@/lib/formatDate';
 import { notify } from '@/lib/notify';
 
 import { getAnswerId } from '../answerItems';
 import { useMarkReviewed } from '../api/hooks/useMarkReviewed';
-import { getProfileHref, reportStageDisplay } from '../display';
+import { getProfileHref } from '../display';
 import type { AnswerRef, Report, ReportReason } from '../types';
 import { AnswerList, type AnswerFilter } from './answerList';
 import { CheckList } from './checkList';
@@ -213,7 +214,7 @@ function ReportHeader({ report, onPrint }: { report: Report; onPrint: () => void
         title={
           <span className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
             {report.name}
-            <Badge variant={reportStageDisplay[stage].variant}>{reportStageDisplay[stage].label}</Badge>
+            <Badge variant={getStageDisplay(stage).variant}>{getStageDisplay(stage).label}</Badge>
             {report.on_hold && <Badge variant="warning">On hold</Badge>}
             {reviewedAt && (
               <Badge variant="success">

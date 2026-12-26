@@ -1,31 +1,12 @@
 import type { ComponentProps } from 'react';
 
 import type { Badge } from '@/components/ui/badge';
+import { getStageDisplay } from '@/lib/candidateStage';
+import type { StepKind } from '@/lib/roundKind';
 
-import type { CampaignPerson, PersonType, RuleResult, Source, Stage, StepKind } from './types';
+import type { CampaignPerson, PersonType, RuleResult } from './types';
 
 type BadgeLook = { label: string; variant: ComponentProps<typeof Badge>['variant'] };
-
-export const STAGE_LABELS: Record<Stage, string> = {
-  applied: 'Applied',
-  test: 'Test',
-  interview: 'Interview',
-  selected: 'Shortlisted',
-  rejected: 'Rejected',
-};
-
-export const STEP_LABELS: Record<StepKind, string> = { test: 'Test', interview: 'Interview' };
-
-export const SOURCE_LABELS: Record<Source, string> = {
-  HR_MANUAL: 'Added by hand',
-  PUBLIC_LINK: 'Public link',
-  CSV_IMPORT: 'Uploaded list',
-  REFERRAL: 'Referral',
-  LINKEDIN: 'LinkedIn',
-  JOB_PORTAL: 'Job site',
-  ATS_IMPORT: 'Another hiring system',
-  OTHER: 'Other',
-};
 
 export const PERSON_TYPE_LABELS: Record<PersonType, string> = {
   NORMAL: 'Without a campaign',
@@ -38,14 +19,6 @@ export const RULE_DISPLAY: Record<RuleResult, BadgeLook> = {
   unknown: { label: 'Details missing', variant: 'secondary' },
 };
 
-const STAGE_VARIANTS: Record<Stage, BadgeLook['variant']> = {
-  applied: 'secondary',
-  test: 'secondary',
-  interview: 'secondary',
-  selected: 'sun',
-  rejected: 'destructive',
-};
-
 export const countPeople = (count: number) => `${count.toLocaleString('en-IN')} ${count === 1 ? 'person' : 'people'}`;
 
 export const isDecided = ({ stage }: Pick<CampaignPerson, 'stage'>) => stage === 'selected' || stage === 'rejected';
@@ -55,10 +28,11 @@ export const isFinal = (person: Pick<CampaignPerson, 'stage' | 'withdrawn'>) => 
 
 export function statusDisplay(person: Pick<CampaignPerson, 'stage' | 'on_hold' | 'withdrawn'>): BadgeLook {
   if (person.withdrawn) return { label: 'Data removed', variant: 'secondary' };
+  const look = getStageDisplay(person.stage);
   if (person.on_hold && !isDecided(person)) {
-    return { label: `On hold, ${STAGE_LABELS[person.stage].toLowerCase()}`, variant: 'warning' };
+    return { label: `On hold, ${look.label.toLowerCase()}`, variant: 'warning' };
   }
-  return { label: STAGE_LABELS[person.stage], variant: STAGE_VARIANTS[person.stage] };
+  return look;
 }
 
 export function scoreText({ marks_hidden, score }: Pick<CampaignPerson, 'marks_hidden' | 'score'>): string {
