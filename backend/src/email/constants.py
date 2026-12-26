@@ -44,7 +44,7 @@ DEFAULT_ICON = "&#10003;"
 
 # The shared look. The colours are those of frontend/design.md. Tables and inline styles,
 # because Outlook and Gmail ignore most other CSS. The classes only add what an app may
-# leave out: phone sizes and dark colours
+# leave out: phone sizes. Light only, like the frontend
 _FONT = "font-family:Nunito,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;"
 _TABLE = 'role="presentation" cellpadding="0" cellspacing="0" border="0"'
 
@@ -82,26 +82,16 @@ DOCUMENT_HTML = Template(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<meta name="supported-color-schemes" content="light dark">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
 <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
 <title>$heading</title>
 <style>
-:root { color-scheme: light dark; supported-color-schemes: light dark; }
+:root { color-scheme: light only; supported-color-schemes: light only; }
 @media (max-width: 480px) {
   .around { padding: 16px 10px !important; }
   .card { padding: 26px 20px !important; }
   .heading { font-size: 23px !important; line-height: 29px !important; }
-}
-@media (prefers-color-scheme: dark) {
-  .page { background-color: #0C1F1D !important; }
-  .card { background-color: #15302D !important; }
-  .mint { background-color: #1F4540 !important; }
-  .text { color: #EAF5F3 !important; }
-  .muted { color: #B4CDC9 !important; }
-  .link { color: #8FD9CD !important; }
-  .bar { background-color: #FFFFFF !important; }
-  .bar-middle { background-color: #FFD45E !important; }
 }
 </style>
 </head>
@@ -164,7 +154,6 @@ word-break:break-word;">{{value}}</td>
 </tr>
 """
 
-# The same colours in dark mode: dark text on yellow stays easy to read
 HIGHLIGHT_HTML = f"""\
 <table {_TABLE} width="100%" style="width:100%;margin:4px 0 20px;">
 <tr><td bgcolor="#FFE9A8" \
