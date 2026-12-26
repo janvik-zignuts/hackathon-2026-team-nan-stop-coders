@@ -40,6 +40,13 @@ export type MarkChange = Pick<Mark, 'marked_by' | 'reason' | 'first_score' | 'fi
   changed_at: string;
 };
 
+/** What `setProctoring` needs of an invitation. */
+type SavedInvitation = {
+  place?: 'virtual' | 'in_person';
+  proctoring?: { is_enabled: boolean } | null;
+  questions: unknown[];
+};
+
 const { APPLICATIONS, REVIEW } = urls;
 
 /** What the team does with one application after it arrived. */
@@ -83,6 +90,17 @@ export const reviewService = {
     api.get<{ window: InterviewWindow | null }>(APPLICATIONS.PART(id, 'interview-window'), options),
   saveInterviewWindow: (id: string, window: WindowInput) =>
     api.put<{ message_queued: boolean }>(APPLICATIONS.PART(id, 'interview-window'), window),
+
+  /**
+   * The API makes the invitation together with the interview time, with the proctoring of the round. This replaces it
+   * when the team chose something else. Nothing to do for answers in writing, or for an interview at the company.
+   */
+  setProctoring: async (id: string, isEnabled: boolean) => {
+    const path = urls.VOICE_INTERVIEWS.INVITATION(id);
+    const { invitation } = await api.get<{ invitation: SavedInvitation | null }>(path);
+    if (!invitation || invitation.place === 'in_person' || !!invitation.proctoring?.is_enabled === isEnabled) return;
+    await api.post<unknown>(path, { proctoring: { is_enabled: isEnabled }, questions: invitation.questions });
+  },
 
   // Messages and requests
   previewMessage: (id: string, input: MessagePreviewInput) =>

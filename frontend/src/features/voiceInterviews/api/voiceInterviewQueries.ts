@@ -64,14 +64,8 @@ export const voiceInterviewQueries = {
     queryOptions({
       queryKey: [...all, 'hiringState', applicationId],
       queryFn: isEnabled ? ({ signal }) => voiceInterviewsService.getHiringState(applicationId, { signal }) : skipToken,
-      // The rounds, the stage and the time change on other pages, so each visit asks again.
+      // The rounds are set up on the page of the opening, so each visit asks again.
       staleTime: 0,
-    }),
-
-  proctoringOptions: () =>
-    queryOptions({
-      queryKey: [...all, 'proctoringOptions'],
-      queryFn: ({ signal }) => voiceInterviewsService.getProctoringOptions({ signal }),
     }),
 
   /** The first try is not seen here: `useInvitation` asks again when the candidate has joined. */

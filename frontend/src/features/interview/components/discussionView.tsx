@@ -75,7 +75,13 @@ export function DiscussionView(props: DiscussionViewProps) {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden" style={side}>
-      <RoomHeader info={info} isRecording={isRecording} time={ownTime} inert={isCovered} />
+      <RoomHeader
+        info={info}
+        isRecording={isRecording}
+        time={ownTime}
+        limitMinutes={info.discussion?.minutes}
+        inert={isCovered}
+      />
       <div
         inert={isCovered}
         className="flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2.5 border-b px-4 py-3 lg:px-6 lg:py-3.5 short:py-1.5"

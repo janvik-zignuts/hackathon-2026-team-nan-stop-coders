@@ -7,6 +7,7 @@ import { ApiError } from '@/lib/api/errors';
 import { formatDay } from '@/lib/formatDate';
 
 import type {
+  ApplicationDetail,
   CampaignListItem,
   CampaignStatus,
   DecisionOutcome,
@@ -130,6 +131,8 @@ export const toTimeWindow = ({ startsAt, endsAt }: { startsAt: string; endsAt: s
   time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 });
 
+export const PROCTORING_NOT_SAVED = 'Proctoring was not changed. Use “Create a new link” under Interview to try again.';
+
 /** The fields of a refused time, for `applyApiErrors`. */
 export const WINDOW_ERRORS = {
   starts_at: 'startsAt',
@@ -137,3 +140,7 @@ export const WINDOW_ERRORS = {
   'window.starts_at': 'startsAt',
   'window.ends_at': 'endsAt',
 } as const;
+
+/** Approved help can leave the camera out. */
+export const canUseCamera = ({ support }: Pick<ApplicationDetail, 'support'>) =>
+  !support?.camera_off && !support?.text_only;
