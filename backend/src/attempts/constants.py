@@ -1,11 +1,11 @@
 from datetime import timedelta
 from enum import StrEnum
 
-from src.campaigns.constants import StepKind
+from src.campaigns.constants import CALL_KINDS, StepKind
 
 EXTRA_TIME_FACTOR = 1.5
 # The candidate can speak in these. Everything else is written
-VOICE_KINDS = frozenset({StepKind.INTERVIEW})
+VOICE_KINDS = CALL_KINDS
 # A person or AI marks each line of the scoring guide, instead of single answers
 CRITERIA_KINDS = frozenset({StepKind.WORK_TASK})
 # For slow networks

@@ -15,6 +15,9 @@ from src.background_jobs import schemas as job_schemas
 from src.background_jobs.constants import JobStatus
 from src.campaigns.constants import StepKind
 from src.campaigns.schemas import InterviewSetup, MissingItem, StepRead
+from src.group_discussions.constants import MAX_BRIEF_LENGTH, TopicSource
+from src.group_discussions.constants import MAX_TOPIC_LENGTH as MAX_DISCUSSION_TOPIC
+from src.group_discussions.schemas import DiscussionSetup
 from src.projects.schemas import ProjectContent, SuggestedProject
 from src.questions.constants import MAX_HIDDEN_TESTS, MAX_SAMPLE_TESTS
 from src.questions.schemas import (
@@ -26,18 +29,15 @@ from src.questions.schemas import (
     TestQuestionRead,
 )
 from src.rounds.constants import (
-    DEFAULT_GROUP,
     MAX_ATTACHMENTS,
     MAX_CODE_PROBLEMS,
     MAX_CRITERIA,
-    MAX_GROUP,
-    MIN_GROUP,
     REQUEST_MAX_LENGTH,
     FileType,
-    RoundMessage,
     SubmitAs,
 )
 from src.schemas import IdStr
+from voice_agent.contract import TopicCategory
 
 SET_BY_SERVER = "Set by the server. What you send is ignored"
 
@@ -187,27 +187,23 @@ class WorkTaskContent(BaseModel):
         return list(dict.fromkeys(values))
 
 
-class DiscussionContent(BaseModel):
-    """What a group of candidates discusses. The time limit is `minutes` of the round."""
+class DiscussionContent(DiscussionSetup):
+    """What one candidate discusses with AI people. `minutes` of the round is its length."""
 
     kind: Literal[StepKind.GROUP_DISCUSSION]
-    topic: ShortText = Field(
-        description="The question to discuss. Own words, or from `GET /discussion-topics`"
-    )
-    background: LongText = Field(description="What everyone reads before it starts")
-    min_people: Annotated[int, Field(ge=MIN_GROUP, le=MAX_GROUP)] = Field(
-        default=DEFAULT_GROUP[0], description="Smallest group"
-    )
-    max_people: Annotated[int, Field(ge=MIN_GROUP, le=MAX_GROUP)] = Field(
-        default=DEFAULT_GROUP[1], description="Largest group"
-    )
-    criteria: Criteria = Field(description="Each person gets their own marks")
 
-    @model_validator(mode="after")
-    def _check_group(self) -> Self:
-        if self.max_people < self.min_people:
-            raise ValueError(RoundMessage.GROUP_ORDER)
-        return self
+    @model_validator(mode="before")
+    @classmethod
+    def _read_older_rows(cls, value: object) -> object:
+        """Before December 26, 2026 it was written for a group of candidates."""
+        if not isinstance(value, dict) or "background" not in value:
+            return value
+        return {
+            "kind": value.get("kind"),
+            "topic_source": TopicSource.FIXED,
+            "topic": str(value.get("topic") or "")[:MAX_DISCUSSION_TOPIC].strip(),
+            "brief": str(value["background"] or "")[:MAX_BRIEF_LENGTH].strip(),
+        }
 
 
 # The content of every kind that has no questions
@@ -370,10 +366,8 @@ class SuggestedWorkTask(BaseModel):
 
 class SuggestedDiscussion(BaseModel):
     topic: str
-    background: str
-    min_people: int
-    max_people: int
-    criteria: list[SuggestedCriterion]
+    brief: str
+    category: TopicCategory
 
 
 class SuggestedOption(BaseModel):

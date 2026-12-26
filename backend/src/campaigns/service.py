@@ -15,6 +15,7 @@ from src.background_jobs import schemas as job_schemas
 from src.background_jobs import service as job_service
 from src.background_jobs.models import BackgroundJob
 from src.campaigns.constants import (
+    CALL_KINDS,
     DEFAULT_LENGTH,
     FULL_SHARE,
     NAME_MAX_LENGTH,
@@ -1526,7 +1527,7 @@ async def read_notice(
         data_notice=build_data_notice(
             organisation_name=organisation_name,
             retention_days=settings.retention_days,
-            has_interview=any(step.kind == StepKind.INTERVIEW for step in steps),
+            has_interview=any(step.kind in CALL_KINDS for step in steps),
         ),
         steps=[
             StepNotice(
@@ -2119,7 +2120,7 @@ async def add_from_opening(
     job, source = await _find_source(session, context, data.job_id)
     campaign = await _prepare_pick(session, context, campaign_id, data.updated_at)
     link = await campaign_job_service.link_job(session, campaign, job, actor_id)
-    await _copy_from_job(session, campaign, source, link, actor_id)
+    await copy_from_job(session, campaign, source, link, actor_id)
     await _suggest_rule(session, campaign, source, actor_id)
     if campaign.status != CampaignStatus.DRAFT:
         missing = await _find_publish_problems(
@@ -2156,7 +2157,7 @@ async def update_from_opening(
         raise NotDraftError
     if linked.link.scoring_locked_at is not None:
         raise CampaignLockedError
-    await _copy_from_job(session, campaign, source, linked.link, actor_id)
+    await copy_from_job(session, campaign, source, linked.link, actor_id)
     _record(
         session,
         context,
@@ -2169,7 +2170,7 @@ async def update_from_opening(
     return campaign
 
 
-async def _copy_from_job(
+async def copy_from_job(
     session: AsyncSession,
     campaign: Campaign,
     source: CampaignJob,
@@ -2282,8 +2283,9 @@ def copy_content(
     content: dict[str, Any], skill_ids: Mapping[str, str]
 ) -> dict[str, Any]:
     """The content of a round, with its scoring guide on the copied skills."""
-    if not content:
-        return {}
+    if "criteria" not in content:
+        # Nothing yet, or a group discussion, which has no scoring guide on skills
+        return dict(content)
     criteria = [
         {**row, "skill_id": skill_ids[row["skill_id"]]}
         for row in content.get("criteria", [])

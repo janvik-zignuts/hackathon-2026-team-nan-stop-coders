@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.ai_interviewers.constants import STARTER_INTERVIEWERS, Voice
 from src.ai_interviewers.models import AiInterviewer
 from src.campaigns import service as campaign_service
-from src.campaigns.constants import Tone
+from src.campaigns.constants import StepKind, Tone
 from src.campaigns.models import CampaignStep
 from src.campaigns.schemas import SectionLead
 from src.candidates.constants import MatchResult
@@ -127,6 +127,8 @@ async def load_personas(
     standard = await _load_standard_personas(session)
     if step is None:
         return [standard[role] for role in PANEL_ORDER]
+    if _is_discussion(step):
+        return []
     leads = round_utils.read_interview_setup(step).interviewers
     return [_apply_lead(standard[lead.role], lead) for lead in leads]
 
@@ -404,32 +406,20 @@ def _shorten(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rpartition(" ")[0] + "…"
 
 
-def _taken_names(application: Application, personas: Sequence[_Persona]) -> list[str]:
-    return [first_name(application.name), *(persona.name for persona in personas)]
-
-
-async def describe_discussion(
-    session: AsyncSession,
-    application: Application,
-    step: CampaignStep | None,
-    setup: DiscussionSetup,
-    *,
-    minutes: int,
-    seed: str,
-) -> DiscussionIntro | None:
-    """What the candidate sees before the call. None when there is no time for it."""
-    discussion_minutes = discussion_utils.find_minutes(
-        setup, minutes, has_extra_time=application.extra_time
-    )
-    if not discussion_minutes:
-        return None
-    personas = await load_personas(session, step)
+def describe_discussion(
+    application: Application, setup: DiscussionSetup, *, minutes: int, seed: str
+) -> DiscussionIntro:
+    """What the candidate sees before the call. The people are the same in it."""
     return discussion_utils.describe(
         setup,
-        minutes=discussion_minutes,
-        taken_names=_taken_names(application, personas),
+        minutes=discussion_utils.limit_minutes(minutes),
+        taken_names=[first_name(application.name)],
         seed=seed,
     )
+
+
+def _is_discussion(step: CampaignStep | None) -> bool:
+    return step is not None and step.kind == StepKind.GROUP_DISCUSSION
 
 
 async def build_plan(
@@ -440,7 +430,8 @@ async def build_plan(
 ) -> live_contract.LivePlan:
     """The complete plan of one interview. It is saved once and never changes.
 
-    `step` is the interview round, or None for an interview without a campaign.
+    `step` is the round, or None for an interview without a campaign. A group discussion
+    is a call of its own, without interviewers.
     """
     row = (
         await session.execute(
@@ -473,55 +464,51 @@ async def build_plan(
     ]
     if application.campaign_job_id is not None and step is None:
         raise PlanNotPossibleError
-    if step is not None:
+    planned: list[_Planned] = []
+    if _is_discussion(step):
+        if request.discussion is None:
+            raise PlanNotPossibleError
+    elif step is not None:
         leads = round_utils.read_interview_setup(step).interviewers
         questions = own + await _plan_campaign(session, application, step, skills)
         planned = _place_in_sections(questions, leads)
     else:
         planned = own + _plan_direct(title, skills, claims)
-    if not planned:
+    if not planned and not _is_discussion(step):
         raise PlanNotPossibleError
 
     personas = await load_personas(session, step)
     agent_ids = {persona.role: generate_id() for persona in personas}
-    total = request.minutes * 60
-    discussion_minutes = 0
-    if request.discussion is not None:
-        discussion_minutes = discussion_utils.find_minutes(
-            request.discussion,
-            request.minutes,
-            has_extra_time=application.extra_time,
-        )
-    interview = total - discussion_minutes * 60
+    minutes = request.minutes
+    if _is_discussion(step):
+        minutes = discussion_utils.limit_minutes(minutes)
+    total = minutes * 60
     closing = round(
-        min(max(interview * CLOSING_SHARE, MIN_CLOSING_SECONDS), MAX_CLOSING_SECONDS)
+        min(max(total * CLOSING_SHARE, MIN_CLOSING_SECONDS), MAX_CLOSING_SECONDS)
     )
     try:
         rounds: list[live_contract.PlanRound | live_contract.DiscussionRound] = []
         if step is None:
-            rounds += [_build_panel(planned, agent_ids, skills, interview - closing)]
+            rounds += [_build_panel(planned, agent_ids, skills, total - closing)]
+        elif request.discussion is not None and _is_discussion(step):
+            rounds += [
+                discussion_utils.build_round(
+                    request.discussion,
+                    minutes=minutes,
+                    taken_names=[first_name(application.name)],
+                    seed=request.discussion_seed,
+                    has_extra_time=application.extra_time,
+                )
+            ]
         else:
             rounds += _build_sections(
                 step,
                 planned,
                 agent_ids,
                 skills,
-                interview - closing,
-                # With extra time, the discussion takes more than HR chose
-                max(1, round(step.minutes * interview / total)),
+                total - closing,
+                step.minutes,
             )
-        if request.discussion is not None and discussion_minutes:
-            discussion = discussion_utils.build_round(
-                request.discussion,
-                minutes=discussion_minutes,
-                taken_names=_taken_names(application, personas),
-                seed=request.discussion_seed,
-                has_extra_time=application.extra_time,
-            )
-            rounds = [
-                discussion,
-                *(r.model_copy(update={"ord": r.ord + 1}) for r in rounds),
-            ]
         return live_contract.LivePlan(
             contract_version=4,
             interview_id=request.interview_id,

@@ -399,20 +399,33 @@ async def _load_facts(
             DiscussionEvaluation.status,
             DiscussionEvaluation.overall,
             DiscussionEvaluation.round_weight,
+            DiscussionEvaluation.is_counted,
         )
         .join(DiscussionEvaluation, DiscussionEvaluation.session_id == VoiceSession.id)
         .where(
             VoiceSession.application_id.in_(application_ids),
             VoiceSession.deleted_at.is_(None),
             DiscussionEvaluation.is_current,
-            DiscussionEvaluation.is_counted,
             DiscussionEvaluation.round_weight > 0,
-            # Too little to judge is not a low score, so the interview counts alone
-            DiscussionEvaluation.status != DiscussionStatus.INSUFFICIENT,
+            # Too little to judge is not a low score, so nothing of it counts
+            or_(
+                DiscussionEvaluation.status != DiscussionStatus.INSUFFICIENT,
+                DiscussionEvaluation.is_counted.is_(False),
+            ),
             DiscussionEvaluation.deleted_at.is_(None),
         )
     )
-    for application_id, attempt_id, status, overall, weight in discussions:
+    for (
+        application_id,
+        attempt_id,
+        status,
+        overall,
+        weight,
+        is_counted,
+    ) in discussions:
+        if not is_counted:
+            facts[application_id].excluded_discussions.add(attempt_id)
+            continue
         facts[application_id].discussions[attempt_id] = DiscussionFact(
             weight=weight,
             mark=to_mark(overall) if overall is not None else None,
@@ -1585,7 +1598,7 @@ async def _list_requests(
                 is_open=True,
                 created_at=window.updated_at,
                 note=window.new_time_request,
-                step_kind=StepKind.INTERVIEW,
+                step_kind=StepKind(kinds.get(window.step_id or "", StepKind.INTERVIEW)),
             )
         )
     if window is not None and is_missed:
@@ -1595,7 +1608,7 @@ async def _list_requests(
                 id=None,
                 is_open=True,
                 created_at=window.ends_at,
-                step_kind=StepKind.INTERVIEW,
+                step_kind=StepKind(kinds.get(window.step_id or "", StepKind.INTERVIEW)),
             )
         )
     deletion = await session.scalar(

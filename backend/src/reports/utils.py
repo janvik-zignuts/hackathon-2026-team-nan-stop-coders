@@ -7,7 +7,10 @@ from datetime import datetime
 
 from src.attempts.constants import AttemptState
 from src.background_jobs.constants import JobStatus
-from src.campaigns.constants import StepKind
+from src.campaigns.constants import (
+    CALL_KINDS,
+    StepKind,
+)
 from src.campaigns.models import CampaignSkill, CampaignStep
 from src.candidates.constants import FINAL_STAGES, ROUND_STAGES, Stage
 from src.candidates.models import Application
@@ -87,6 +90,8 @@ class ApplicationFacts:
     not_asked: dict[str, int] = field(default_factory=dict)
     # By attempt, only those that count
     discussions: dict[str, DiscussionFact] = field(default_factory=dict)
+    # By attempt: the hiring team took the discussion out of the score
+    excluded_discussions: set[str] = field(default_factory=set)
 
     def counted(self, step_id: str) -> AttemptFacts | None:
         """The latest finished try of a step."""
@@ -191,6 +196,7 @@ def calculate_score(
     skills: Sequence[CampaignSkill],
 ) -> ScoreSummary:
     active = [step for step in steps if step.id not in facts.left_out]
+    excluded: set[str] = set()
     results: list[StepScore] = []
     counted_tallies: list[SkillTally] = []
     has_started = False
@@ -207,7 +213,11 @@ def calculate_score(
             # The others answered more questions, so a number would not be fair
             score = None if not_asked else score_attempt(step, tallies)
             discussion = facts.discussions.get(attempt.id)
-            if discussion is not None:
+            if step.kind == StepKind.GROUP_DISCUSSION:
+                score = discussion.mark if discussion is not None else None
+                if attempt.id in facts.excluded_discussions:
+                    excluded.add(step.id)
+            elif discussion is not None:
                 parts = ScoreParts(
                     interview=score,
                     discussion=discussion.mark,
@@ -233,7 +243,7 @@ def calculate_score(
     ]
     if not has_started:
         status, total = ScoreStatus.NOT_STARTED, None
-    elif len(scored) < len(active):
+    elif not scored or len(scored) < len(active) - len(excluded):
         # Never a partial total
         status, total = ScoreStatus.INCOMPLETE, None
     else:
@@ -423,7 +433,7 @@ def find_interview_to_join(
     current = find_current_step(application, steps)
     for step in steps:
         if (
-            step.kind == StepKind.INTERVIEW
+            step.kind in CALL_KINDS
             and step.id not in facts.left_out
             and not facts.is_running(step.id)
             and (
@@ -516,7 +526,10 @@ def choose_next_action(
     if is_time_missed(application, facts, steps, now):
         return team(ActionCode.MISSED_TIME, "Missed the time. Offer a new one")
     if to_join is not None and not has_window_for(facts, to_join):
-        return team(ActionCode.SET_INTERVIEW_TIME, "Set an interview time")
+        return team(
+            ActionCode.SET_INTERVIEW_TIME,
+            f"Set a time for the {name_step(to_join, steps)}",
+        )
     if current is not None:
         name = name_step(current, steps)
         if facts.is_running(current.id):

@@ -1,25 +1,25 @@
 # Group discussions with AI participants
 
-Status: implemented on `BE/feat/gd-session`. Unit tests run; no live call and no paid request was made.
+Status: implemented. No live call and no paid request was made for the separate round.
 
-One candidate discusses a topic with 2 to 5 AI participants and an optional AI moderator. It comes first in the same call as the interview: one link, one room, one attempt, one credit. How it is scored: [scores of group discussions](group-discussion-scores.md).
+It is a round of its own (`group_discussion`): one candidate discusses a topic with 2 to 5 AI participants and an optional AI moderator. Other candidates are never in it, and an AI interview has no discussion. It is one call with one attempt and one credit, at a time that the team offers. How it is scored: [scores of group discussions](group-discussion-scores.md).
 
 ## From setup to call
 
 | Step | What happens |
 |---|---|
 | Topic bank | `gd_topic` holds Verviq's topics (no organisation) and each organisation's own ones. Nobody sees the topics of another organisation |
-| Round | `interview_setup.group_discussion` of the AI interview. Templates and copies take it along, because they copy the whole setup |
-| Invitation | Uses the setup of the round, none, or an own one. **The topic and all settings are copied into the invitation**, so later edits change nothing |
-| First join | `group_discussions/utils.py` fills what HR left out and `interview_plans/service.py` puts the discussion in front of the interview |
+| Round | `campaign_step.content` of the round, saved with `PUT /rounds/{id}/content`. Copies of a job take it along |
+| Invitation | Made when the time is set. **The topic and all settings are copied into the invitation**, so later edits change nothing. HR can choose another topic for one person |
+| First join | `interview_plans/service.py` makes a plan with only this discussion and no interviewers. `group_discussions/utils.py` fills what HR left out |
 
-**Time.** The minutes of the discussion are part of the minutes of the round, so deadlines and time slots stay as they are. At least 5 minutes stay for the interview. With extra time, the discussion is longer too, up to 20 minutes. When there is no room for 5 minutes, it is left out.
+**Time.** The minutes of the round are the length: 5 to 20. With extra time it is longer, up to 20 minutes.
 
-**People.** Empty fields get a balanced standard. The first two missing stances are for and against. Nobody is called like the candidate or an interviewer, and nobody has an interviewer's voice. The invitation decides the result, so the page before the call shows the same names as the call.
+**People.** HR chooses the number, names, voices (accent and gender), tone and extra instructions. The side, personality, how much they talk and what they know are fixed for each place in the group (`DEFAULT_PEOPLE`): the first is for and the second against the topic. The target share of the candidate is the standard of the voice agent. Nobody is called like the candidate. The invitation decides the result, so the page before the call shows the same names as the call.
 
 **Extra time.** AI participants never cut in on a candidate with extra time, whatever HR chose.
 
-**Text-only candidates** get no voice call at all today, so they get no discussion.
+**Text-only candidates** cannot take it, because it has no written form. The team leaves the round out for them.
 
 ## Who speaks next
 
@@ -67,7 +67,7 @@ The assessment of the interview does not read any of it.
 
 ## When something breaks
 
-A checkpoint after each turn lets another agent go on in the same part. If the model gives nothing, a fixed line is said. End, abuse after one warning, the pause limit and leaving end the whole call, as in the interview.
+A checkpoint after each turn lets another agent go on in the same part. If the model gives nothing, a fixed line is said. End, abuse after one warning, the pause limit and leaving end the whole call, as in an interview.
 
 ## Limits
 

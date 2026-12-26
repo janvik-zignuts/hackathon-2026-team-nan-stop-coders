@@ -36,6 +36,7 @@ from src.auth import utils as auth_utils
 from src.auth.service import AuthContext
 from src.background_jobs.service import add_job
 from src.campaigns import service as campaign_service
+from src.campaigns.constants import StepKind
 from src.campaigns.models import Campaign, CampaignStep
 from src.campaigns.utils import build_data_notice
 from src.candidate_portal import service as portal_service
@@ -48,7 +49,6 @@ from src.exceptions import AppError, NotFoundError
 from src.gd_evaluations import service as discussion_score_service
 from src.group_discussions.constants import (
     MAX_BRIEF_LENGTH,
-    MIN_INTERVIEW_MINUTES,
     TopicSource,
 )
 from src.group_discussions.schemas import DiscussionIntro, DiscussionSetup
@@ -79,6 +79,7 @@ from src.recordings import utils as recording_utils
 from src.recordings.models import InterviewRecording
 from src.reports import service as report_service
 from src.rounds import utils as round_utils
+from src.rounds.schemas import DiscussionContent
 from src.voice_interviews.constants import (
     CODE_TRIES,
     CONSENT_VERSION,
@@ -100,7 +101,6 @@ from src.voice_interviews.constants import (
     TEAM_START_PROBLEMS,
     AuditAction,
     BrowserEvent,
-    DiscussionChoice,
     EvaluationStatus,
     ExportFormat,
     InterviewPlace,
@@ -393,7 +393,7 @@ async def _read_invitation(
         minutes=times.minutes,
         recording_mode=_get_recording_mode(invitation, application),
         questions=[InvitationQuestion.model_validate(q) for q in invitation.questions],
-        group_discussion=_read_discussion(invitation),
+        group_discussion=_read_discussion(invitation, step),
         proctoring=proctoring_utils.read_setup(invitation),
         consented_at=invitation.consent_at,
         # A later time from the team makes the invitation usable again
@@ -430,6 +430,8 @@ async def _check_questions(
     session: AsyncSession, step: CampaignStep, data: InvitationCreate
 ) -> None:
     """A skill has to be one of the job. Without one, the general skill is used."""
+    if _is_discussion(step) and data.questions:
+        raise VoiceConflictError(VoiceMessage.ONLY_A_TOPIC, "only_a_topic")
     rows = await campaign_service.list_job_skills(session, step.campaign_job_id)
     names = {row.name.lower() for row in rows}
     if not names:
@@ -441,8 +443,15 @@ async def _check_questions(
         raise VoiceConflictError(VoiceMessage.UNKNOWN_SKILL, "unknown_skill")
 
 
-def _read_discussion(invitation: InterviewInvitation) -> DiscussionSetup | None:
-    if invitation.group_discussion is None:
+def _is_discussion(step: CampaignStep | None) -> bool:
+    return step is not None and step.kind == StepKind.GROUP_DISCUSSION
+
+
+def _read_discussion(
+    invitation: InterviewInvitation, step: CampaignStep | None
+) -> DiscussionSetup | None:
+    """An interview has none, also when its older invitation still says so."""
+    if invitation.group_discussion is None or not _is_discussion(step):
         return None
     return DiscussionSetup.model_validate(invitation.group_discussion)
 
@@ -452,20 +461,15 @@ async def _choose_discussion(
     application: Application,
     step: CampaignStep,
     choice: InvitationDiscussion,
-    minutes: int,
 ) -> DiscussionSetup | None:
     """The discussion with its topic, so that later changes cannot reach the call."""
-    setup = choice.setup
-    if choice.choice is DiscussionChoice.OFF:
+    if not _is_discussion(step):
+        if choice.topic_id is not None or choice.topic:
+            raise VoiceConflictError(VoiceMessage.NOT_A_DISCUSSION, "not_a_discussion")
         return None
-    if choice.choice is DiscussionChoice.USE_ROUND:
-        setup = round_utils.read_interview_setup(step).group_discussion
-    if setup is None:
-        return None
-    if minutes - setup.minutes < MIN_INTERVIEW_MINUTES:
-        raise VoiceConflictError(
-            VoiceMessage.DISCUSSION_TOO_LONG, "discussion_too_long"
-        )
+    setup = DiscussionSetup.model_validate(
+        DiscussionContent.model_validate(step.content).model_dump()
+    )
     title, brief, category = setup.topic, setup.brief, setup.category
     topic_id = choice.topic_id
     if choice.topic:
@@ -513,13 +517,13 @@ async def _check_in_person(
     data: InvitationCreate,
 ) -> None:
     """What cannot work on the computers of the company."""
-    if len(await plan_service.load_personas(session, step)) > MAX_STATIONS:
-        raise VoiceConflictError(
-            VoiceMessage.TOO_MANY_INTERVIEWERS, "too_many_interviewers"
-        )
     if discussion is not None:
         raise VoiceConflictError(
             VoiceMessage.NO_DISCUSSION_IN_PERSON, "discussion_not_possible"
+        )
+    if len(await plan_service.load_personas(session, step)) > MAX_STATIONS:
+        raise VoiceConflictError(
+            VoiceMessage.TOO_MANY_INTERVIEWERS, "too_many_interviewers"
         )
     if data.proctoring is not None and data.proctoring.is_enabled:
         raise VoiceConflictError(
@@ -550,7 +554,7 @@ async def create_invitation(
     step, times = await _find_round(session, application)
     await _check_questions(session, step, data)
     discussion = await _choose_discussion(
-        session, application, step, data.group_discussion, times.minutes
+        session, application, step, data.group_discussion
     )
     venue = _Venue(data.place, data.address, data.room_name)
     if data.place is InterviewPlace.IN_PERSON:
@@ -637,7 +641,7 @@ async def ensure_invitation(
     else:
         try:
             setup = await _choose_discussion(
-                session, application, step, InvitationDiscussion(), times.minutes
+                session, application, step, InvitationDiscussion()
             )
         except VoiceConflictError as exc:
             if exc.data == {"reason": "topic_needed"}:
@@ -739,14 +743,15 @@ async def _queue_email(
     actor_id: str,
 ) -> bool:
     """False when the same email was added before."""
+    template = MessageTemplate.VOICE_INTERVIEW_VIRTUAL
+    if _is_in_person(invitation):
+        template = MessageTemplate.VOICE_INTERVIEW_IN_PERSON
+    elif _is_discussion(await _get_step(session, application, invitation)):
+        template = MessageTemplate.DISCUSSION_NEXT
     message = await message_service.queue_message(
         session,
         application=application,
-        template=(
-            MessageTemplate.VOICE_INTERVIEW_IN_PERSON
-            if _is_in_person(invitation)
-            else MessageTemplate.VOICE_INTERVIEW_VIRTUAL
-        ),
+        template=template,
         dedupe_key=f"voice_invitation:{key}",
         actor_id=actor_id,
     )
@@ -1076,7 +1081,7 @@ async def get_info(session: AsyncSession, candidate: VoiceCandidate) -> Intervie
     mode = _get_recording_mode(candidate.invitation, application)
     title = await session.scalar(select(Job.title).where(Job.id == application.job_id))
     personas = await plan_service.load_personas(session, candidate.step)
-    discussion = await _describe_discussion(session, candidate, times)
+    discussion = _describe_discussion(candidate, times)
     if latest is not None and latest[0].status in RUNNING_STATUSES:
         # What they agreed to does not change any more
         mode = RecordingMode(latest[0].recording_mode)
@@ -1107,16 +1112,14 @@ async def get_info(session: AsyncSession, candidate: VoiceCandidate) -> Intervie
     )
 
 
-async def _describe_discussion(
-    session: AsyncSession, candidate: VoiceCandidate, times: _Times
+def _describe_discussion(
+    candidate: VoiceCandidate, times: _Times
 ) -> DiscussionIntro | None:
-    setup = _read_discussion(candidate.invitation)
+    setup = _read_discussion(candidate.invitation, candidate.step)
     if setup is None:
         return None
-    return await plan_service.describe_discussion(
-        session,
+    return plan_service.describe_discussion(
         candidate.application,
-        candidate.step,
         setup,
         minutes=times.minutes,
         seed=candidate.invitation.id,
@@ -1454,6 +1457,7 @@ async def _find_or_create(
         candidate.step.id,
         AttemptMode.VOICE,
         is_at_company=_is_in_person(candidate.invitation),
+        is_by_voice=True,
     )
     if not is_new:
         return await _get_running(session, attempt), False
@@ -1530,7 +1534,7 @@ async def _create_session(
                 )
                 for question in candidate.invitation.questions
             ],
-            discussion=_read_discussion(candidate.invitation),
+            discussion=_read_discussion(candidate.invitation, candidate.step),
             discussion_seed=candidate.invitation.id,
         ),
     )
@@ -1796,7 +1800,9 @@ async def end_session(
             if application is None:
                 raise NotFoundError
             _submit_direct(session, application, attempt, submitted_by)
-    await queue_evaluation(session, voice, actor_id=None)
+    if not discussion_score_service.is_own_round(voice):
+        # A group discussion has no answers to assess, only its own score
+        await queue_evaluation(session, voice, actor_id=None)
 
 
 async def stop_unrecorded(session: AsyncSession, session_id: str) -> None:
@@ -2252,6 +2258,8 @@ async def request_evaluation(
     voice = await _get_session(session, context, session_id, for_update=True)
     if voice.status in RUNNING_STATUSES:
         raise VoiceConflictError(VoiceMessage.NOT_ENDED, "not_ended")
+    if discussion_score_service.is_own_round(voice):
+        raise VoiceConflictError(VoiceMessage.NO_ANSWERS, "no_answers")
     await queue_evaluation(session, voice, actor_id=context.user.id)
     await session.commit()
     return EvaluationResult(status=EvaluationStatus.PROCESSING, evaluation=None)

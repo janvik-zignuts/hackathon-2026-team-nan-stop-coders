@@ -13,6 +13,7 @@ from src.auth.service import AuthContext
 from src.background_jobs.constants import JobStatus
 from src.background_jobs.models import BackgroundJob
 from src.background_jobs.service import add_job
+from src.campaigns.constants import FULL_SHARE
 from src.candidates import service as candidate_service
 from src.exceptions import NotFoundError
 from src.gd_evaluations import utils
@@ -21,7 +22,6 @@ from src.gd_evaluations.constants import (
     DEFAULT_ROUND_WEIGHT,
     EVALUATE_JOB,
     EVALUATION_SUBJECT,
-    MAX_ROUND_WEIGHT,
     PROMPT_VERSION,
     SCORING_CONSENT_VERSION,
     AuditAction,
@@ -123,8 +123,6 @@ async def read_rubric(session: AsyncSession) -> RubricRead:
             for one in rubric.competencies
         ],
         not_scored=rubric.not_scored,
-        round_weight=DEFAULT_ROUND_WEIGHT,
-        max_round_weight=MAX_ROUND_WEIGHT,
     )
 
 
@@ -139,6 +137,14 @@ def find_round(voice: VoiceSession) -> dict[str, Any] | None:
             if round_["type"] == live_contract.RoundType.GROUP_DISCUSSION
         ),
         None,
+    )
+
+
+def is_own_round(voice: VoiceSession) -> bool:
+    """Whether the call was nothing but a group discussion."""
+    return all(
+        round_["type"] == live_contract.RoundType.GROUP_DISCUSSION
+        for round_ in voice.plan.get("rounds", [])
     )
 
 
@@ -310,9 +316,8 @@ async def _add_version(
 ) -> DiscussionEvaluation:
     """A new version that becomes the current one. The caller commits."""
     invitation = await session.get(InterviewInvitation, voice.invitation_id)
-    setup = DiscussionSetup.model_validate(
-        (invitation.group_discussion if invitation else None) or {}
-    )
+    saved = (invitation.group_discussion if invitation else None) or {}
+    setup = DiscussionSetup.model_validate(saved)
     rubric = await _get_rubric(session)
     weights = {one["code"]: one["weight"] for one in rubric.competencies}
     if setup.competency_weights is not None:
@@ -336,7 +341,8 @@ async def _add_version(
         version=(latest or 0) + 1,
         status=EvaluationStatus.PROCESSING,
         weights=weights,
-        round_weight=setup.round_weight,
+        # Only used when the discussion was a part of an interview, as older ones were
+        round_weight=saved.get("round_weight", DEFAULT_ROUND_WEIGHT),
         model=scoring_settings.model,
         prompt_version=PROMPT_VERSION,
         # What a person decided about counting stays
@@ -692,6 +698,7 @@ async def read_score(
             discussion,
             recordings.playable,
             has_round=await _has_round(session, voice),
+            own_round=is_own_round(voice),
         )
     return DiscussionScoreRead(
         state=await _find_state(session, voice, current[0] if current else None),
@@ -773,6 +780,7 @@ async def _read_version(
     parts: Sequence[InterviewRecording],
     *,
     has_round: bool,
+    own_round: bool,
 ) -> ScoreRead:
     scores = await _list_scores(session, evaluation.id)
     metrics = (
@@ -838,6 +846,7 @@ async def _read_version(
 
     is_ready = evaluation.status == EvaluationStatus.READY
     overall = evaluation.overall
+    weight = FULL_SHARE if own_round else evaluation.round_weight
     order = list(Metric)
     competencies = [read_competency(row) for row in scores]
     return ScoreRead(
@@ -856,12 +865,9 @@ async def _read_version(
         needs_review=Flag.ABUSIVE in evaluation.flags
         or any(one.needs_review for one in competencies),
         round=RoundPart(
-            weight=evaluation.round_weight,
+            weight=weight,
             mark=utils.to_mark(overall) if overall is not None else None,
-            is_counted=is_ready
-            and has_round
-            and evaluation.is_counted
-            and evaluation.round_weight > 0,
+            is_counted=is_ready and has_round and evaluation.is_counted and weight > 0,
             was_excluded=not evaluation.is_counted,
             reason=evaluation.counting_reason,
         ),

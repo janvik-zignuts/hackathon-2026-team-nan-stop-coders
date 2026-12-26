@@ -2,6 +2,7 @@ from datetime import timedelta
 from enum import StrEnum
 
 from src.campaigns.constants import StepKind
+from src.interviews.constants import WindowState
 
 CANDIDATE_COOKIE = "verviq_candidate"
 CANDIDATE_TOKEN_TYPE = "candidate"
@@ -111,7 +112,10 @@ class NextStepCode(StrEnum):
     INTERVIEW_STOPPED = "interview_stopped"
     WORK_TASK_OPEN = "work_task_open"
     WORK_TASK_IN_PROGRESS = "work_task_in_progress"
-    DISCUSSION_NEXT = "discussion_next"
+    DISCUSSION_NOT_OPEN = "discussion_not_open"
+    DISCUSSION_OPEN = "discussion_open"
+    DISCUSSION_TIME_PASSED = "discussion_time_passed"
+    DISCUSSION_STOPPED = "discussion_stopped"
     DISCUSSION_IN_PROGRESS = "discussion_in_progress"
     CAMPAIGN_PAUSED = "campaign_paused"
     CAMPAIGN_CLOSED = "campaign_closed"
@@ -132,10 +136,28 @@ RUNNING_CODES = {
     StepKind.WORK_TASK: NextStepCode.WORK_TASK_IN_PROGRESS,
     StepKind.GROUP_DISCUSSION: NextStepCode.DISCUSSION_IN_PROGRESS,
 }
+# A live call is open in the time that the team offered
+CALL_CODES = {
+    StepKind.INTERVIEW: {
+        WindowState.UPCOMING: NextStepCode.INTERVIEW_NOT_OPEN,
+        WindowState.OPEN: NextStepCode.INTERVIEW_OPEN,
+        WindowState.PASSED: NextStepCode.INTERVIEW_TIME_PASSED,
+    },
+    StepKind.GROUP_DISCUSSION: {
+        WindowState.UPCOMING: NextStepCode.DISCUSSION_NOT_OPEN,
+        WindowState.OPEN: NextStepCode.DISCUSSION_OPEN,
+        WindowState.PASSED: NextStepCode.DISCUSSION_TIME_PASSED,
+    },
+}
+STOPPED_CODES = {
+    StepKind.INTERVIEW: NextStepCode.INTERVIEW_STOPPED,
+    StepKind.GROUP_DISCUSSION: NextStepCode.DISCUSSION_STOPPED,
+}
 CAN_START_CODES = frozenset(
     {
         *OPEN_CODES.values(),
         NextStepCode.INTERVIEW_OPEN,
+        NextStepCode.DISCUSSION_OPEN,
     }
 )
 
@@ -209,11 +231,32 @@ NEXT_STEPS: dict[NextStepCode, tuple[str, str, str | None]] = {
         "What you saved is still there. The clock is still running.",
         "Continue",
     ),
-    NextStepCode.DISCUSSION_NEXT: (
-        "Your group discussion is next",
+    NextStepCode.DISCUSSION_NOT_OPEN: (
+        "Your group discussion opens on {date}",
         (
-            "You will discuss a topic with other candidates. The company will send you "
-            "the time."
+            "You can join at any moment while it is open. You will discuss a topic with "
+            "AI participants, not with people."
+        ),
+        ASK_FOR_TIME,
+    ),
+    NextStepCode.DISCUSSION_OPEN: (
+        "Join your group discussion",
+        (
+            "You will discuss a topic with AI participants, not with people. Your camera "
+            "and your voice are recorded. We explain everything before it starts."
+        ),
+        "Get ready",
+    ),
+    NextStepCode.DISCUSSION_TIME_PASSED: (
+        "The time of the group discussion has passed. You have not been rejected",
+        "Ask for another time and the company will answer you.",
+        ASK_FOR_TIME,
+    ),
+    NextStepCode.DISCUSSION_STOPPED: (
+        "Your group discussion stopped. This is not counted against you",
+        (
+            "The connection was lost for more than 10 minutes. The company will tell you "
+            "what happens next."
         ),
         None,
     ),

@@ -1,15 +1,11 @@
 """Turns the choices of HR into the people and the round of a live discussion."""
 
-import math
 from collections.abc import Collection, Iterable
 from uuid import NAMESPACE_URL, uuid5
 
-from src.attempts.constants import EXTRA_TIME_FACTOR
 from src.group_discussions.constants import (
     DEFAULT_PEOPLE,
     MAX_MINUTES,
-    MIN_INTERVIEW_MINUTES,
-    MIN_MINUTES,
     MODERATOR_NAME,
     MODERATOR_VOICE,
     NAMES,
@@ -28,22 +24,11 @@ from src.group_discussions.schemas import (
     VoiceRead,
 )
 from voice_agent import contract as live_contract
-from voice_agent.contract import Stance
 
 
-def find_minutes(
-    setup: DiscussionSetup, interview_minutes: int, *, has_extra_time: bool
-) -> int:
-    """Minutes of the discussion, or 0 when the interview has no room for one.
-
-    `interview_minutes` already holds the extra time.
-    """
-    minutes = setup.minutes
-    if has_extra_time:
-        minutes = min(MAX_MINUTES, math.ceil(minutes * EXTRA_TIME_FACTOR))
-    # HR can shorten the interview after the discussion was planned
-    minutes = min(minutes, interview_minutes - MIN_INTERVIEW_MINUTES)
-    return minutes if minutes >= MIN_MINUTES else 0
+def limit_minutes(minutes: int) -> int:
+    """Extra time can make a round longer than a discussion can be."""
+    return min(minutes, MAX_MINUTES)
 
 
 class _Free:
@@ -85,25 +70,6 @@ class _Free:
         return wanted
 
 
-def _fill_stances(people: list[ParticipantSetup], *, one_sided: bool) -> list[Stance]:
-    """Both sides first, then the standard of the place in the group."""
-    chosen = {one.stance for one in people}
-    missing = [
-        side
-        for side in (Stance.FOR, Stance.AGAINST)
-        if side not in chosen and not one_sided
-    ]
-    stances = []
-    for number, one in enumerate(people):
-        if one.stance is not None:
-            stances.append(one.stance)
-        elif missing:
-            stances.append(missing.pop(0))
-        else:
-            stances.append(DEFAULT_PEOPLE[number].stance)
-    return stances
-
-
 def choose_people(
     setup: DiscussionSetup, *, taken_names: Collection[str], seed: str
 ) -> tuple[
@@ -112,8 +78,7 @@ def choose_people(
 ]:
     """The people of the discussion. The same input always gives the same people.
 
-    `taken_names` are the candidate and the interviewers, who must not be mixed up with
-    them. The voices of the interviewers are never in the list.
+    `taken_names` must not be mixed up with them, such as the name of the candidate.
     """
     chosen = setup.participants or [
         ParticipantSetup() for _ in range(setup.participant_count)
@@ -146,7 +111,6 @@ def choose_people(
             tone=lead.tone,
         )
 
-    stances = _fill_stances(chosen, one_sided=setup.allow_one_sided)
     # First those with a voice of their own, so that no standard one takes it
     order = sorted(range(len(chosen)), key=lambda n: not chosen[n].voice)
     voices = {number: free.voice(wanted[number][1]) for number in order}
@@ -161,11 +125,11 @@ def choose_people(
                 display_name=names[number],
                 voice=voices[number].model,
                 tone=one.tone or default.tone,
-                stance=stances[number],
-                personality=one.personality or default.personality,
-                verbosity=one.verbosity or default.verbosity,
-                interrupt_tendency=one.interrupt_tendency or default.interrupt_tendency,
-                knowledge=one.knowledge or default.knowledge,
+                stance=default.stance,
+                personality=default.personality,
+                verbosity=default.verbosity,
+                interrupt_tendency=default.interrupt_tendency,
+                knowledge=default.knowledge,
                 instructions=one.instructions,
             )
         )
@@ -197,14 +161,10 @@ def build_round(
         format=setup.format,
         conclusion=setup.conclusion,
         moderator=moderator,
-        candidate_stance=setup.candidate_stance,
-        target_share_min=setup.target_share_min,
-        target_share_max=setup.target_share_max,
         invite_after_s=setup.invite_after_seconds,
         # Extra time is often given because someone needs longer to speak
         may_interrupt_candidate=setup.may_interrupt_candidate and not has_extra_time,
         interrupt_candidate_after_s=setup.interrupt_candidate_after_seconds,
-        allow_one_sided=setup.allow_one_sided,
         participants=participants,
     )
 
@@ -227,7 +187,6 @@ def describe(
         minutes=minutes,
         format=setup.format,
         conclusion=setup.conclusion,
-        candidate_stance=setup.candidate_stance,
         people=people,
     )
 
@@ -239,11 +198,6 @@ def list_choices() -> DiscussionChoices:
             name=one.name,
             voice=one.voice,
             tone=one.tone,
-            stance=one.stance,
-            personality=one.personality,
-            verbosity=one.verbosity,
-            interrupt_tendency=one.interrupt_tendency,
-            knowledge=one.knowledge,
         )
         for one in DEFAULT_PEOPLE[:3]
     ]

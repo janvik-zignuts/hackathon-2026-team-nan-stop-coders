@@ -36,6 +36,10 @@ class StepKind(StrEnum):
     GROUP_DISCUSSION = "group_discussion"
 
 
+# Held as a live call with AI people, at a time that the team offers
+CALL_KINDS = frozenset({StepKind.INTERVIEW, StepKind.GROUP_DISCUSSION})
+
+
 class Proof(StrEnum):
     """How a person can prove a skill. Each one leads to a kind of round."""
 

@@ -130,8 +130,7 @@ async def open_interview_invitation(
             404: "The time has passed or the interview was withdrawn. `data.reason` is "
             "`expired` or `revoked`",
             409: "Not possible now. `data.reason` is `text_only`, `not_open`, "
-            "`not_ready`, `stopped`, `finished`, `topic_not_found` or "
-            "`discussion_too_long`",
+            "`not_ready`, `stopped`, `finished` or `topic_not_found`",
             429: "Too many requests from this network in the last hour",
         }
     ),
@@ -316,8 +315,9 @@ async def end_voice_interview(
     operation_id="create_voice_invitation",
     summary="Change the voice interview of a candidate",
     description=(
-        "Requires `candidates.update`. Only to change the extra questions, the group "
-        "discussion, the camera checks or the place of one person in an interview round: "
+        "Requires `candidates.update`. Only to change the extra questions, the camera "
+        "checks or the place of one person in an interview round, or the topic and the "
+        "camera checks of one person in a group discussion round: "
         "the invitation itself is made when the interview time is set, and the candidate "
         "starts from the personal page. It is also needed once when the round leaves "
         "the topic of the discussion to a choice for each person. Everything that is "
@@ -326,15 +326,15 @@ async def end_voice_interview(
         "Returns the link and the code; `GET .../voice-invitation/link` returns them "
         "again. `send_email` emails the candidate now. For `place: in_person`, the code "
         "is only for the team: type it on each computer. Only the voice is recorded. "
-        "Turn a discussion of the round off with `group_discussion.choice: off`; camera "
-        "checks are always off."
+        "Camera checks are always off."
     ),
     responses=error_responses(
         {
             **TEAM_ERRORS,
             409: "Not possible now. `data.reason` says why. `no_round`: the person is "
             "in no interview round. `time_needed`: offer a time first. For a "
-            "discussion: `topic_needed`, `topic_not_found`, `discussion_too_long`. In "
+            "discussion: `topic_needed`, `topic_not_found`, `only_a_topic` (it has no "
+            "questions). For an interview: `not_a_discussion` (it has no topic). In "
             "person: `too_many_interviewers` (more than 3), `discussion_not_possible`, "
             "`proctoring_not_possible`",
         }

@@ -20,7 +20,7 @@ An interview without a round cannot be made or started any more. One that had al
 
 1. **Interview time.** Saving the time, one by one, in bulk or for a second try, also makes the invitation in the same transaction (`ensure_invitation`).
    - A new time keeps the invitation and what the team changed in it. A second try gets a new one with the same choices. Another round replaces it.
-   - It copies the group discussion and the camera checks of the round. A topic that no longer exists, or a discussion that is too long, refuses the move with a clear message; in bulk only for that person.
+   - It copies the camera checks of the round, and the topic and people of a group discussion round. A topic that no longer exists refuses the move with a clear message; in bulk only for that person.
    - When the round leaves the topic to a choice for each person (`choose_at_plan`), no invitation is made until the team chooses the topic with `POST /applications/{id}/voice-invitation`. Until then the candidate sees `not_ready`.
    - The link and the code of 6 characters are derived from the invitation's ID and `SECRET_KEY`; only hashes are stored.
 2. **Open.** `POST /candidate/voice-interview/open` with the session of the personal page finds the invitation and sets the interview cookie. It makes a missing one, for people whose time is older than this rule. A withdrawn one stays withdrawn until the team offers another time.
@@ -29,7 +29,7 @@ An interview without a round cannot be made or started any more. One that had al
 5. **Call.** The agent claims the session and saves everything as [records](../../verviq-live-interview-contract.md).
 6. **End.** The answers are handed in and a job writes the assessment. A person decides.
 
-A call can begin with a [group discussion with AI participants](group-discussions.md), which has [its own score](group-discussion-scores.md). The interview after it does not change.
+A [group discussion with AI participants](group-discussions.md) is a round and a call of its own, with [its own score](group-discussion-scores.md). It uses the same invitation, room and recording, but has no interviewers and no answers to assess.
 
 ## In person
 

@@ -12,9 +12,6 @@ from voice_agent.contract import (
 
 MIN_MINUTES = 5
 MAX_MINUTES = 20
-DEFAULT_MINUTES = 10
-# The interview after the discussion needs at least this long
-MIN_INTERVIEW_MINUTES = 5
 MIN_PARTICIPANTS = 2
 MAX_PARTICIPANTS = 5
 DEFAULT_PARTICIPANTS = 3

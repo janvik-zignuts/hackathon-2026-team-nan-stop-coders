@@ -41,14 +41,16 @@ Each pass is saved at once, so a new try pays only for what is missing.
 
 ## In the score of the round
 
-Mark = overall × 20. Round = interview × (100 − weight) + discussion × weight, calculated when it is read (`src/reports/utils.py`), so a change counts at once. The standard weight is 20 %, the highest 50 %.
+Mark = overall × 20. It is the score of the round, calculated when it is read (`src/reports/utils.py`), so a change counts at once.
 
 | Discussion | Round |
 |---|---|
-| Ready | Both parts |
-| Being scored, or failed | No score yet. After a failure HR scores again or leaves it out |
-| Too little said, no consent, weight 0, left out by a person | The interview alone |
-| No campaign | There is no round score. The discussion is only shown |
+| Ready | The mark |
+| Being scored, or failed | No score yet. After a failure HR scores again or takes it out |
+| Too little said, or no consent | No score. HR takes it out, gives a second try or leaves the round out |
+| Taken out by a person | Shown, but the total does not need this round |
+
+Older interviews with a discussion inside keep their mixed score: interview × (100 − weight) + discussion × weight.
 
 The AI recommendation for the last round waits until marks and discussion are both done.
 

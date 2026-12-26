@@ -51,7 +51,10 @@ from src.attempts.schemas import (
 from src.attempts.utils import is_quote_in, mentions_honesty
 from src.background_jobs.constants import JobStatus
 from src.background_jobs.models import BackgroundJob
-from src.campaigns.constants import StepKind
+from src.campaigns.constants import (
+    CALL_KINDS,
+    StepKind,
+)
 from src.campaigns.models import CampaignSkill, CampaignStep
 from src.candidates.models import Application
 from src.code_runs import service as code_run_service
@@ -1022,12 +1025,12 @@ def _is_due(now: datetime) -> ColumnElement[bool]:
     )
     return ~is_by_voice & or_(
         and_(
-            CampaignStep.kind != StepKind.INTERVIEW,
+            CampaignStep.kind.not_in(CALL_KINDS),
             Attempt.state == AttemptState.OPEN,
             Attempt.deadline_at < now - LATE_ANSWER_ALLOWANCE,
         ),
         and_(
-            CampaignStep.kind == StepKind.INTERVIEW,
+            CampaignStep.kind.in_(CALL_KINDS),
             Attempt.state == AttemptState.OPEN,
             or_(
                 Attempt.last_seen_at < now - DROP_AFTER,
@@ -1035,7 +1038,7 @@ def _is_due(now: datetime) -> ColumnElement[bool]:
             ),
         ),
         and_(
-            CampaignStep.kind == StepKind.INTERVIEW,
+            CampaignStep.kind.in_(CALL_KINDS),
             Attempt.state == AttemptState.DROPPED,
             Attempt.last_seen_at < now - RECONNECT_LIMIT,
         ),
@@ -1094,7 +1097,7 @@ async def _close_one(attempt_id: str) -> None:
             return
         attempt, step = row[0], row[1]
         silent = now - attempt.last_seen_at
-        if step.kind != StepKind.INTERVIEW or silent <= DROP_AFTER:
+        if step.kind not in CALL_KINDS or silent <= DROP_AFTER:
             await service.finish_attempt(session, attempt, step, SubmittedBy.TIME)
         elif silent > RECONNECT_LIMIT:
             service.stop_session(attempt)

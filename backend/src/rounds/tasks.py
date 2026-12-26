@@ -33,6 +33,10 @@ from src.code_runs.utils import can_run as can_run_code
 from src.database import async_session_factory
 from src.e2b.config import e2b_settings
 from src.e2b.exceptions import E2BError
+from src.group_discussions.constants import MAX_BRIEF_LENGTH, TopicSource
+from src.group_discussions.constants import MAX_MINUTES as MAX_DISCUSSION
+from src.group_discussions.constants import MAX_TOPIC_LENGTH as MAX_DISCUSSION_TOPIC
+from src.group_discussions.constants import MIN_MINUTES as MIN_DISCUSSION
 from src.jobs.service import LinkedJob
 from src.models import generate_id
 from src.projects import tasks as project_tasks
@@ -57,9 +61,7 @@ from src.rounds.constants import (
     KIND_OF_PROOF,
     MAX_CODE_PROBLEMS,
     MAX_CRITERIA,
-    MAX_GROUP,
     MAX_SUGGESTED_ROUNDS,
-    MIN_GROUP,
     MIN_SUGGESTED_ROUNDS,
     MINUTES_PER_PROBLEM,
     RUNNABLE_KINDS,
@@ -104,18 +106,12 @@ MENU = """\
 - `work_task`: a brief, and the person hands in a text, file, link or code. For design,
   writing, sheets, code and plans. Proof `make`."""
 DISCUSSION_LINE = """
-- `group_discussion`: several candidates discuss one topic with each other. For teamwork,
-  listening and convincing others. Proof `explain`."""
-# AI plans one only when candidates can take it. HR can ask for it at any time
-CAN_PLAN_DISCUSSION = StepKind.GROUP_DISCUSSION in RUNNABLE_KINDS
-PLAN_MENU = MENU + DISCUSSION_LINE if CAN_PLAN_DISCUSSION else MENU
-DISCUSSION_RULE = (
-    """
+- `group_discussion`: a live talk in which the candidate discusses one topic with AI
+  people. For teamwork, listening and convincing others. 5 to 20 minutes. Proof `explain`."""
+PLAN_MENU = MENU + DISCUSSION_LINE
+DISCUSSION_RULE = """
 - At most one round is a `group_discussion`, and only when the job really needs people to
   work in a group. It never replaces the interview."""
-    if CAN_PLAN_DISCUSSION
-    else ""
-)
 PLAN_INSTRUCTIONS = f"""\
 You plan the rounds of a hiring process for one job in any industry. The user message is
 JSON with the job and its skills. Each skill has `need`, `weight` and `proof`, which says
@@ -259,18 +255,14 @@ in. {ROUND_RULE}
 
 {campaign_tasks.FAIRNESS_RULE}"""
 DISCUSSION_INSTRUCTIONS = f"""\
-You prepare one group discussion of a hiring process. Several candidates discuss the topic
-with each other, and each person gets their own marks. {ROUND_RULE}
+You prepare one group discussion of a hiring process. One candidate discusses the topic
+with AI people, who take different sides. {ROUND_RULE}
 
-- `topic`: one question with good arguments for more than one side. No right answer, and
-  nothing about religion, party politics or private life.
-- `background`: 3 to 6 sentences that everyone reads first: the situation, what to discuss
-  and what the group should agree on. It is invented, never real work for the company.
-- `min_people` and `max_people`: the size of a group, {MIN_GROUP} to {MAX_GROUP}. Everyone needs time to
-  speak, so plan at least 2 minutes for each person.
-{CRITERIA_RULE}
-  Look at what one person says and how they react to others. Never at accent, how loud
-  they are or how often they speak. `by_tests` is always false, and `problem` is null.
+- `topic`: one question of at most 150 characters with good arguments for more than one
+  side. No right answer, and nothing about religion, party politics or private life.
+- `brief`: 3 to 6 sentences that everyone hears first: the situation, what to discuss and
+  what the group should agree on. It is invented, never real work for the company.
+- `category`: what fits the topic best.
 
 {campaign_tasks.FAIRNESS_RULE}"""
 REWRITE_INSTRUCTIONS = f"""\
@@ -550,6 +542,13 @@ def find_plan_errors(plan: SuggestedPlan, skills: Sequence[CampaignSkill]) -> li
             problems.append(
                 f"Round “{item.name}”: `minutes` must be {MIN_MINUTES} to {MAX_MINUTES}."
             )
+        if item.kind == StepKind.GROUP_DISCUSSION and not (
+            MIN_DISCUSSION <= item.minutes <= MAX_DISCUSSION
+        ):
+            problems.append(
+                f"Round “{item.name}”: a group discussion takes {MIN_DISCUSSION} to "
+                f"{MAX_DISCUSSION} minutes."
+            )
         # An interview can also cover skills that have another proof
         proofs = {KIND_OF_PROOF[Proof(skill.proof)] for skill in found if skill.proof}
         if (
@@ -596,7 +595,9 @@ def _keep_valid_rounds(
                         limit=MAX_SUGGESTED_TOPICS,
                         length=MAX_TOPIC_LENGTH,
                     ),
-                    "minutes": clamp(item.minutes, MIN_MINUTES, MAX_MINUTES),
+                    "minutes": clamp(item.minutes, MIN_DISCUSSION, MAX_DISCUSSION)
+                    if item.kind == StepKind.GROUP_DISCUSSION
+                    else clamp(item.minutes, MIN_MINUTES, MAX_MINUTES),
                     "pass_mark": clamp(item.pass_mark, 0, 100) or DEFAULT_PASS_MARK,
                 }
             )
@@ -845,42 +846,39 @@ def _check_interview_questions(
 
 async def _write_discussion(found: RoundToWrite) -> dict[str, Any]:
     if _is_demo():
-        answer = utils.prepare_discussion([row.name for row in found.skills])
+        answer = utils.prepare_discussion()
     else:
         answer = await ai_service.generate_checked(
             SuggestedDiscussion,
-            find_problems=lambda answer: _find_guide_errors(
-                answer, _check_discussion(answer, found.skills), found
-            ),
+            find_problems=_find_discussion_errors,
             instructions=DISCUSSION_INSTRUCTIONS,
             content=_describe_round(found),
             feature=FEATURE,
             prompt_version=PROMPT_VERSION,
             organisation_id=found.campaign.organisation_id,
         )
-    content = _check_discussion(answer, found.skills)
+    content = _check_discussion(answer)
     if content is None:
         raise JobFailedError(AIErrorCode.ANSWER_NOT_VALID, can_retry=True)
     return content
 
 
-def _check_discussion(
-    answer: SuggestedDiscussion, skills: Sequence[CampaignSkill]
-) -> dict[str, Any] | None:
+def _find_discussion_errors(answer: SuggestedDiscussion) -> list[str]:
+    if _check_discussion(answer) is None:
+        return ["Write a `topic` and a `brief`."]
+    return []
+
+
+def _check_discussion(answer: SuggestedDiscussion) -> dict[str, Any] | None:
     """The content in the saved form, or None when a part is missing."""
-    smallest = clamp(answer.min_people, MIN_GROUP, MAX_GROUP)
-    criteria = _check_criteria(answer.criteria, skills)
-    if not criteria:
-        return None
     try:
         content = CONTENT.validate_python(
             {
                 "kind": StepKind.GROUP_DISCUSSION,
-                "topic": clean(answer.topic, MAX_SHORT_TEXT),
-                "background": _clean_long(answer.background),
-                "min_people": smallest,
-                "max_people": clamp(answer.max_people, smallest, MAX_GROUP),
-                "criteria": [{**row, "by_tests": False} for row in criteria],
+                "topic_source": TopicSource.FIXED,
+                "topic": clean(answer.topic, MAX_DISCUSSION_TOPIC),
+                "brief": _clean_long(answer.brief)[:MAX_BRIEF_LENGTH].strip(),
+                "category": answer.category,
             }
         )
     except ValidationError:
@@ -1023,7 +1021,7 @@ def _find_content_errors(
 
 
 def _find_guide_errors(
-    answer: SuggestedWorkTask | SuggestedDiscussion,
+    answer: SuggestedWorkTask,
     content: dict[str, Any] | None,
     found: RoundToWrite,
 ) -> list[str]:
