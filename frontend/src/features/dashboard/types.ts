@@ -26,7 +26,7 @@ export type DashboardSummary = {
   /** Applications: someone who applied for two jobs counts twice. */
   candidates: number;
   on_hold: number;
-  stages: Record<Stage, number>;
+  stages: Partial<Record<Stage, number>>;
   /** The newest 5. Empty for people who cannot see candidates. */
   recent_interviews: RecentInterview[];
   /** What waits for the signed-in person: the first 5, and how many there are. Filters do not change it. */

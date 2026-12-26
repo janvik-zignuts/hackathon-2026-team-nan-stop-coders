@@ -84,18 +84,3 @@ export function getBlockedSteps(kind: MediaKind, platform: Platform): string[] {
   }
   return steps;
 }
-
-/** Where to choose the speaker. A page cannot do it in every browser, so the system decides where the sound goes. */
-export function getSoundHelp({ system }: Platform): string {
-  switch (system) {
-    case 'macos':
-      return 'Turn the volume up. Then open System Settings, then Sound, then Output, and choose your speaker or headset.';
-    case 'windows':
-      return 'Turn the volume up. Then open Settings, then System, then Sound, and choose your speaker or headset.';
-    case 'ios':
-    case 'android':
-      return 'Turn the volume up with the buttons on the side. If you use a headset, check that it is connected.';
-    default:
-      return 'Turn the volume up, and choose your speaker or headset in the sound settings.';
-  }
-}

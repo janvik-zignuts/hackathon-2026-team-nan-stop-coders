@@ -36,7 +36,12 @@ const AWAY_EVENTS = ['blur', 'focus', 'visibilitychange'];
 const subscribeAway = (onChange: () => void) => {
   // Capture: `visibilitychange` belongs to the document, and the window sees it here too.
   AWAY_EVENTS.forEach((name) => window.addEventListener(name, onChange, true));
-  return () => AWAY_EVENTS.forEach((name) => window.removeEventListener(name, onChange, true));
+  // Leaving from inside a frame, such as the preview of a project, sends no event to this window.
+  const timer = setInterval(onChange, 1000);
+  return () => {
+    clearInterval(timer);
+    AWAY_EVENTS.forEach((name) => window.removeEventListener(name, onChange, true));
+  };
 };
 /** True while another tab, window or program has the focus. */
 export const useIsAway = () =>

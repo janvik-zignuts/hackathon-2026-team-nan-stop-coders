@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field';
 import { ApiError } from '@/lib/api/errors';
 import { plural } from '@/lib/plural';
+import { stepLabels } from '@/lib/roundKind';
 
 import { applySchema, MAX_RESUME_BYTES, RESUME_NAME, type ApplyInput } from '../schema';
 import type { PublicCampaign } from '../types';
@@ -118,9 +119,7 @@ export function ApplyForm({ details, onSubmit }: ApplyFormProps) {
                   description={[
                     plural(item.openings, 'opening'),
                     item.department,
-                    ...item.steps.map(
-                      (step) => `${step.kind === 'test' ? 'Test' : 'AI interview'}, ${step.minutes} min`,
-                    ),
+                    ...item.steps.map((step) => `${step.name || stepLabels[step.kind]}, ${step.minutes} min`),
                   ]
                     .filter(Boolean)
                     .join('. ')}

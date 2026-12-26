@@ -1,10 +1,10 @@
 'use client';
 
 import { BookmarkIcon } from 'lucide-react';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { ConfirmDialog } from '@/components/confirmDialog';
-import { LeaveNotice } from '@/components/leaveNotice';
 import { OptionCard } from '@/components/optionCard';
 import { Panel } from '@/components/panel';
 import { ScreenCover } from '@/components/screenCover';
@@ -13,32 +13,17 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { useLeaveLimit } from '@/lib/hooks/useLeaveLimit';
-import { useScreenLock } from '@/lib/hooks/useScreenLock';
-import { notify } from '@/lib/notify';
 import { plural } from '@/lib/plural';
 import { cn } from '@/lib/utils';
 
 import { useAnswerQueue } from '../../api/hooks/useAnswerQueue';
-import { useReloadAttempt } from '../../api/hooks/useReloadAttempt';
-import { useSendWarnings } from '../../api/hooks/useSendWarnings';
-import { useSubmitAttempt } from '../../api/hooks/useSubmitAttempt';
-import { errorText } from '../../display';
+import { MAX_ANSWER_TEXT } from '../../schema';
 import type { AnswerValue, Attempt, TestQuestion } from '../../types';
-import { useCameraChecks } from '../../useCameraChecks';
-import { useScreenChecks } from '../../useScreenChecks';
-import { clockOffset, clockText, useSecondsLeft } from '../../useServerClock';
+import { useTimedStep } from '../../useTimedStep';
 import { ChecksPanel } from './checksPanel';
-import { CodeAnswer } from './codeAnswer';
-
-const MAX_TEXT = 10_000;
-const LOW_TIME_SECONDS = 5 * 60;
-
-const SAVE_TEXT = {
-  saved: 'All answers are saved',
-  saving: 'Saving…',
-  failed: 'Not saved yet. We keep trying, so stay on this page.',
-};
+import { CodeWorkspace } from './codeWorkspace';
+import { QuestionSteps } from './questionSteps';
+import { StepBar, TimeUp } from './stepBar';
 
 function isAnswered(value: AnswerValue | undefined): boolean {
   if (!value) return false;
@@ -57,50 +42,13 @@ export function TestRoom({ attempt, receivedAt }: { attempt: Attempt; receivedAt
   const heading = useRef<HTMLHeadingElement>(null);
 
   const { queue, saveState } = useAnswerQueue(attempt.id);
-  const warnings = useSendWarnings(attempt.id);
-  const reload = useReloadAttempt(attempt.id);
-  const submit = useSubmitAttempt(attempt.id, async () => {
-    await queue.flush();
-    await warnings.flush();
-  });
-
-  const reading = { serverNow: attempt.server_now, deadlineAt: attempt.deadline_at, receivedAt };
-  const seconds = useSecondsLeft(reading);
-  const isTimeUp = seconds === 0;
-  const checks = {
+  const step = useTimedStep({
+    attempt,
+    receivedAt,
     place: `Question ${index + 1}`,
-    offsetMs: clockOffset(reading),
-    onWarning: warnings.add.bind(warnings),
-  };
-  const { latest, finishAbsence } = useScreenChecks(checks);
-  const camera = useCameraChecks({ ...checks, isEnabled: attempt.monitoring === 'screen_camera' });
-
-  // Not at the end: then there is nothing left to hide, and the person has to see what happens.
-  const isRunning = !!questions.length && !isTimeUp && !submit.isPending;
-  const lock = useScreenLock({ isOn: isRunning, isAsking: camera.state === 'starting' });
-
-  const handIn = () => submit.mutate(undefined, { onError: () => void reload() });
-  const {
-    count: leaves,
-    isOverLimit,
-    warning,
-  } = useLeaveLimit({
-    id: attempt.id,
-    isOn: isRunning,
-    isAsking: camera.state === 'starting',
-    onLimit: () => {
-      finishAbsence();
-      handIn();
-    },
+    isReady: questions.length > 0,
+    save: () => queue.flush(),
   });
-
-  const hasWarning = warning.isOpen && isRunning;
-
-  // The server closes the test by itself. This saves the last words and shows the next screen.
-  const endByTime = useEffectEvent(handIn);
-  useEffect(() => {
-    if (isTimeUp) endByTime();
-  }, [isTimeUp]);
 
   const question = questions[index];
   const missing = questions.filter(({ id }) => !isAnswered(answers[id])).length;
@@ -110,7 +58,8 @@ export function TestRoom({ attempt, receivedAt }: { attempt: Attempt; receivedAt
     queue.put(question.id, value, isTyping);
   };
   const open = (next: number) => {
-    setIndex(next);
+    // At once, because another question can have another heading, and that one takes the focus.
+    flushSync(() => setIndex(next));
     heading.current?.focus();
   };
   const toggleMark = () =>
@@ -119,144 +68,142 @@ export function TestRoom({ attempt, receivedAt }: { attempt: Attempt; receivedAt
       if (!next.delete(question.id)) next.add(question.id);
       return next;
     });
-  const finish = () =>
-    submit.mutate(undefined, {
-      onError: (error) => {
-        notify.danger(errorText(error));
-        // The test may have ended on the server in the meantime.
-        void reload();
-      },
-      onSettled: () => setIsFinishing(false),
-    });
 
   if (!question) {
     return (
       <Panel tone="muted">
         <h1>This test has no questions</h1>
         <p>Please tell the company. You can finish the test here.</p>
-        <Button type="button" className="self-start" disabled={submit.isPending} onClick={finish}>
+        <Button type="button" className="self-start" disabled={step.isSubmitting} onClick={() => step.finish()}>
           Finish the test
         </Button>
       </Panel>
     );
   }
 
+  const isCode = question.type === 'code';
   const isMarked = marked.has(question.id);
+  const title = `Question ${index + 1} of ${questions.length}`;
+  const answer = answers[question.id];
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" disabled={index === 0} onClick={() => open(index - 1)}>
+        Back
+      </Button>
+      <Button type="button" variant="ghost" aria-pressed={isMarked} onClick={toggleMark}>
+        <BookmarkIcon aria-hidden className={cn(isMarked && 'fill-current')} />
+        {isMarked ? 'Marked to check later' : 'Mark to check later'}
+      </Button>
+      {index < questions.length - 1 ? (
+        <Button type="button" onClick={() => open(index + 1)}>
+          Next
+        </Button>
+      ) : (
+        <Button type="button" onClick={() => setIsFinishing(true)}>
+          Finish the test
+        </Button>
+      )}
+    </>
+  );
 
   return (
-    <ScreenCover
-      reason={lock}
-      kind="test"
-      warning={{ ...warning, isOpen: hasWarning }}
-      handIn={isOverLimit ? { isFailed: submit.isError, onRetry: handIn } : null}
-    >
-      <div className="sticky top-0 z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b bg-background px-4 py-3">
-        <p role="status" className={cn(saveState === 'failed' && 'font-bold text-destructive')}>
-          {SAVE_TEXT[saveState]}
-        </p>
-        <p className="text-lg">
-          <strong className={cn('tabular-nums', seconds <= LOW_TIME_SECONDS && 'text-destructive')} role="timer">
-            {clockText(seconds)}
-          </strong>{' '}
-          left
-        </p>
-        <LeaveNotice count={leaves} kind="test" />
-      </div>
-      {/* Read aloud once, not every second. */}
-      <p className="sr-only" aria-live="assertive">
-        {seconds <= LOW_TIME_SECONDS && !isTimeUp && 'Less than 5 minutes left.'}
-      </p>
+    <ScreenCover kind="test" {...step.cover}>
+      <StepBar
+        kind="test"
+        seconds={step.seconds}
+        saveState={saveState}
+        savedText="All answers are saved"
+        leaves={step.leaves}
+      />
+      {step.isTimeUp && <TimeUp isSubmitting={step.isSubmitting} onNext={() => void step.reload()} />}
 
-      {isTimeUp && (
-        <Panel tone="sun" role="status">
-          <p>The time is over. {submit.isPending ? 'We are submitting your answers.' : 'Your saved answers count.'}</p>
-          {!submit.isPending && (
-            <Button type="button" variant="outline" className="self-start" onClick={() => void reload()}>
-              See what is next
-            </Button>
-          )}
-        </Panel>
+      {isCode && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <QuestionSteps
+            steps={questions.map(({ id }) => ({ id, isAnswered: isAnswered(answers[id]), isMarked: marked.has(id) }))}
+            current={index}
+            onOpen={open}
+          />
+          <Button type="button" variant="outline" onClick={() => setIsFinishing(true)}>
+            Finish the test
+          </Button>
+        </div>
       )}
 
-      <SplitLayout>
-        <Panel>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 ref={heading} tabIndex={-1} className="text-2xl outline-none">
-              Question {index + 1} of {questions.length}
-            </h1>
-            <Badge variant="secondary">{plural(question.marks, 'mark')}</Badge>
-          </div>
-          <p className="text-lg wrap-break-word whitespace-pre-wrap">{question.body}</p>
-          <fieldset disabled={isTimeUp || submit.isPending} className="min-w-0">
-            <legend className="sr-only">Your answer</legend>
-            <AnswerField
-              key={question.id}
-              question={question}
-              value={answers[question.id]}
-              onChange={change}
-            />
-          </fieldset>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-            <Button type="button" variant="outline" disabled={index === 0} onClick={() => open(index - 1)}>
-              Back
-            </Button>
-            <Button type="button" variant="ghost" aria-pressed={isMarked} onClick={toggleMark}>
-              <BookmarkIcon aria-hidden className={cn(isMarked && 'fill-current')} />
-              {isMarked ? 'Marked to check later' : 'Mark to check later'}
-            </Button>
-            {index < questions.length - 1 ? (
-              <Button type="button" onClick={() => open(index + 1)}>
-                Next
-              </Button>
-            ) : (
-              <Button type="button" onClick={() => setIsFinishing(true)}>
+      {/* One layout for every type of question, so that the camera picture stays on when the question changes. */}
+      <SplitLayout className={isCode ? 'lg:grid-cols-[minmax(0,1fr)]' : 'mx-auto w-full max-w-250'}>
+        {isCode ? (
+          <CodeWorkspace
+            key={question.id}
+            question={question}
+            title={title}
+            headingRef={heading}
+            value={answer && 'code' in answer ? answer : undefined}
+            isLocked={step.isLocked}
+            onChange={change}
+            actions={actions}
+          />
+        ) : (
+          <Panel>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h1 ref={heading} tabIndex={-1} className="text-2xl outline-none">
+                {title}
+              </h1>
+              <Badge variant="secondary">{plural(question.marks, 'mark')}</Badge>
+            </div>
+            <p className="text-lg wrap-break-word whitespace-pre-wrap">{question.body}</p>
+            <fieldset disabled={step.isLocked} className="min-w-0">
+              <legend className="sr-only">Your answer</legend>
+              <AnswerField key={question.id} question={question} value={answer} onChange={change} />
+            </fieldset>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">{actions}</div>
+          </Panel>
+        )}
+
+        <aside aria-label={isCode ? 'Checks' : 'All questions'} className="flex min-w-0 flex-col gap-4">
+          {!isCode && (
+            <Panel>
+              <h2>All questions</h2>
+              <ol className="flex flex-wrap gap-2">
+                {questions.map(({ id }, position) => {
+                  const done = isAnswered(answers[id]);
+                  return (
+                    <li key={id}>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant={position === index ? 'default' : done ? 'secondary' : 'outline'}
+                        aria-current={position === index ? 'step' : undefined}
+                        className={cn(marked.has(id) && 'ring-2 ring-sun')}
+                        onClick={() => open(position)}
+                      >
+                        <span className="sr-only">Question </span>
+                        {position + 1}
+                        <span className="sr-only">
+                          {done ? ', answered' : ', not answered'}
+                          {marked.has(id) && ', marked to check later'}
+                        </span>
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ol>
+              <p className="text-muted-foreground">
+                {missing ? `${plural(missing, 'question')} without an answer.` : 'Every question has an answer.'}
+              </p>
+              <p>If the time ends, we submit what you have written.</p>
+              <Button type="button" variant="outline" onClick={() => setIsFinishing(true)}>
                 Finish the test
               </Button>
-            )}
-          </div>
-        </Panel>
-
-        <aside aria-label="All questions" className="flex min-w-0 flex-col gap-4">
-          <Panel>
-            <h2>All questions</h2>
-            <ol className="flex flex-wrap gap-2">
-              {questions.map(({ id }, position) => {
-                const done = isAnswered(answers[id]);
-                return (
-                  <li key={id}>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant={position === index ? 'default' : done ? 'secondary' : 'outline'}
-                      aria-current={position === index ? 'step' : undefined}
-                      className={cn(marked.has(id) && 'ring-2 ring-sun')}
-                      onClick={() => open(position)}
-                    >
-                      <span className="sr-only">Question </span>
-                      {position + 1}
-                      <span className="sr-only">
-                        {done ? ', answered' : ', not answered'}
-                        {marked.has(id) && ', marked to check later'}
-                      </span>
-                    </Button>
-                  </li>
-                );
-              })}
-            </ol>
-            <p className="text-muted-foreground">
-              {missing ? `${plural(missing, 'question')} without an answer.` : 'Every question has an answer.'}
-            </p>
-            <p>If the time ends, we submit what you have written.</p>
-            <Button type="button" variant="outline" onClick={() => setIsFinishing(true)}>
-              Finish the test
-            </Button>
-          </Panel>
-          <ChecksPanel latest={latest} camera={camera.state} videoRef={camera.videoRef} />
+            </Panel>
+          )}
+          <ChecksPanel latest={step.latest} camera={step.camera.state} videoRef={step.camera.videoRef} />
         </aside>
       </SplitLayout>
 
       <ConfirmDialog
-        open={isFinishing && !lock && !hasWarning && !isOverLimit}
+        open={isFinishing && !step.isCovered}
         onOpenChange={setIsFinishing}
         title="Finish the test?"
         description={
@@ -267,8 +214,8 @@ export function TestRoom({ attempt, receivedAt }: { attempt: Attempt; receivedAt
         confirmLabel="Finish the test"
         cancelLabel="Keep going"
         confirmVariant="default"
-        isConfirming={submit.isPending}
-        onConfirm={finish}
+        isConfirming={step.isSubmitting}
+        onConfirm={() => step.finish(() => setIsFinishing(false))}
       />
     </ScreenCover>
   );
@@ -309,11 +256,6 @@ function AnswerField({ question, value, onChange }: AnswerFieldProps) {
       </div>
     );
   }
-  if (question.type === 'code') {
-    return (
-      <CodeAnswer question={question} value={value && 'code' in value ? value : undefined} onChange={onChange} />
-    );
-  }
   const text = value && 'text' in value ? value.text : '';
   const id = `answer-${question.id}`;
   return (
@@ -322,13 +264,13 @@ function AnswerField({ question, value, onChange }: AnswerFieldProps) {
       <Textarea
         id={id}
         rows={10}
-        maxLength={MAX_TEXT}
+        maxLength={MAX_ANSWER_TEXT}
         aria-describedby={`${id}-length`}
         value={text}
         onChange={(event) => onChange({ text: event.target.value }, true)}
       />
       <p id={`${id}-length`} className="text-sm text-muted-foreground tabular-nums">
-        {text.length.toLocaleString('en')} of {MAX_TEXT.toLocaleString('en')} characters
+        {text.length.toLocaleString('en')} of {MAX_ANSWER_TEXT.toLocaleString('en')} characters
       </p>
     </div>
   );

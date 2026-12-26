@@ -2,17 +2,8 @@ import { isValid, parseISO } from 'date-fns';
 import * as z from 'zod';
 
 // Mirrors InvitationCreate and EventReview in backend/src/voice_interviews/schemas.py.
-export const MAX_QUESTIONS = 10;
 /** Our own rule. The backend allows 60 days. */
 export const MAX_WINDOW_HOURS = 24;
-
-const question = z.object({
-  text: z.string().trim().min(1, 'Write the question.').max(1000, 'Use at most 1,000 characters.'),
-  // The backend refuses a question without a skill of the job.
-  skill: z.string().min(1, 'Choose a skill.'),
-  asked_by: z.enum(['hr', 'domain', 'manager']),
-  is_practical: z.boolean(),
-});
 
 /** The browser gives an empty text for a date that is not finished or does not exist, such as 31 February. */
 function getTimeProblem(value: string): string | null {
@@ -28,9 +19,7 @@ export const inviteSchema = z
     starts_at: z.string(),
     ends_at: z.string(),
     minutes: z.string(),
-    recording_mode: z.enum(['off', 'audio', 'video']),
     isProctored: z.boolean(),
-    questions: z.array(question).max(MAX_QUESTIONS),
   })
   .superRefine(({ hasTimes, starts_at, ends_at }, context) => {
     if (!hasTimes) return;

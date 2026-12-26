@@ -12,10 +12,11 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { RETURN_NOTICE_MS } from '@/lib/hooks/useScreenLock';
+import { stepWords, type StepKind } from '@/lib/roundKind';
 
 type LeaveWarningProps = {
   isOpen: boolean;
-  kind: 'test' | 'interview';
+  kind: StepKind;
   /** Where they were typing. */
   returnFocusTo: RefObject<HTMLElement | null>;
   onClose: () => void;
@@ -35,11 +36,11 @@ export function LeaveWarning({ isOpen, kind, returnFocusTo, onClose }: LeaveWarn
         >
           <TriangleAlertIcon aria-hidden className="size-16" />
           <AlertDialogTitle className="text-2xl leading-snug font-extrabold">
-            Warning: you left the {kind}
+            Warning: you left the {stepWords[kind]}
           </AlertDialogTitle>
           <AlertDialogDescription className="text-lg text-destructive-foreground">
-            This is your only warning. If you open another tab or window again, the {kind} is submitted and you cannot
-            come back.
+            This is your only warning. If you open another tab or window again, the {stepWords[kind]} is submitted and
+            you cannot come back.
           </AlertDialogDescription>
           <UnderstandButton onClick={onClose} />
         </AlertDialogContent>

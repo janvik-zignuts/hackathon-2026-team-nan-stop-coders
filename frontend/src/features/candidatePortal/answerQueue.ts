@@ -1,10 +1,7 @@
 import { ApiError } from '@/lib/api/errors';
 
-import type { AnswerValue } from './types';
-
 export type SaveState = 'saving' | 'saved' | 'failed';
 
-const TYPING_MS = 800;
 const RETRY_MS = 4000;
 
 /** Trying again can help: the network, the server or too many requests, not an answer the server refuses. */
@@ -12,24 +9,25 @@ const canRetry = (error: unknown) =>
   !(error instanceof ApiError) || error.status === 0 || error.status === 429 || error.status >= 500;
 
 /**
- * Saves each answer shortly after the last key press. One request at a time for each question, so that an older
+ * Saves each answer, or other work, shortly after the last key press. One request at a time for each question, so that an older
  * text never lands after a newer one. A failed save is tried again until it works.
  */
-export class AnswerQueue {
-  private waiting = new Map<string, AnswerValue>();
+export class AnswerQueue<V extends object> {
+  private waiting = new Map<string, V>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private running = new Map<string, Promise<void>>();
 
   constructor(
-    private readonly send: (questionId: string, value: AnswerValue) => Promise<unknown>,
+    private readonly send: (id: string, value: V) => Promise<unknown>,
     private readonly onChange: (state: SaveState) => void,
+    private readonly typingMs = 800,
   ) {}
 
   /** `isTyping`: wait for a pause. A choice is saved at once. */
-  put(questionId: string, value: AnswerValue, isTyping: boolean) {
+  put(questionId: string, value: V, isTyping: boolean) {
     this.waiting.set(questionId, value);
     this.onChange('saving');
-    this.schedule(questionId, isTyping ? TYPING_MS : 0);
+    this.schedule(questionId, isTyping ? this.typingMs : 0);
   }
 
   /** Saves everything now. Throws when an answer could not be saved. */

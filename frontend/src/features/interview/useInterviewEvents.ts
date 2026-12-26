@@ -4,7 +4,14 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { notify } from '@/lib/notify';
 
 import { useChatDelivery } from './room/useChatDelivery';
-import { readAgentEvent, ROOM_TOPIC, writePageEvent, type PageEvent, type RoomQuestion } from './roomEvents';
+import {
+  readAgentEvent,
+  ROOM_TOPIC,
+  writePageEvent,
+  type DiscussionState,
+  type PageEvent,
+  type RoomQuestion,
+} from './roomEvents';
 import type { RoomTime } from './types';
 import type { Chat } from './useChat';
 
@@ -38,6 +45,11 @@ export function useInterviewEvents(options: InterviewEventsOptions) {
   const [recording, setRecording] = useState<string | null>(null);
   const [hasEnded, setHasEnded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [discussion, setDiscussion] = useState<DiscussionState | null>(null);
+  /** The ID of who asked the candidate to speak. */
+  const [invitedBy, setInvitedBy] = useState<string | null>(null);
+  const [muteReminder, setMuteReminder] = useState<'muted' | 'no_microphone' | null>(null);
+  const [afterDiscussion, setAfterDiscussion] = useState<'interview' | 'end' | null>(null);
   const newest = useRef({ sid: '', seq: 0 });
   const hasState = useRef(false);
   const typingSentAt = useRef(0);
@@ -56,9 +68,15 @@ export function useInterviewEvents(options: InterviewEventsOptions) {
     setQuestion(next);
   };
 
-  const sync = (left: { time_left_s: number; is_paused: boolean; pause_left_s: number }) => {
+  const sync = (left: {
+    time_left_s: number;
+    is_paused: boolean;
+    pause_left_s: number;
+    discussion_time_left_s?: number;
+  }) => {
     setTime({
       leftS: left.time_left_s,
+      discussionLeftS: left.discussion_time_left_s ?? null,
       isPaused: left.is_paused,
       pauseLeftS: left.pause_left_s,
       syncedAt: Date.now(),
@@ -71,7 +89,14 @@ export function useInterviewEvents(options: InterviewEventsOptions) {
     setTime((earlier) => {
       if (!earlier) return earlier;
       const passed = earlier.isPaused ? 0 : (Date.now() - earlier.syncedAt) / 1000;
-      return { leftS: earlier.leftS - passed, isPaused, pauseLeftS, syncedAt: Date.now() };
+      const { leftS, discussionLeftS } = earlier;
+      return {
+        leftS: leftS - passed,
+        discussionLeftS: discussionLeftS === null ? null : discussionLeftS - passed,
+        isPaused,
+        pauseLeftS,
+        syncedAt: Date.now(),
+      };
     });
   };
 
@@ -148,6 +173,24 @@ export function useInterviewEvents(options: InterviewEventsOptions) {
           if (event.payload.message_id) delivery.settle(event.payload.message_id, 'failed');
         }
         break;
+      case 'discussion.state_changed':
+        setDiscussion(event.payload);
+        break;
+      case 'discussion.speaker_changed':
+        // Someone else goes on, so the question to the candidate is over.
+        setInvitedBy((earlier) => (earlier === event.payload.speaker_id ? earlier : null));
+        break;
+      case 'discussion.candidate_invited':
+        setInvitedBy(event.payload.speaker_id);
+        break;
+      case 'discussion.mute_reminder':
+        setMuteReminder(event.payload.reason === 'no_microphone' ? 'no_microphone' : 'muted');
+        break;
+      case 'discussion.completed':
+        setInvitedBy(null);
+        setMuteReminder(null);
+        setAfterDiscussion(event.payload.next === 'interview' ? 'interview' : 'end');
+        break;
     }
   });
   useEffect(() => {
@@ -198,9 +241,19 @@ export function useInterviewEvents(options: InterviewEventsOptions) {
     recording,
     hasEnded,
     errorMessage,
+    discussion,
+    invitedBy,
+    clearInvite: () => setInvitedBy(null),
+    muteReminder,
+    clearMuteReminder: () => setMuteReminder(null),
+    afterDiscussion,
     clearError: () => setErrorMessage(null),
     tell,
     /** The page changes when the interviewers answer, not now. */
+    askToPause: () => {
+      setIsPauseBusy(true);
+      tell({ type: 'candidate.pause_requested', payload: {} });
+    },
     askToResume: () => {
       setIsPauseBusy(true);
       tell({ type: 'candidate.resume_requested', payload: {} });

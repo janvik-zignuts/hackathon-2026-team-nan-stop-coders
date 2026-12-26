@@ -20,14 +20,19 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import type { ApiError } from '@/lib/api/errors';
 
+import { useFullScreen } from '@/lib/hooks/useScreenLock';
+
 import { formatDuration, formatMoment } from '../format';
 import { isReloadRefusal } from '../refusals';
-import type { InterviewInfo } from '../types';
+import type { InterviewInfo, StepPosition } from '../types';
 import { useClock } from '../useClock';
 import { useFocusOnMount } from '../useFocusOnMount';
+import { DiscussionLobby } from './discussionLobby';
 import { InterviewersAtTable } from './interviewArt';
-import { LobbyBand } from './lobbyBand';
 import { LobbyList } from './lobbyList';
+import { StartDialog } from './startDialog';
+import { StepFooter } from './stepFooter';
+import { StepHero } from './stepHero';
 
 const DAY_S = 24 * 60 * 60;
 const ASK_EVERY_MS = 5000;
@@ -45,6 +50,7 @@ const TIPS = [
 
 type WaitingStepProps = {
   info: InterviewInfo;
+  position: StepPosition;
   /** Difference between the clock of the server and of this computer. */
   clockOffsetMs: number;
   isJoining: boolean;
@@ -53,6 +59,8 @@ type WaitingStepProps = {
   /** The browser did not open full screen, so the interview did not start. */
   isFullScreenRefused: boolean;
   onEnter: () => void;
+  /** Goes back to the step before. */
+  onTestAgain: () => void;
   onTimeReached: () => void;
 };
 
@@ -105,7 +113,7 @@ function useCoolDown(refusal: ApiError | null): boolean {
 }
 
 export function WaitingStep(props: WaitingStepProps) {
-  const { info, clockOffsetMs, isJoining, refusal, isFullScreenRefused, onEnter, onTimeReached } = props;
+  const { info, position, clockOffsetMs, isJoining, refusal, isFullScreenRefused, onEnter, onTimeReached } = props;
   const now = useClock(clockOffsetMs);
   const isCoolingDown = useCoolDown(refusal);
   const headingRef = useFocusOnMount<HTMLHeadingElement>();
@@ -114,6 +122,8 @@ export function WaitingStep(props: WaitingStepProps) {
   const { title, text } = getText(stage, info);
   const canEnter = stage === 'open' || stage === 'running';
   const isBlocked = isJoining || isCoolingDown;
+  const [isAsking, setIsAsking] = useState(false);
+  const hasFullScreen = useFullScreen() !== null;
 
   // The server decides when it opens and when it is over. The clock only says when to ask.
   const shouldAsk = stage === 'opening' || stage === 'over';
@@ -130,70 +140,54 @@ export function WaitingStep(props: WaitingStepProps) {
     ? 'Try again'
     : stage === 'running'
       ? 'Go back to the interview'
-      : 'Enter the interview room';
+      : info.discussion
+        ? 'Join the discussion'
+        : 'Enter the interview room';
+
+  const { discussion } = info;
+  // Those who come back, or try again, know it already.
+  const needsDialog = hasFullScreen && stage === 'open' && !shownRefusal && !isFullScreenRefused;
+  const countdown = !canEnter && stage !== 'over' && leftS > 0 && leftS < DAY_S && (
+    <p className="flex min-h-12 items-center gap-2 rounded-full bg-sun px-6 text-lg font-extrabold text-sun-foreground tabular-nums">
+      <ClockIcon aria-hidden className="size-5 shrink-0" />
+      <span role="timer" aria-live="off">
+        Starts in {formatDuration(leftS)}
+      </span>
+    </p>
+  );
+  const problem = shownRefusal
+    ? shownRefusal.status === 429
+      ? 'Too many tries from your network. Please wait a few minutes, then try again.'
+      : shownRefusal.message
+    : canEnter && isFullScreenRefused
+      ? 'Your browser refused full screen. Allow it for this page, then enter again.'
+      : null;
 
   return (
-    <div className="flex flex-col gap-8 duration-500 fade-in-0 slide-in-from-bottom-2 motion-safe:animate-in">
-      <LobbyBand className="grid grid-cols-[minmax(0,1fr)] items-center gap-5 px-6 pt-7 panel:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] panel:gap-8 panel:px-10 panel:pt-9">
-        <div className="flex min-w-0 flex-col items-start gap-4 panel:pb-9">
-          {/* Announces a new stage. The countdown stays outside, or it would be read every second. */}
-          <div role="status" className="space-y-2">
-            <h1 ref={headingRef} tabIndex={-1} className="outline-none">
-              {title}
-            </h1>
-            <p className="text-lg">{text}</p>
-          </div>
-          {!canEnter && stage !== 'over' && leftS > 0 && leftS < DAY_S && (
-            <p className="flex min-h-12 items-center gap-2 rounded-full bg-sun px-6 text-lg font-extrabold text-sun-foreground tabular-nums">
-              <ClockIcon aria-hidden className="size-5 shrink-0" />
-              <span role="timer" aria-live="off">
-                Starts in {formatDuration(leftS)}
-              </span>
-            </p>
-          )}
-          {shownRefusal && (
-            <Alert variant="destructive">
-              <CircleAlertIcon aria-hidden />
-              <AlertDescription>
-                {shownRefusal.status === 429
-                  ? 'Too many tries from your network. Please wait a few minutes, then try again.'
-                  : shownRefusal.message}
-              </AlertDescription>
-            </Alert>
-          )}
-          {canEnter && isFullScreenRefused && (
-            <Alert variant="destructive">
-              <CircleAlertIcon aria-hidden />
-              <AlertDescription>
-                Your browser refused full screen. Allow it for this page, then enter again.
-              </AlertDescription>
-            </Alert>
-          )}
-          {canEnter && (
-            <Button
-              type="button"
-              variant="sun"
-              size="lg"
-              className="max-w-full whitespace-normal"
-              // Focus stays on the button when entering fails.
-              focusableWhenDisabled
-              disabled={isBlocked}
-              aria-busy={isJoining}
-              onClick={() => {
-                if (!isBlocked) onEnter();
-              }}
-            >
-              {isJoining ? (
-                <LoaderCircleIcon aria-hidden className="animate-spin motion-reduce:animate-none" />
-              ) : (
-                <ArrowRightIcon aria-hidden />
-              )}
-              {isJoining ? 'Opening the room…' : enterLabel}
-            </Button>
-          )}
-        </div>
-        <InterviewersAtTable className="mx-auto max-w-115 self-end" />
-      </LobbyBand>
+    <div className="flex flex-1 flex-col gap-8 duration-500 fade-in-0 slide-in-from-bottom-2 motion-safe:animate-in">
+      {discussion && (
+        <p className="-mb-4 font-bold panel:hidden">
+          Step {position.number} of {position.total} · {position.name}
+        </p>
+      )}
+      {discussion ? (
+        <DiscussionLobby discussion={discussion} minutes={info.minutes} headingRef={headingRef}>
+          <p role="status">
+            <strong>{title}.</strong> {text}
+          </p>
+          {countdown}
+        </DiscussionLobby>
+      ) : (
+        <StepHero
+          position={position}
+          isLive
+          title={title}
+          text={text}
+          picture={<InterviewersAtTable className="mx-auto max-w-115 self-end" />}
+        >
+          {countdown}
+        </StepHero>
+      )}
       <SplitLayout className="panel:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] panel:gap-8">
         <section className="flex min-w-0 flex-col gap-4">
           <h2>Good to know</h2>
@@ -212,6 +206,59 @@ export function WaitingStep(props: WaitingStepProps) {
           <LobbyList items={TIPS} />
         </Panel>
       </SplitLayout>
+      <StepFooter
+        label="Final step"
+        title={canEnter ? 'You can go in' : 'Almost there'}
+        text={
+          stage === 'running'
+            ? 'You go on where you stopped.'
+            : stage === 'over'
+              ? 'The time for this interview is over.'
+              : 'The time starts when the first interviewer speaks.'
+        }
+        onBack={stage === 'over' ? undefined : props.onTestAgain}
+        isBackDisabled={isJoining}
+        notice={
+          problem && (
+            <Alert variant="destructive">
+              <CircleAlertIcon aria-hidden />
+              <AlertDescription>{problem}</AlertDescription>
+            </Alert>
+          )
+        }
+      >
+        {canEnter && (
+          <Button
+            type="button"
+            size="lg"
+            className="max-w-full whitespace-normal"
+            // Focus stays on the button when entering fails.
+            focusableWhenDisabled
+            disabled={isBlocked}
+            aria-busy={isJoining}
+            onClick={() => {
+              if (isBlocked) return;
+              if (needsDialog) setIsAsking(true);
+              else onEnter();
+            }}
+          >
+            {isJoining ? 'Opening the room…' : enterLabel}
+            {isJoining ? (
+              <LoaderCircleIcon aria-hidden className="animate-spin motion-reduce:animate-none" />
+            ) : (
+              <ArrowRightIcon aria-hidden />
+            )}
+          </Button>
+        )}
+      </StepFooter>
+      <StartDialog
+        isOpen={isAsking && canEnter}
+        onOpenChange={setIsAsking}
+        onStart={() => {
+          setIsAsking(false);
+          onEnter();
+        }}
+      />
     </div>
   );
 }

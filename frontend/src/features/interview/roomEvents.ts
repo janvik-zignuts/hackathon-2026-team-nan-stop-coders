@@ -11,7 +11,20 @@ const question = z.object({
   text: z.string(),
   is_practical: z.boolean(),
 });
-const time = { time_left_s: z.number(), is_paused: z.boolean(), pause_left_s: z.number() };
+const time = {
+  time_left_s: z.number(),
+  is_paused: z.boolean(),
+  pause_left_s: z.number(),
+  /** Only during a group discussion. `time_left_s` is for the whole call. */
+  discussion_time_left_s: z.number().optional(),
+};
+const discussion = z.object({
+  phase: z.string(),
+  topic: z.string(),
+  candidate_stance: z.enum(['free', 'assigned_for', 'assigned_against']).catch('free'),
+  has_interview_next: z.boolean(),
+  participants: z.array(z.object({ participant_id: z.string(), display_name: z.string(), is_moderator: z.boolean() })),
+});
 
 const envelope = <T extends string, P extends z.ZodType>(type: T, payload: P) =>
   z.object({ v: z.literal(1), id: z.string(), type: z.literal(type), at: z.string(), seq: z.number(), payload });
@@ -41,10 +54,16 @@ const agentEvent = z.discriminatedUnion('type', [
   envelope('interview.completed', z.object({ reason: z.string() })),
   envelope('interview.error', z.object({ message: z.string() })),
   envelope('interview.warning', z.object({ code: z.string(), message_id: z.string().optional() })),
+  envelope('discussion.state_changed', discussion),
+  envelope('discussion.speaker_changed', z.object({ speaker_id: z.string() })),
+  envelope('discussion.candidate_invited', z.object({ speaker_id: z.string() })),
+  envelope('discussion.mute_reminder', z.object({ reason: z.string() })),
+  envelope('discussion.completed', z.object({ next: z.string() })),
 ]);
 
 export type AgentEvent = z.infer<typeof agentEvent>;
 export type RoomQuestion = z.infer<typeof question>;
+export type DiscussionState = z.infer<typeof discussion>;
 
 export function readAgentEvent(data: Uint8Array): AgentEvent | undefined {
   try {
@@ -60,8 +79,11 @@ export type PageEvent =
   | { type: 'candidate.chat_message'; payload: { text: string; is_code: boolean; question_id: string | null } }
   | { type: 'candidate.typing_changed'; payload: { is_typing: boolean } }
   | { type: 'candidate.visibility_changed'; payload: { is_visible: boolean } }
+  | { type: 'candidate.pause_requested'; payload: Record<string, never> }
   | { type: 'candidate.resume_requested'; payload: Record<string, never> }
-  | { type: 'candidate.end_requested'; payload: Record<string, never> };
+  | { type: 'candidate.end_requested'; payload: Record<string, never> }
+  /** Heard on this page only, while the microphone is off. No sound is sent. */
+  | { type: 'candidate.speaking_while_muted'; payload: Record<string, never> };
 
 // The agent drops everything above 16 kB, and a LiveKit packet holds a little less.
 const MAX_BYTES = 14_000;

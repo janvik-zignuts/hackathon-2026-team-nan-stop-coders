@@ -1,6 +1,6 @@
 import type { InterviewerId } from '@/components/interviewer';
 
-import type { InterviewerRole } from './types';
+import type { DiscussionStance, InterviewerRole } from './types';
 
 export const ROLE_LABELS: Record<InterviewerRole, string> = {
   hr: 'HR interviewer',
@@ -8,6 +8,12 @@ export const ROLE_LABELS: Record<InterviewerRole, string> = {
   manager: 'Management',
   technical: 'Technical interviewer',
   culture: 'Culture interviewer',
+};
+
+/** The side that the candidate takes in a group discussion. */
+export const STANCE_LABELS: Record<Exclude<DiscussionStance, 'free'>, string> = {
+  assigned_for: 'You speak for this topic',
+  assigned_against: 'You speak against this topic',
 };
 
 /** The drawing of each interviewer. There are three, so two roles share one. */

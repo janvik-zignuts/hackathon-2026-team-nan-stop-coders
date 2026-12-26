@@ -1,7 +1,15 @@
 import { api } from '@/lib/api/client';
 import { urls } from '@/lib/api/urls';
 
-import type { BrowserEvent, ConsentInput, InterviewInfo, InvitationKey, JoinDetails, SessionState } from '../types';
+import type {
+  BrowserEvent,
+  ConsentInput,
+  InterviewInfo,
+  InvitationKey,
+  JoinDetails,
+  ScanCheck,
+  SessionState,
+} from '../types';
 
 type Options = { signal?: AbortSignal };
 
@@ -12,6 +20,8 @@ export const interviewService = {
   getInfo: (options?: Options) => api.get<InterviewInfo>(urls.INTERVIEW.INFO, options),
   acceptConsent: (input: ConsentInput) => api.post<Record<string, never>>(urls.INTERVIEW.CONSENT, input),
   join: () => api.post<JoinDetails>(urls.INTERVIEW.SESSION),
+  /** Where the look around the room is. The server also uses it to send the interviewer. */
+  checkScan: (options?: Options) => api.post<ScanCheck>(urls.INTERVIEW.SCAN_CHECK, undefined, options),
   getSession: (options?: Options) => api.get<SessionState>(urls.INTERVIEW.SESSION, options),
   saveEvents: (events: BrowserEvent[]) => api.post<Record<string, never>>(urls.INTERVIEW.EVENTS, { events }),
   end: () => api.post<Record<string, never>>(urls.INTERVIEW.END),

@@ -17,6 +17,7 @@ import { formatDateTime } from '@/lib/formatDate';
 import { hasLeftTooOften } from '@/lib/hooks/useLeaveLimit';
 import { closeFullScreen } from '@/lib/hooks/useScreenLock';
 import { notify } from '@/lib/notify';
+import { stepLabels, stepWords, type StepKind } from '@/lib/roundKind';
 
 import { useExplainWarnings } from '../../api/hooks/useExplainWarnings';
 import { useOwnWarnings } from '../../api/hooks/useOwnWarnings';
@@ -35,7 +36,7 @@ export function FinishedStep({ attempt, company }: { attempt: Attempt; company: 
       {hasLeftTooOften(attempt.id) && (
         <Panel tone="sun">
           <p>
-            You left the {attempt.kind} more than once, so we submitted it for you. The answers that were saved count.
+            You left the {stepWords[attempt.kind]} more than once, so we submitted it for you. What was saved counts.
           </p>
         </Panel>
       )}
@@ -49,7 +50,7 @@ export function FinishedStep({ attempt, company }: { attempt: Attempt; company: 
           items.length > 0 && !isExplained ? (
             <Explain attemptId={attempt.id} items={items} />
           ) : (
-            <Done isInterview={attempt.kind === 'interview'} company={company} />
+            <Done kind={attempt.kind} company={company} />
           )
         }
       </AsyncContent>
@@ -142,18 +143,27 @@ function Explain({ attemptId, items }: { attemptId: string; items: OwnWarnings['
   );
 }
 
-function Done({ isInterview, company }: { isInterview: boolean; company: string }) {
+function Done({ kind, company }: { kind: StepKind; company: string }) {
   const next = [
-    { title: 'Your answers are scored', text: 'Every score comes with a reason.' },
+    {
+      title: kind === 'work_task' ? 'Your work is scored' : 'Your answers are scored',
+      text: 'Every score comes with a reason.',
+    },
     { title: 'A person reads your report', text: `The hiring team at ${company} decides, not the AI.` },
-    { title: 'You hear from them', text: 'They write to the email on your application.' },
+    {
+      title: 'You hear from them',
+      text: 'They write to the email on your application, also when another round opens.',
+    },
   ];
   return (
     <>
       <div className="flex flex-col gap-2">
-        <p>{isInterview ? 'Interview finished' : 'Test finished'}</p>
+        <p>{stepLabels[kind]} finished</p>
         <h1>Well done. That is everything</h1>
-        <p className="text-lg">Your answers are saved and sent to {company}. You can close this page.</p>
+        <p className="text-lg">
+          {kind === 'work_task' ? 'Your work is' : 'Your answers are'} saved and sent to {company}. You can close this
+          page.
+        </p>
       </div>
       <Panel aria-labelledby="next-title">
         <h2 id="next-title">What happens next</h2>

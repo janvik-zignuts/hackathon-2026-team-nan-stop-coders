@@ -45,7 +45,8 @@ export function RoomPause({ pause, time, isRecording, resumeRef }: RoomPauseProp
   );
 }
 
-function PauseTime({ time }: { time: RoomTime }) {
+/** How long the call can still stand still. */
+export function PauseTime({ time }: { time: RoomTime }) {
   const now = useClock();
   const leftS = time.pauseLeftS - Math.max(0, now - time.syncedAt) / 1000;
   return (

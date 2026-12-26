@@ -16,9 +16,9 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { LeaveWarning } from '@/components/leaveWarning';
 import { Button } from '@/components/ui/button';
 import { openFullScreen, RETURN_NOTICE_MS, type LockReason } from '@/lib/hooks/useScreenLock';
+import { stepWords, type StepKind } from '@/lib/roundKind';
 import { cn } from '@/lib/utils';
 
-type StepKind = 'test' | 'interview';
 type ScreenCoverProps = {
   reason: LockReason | null;
   kind: StepKind;
@@ -144,7 +144,7 @@ function HandInCard({ kind, isFailed, onRetry }: { kind: StepKind; isFailed: boo
         className={cn(!isFailed && 'animate-spin motion-reduce:animate-none')}
       />
       <div className="space-y-2">
-        <h2>You left the {kind} more than once</h2>
+        <h2>You left the {stepWords[kind]} more than once</h2>
         <p>
           {isFailed
             ? 'We could not submit your answers. Check your connection and try again.'
@@ -176,22 +176,24 @@ function ReturnedCard({ kind }: { kind: StepKind }) {
       className={CARD_CLASSNAME}
     >
       <CardIcon icon={TriangleAlertIcon} countdownMs={RETURN_NOTICE_MS} />
-      <h2 id={`${id}-title`}>You left the {kind}</h2>
+      <h2 id={`${id}-title`}>You left the {stepWords[kind]}</h2>
       {/* Short, because there are only three seconds to read it. */}
-      <p id={`${id}-text`}>We noticed it. Please stay on this page. If you leave again, the {kind} may be submitted.</p>
+      <p id={`${id}-text`}>
+        We noticed it. Please stay on this page. If you leave again, the {stepWords[kind]} may be submitted.
+      </p>
     </div>
   );
 }
 
 const getFacts = (kind: StepKind): { icon: LucideIcon; text: string }[] => [
-  { icon: EyeOffIcon, text: `The ${kind} is hidden until you are back.` },
+  { icon: EyeOffIcon, text: `The ${stepWords[kind]} is hidden until you are back.` },
   // An interview can pause, or go on after its time.
-  kind === 'test'
+  kind === 'test' || kind === 'work_task'
     ? { icon: ClockIcon, text: 'The clock keeps running, and leaving is noted.' }
     : { icon: NotebookPenIcon, text: 'The hiring team sees a note when you leave.' },
   {
     icon: TriangleAlertIcon,
-    text: `If you open another tab or window more than once, the ${kind} is submitted.`,
+    text: `If you open another tab or window more than once, the ${stepWords[kind]} is submitted.`,
   },
 ];
 
@@ -216,11 +218,11 @@ function CoverCard({ reason, kind }: { reason: Exclude<LockReason, 'returned'>; 
     >
       <CardIcon icon={isFullScreen ? MaximizeIcon : AppWindowIcon} />
       <div className="space-y-2">
-        <h2 id={`${id}-title`}>{isFullScreen ? 'You left full screen' : `Come back to the ${kind}`}</h2>
+        <h2 id={`${id}-title`}>{isFullScreen ? 'You left full screen' : `Come back to the ${stepWords[kind]}`}</h2>
         <p id={`${id}-text`}>
           {isFullScreen
-            ? `The ${kind} runs in full screen only.`
-            : `You are in another window. Click here to go on with the ${kind}.`}
+            ? `The ${stepWords[kind]} runs in full screen only.`
+            : `You are in another window. Click here to go on with the ${stepWords[kind]}.`}
         </p>
       </div>
       <ul id={`${id}-facts`} className="flex w-full flex-col gap-3 rounded-lg bg-muted p-4 text-left">
@@ -249,7 +251,7 @@ function CoverCard({ reason, kind }: { reason: Exclude<LockReason, 'returned'>; 
       ) : (
         // Any click in the window brings it back. The button shows where.
         <Button type="button" size="lg" className="w-full" onClick={() => window.focus()}>
-          Back to the {kind}
+          Back to the {stepWords[kind]}
         </Button>
       )}
     </div>

@@ -1,11 +1,9 @@
 import { useMutation } from '@tanstack/react-query';
 
-import type { CodeLanguage } from '../../types';
+import type { RunInput } from '../../types';
 import { attemptService } from '../attemptService';
 
 const POLL_MS = 1000;
-
-type RunInput = { language: CodeLanguage; code: string; custom_input?: string };
 
 /** Starts the run and waits for its result. The server ends every run after a few minutes. */
 async function runAndWait(id: string, input: RunInput) {

@@ -62,7 +62,7 @@ export function DashboardView({
   }
 
   const { open_jobs, open_campaigns, draft_campaigns, candidates, on_hold, stages, actions, credits_left } = summary;
-  const largest = Math.max(1, ...STAGES.map((stage) => stages[stage]));
+  const largest = Math.max(1, ...STAGES.map((stage) => stages[stage] ?? 0));
 
   return (
     <>
@@ -161,7 +161,7 @@ export function DashboardView({
                   className="grow justify-between panel:[&>li]:grid-cols-[7.5rem_minmax(0,1fr)_2rem]"
                   items={STAGES.map((stage) => {
                     const { label } = stageDisplay[stage];
-                    const count = stages[stage];
+                    const count = stages[stage] ?? 0;
                     return {
                       key: stage,
                       label,

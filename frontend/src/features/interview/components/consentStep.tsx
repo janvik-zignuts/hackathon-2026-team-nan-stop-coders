@@ -1,13 +1,14 @@
 'use client';
 
 import {
-  CaptionsIcon,
+  AppWindowIcon,
+  ArrowRightIcon,
+  CameraIcon,
   CircleAlertIcon,
-  CodeXmlIcon,
-  MessageCircleIcon,
-  ShieldCheckIcon,
-  SmileIcon,
-  UsersIcon,
+  MaximizeIcon,
+  RotateCcwIcon,
+  SmartphoneIcon,
+  UserIcon,
 } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 
@@ -20,28 +21,17 @@ import { ApiError } from '@/lib/api/errors';
 
 import { useAcceptConsent } from '../api/hooks/useAcceptConsent';
 import { requiresCamera } from '../cameraNeeds';
-import { ROLE_LABELS } from '../format';
-import type { InterviewInfo, Notice, RecordingMode } from '../types';
-import { useFocusOnMount } from '../useFocusOnMount';
-import { InterviewerFace } from './interviewArt';
+import type { InterviewInfo, Notice, RecordingMode, StepPosition } from '../types';
 import { LobbyList, type LobbyListItem } from './lobbyList';
+import { StepFooter } from './stepFooter';
+import { HeroAccent, StepHero } from './stepHero';
 
-const getRules = (company: string): LobbyListItem[] => [
-  { icon: SmileIcon, text: 'The AI interviewers take turns. Only one speaks at a time.' },
-  {
-    icon: MessageCircleIcon,
-    text: 'Answer out loud, as you would in a normal call. They can ask a follow-up, so the number of questions is not fixed.',
-  },
-  { icon: CaptionsIcon, text: 'Want to read along? Turn on captions at any time.' },
-  { icon: CodeXmlIcon, text: 'For code or longer text, use the chat, or share your screen.' },
-  {
-    icon: ShieldCheckIcon,
-    text: 'You can mute yourself at any time. If you leave the page, the interview pauses and the hiring team sees a note.',
-  },
-  {
-    icon: UsersIcon,
-    text: `Please answer in English. Your accent and how you sound are not scored. A person at ${company} makes the decision.`,
-  },
+const getRules = (hasCamera: boolean): LobbyListItem[] => [
+  { icon: UserIcon, text: 'Be alone in a quiet room.' },
+  ...(hasCamera ? [{ icon: CameraIcon, text: 'Keep your camera on and your face in the picture.' }] : []),
+  { icon: SmartphoneIcon, text: 'Put your phone away, on silent.' },
+  { icon: MaximizeIcon, text: 'Stay in full screen. If you leave it, the interview is hidden until you are back.' },
+  { icon: RotateCcwIcon, text: 'If your connection drops, open this page again. You go on where you stopped.' },
 ];
 
 const AGREEMENTS: Record<RecordingMode, string> = {
@@ -54,12 +44,19 @@ const AGREEMENTS: Record<RecordingMode, string> = {
 const isNoticeChanged = (error: Error | null) =>
   error instanceof ApiError && error.status === 409 && (!error.reason || error.reason === 'consent_changed');
 
-export function ConsentStep({ info }: { info: InterviewInfo }) {
+type ConsentStepProps = {
+  info: InterviewInfo;
+  position: StepPosition;
+  hasCamera: boolean;
+  onBack: () => void;
+};
+
+/** The rules, what is saved, and the candidate's agreement to it. */
+export function ConsentStep({ info, position, hasCamera, onBack }: ConsentStepProps) {
   const accept = useAcceptConsent();
   const [isAgreed, setIsAgreed] = useState(false);
   // Empty until they choose, so that nobody agrees by accident.
   const [checksAnswer, setChecksAnswer] = useState<'yes' | 'no' | null>(null);
-  const headingRef = useFocusOnMount<HTMLHeadingElement>();
   const checkboxRef = useRef<HTMLInputElement>(null);
   const id = useId();
   const { consent } = info;
@@ -68,6 +65,9 @@ export function ConsentStep({ info }: { info: InterviewInfo }) {
   const checksNotice = consent.proctoring_notice ?? null;
   const isRefusalBlocked = checksNotice !== null && checksAnswer === 'no' && requiresCamera(info);
   const canSave = isAgreed && (checksNotice === null || checksAnswer !== null) && !isRefusalBlocked;
+
+  // A no to the checks leaves the camera on only for a video recording.
+  const isPhotoNext = hasCamera && (checksAnswer !== 'no' || info.recording_mode === 'video');
 
   const save = () => {
     // The button keeps its focus while it is disabled, so a second press can still arrive here.
@@ -92,20 +92,33 @@ export function ConsentStep({ info }: { info: InterviewInfo }) {
   };
 
   return (
-    <SplitLayout className="duration-500 fade-in-0 slide-in-from-bottom-2 motion-safe:animate-in panel:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] panel:gap-8">
-      <div className="flex min-w-0 flex-col gap-6">
-        <div className="space-y-2">
-          <h1 ref={headingRef} tabIndex={-1} className="wrap-anywhere outline-none">
-            Hello {info.first_name}, read how it works
-          </h1>
-          <p className="text-lg">
-            It takes about {info.minutes} minutes. Sit somewhere quiet
-            {(info.recording_mode === 'video' || checksNotice) && ' with good light'}, on a computer.
+    <div className="flex flex-1 flex-col gap-8 duration-500 fade-in-0 slide-in-from-bottom-2 motion-safe:animate-in">
+      <StepHero
+        position={position}
+        title={
+          <>
+            A few <HeroAccent>rules</HeroAccent> that keep things fair
+          </>
+        }
+        text="Read what we expect and what we save. Then tell us if you agree."
+      />
+      <SplitLayout className="panel:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] panel:gap-8">
+        <div className="flex min-w-0 flex-col gap-4">
+          <h2>During the interview</h2>
+          <LobbyList items={getRules(hasCamera)} />
+        </div>
+        <Panel as="aside" tone="sun">
+          <span className="grid size-11 place-items-center rounded-full bg-background">
+            <AppWindowIcon aria-hidden className="size-5.5" />
+          </span>
+          <h2>You get one warning</h2>
+          <p>
+            Do not open another tab or window. The second time, the interview ends and you cannot come back. Sharing
+            your screen is fine.
           </p>
-        </div>
-        <div className="text-lg">
-          <LobbyList items={getRules(info.company)} />
-        </div>
+        </Panel>
+      </SplitLayout>
+      <div className="flex max-w-3xl min-w-0 flex-col gap-6">
         {notices.length > 1 && (
           <p className="font-bold">There are {notices.length} notices. Please read each one before you agree.</p>
         )}
@@ -163,43 +176,37 @@ export function ConsentStep({ info }: { info: InterviewInfo }) {
             )}
           </>
         )}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <Button
-            type="button"
-            size="lg"
-            focusableWhenDisabled
-            disabled={!canSave || accept.isPending}
-            aria-busy={accept.isPending}
-            aria-describedby={canSave || isRefusalBlocked ? undefined : `${id}-hint`}
-            onClick={save}
-          >
-            {accept.isPending ? 'Saving…' : 'Agree and continue'}
-          </Button>
-          {!canSave && !isRefusalBlocked && (
+      </div>
+      <StepFooter
+        title={isPhotoNext ? 'Photo' : 'Devices'}
+        text={isPhotoNext ? 'See how you look on camera.' : 'Check your internet and microphone.'}
+        onBack={onBack}
+        isBackDisabled={accept.isPending}
+        notice={
+          !canSave &&
+          !isRefusalBlocked && (
             <p id={`${id}-hint`} className="text-muted-foreground">
               {checksNotice
                 ? 'Tick the box and answer the question about camera checks to continue.'
                 : 'Tick the box to continue.'}
             </p>
-          )}
-        </div>
-      </div>
-      <Panel as="aside">
-        <h2>Who you will meet</h2>
-        <ul className="flex flex-col gap-3.5">
-          {info.interviewers.map(({ name, role }) => (
-            <li key={name} className="flex items-center gap-3">
-              <InterviewerFace role={role} />
-              <span className="min-w-0">
-                <span className="block font-bold">{name}</span>
-                <span className="text-muted-foreground">{ROLE_LABELS[role]}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
-        <p>They are AI, not people.</p>
-      </Panel>
-    </SplitLayout>
+          )
+        }
+      >
+        <Button
+          type="button"
+          size="lg"
+          focusableWhenDisabled
+          disabled={!canSave || accept.isPending}
+          aria-busy={accept.isPending}
+          aria-describedby={canSave || isRefusalBlocked ? undefined : `${id}-hint`}
+          onClick={save}
+        >
+          {accept.isPending ? 'Saving…' : 'Agree and continue'}
+          {!accept.isPending && <ArrowRightIcon aria-hidden />}
+        </Button>
+      </StepFooter>
+    </div>
   );
 }
 

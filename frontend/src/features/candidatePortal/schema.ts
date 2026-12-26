@@ -2,8 +2,16 @@
 import * as z from 'zod';
 
 import { emailField } from '@/lib/forms/emailField';
+import {
+  MAX_FILE_LENGTH,
+  MAX_PATH_LENGTH,
+  MAX_PROJECT_FILES,
+  MAX_PROJECT_LENGTH,
+  pathProblem,
+  type ProjectFile,
+} from '@/lib/projectFiles';
 
-import { HELP_TYPES, type FormField } from './types';
+import { CODE_LANGUAGES, HELP_TYPES, type FormField } from './types';
 
 export const MAX_RESUME_BYTES = 5 * 1024 * 1024;
 export const RESUME_NAME = /\.(pdf|docx)$/i;
@@ -72,3 +80,47 @@ export const explanationsSchema = z.object({
   items: z.array(z.object({ warningId: z.string(), text: z.string().trim().max(300, 'Use 300 characters or fewer.') })),
 });
 export type ExplanationsInput = z.infer<typeof explanationsSchema>;
+
+// The limits of a work task: work_tasks/constants.py, work_tasks/schemas.py and attempts/constants.py.
+export const MAX_ANSWER_TEXT = 10_000;
+export const MAX_CODE = 50_000;
+export const MAX_OWN_INPUT = 5000;
+export const MAX_WORK_FILE_BYTES = 10 * 1024 * 1024;
+
+const isWebAddress = (value: string) =>
+  /^https?:\/\/\S+$/i.test(value) && value.split('://')[1].split('/')[0].includes('.');
+
+export const workSchema = z.object({
+  text: z.string().max(MAX_ANSWER_TEXT, 'Use 10,000 characters or fewer.'),
+  link: z
+    .string()
+    .trim()
+    .max(2000, 'Use 2,000 characters or fewer.')
+    .refine(
+      (value) => value === '' || isWebAddress(value),
+      'Please enter a full web address that starts with https://.',
+    ),
+  language: z.enum(CODE_LANGUAGES),
+  code: z.string().max(MAX_CODE, 'Use 50,000 characters or fewer.'),
+  project_files: z
+    .array(z.object({ path: z.string().max(MAX_PATH_LENGTH), content: z.string().max(MAX_FILE_LENGTH) }))
+    .max(MAX_PROJECT_FILES, `Use ${MAX_PROJECT_FILES} files or fewer.`)
+    .refine(
+      (files) => files.reduce((sum, { content }) => sum + content.length, 0) <= MAX_PROJECT_LENGTH,
+      'The project is too large. Please make it smaller. It is not saved until then.',
+    ),
+});
+export type WorkInput = z.infer<typeof workSchema>;
+
+/** The name of a new file, which has to fit the files that are there. */
+export const newFileSchema = (files: readonly ProjectFile[], kit: string) =>
+  z.object({
+    path: z
+      .string()
+      .trim()
+      .superRefine((path, context) => {
+        const message = pathProblem(path, files, kit);
+        if (message) context.addIssue({ code: 'custom', message });
+      }),
+  });
+export type NewFileInput = z.infer<ReturnType<typeof newFileSchema>>;

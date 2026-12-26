@@ -1,7 +1,15 @@
 'use client';
 
 import { CircleAlertIcon, SendIcon, XIcon } from 'lucide-react';
-import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -9,13 +17,17 @@ import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 
 import { formatTime } from '../format';
-import type { ChatMessage, InterviewInfo, RoomChat } from '../types';
-import { RoomFace } from './roomFace';
+import type { ChatMessage, RoomChat } from '../types';
 import { RoomLog } from './roomLog';
 
 type ChatPanelProps = {
   chat: RoomChat;
-  interviewers: InterviewInfo['interviewers'];
+  /** The small picture beside a message that is not from the candidate. */
+  renderFace: (name: string) => ReactNode;
+  /** The first line, which says who reads the messages. */
+  intro: string;
+  /** Of the field. */
+  label?: string;
   /** False while it slides out. */
   isOpen: boolean;
   /** Covers the whole page, on a phone. */
@@ -25,7 +37,8 @@ type ChatPanelProps = {
   onClosed: () => void;
 };
 
-export function ChatPanel({ chat, interviewers, isOpen, isModal, onClose, onClosed }: ChatPanelProps) {
+export function ChatPanel(props: ChatPanelProps) {
+  const { chat, renderFace, intro, label = 'Message', isOpen, isModal, onClose, onClosed } = props;
   const { messages, draft: text, onDraft: setText, canSend } = chat;
   const [isTooLong, setIsTooLong] = useState(false);
   // Only what arrives while the chat is open pops in.
@@ -114,15 +127,13 @@ export function ChatPanel({ chat, interviewers, isOpen, isModal, onClose, onClos
         mustFollow={last?.sender === 'candidate'}
         className="flex min-h-0 flex-1 flex-col gap-4.5 overflow-y-auto px-5 py-4 -outline-offset-2 lg:px-6 lg:py-5"
       >
-        <li className="text-sm text-muted-foreground">
-          All interviewers see your messages. The hiring team can read them later.
-        </li>
+        <li className="text-sm text-muted-foreground">{intro}</li>
         {messages.length === 0 && <li className="text-muted-foreground">No messages yet.</li>}
         {messages.map((message) => (
           <Message
             key={message.id}
             message={message}
-            interviewers={interviewers}
+            renderFace={renderFace}
             isNew={!earlier.has(message.id)}
             onRetry={chat.onRetry}
           />
@@ -136,7 +147,7 @@ export function ChatPanel({ chat, interviewers, isOpen, isModal, onClose, onClos
         }}
       >
         <label htmlFor="chat-message" className="font-bold short:sr-only">
-          Message
+          {label}
         </label>
         <Textarea
           ref={field}
@@ -177,16 +188,16 @@ export function ChatPanel({ chat, interviewers, isOpen, isModal, onClose, onClos
 
 type MessageProps = {
   message: ChatMessage;
-  interviewers: InterviewInfo['interviewers'];
+  renderFace: ChatPanelProps['renderFace'];
   isNew: boolean;
   onRetry: (id: string) => void;
 };
 
-function Message({ message, interviewers, isNew, onRetry }: MessageProps) {
+function Message({ message, renderFace, isNew, onRetry }: MessageProps) {
   const isMine = message.sender === 'candidate';
   return (
     <li className={cn('flex gap-2.5', isMine && 'justify-end', isNew && 'motion-safe:animate-room-pop')}>
-      {!isMine && <RoomFace name={message.name} interviewers={interviewers} />}
+      {!isMine && renderFace(message.name)}
       <div className={cn('flex max-w-full min-w-0 flex-col gap-1', isMine ? 'items-end' : 'items-start')}>
         <span className="text-sm text-muted-foreground">
           <span className="font-bold text-foreground">{isMine ? 'You' : message.name}</span>{' '}

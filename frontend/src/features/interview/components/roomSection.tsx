@@ -14,6 +14,7 @@ import { ScreenCover } from '@/components/screenCover';
 import { useLeaveLimit } from '@/lib/hooks/useLeaveLimit';
 import { closeFullScreen, useFullScreen, useScreenLock } from '@/lib/hooks/useScreenLock';
 
+import { useScanCheck } from '../api/hooks/useScanCheck';
 import { requiresCamera, usesCamera } from '../cameraNeeds';
 import { canShareScreen } from '../media/canShareScreen';
 import { useMicrophoneSilence } from '../media/useMicrophoneSilence';
@@ -22,6 +23,7 @@ import { getDeviceNotice } from '../room/deviceNotice';
 import { RoomProblem } from '../room/roomProblem';
 import { useCaptions } from '../room/useCaptions';
 import { useDeviceNotes } from '../room/useDeviceNotes';
+import { useDiscussion } from '../room/useDiscussion';
 import { useEnding } from '../room/useEnding';
 import { useInterviewer } from '../room/useInterviewer';
 import { useLasting } from '../room/useLasting';
@@ -37,12 +39,16 @@ import type {
   RoomNotice,
   RoomPhase,
   RoomTime,
+  RoomViewProps,
   SavedChatMessage,
 } from '../types';
 import { useBrowserEvents, type Note } from '../useBrowserEvents';
 import { useChat } from '../useChat';
 import { useInterviewEvents } from '../useInterviewEvents';
 import { usePageAttention } from '../usePageAttention';
+import { DiscussionNext } from './discussionNext';
+import { DiscussionView } from './discussionView';
+import { RoomScan } from './roomScan';
 import { RoomView } from './roomView';
 
 /** The interviewers normally join within seconds. After this, offer to try again. */
@@ -71,6 +77,16 @@ type RoomSectionProps = {
   onEnded: () => void;
 };
 
+const SCAN_ISSUES: Record<string, string> = {
+  scan_device_detected: 'We saw a phone or another computer. Please put it away now.',
+  scan_multiple_people: 'We saw another person. Please be alone in the room.',
+};
+
+/** What to change after the look around the room. The backend can add issues that this page does not know. */
+const getScanText = (issues: string[]) =>
+  issues.flatMap((issue) => SCAN_ISSUES[issue] ?? []).join(' ') ||
+  'We noticed something in your room. Please make sure that you are alone and that your phone is away.';
+
 /** The call. One room serves every token, so joining again loses nothing on the page. */
 export function RoomSection(props: RoomSectionProps) {
   const [room] = useState(() => new Room(ROOM_OPTIONS));
@@ -93,6 +109,11 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
   const interviewer = useInterviewer();
   const readVoiceLevel = useVoiceLevel(interviewer.voice);
   const { canPlayAudio, startAudio } = useAudioPlayback();
+
+  // One call has both parts. The attribute is gone while nobody is in the room, so the last part stays.
+  const [lastStage, setLastStage] = useState(interviewer.stage);
+  if (interviewer.stage && interviewer.stage !== lastStage) setLastStage(interviewer.stage);
+  const isDiscussion = lastStage ? lastStage === 'discussion' : Boolean(info.discussion);
 
   const screen = useScreenShare({ room, isConnected, note });
   const isSharing = screen.track !== null;
@@ -149,6 +170,10 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
   };
   const phase = getPhase();
 
+  const isTableOn = isDiscussion && phase === 'live';
+  const table = useDiscussion({ room, info, events, interviewer, microphone, isOn: isTableOn });
+  const [hasSeenNext, setHasSeenNext] = useState(false);
+
   const errorMessage = interviewer.error ?? events.errorMessage;
   const hasProblem = connection.problem !== null || Boolean(errorMessage);
   // To share a screen, people have to leave this page. In a pause there is nothing to hide.
@@ -172,7 +197,13 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
   useWakeLock(connection.hasConnected && !hasEnded);
   useLeaveWarning(isConnected && !isOver);
 
-  const isLongWait = useLasting(phase === 'waiting', LONG_WAIT_MS);
+  // The interviewer waits for the look around the room. The server decides when that is over.
+  const scan = details.scan ?? null;
+  const scanCheck = useScanCheck({ sessionId: details.session_id, scan, isOn: connection.hasConnected && !isOver });
+  const isScanOpen =
+    scan !== null && !scanCheck.data?.is_interviewer_sent && !hasMetInterviewer && !interviewer.name && !isOver;
+
+  const isLongWait = useLasting(phase === 'waiting' && !isScanOpen, LONG_WAIT_MS);
   const isLongReturn = useLasting(phase === 'interviewer_lost', LONG_RETURN_MS);
   const isSilent = useMicrophoneSilence(
     media,
@@ -213,10 +244,16 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
         !canPlayAudio && {
           id: 'sound',
           tone: 'danger',
-          text: 'Your browser blocks the sound, so you cannot hear your interviewers.',
+          text: `Your browser blocks the sound, so you cannot hear ${isDiscussion ? 'the others' : 'your interviewers'}.`,
           action: { label: 'Turn the sound on', onClick: () => void startAudio().catch(() => undefined) },
         },
-      getDeviceNotice('microphone', microphone),
+      getDeviceNotice('microphone', microphone) ??
+        (table.isUnheard && {
+          id: 'microphone',
+          tone: 'danger',
+          text: 'The others cannot hear you: your microphone is not in the call.',
+          action: { label: 'Reconnect the microphone', onClick: table.reconnect },
+        }),
       isSilent &&
         microphone.isOn && {
           id: 'silence',
@@ -231,9 +268,67 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
         text: 'This takes longer than usual. You can wait, or try to connect again.',
         action: { label: 'Try again', onClick: onRejoin, isBusy: isRejoining },
       },
+      isScanOpen &&
+        scanCheck.isError && {
+          id: 'scan',
+          tone: 'warning',
+          text: 'We cannot reach the interview right now. Stay on this page. We keep trying.',
+        },
+      phase === 'waiting' &&
+        scanCheck.data?.result?.status === 'issues_found' && {
+          id: 'scan-result',
+          tone: 'warning',
+          text: getScanText(scanCheck.data.result.issues),
+        },
       isConnected && rejoinError !== null && { id: 'rejoin', tone: 'danger', text: rejoinError },
     ];
     return notices.filter((notice) => notice !== null && notice !== false);
+  };
+
+  const isLocked = lock !== null || isStuck || hasWarning;
+  const view: RoomViewProps = {
+    info,
+    isLocked,
+    phase,
+    leadName: interviewer.name,
+    activity: interviewer.activity,
+    readVoiceLevel,
+    time: time && holdTime(time, connection.lostAt),
+    isRecording: (interviewer.recording ?? events.recording) === 'active',
+    question: events.question,
+    notices: isOver ? [] : getNotices(),
+    microphone: { isOn: microphone.isOn, isBusy: microphone.isBusy, onToggle: microphone.toggle },
+    camera: hasCamera
+      ? {
+          isOn: camera.isOn,
+          isBusy: camera.isBusy,
+          onToggle: camera.toggle,
+          isRequired: requiresCamera(info),
+          track: camera.isOn && camera.track?.kind === 'video' ? camera.track : null,
+        }
+      : undefined,
+    sharing: canShareScreen()
+      ? { isOn: isSharing, isBusy: screen.isChoosing, onToggle: screen.toggle, track: screen.track }
+      : undefined,
+    captions,
+    chat: {
+      messages: chat.messages,
+      draft,
+      onDraft: setDraft,
+      canSend: phase === 'live',
+      onSend: events.sendMessage,
+      onRetry: (id) => {
+        if (phase === 'live') events.retryMessage(id);
+      },
+      onTyping: events.setTyping,
+    },
+    pause: {
+      reason: isPaused ? events.pauseReason : null,
+      isBusy: events.isPauseBusy,
+      onResume: events.askToResume,
+      onPause: events.askToPause,
+    },
+    onLeave: ending.leave,
   };
 
   return (
@@ -243,52 +338,26 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
       warning={{ ...warning, isOpen: hasWarning }}
       handIn={isStuck ? { isFailed: true, onRetry: ending.leave } : null}
     >
-      <RoomView
+      {isScanOpen ? (
+        <RoomScan
+          info={info}
+          scan={scan}
+          isScanning={scanCheck.data?.is_scanning ?? false}
+          isReconnecting={phase === 'reconnecting'}
+          track={view.camera?.track ?? null}
+          notices={view.notices}
+        />
+      ) : isDiscussion ? (
+        <DiscussionView {...view} discussion={table.discussion} readOwnLevel={media.readLevel} />
+      ) : (
+        <RoomView {...view} />
+      )}
+      <DiscussionNext
         info={info}
-        isLocked={lock !== null || isStuck || hasWarning}
-        phase={phase}
-        leadName={interviewer.name}
-        activity={interviewer.activity}
-        readVoiceLevel={readVoiceLevel}
-        time={time && holdTime(time, connection.lostAt)}
-        isRecording={(interviewer.recording ?? events.recording) === 'active'}
-        question={events.question}
-        notices={isOver ? [] : getNotices()}
-        microphone={{ isOn: microphone.isOn, isBusy: microphone.isBusy, onToggle: microphone.toggle }}
-        camera={
-          hasCamera
-            ? {
-                isOn: camera.isOn,
-                isBusy: camera.isBusy,
-                onToggle: camera.toggle,
-                isRequired: requiresCamera(info),
-                track: camera.isOn && camera.track?.kind === 'video' ? camera.track : null,
-              }
-            : undefined
-        }
-        sharing={
-          canShareScreen()
-            ? { isOn: isSharing, isBusy: screen.isChoosing, onToggle: screen.toggle, track: screen.track }
-            : undefined
-        }
-        captions={captions}
-        chat={{
-          messages: chat.messages,
-          draft,
-          onDraft: setDraft,
-          canSend: phase === 'live',
-          onSend: events.sendMessage,
-          onRetry: (id) => {
-            if (phase === 'live') events.retryMessage(id);
-          },
-          onTyping: events.setTyping,
-        }}
-        pause={{
-          reason: isPaused ? events.pauseReason : null,
-          isBusy: events.isPauseBusy,
-          onResume: events.askToResume,
-        }}
-        onLeave={ending.leave}
+        isOpen={events.afterDiscussion === 'interview' && !hasSeenNext && !isLocked && !isPaused && !isOver}
+        hasStarted={!isDiscussion}
+        isMicrophoneOn={microphone.isOn}
+        onClose={() => setHasSeenNext(true)}
       />
     </ScreenCover>
   );
@@ -317,5 +386,12 @@ function useFullScreenNotes({ mustStay, isSharing, note }: FullScreenNotesOption
 /** The interviewers stop the clock while the candidate is away. */
 function holdTime(time: RoomTime, lostAt: number | null): RoomTime {
   if (lostAt === null || time.isPaused) return time;
-  return { ...time, leftS: time.leftS - Math.max(0, lostAt - time.syncedAt) / 1000, isPaused: true };
+  const passed = Math.max(0, lostAt - time.syncedAt) / 1000;
+  const { leftS, discussionLeftS } = time;
+  return {
+    ...time,
+    leftS: leftS - passed,
+    discussionLeftS: discussionLeftS === null ? null : discussionLeftS - passed,
+    isPaused: true,
+  };
 }

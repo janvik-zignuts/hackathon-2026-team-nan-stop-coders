@@ -13,21 +13,11 @@ const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl:
 const VIDEO = { resolution: { width: 640, height: 360, frameRate: 24 }, facingMode: 'user' } as const;
 
 const ANSWER_MS = 30_000;
-const TONES = [523, 659, 784];
-/** In seconds. Long enough to notice, and each note starts while the one before it fades. */
-const TONE = { every: 0.45, length: 0.6, rise: 0.02, hold: 0.25 };
-/** A wireless headset needs a moment to wake up, and would swallow the start. */
-const TONE_DELAY = 0.15;
-/** Of the full volume. Clear at a normal setting, and safe in a headset. */
-const TONE_VOLUME = 0.35;
-const TONES_LENGTH = TONE_DELAY + TONE.every * (TONES.length - 1) + TONE.length;
 /** Louder than this fills the meter, quieter than the other end leaves it empty. */
 const LOUD_DB = -10;
 const QUIET_DB = -60;
 /** Below what anybody sees, but not 0: a microphone that delivers nothing at all reads exactly 0. */
 const ALMOST_ZERO = 0.0001;
-
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const listDevices = async () => {
   try {
@@ -310,43 +300,6 @@ export function createMediaStore(): MediaStore {
       if (sum === 0) return 0;
       const decibels = 10 * Math.log10(sum / samples.length);
       return Math.min(1, Math.max(ALMOST_ZERO, (decibels - QUIET_DB) / (LOUD_DB - QUIET_DB)));
-    },
-
-    playTestSound: async () => {
-      startAudio();
-      const opened = session;
-      const output = context;
-      if (!output) throw new Error('No sound in this browser');
-      // Some browsers never answer when they do not allow sound.
-      await Promise.race([output.resume().catch(() => undefined), wait(1000)]);
-      const startsAt = output.currentTime;
-      if (output.state === 'running') {
-        TONES.forEach((frequency, index) => {
-          const at = startsAt + TONE_DELAY + index * TONE.every;
-          const tone = output.createOscillator();
-          const volume = output.createGain();
-          tone.frequency.value = frequency;
-          // Rises and falls softly. A sudden start is a click.
-          volume.gain.setValueAtTime(0.0001, at);
-          volume.gain.exponentialRampToValueAtTime(TONE_VOLUME, at + TONE.rise);
-          volume.gain.setValueAtTime(TONE_VOLUME, at + TONE.hold);
-          volume.gain.exponentialRampToValueAtTime(0.0001, at + TONE.length);
-          tone.connect(volume).connect(output.destination);
-          tone.start(at);
-          tone.stop(at + TONE.length);
-        });
-        await wait(TONES_LENGTH * 1000 + 100);
-      }
-      // Closed meanwhile, so nobody waits for the answer.
-      if (opened !== session) return;
-      // After a change of the output, or a phone call, a context can say "running" while its clock stands still.
-      if (output.currentTime - startsAt < TONES_LENGTH / 2) {
-        if (context === output) {
-          stopAudio();
-          startAudio();
-        }
-        throw new Error('The sound did not play');
-      }
     },
 
     close: () => {

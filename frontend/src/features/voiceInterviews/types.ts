@@ -22,14 +22,15 @@ export type Invitation = {
   is_no_show: boolean;
 };
 
-/** In a campaign, the times and the minutes come from the campaign and must be left out. */
+/**
+ * In a campaign, the times and the minutes come from the campaign and must be left out.
+ * The form does not ask about recording or own questions, so the API uses its defaults: voice only, and none.
+ */
 export type InvitationInput = {
   starts_at?: string;
   ends_at?: string;
   time_zone?: string;
   minutes?: number;
-  recording_mode: RecordingMode;
-  questions?: InvitationQuestion[];
   /** Without `settings`: a campaign refuses them, and otherwise the standard ones apply. */
   proctoring: { is_enabled: boolean };
 };

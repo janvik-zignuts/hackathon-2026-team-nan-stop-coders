@@ -20,8 +20,10 @@ import type { InterviewInfo, JoinDetails, SavedChatMessage } from '../types';
 import { ComputerStep } from './computerStep';
 import { ConsentStep } from './consentStep';
 import { InterviewShell } from './interviewShell';
+import { IntroStep } from './introStep';
 import { JoinForm } from './joinForm';
 import { MessageScreen } from './messageScreen';
+import { PhotoStep } from './photoStep';
 import { RefusalScreen } from './refusalScreen';
 import { ResultScreen } from './resultScreen';
 import { WaitingStep } from './waitingStep';
@@ -44,7 +46,14 @@ const RoomSection = dynamic(() => import('./roomSection').then((module) => modul
   loading: () => loader('Opening the room…'),
 });
 
-const STEPS = ['How it works', 'Test your computer', 'Interview'];
+const STEP_NAMES = {
+  intro: 'Welcome',
+  rules: 'Rules',
+  photo: 'Photo',
+  devices: 'Devices',
+  start: 'Start',
+} as const;
+type StepId = keyof typeof STEP_NAMES;
 
 /** Finds out where the candidate is, from the code to the result. The cookie says who they are. */
 export function InterviewSection() {
@@ -98,6 +107,8 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
   // Owned here, above the test and the room, so the browser asks for the microphone once.
   const [media] = useState(createMediaStore);
   const { camera } = useMedia(media);
+  const [hasSeenIntro, setHasSeenIntro] = useState(false);
+  const [isPhotoDone, setIsPhotoDone] = useState(false);
   const [isTested, setIsTested] = useState(false);
   const [call, setCall] = useState<Call | null>(null);
   const [hasEnded, setHasEnded] = useState(false);
@@ -156,7 +167,19 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
   const refusal = join.error instanceof ApiError ? join.error : null;
   // Back to the test when a required camera stops before they enter.
   const isReady = isTested && (!isCameraRequired || camera.status === 'on');
-  const step = info.consent.is_needed ? 0 : isReady ? 2 : 1;
+  // The server only says for sure after the agreement. Until then, the notice about camera checks tells it.
+  const hasCamera = needsCamera || Boolean(info.consent.is_needed && info.consent.proctoring_notice);
+  // Whoever was already in the call wants to go back, not to take a photo.
+  const hasPhotoStep = hasCamera && info.state !== 'running';
+  const steps: StepId[] = ['intro', 'rules', ...(hasPhotoStep ? ['photo' as const] : []), 'devices', 'start'];
+  const getStep = (): StepId => {
+    if (info.consent.is_needed) return hasSeenIntro ? 'rules' : 'intro';
+    if (hasPhotoStep && !isPhotoDone) return 'photo';
+    return isReady ? 'start' : 'devices';
+  };
+  const step = getStep();
+  const index = steps.indexOf(step);
+  const position = { number: index + 1, total: steps.length, name: STEP_NAMES[step] };
   return (
     <InterviewShell
       aside={
@@ -178,19 +201,33 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
         />
       ) : (
         <>
-          <Steps steps={STEPS} current={step} />
-          {step === 0 && <ConsentStep info={info} />}
-          {step === 1 && (
+          {/* On a phone, the opening of each step says where they are. */}
+          <Steps
+            steps={steps.map((id) => STEP_NAMES[id])}
+            current={index}
+            className="grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] max-panel:hidden"
+          />
+          {step === 'intro' && (
+            <IntroStep info={info} position={position} hasCamera={hasCamera} onDone={() => setHasSeenIntro(true)} />
+          )}
+          {step === 'rules' && (
+            <ConsentStep info={info} position={position} hasCamera={hasCamera} onBack={() => setHasSeenIntro(false)} />
+          )}
+          {step === 'photo' && <PhotoStep media={media} position={position} onDone={() => setIsPhotoDone(true)} />}
+          {step === 'devices' && (
             <ComputerStep
               media={media}
+              position={position}
               needsCamera={needsCamera}
               isCameraRequired={isCameraRequired}
               isCameraRecorded={info.recording_mode === 'video'}
               canSkip={info.state === 'running'}
+              // The agreement is saved, so there is no way back to it.
+              onBack={hasPhotoStep ? () => setIsPhotoDone(false) : undefined}
               onDone={() => setIsTested(true)}
             />
           )}
-          {step === 2 && !canCall() && (
+          {step === 'start' && !canCall() && (
             <MessageScreen
               role="alert"
               icon={<TriangleAlertIcon />}
@@ -198,9 +235,10 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
               text="Your interview has not started. Turn off Lockdown Mode for this website, or open the same link in Chrome, Edge or Safari on another device."
             />
           )}
-          {step === 2 && canCall() && (
+          {step === 'start' && canCall() && (
             <WaitingStep
               info={info}
+              position={position}
               clockOffsetMs={clockOffsetMs}
               isJoining={join.isPending}
               refusal={refusal}
@@ -210,6 +248,7 @@ function InterviewFlow({ info, clockOffsetMs, onRefresh }: InterviewFlowProps) {
                 void media.open({ camera: needsCamera });
                 void enterFullScreen();
               }}
+              onTestAgain={() => setIsTested(false)}
               onTimeReached={onRefresh}
             />
           )}

@@ -1,14 +1,20 @@
 import { ApiError } from '@/lib/api/errors';
 
-import type { CodeLanguage, HelpType, InterviewerRole, StepKind, WarningType } from './types';
-
-export const stepNames: Record<StepKind, string> = { test: 'Online test', interview: 'AI interview' };
+import type { CodeLanguage, HelpType, InterviewerRole, RunResult, WarningType } from './types';
 
 export const languageNames: Record<CodeLanguage, string> = {
   python: 'Python',
   javascript: 'JavaScript',
   java: 'Java',
   cpp: 'C++',
+};
+
+export const runStatusLabels: Record<RunResult['results'][number]['status'], string> = {
+  passed: 'Passed',
+  wrong_output: 'Wrong output',
+  too_slow: 'Too slow, or it used too much memory',
+  crashed: 'The program stopped with an error',
+  finished: 'Finished',
 };
 
 export const helpLabels: Record<HelpType, string> = {
@@ -34,6 +40,8 @@ export const interviewers: Record<InterviewerRole, { name: string; role: string 
   hr: { name: 'Anaya', role: 'HR interviewer' },
   domain: { name: 'Kabir', role: 'Field expert' },
   manager: { name: 'Ritu', role: 'Management' },
+  technical: { name: 'Kabir', role: 'Technical interviewer' },
+  culture: { name: 'Anaya', role: 'Culture interviewer' },
 };
 
 export const errorText = (error: unknown) =>

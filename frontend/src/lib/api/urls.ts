@@ -63,6 +63,7 @@ export const urls = {
     INFO: '/candidate/voice-interview',
     CONSENT: '/candidate/voice-interview/consent',
     SESSION: '/candidate/voice-interview/session',
+    SCAN_CHECK: '/candidate/voice-interview/scan/check',
     EVENTS: '/candidate/voice-interview/events',
     END: '/candidate/voice-interview/end',
   },
@@ -209,6 +210,12 @@ export const urls = {
     ATTEMPT_PART: (id: string, part: string) => `/candidate/attempts/${encodeURIComponent(id)}/${part}`,
     ANSWER: (id: string, questionId: string) =>
       `/candidate/attempts/${encodeURIComponent(id)}/answers/${encodeURIComponent(questionId)}`,
+    WORK_FILE: (id: string, fileId: string) =>
+      `/candidate/attempts/${encodeURIComponent(id)}/work-files/${encodeURIComponent(fileId)}`,
+    ATTACHMENT_LINK: (id: string, fileId: string) =>
+      `/candidate/attempts/${encodeURIComponent(id)}/attachments/${encodeURIComponent(fileId)}/link`,
+    PROJECT_RUN: (id: string, runId: string) =>
+      `/candidate/attempts/${encodeURIComponent(id)}/project/runs/${encodeURIComponent(runId)}`,
     TURN_ANSWER: (id: string, turnId: string) =>
       `/candidate/attempts/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/answer`,
   },

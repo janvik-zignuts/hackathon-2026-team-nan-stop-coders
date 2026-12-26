@@ -11,11 +11,12 @@ import { PublicPage } from '@/components/publicPage';
 import { TextLink } from '@/components/textLink';
 import { Button } from '@/components/ui/button';
 import { closeFullScreen, openFullScreen } from '@/lib/hooks/useScreenLock';
+import { stepLabels, stepWords, type StepKind } from '@/lib/roundKind';
 
 import { useCandidatePage } from '../../api/hooks/useCandidatePage';
 import { useStartStep } from '../../api/hooks/useStartStep';
 import { useStepNotice } from '../../api/hooks/useStepNotice';
-import { errorText, stepNames } from '../../display';
+import { errorText } from '../../display';
 import type { AttemptMode, StepNotice } from '../../types';
 import { useCanListen } from '../../useSpeech';
 import { NoticeText } from '../noticeText';
@@ -25,7 +26,7 @@ import { sessionProblem } from './sessionAccess';
 export function StepStartSection({ stepId }: { stepId: string }) {
   const page = useCandidatePage();
   const notice = useStepNotice(stepId);
-  const minutes = page.data?.progress.find((step) => step.step_id === stepId)?.minutes;
+  const round = page.data?.progress.find((step) => step.step_id === stepId);
 
   return (
     <PublicPage context={page.data?.organisation_name}>
@@ -36,14 +37,14 @@ export function StepStartSection({ stepId }: { stepId: string }) {
           onRetry={() => void notice.refetch()}
           loadingLabel="Loading the step…"
         >
-          {(data) => <GetReady notice={data} minutes={minutes} />}
+          {(data) => <GetReady notice={data} name={round?.name} minutes={round?.minutes} />}
         </AsyncContent>
       )}
     </PublicPage>
   );
 }
 
-const EXPECT = {
+const EXPECT: Record<StepKind, string[]> = {
   test: [
     'The clock starts when you press the button, and it does not stop.',
     'Your answers save by themselves. You can go back and change them until the time ends.',
@@ -55,6 +56,12 @@ const EXPECT = {
     'You can switch between speaking and typing at any moment. It does not change your score.',
     'If your connection is lost, come back within 10 minutes and you continue at the same question.',
   ],
+  work_task: [
+    'The clock starts when you press the button, and it does not stop.',
+    'You read what is needed and hand in your result. You can change it until the time ends.',
+    'Your work saves by itself. If the time ends, we submit what is saved.',
+  ],
+  group_discussion: ['You discuss a topic with other candidates.'],
 };
 
 const FULL_SCREEN = [
@@ -63,7 +70,20 @@ const FULL_SCREEN = [
   'Close other programs and messages first. Copy, paste and the right-click menu do not work.',
 ];
 
-function GetReady({ notice, minutes }: { notice: StepNotice; minutes?: number }) {
+/** What a task needs is known only after it has started. */
+const WORK_TASK_RULES = [
+  'If you can do everything on this page, such as writing code, it runs in full screen. If you open another tab or window, you get one warning. The second time, your work is submitted and you cannot come back.',
+  'If the task has files for you, or asks for a file or a link, you can use other programs. Leaving the page is only noted.',
+];
+
+type GetReadyProps = {
+  notice: StepNotice;
+  /** The company's own name of the round. */
+  name?: string;
+  minutes?: number;
+};
+
+function GetReady({ notice, name, minutes }: GetReadyProps) {
   const router = useRouter();
   const canListen = useCanListen();
   const start = useStartStep(notice);
@@ -71,13 +91,16 @@ function GetReady({ notice, minutes }: { notice: StepNotice; minutes?: number })
   const [chosenMode, setChosenMode] = useState<AttemptMode | null>(null);
   const [isRefused, setIsRefused] = useState(false);
   const isInterview = notice.kind === 'interview';
+  const isWorkTask = notice.kind === 'work_task';
   const mode = !isInterview || !canListen ? 'text' : (chosenMode ?? 'voice');
 
   const begin = async () => {
     // Browsers open full screen only right after a click. The clock starts after that, never without full screen.
     const isOpen = await openFullScreen();
-    setIsRefused(!isOpen);
-    if (!isOpen) return;
+    // A task that needs other programs does not use it. The others ask again before they show anything.
+    const canStart = isOpen || isWorkTask;
+    setIsRefused(!canStart);
+    if (!canStart) return;
     start.mutate(mode, {
       onSuccess: ({ id }) => router.replace(`/candidate/attempts/${id}`),
       onError: () => void closeFullScreen(),
@@ -90,9 +113,9 @@ function GetReady({ notice, minutes }: { notice: StepNotice; minutes?: number })
         <TextLink href="/candidate" className="self-start">
           Back to my application
         </TextLink>
-        <h1>Get ready for your {isInterview ? 'AI interview' : 'online test'}</h1>
+        <h1>Get ready: {name || stepLabels[notice.kind]}</h1>
         <p className="text-lg">
-          {stepNames[notice.kind]}
+          {stepLabels[notice.kind]}
           {minutes ? `, ${minutes} minutes` : ''}. Choose a quiet place with a steady internet connection.
         </p>
       </div>
@@ -100,7 +123,7 @@ function GetReady({ notice, minutes }: { notice: StepNotice; minutes?: number })
       <Panel tone="mint" aria-labelledby="expect-title">
         <h2 id="expect-title">What to expect</h2>
         <ul className="list-disc space-y-1 pl-5">
-          {[...EXPECT[notice.kind], ...FULL_SCREEN].map((line) => (
+          {[...EXPECT[notice.kind], ...(isWorkTask ? WORK_TASK_RULES : FULL_SCREEN)].map((line) => (
             <li key={line}>{line}</li>
           ))}
         </ul>
@@ -168,7 +191,7 @@ function GetReady({ notice, minutes }: { notice: StepNotice; minutes?: number })
         onClick={() => void begin()}
       >
         {start.isPending && <LoaderCircleIcon aria-hidden className="animate-spin motion-reduce:animate-none" />}
-        {isInterview ? 'Start the interview' : 'Start the test'}
+        Start the {stepWords[notice.kind]}
       </Button>
     </>
   );

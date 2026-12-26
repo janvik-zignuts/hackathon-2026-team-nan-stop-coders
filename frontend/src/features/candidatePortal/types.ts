@@ -1,5 +1,7 @@
 export type FormField = 'degree' | 'graduation_year' | 'marks_percent' | 'experience_years' | 'location';
-export type StepKind = 'test' | 'interview';
+import type { ProjectFile } from '@/lib/projectFiles';
+import type { StepKind } from '@/lib/roundKind';
+
 export type Notice = { title: string; version: number; sections: { heading: string; items: string[] }[] };
 
 export type PublicJob = {
@@ -11,7 +13,8 @@ export type PublicJob = {
   experience_min: number | null;
   experience_max: number | null;
   openings: number;
-  steps: { kind: StepKind; minutes: number }[];
+  /** Without a `name` from an older backend. */
+  steps: { kind: StepKind; name?: string; minutes: number }[];
   data_notice: Notice;
 };
 
@@ -36,6 +39,10 @@ export type NextStepCode =
   | 'interview_in_progress'
   | 'interview_time_passed'
   | 'interview_stopped'
+  | 'work_task_open'
+  | 'work_task_in_progress'
+  | 'discussion_next'
+  | 'discussion_in_progress'
   | 'campaign_paused'
   | 'campaign_closed'
   | 'human_interview'
@@ -77,7 +84,15 @@ export type CandidatePage = {
     can_ask_for_time: boolean;
     time_requested: boolean;
   };
-  progress: { step_id: string; kind: StepKind; minutes: number; state: 'waiting' | 'open' | 'in_progress' | 'done' }[];
+  /** Every round of the job, in order. The same kind can come more than once, so show the `name`. */
+  progress: {
+    step_id: string;
+    kind: StepKind;
+    /** Missing from an older backend. */
+    name?: string;
+    minutes: number;
+    state: 'waiting' | 'open' | 'in_progress' | 'done';
+  }[];
   /** The latest request that still waits for an answer. */
   help_request: { id: string; type: HelpType; note: string; created_at: string } | null;
   deletion_requested: boolean;
@@ -138,7 +153,7 @@ export type RunResult = {
   /** The code runs in the background: load it again while it is `running`. */
   status: 'running' | 'done' | 'failed';
   message: string;
-  /** Only for Java. Then there are no results. */
+  /** Only for Java and C++. Then there are no results. */
   compile_error: string;
   results: {
     input: string;
@@ -149,6 +164,82 @@ export type RunResult = {
     status: 'passed' | 'wrong_output' | 'too_slow' | 'crashed' | 'finished';
     passed: boolean;
   }[];
+};
+
+/** Only a work task runs code. The code of a test is read by AI after the test. */
+export type RunInput = {
+  language: CodeLanguage;
+  code: string;
+  /** The candidate's own input. Without it, the examples are used. */
+  custom_input?: string;
+};
+
+export type WorkFile = { id: string; filename: string; mime_type: string; size: number };
+export type SubmitAs = 'text' | 'file' | 'link' | 'code' | 'project';
+
+export type CodeTask = {
+  /** The server refuses code in any other language. */
+  languages: CodeLanguage[];
+  /** The ones that can run right now. Code in the others can still be handed in. */
+  can_run: CodeLanguage[];
+  /** The first code of each language. Can be empty. */
+  starter: Partial<Record<CodeLanguage, string>>;
+  /** Without examples, only the candidate's own input can run. */
+  sample_tests: { input: string; output: string }[];
+};
+
+export type WorkTask = {
+  attempt_id: string;
+  state: AttemptState;
+  /** Empty after submitting. */
+  brief: string;
+  /** Any one of them is enough. */
+  submit_as: SubmitAs[];
+  accepted_extensions: string[];
+  /** Only when the task asks for code. */
+  code_task: CodeTask | null;
+  /** Null after submitting, and when the task is not a project. */
+  project: {
+    kit: { kit: string; name: string; includes: string; rules: string };
+    /** Shown while nothing of the project is saved. */
+    starter_files: ProjectFile[];
+    /** False: no tests and no preview. The candidate can still write and submit. */
+    can_run: boolean;
+  } | null;
+  /** From the company, for the candidate. */
+  attachments: WorkFile[];
+  max_files: number;
+  work: {
+    text: string;
+    link: string;
+    language: CodeLanguage | '';
+    code: string;
+    files: WorkFile[];
+    project_files: ProjectFile[];
+    saved_at: string | null;
+  };
+};
+
+/** Replaces everything that was saved, so it always has all fields. */
+export type WorkSave = {
+  text: string;
+  link: string;
+  language: CodeLanguage | null;
+  code: string;
+  project_files: ProjectFile[];
+};
+
+export type ProjectRun = {
+  id: string;
+  status: 'running' | 'done' | 'failed';
+  message: string;
+  /** Only for tests. */
+  results: { name: string; passed: boolean; error: string }[];
+  /** What the program printed when it did not start, or when the tests did not run. */
+  output: string;
+  /** Only for a preview. Null when the project did not start. */
+  url: string | null;
+  expires_at: string | null;
 };
 
 export type WarningType =
@@ -182,7 +273,7 @@ export type OwnWarnings = {
 export type SubmitResult = { state: AttemptState; submitted_at: string; warnings_to_explain: number };
 export type Contact = { state: AttemptState; server_now: string; deadline_at: string };
 
-export type InterviewerRole = 'hr' | 'domain' | 'manager';
+export type InterviewerRole = 'hr' | 'domain' | 'manager' | 'technical' | 'culture';
 export type TurnQuestion = {
   id: string;
   asked_by: InterviewerRole;

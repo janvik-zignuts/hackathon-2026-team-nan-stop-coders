@@ -1,12 +1,15 @@
+import type { ReactNode } from 'react';
+
 import { cn } from '@/lib/utils';
 
-import type { Caption, InterviewInfo } from '../types';
+import type { Caption } from '../types';
 import { RoomFace } from './roomFace';
 import { RoomLog } from './roomLog';
 
 type RoomCaptionsProps = {
   captions: Caption[];
-  interviewers: InterviewInfo['interviewers'];
+  /** The small picture of everyone but the candidate. */
+  renderFace: (name: string) => ReactNode;
   firstName: string;
   isOpen: boolean;
 };
@@ -15,7 +18,7 @@ type RoomCaptionsProps = {
  * Not a live region: the voices already say it. It stays on the page while closed, so that its height can change
  * smoothly both ways and the room above makes place for it.
  */
-export function RoomCaptions({ captions, interviewers, firstName, isOpen }: RoomCaptionsProps) {
+export function RoomCaptions({ captions, renderFace, firstName, isOpen }: RoomCaptionsProps) {
   const last = captions.at(-1);
   return (
     <section
@@ -39,7 +42,7 @@ export function RoomCaptions({ captions, interviewers, firstName, isOpen }: Room
           {captions.map(({ id, isMine, name, text }) => (
             // `mt-auto` keeps the first lines at the bottom.
             <li key={id} className="flex gap-3.5 first:mt-auto">
-              <RoomFace name={isMine ? firstName : name} interviewers={isMine ? [] : interviewers} />
+              {isMine ? <RoomFace name={firstName} interviewers={[]} /> : renderFace(name)}
               <div className="min-w-0">
                 <p className="text-sm leading-tight font-bold">{isMine ? 'You' : name}</p>
                 <p className="text-lg leading-[1.4] break-words lg:text-xl lg:leading-[1.4]">{text}</p>

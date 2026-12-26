@@ -1,23 +1,18 @@
 'use client';
 
-import {
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-  type RefObject,
-} from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type RefObject } from 'react';
 
 import { ConfirmDialog } from '@/components/confirmDialog';
 import { gsap, prefersReducedMotion, useGSAP } from '@/lib/motion/gsap';
 import { cn } from '@/lib/utils';
 
 import type { RoomPhase, RoomViewProps } from '../types';
+import { useChatPanel } from '../useChatPanel';
+import { useIsWide } from '../useIsWide';
 import { ChatPanel } from './chatPanel';
 import { RoomCaptions } from './roomCaptions';
 import { RoomControls } from './roomControls';
+import { RoomFace } from './roomFace';
 import { RoomHeader } from './roomHeader';
 import { RoomNotices } from './roomNotices';
 import { RoomPause } from './roomPause';
@@ -26,22 +21,8 @@ import { RoomShareBar } from './roomShareBar';
 import { RoomStage } from './roomStage';
 import { PHASE_NEWS, RoomStatus } from './roomStatus';
 
-/** From here the chat has a place beside the room. The `lg` classes of the room and the chat go with it. */
-const WIDE = '(min-width: 64rem)';
-const subscribeToWidth = (onChange: () => void) => {
-  const query = window.matchMedia(WIDE);
-  query.addEventListener('change', onChange);
-  return () => query.removeEventListener('change', onChange);
-};
-const useIsWide = () =>
-  useSyncExternalStore(
-    subscribeToWidth,
-    () => window.matchMedia(WIDE).matches,
-    () => true,
-  );
-
 /** Same as `w-102` of the chat. */
-const CHAT_WIDTH = '25.5rem';
+export const CHAT_WIDTH = '25.5rem';
 const NO_QUESTION: RoomPhase[] = ['connecting', 'paused', 'ending'];
 
 /** The interview on screen. Draws its props and keeps only what is open. */
@@ -49,47 +30,27 @@ export function RoomView(props: RoomViewProps) {
   const { info, phase, activity, microphone, camera, sharing, chat, pause, question, time, isRecording } = props;
   const isWide = useIsWide();
   const [hasCaptions, setHasCaptions] = useState(false);
-  const [chatState, setChatState] = useState<'closed' | 'open' | 'closing'>('closed');
-  const [seenMessages, setSeenMessages] = useState(chat.messages.length);
   const [isLeaving, setIsLeaving] = useState(false);
-  const [lastPhase, setLastPhase] = useState(phase);
   const room = useRef<HTMLDivElement>(null);
-  const chatButton = useRef<HTMLButtonElement>(null);
   const resumeButton = useRef<HTMLButtonElement>(null);
 
   const isPaused = phase === 'paused';
   const isSharing = sharing?.isOn ?? false;
-  const isChatOpen = chatState === 'open';
+  // The chat of a phone would hide the button that goes on with the interview.
+  const panel = useChatPanel({ messages: chat.messages, mustClose: isPaused && !isWide });
+  const { isOpen: isChatOpen, unread, buttonRef: chatButton } = panel;
   const isCovered = isChatOpen && !isWide;
   const measure = useGlide(room, isChatOpen);
 
-  // The chat of a phone would hide the button that goes on with the interview.
-  if (phase !== lastPhase) {
-    setLastPhase(phase);
-    if (isPaused && isCovered) {
-      setChatState('closed');
-      setSeenMessages(chat.messages.length);
-    }
-  }
-
-  const unread = isChatOpen ? 0 : chat.messages.slice(seenMessages).filter(({ sender }) => sender === 'agent').length;
-
   const openChat = () => {
     if (isWide) measure();
-    setChatState('open');
+    panel.open();
   };
   const closeChat = () => {
     if (isWide) measure();
-    setChatState(prefersReducedMotion() ? 'closed' : 'closing');
-    setSeenMessages(chat.messages.length);
+    panel.close();
   };
-
-  // On a phone the button is unreachable until the page behind the chat is back. A pause takes the focus after this.
-  const wasChatOpen = useRef(false);
-  useEffect(() => {
-    if (wasChatOpen.current && !isChatOpen) chatButton.current?.focus({ preventScroll: true });
-    wasChatOpen.current = isChatOpen;
-  }, [isChatOpen]);
+  const renderFace = (name: string) => <RoomFace name={name} interviewers={info.interviewers} />;
 
   const wasPaused = useRef(false);
   const followPause = useEffectEvent(() => {
@@ -188,19 +149,20 @@ export function RoomView(props: RoomViewProps) {
           </div>
           <RoomCaptions
             captions={props.captions}
-            interviewers={info.interviewers}
+            renderFace={renderFace}
             firstName={info.first_name}
             isOpen={hasCaptions}
           />
         </main>
-        {chatState !== 'closed' && (
+        {panel.isShown && (
           <ChatPanel
             chat={chat}
-            interviewers={info.interviewers}
+            renderFace={renderFace}
+            intro="All interviewers see your messages. The hiring team can read them later."
             isOpen={isChatOpen}
             isModal={!isWide}
             onClose={closeChat}
-            onClosed={() => setChatState('closed')}
+            onClosed={panel.remove}
           />
         )}
       </div>

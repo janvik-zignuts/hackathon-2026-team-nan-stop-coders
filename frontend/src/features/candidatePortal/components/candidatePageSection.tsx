@@ -1,7 +1,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CircleCheckIcon, CircleIcon } from 'lucide-react';
+import { CheckIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
@@ -14,11 +14,14 @@ import { SubmitButton } from '@/components/form/submitButton';
 import { TextAreaField } from '@/components/form/textAreaField';
 import { Panel } from '@/components/panel';
 import { PublicPage } from '@/components/publicPage';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api/errors';
 import { formatDateTime } from '@/lib/formatDate';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 import { notify } from '@/lib/notify';
+import { stepLabels } from '@/lib/roundKind';
+import { cn } from '@/lib/utils';
 
 import { useAcceptDataNotice } from '../api/hooks/useAcceptDataNotice';
 import { useRequestDeletion } from '../api/hooks/useRequestDeletion';
@@ -27,7 +30,7 @@ import { useCandidatePage } from '../api/hooks/useCandidatePage';
 import { useSignOut } from '../api/hooks/useSignOut';
 import { lastSlug } from '../lastSlug';
 import { newTimeSchema, type NewTimeInput } from '../schema';
-import type { CandidatePage } from '../types';
+import type { CandidatePage, NextStepCode } from '../types';
 import { HelpPanel } from './helpPanel';
 import { NoticeText } from './noticeText';
 import { SendLinkForm } from './sendLinkForm';
@@ -82,7 +85,9 @@ function SignedOut({ wasSignedOut }: { wasSignedOut: boolean }) {
   );
 }
 
-const STEP_STATES = { waiting: 'Not open yet', open: 'Open', in_progress: 'Started', done: 'Done' };
+/** The next step is one of these when its start page can be opened. */
+const OPEN_CODES: readonly NextStepCode[] = ['test_open', 'interview_open', 'work_task_open'];
+const RUNNING_CODES: readonly NextStepCode[] = ['test_in_progress', 'interview_in_progress', 'work_task_in_progress'];
 
 type MineProps = { page: CandidatePage; isSigningOut: boolean; onSignOut: () => void };
 
@@ -92,11 +97,9 @@ function Mine({ page, isSigningOut, onSignOut }: MineProps) {
   const [isConfirming, setIsConfirming] = useState(false);
   const { next_step: next, data_notice: notice } = page;
   // The start page and the running step. The other buttons of the server have their own place below.
-  const stepLink = next.code.endsWith('_in_progress')
+  const stepLink = RUNNING_CODES.includes(next.code)
     ? next.attempt_id && `/candidate/attempts/${next.attempt_id}`
-    : (next.code === 'test_open' || next.code === 'interview_open') &&
-      next.step_id &&
-      `/candidate/steps/${next.step_id}`;
+    : OPEN_CODES.includes(next.code) && next.step_id && `/candidate/steps/${next.step_id}`;
 
   return (
     <>
@@ -154,25 +157,7 @@ function Mine({ page, isSigningOut, onSignOut }: MineProps) {
         </Panel>
       )}
 
-      {page.progress.length > 0 && (
-        <Panel>
-          <h2>Your steps</h2>
-          <ol className="flex flex-col gap-3">
-            {page.progress.map((step) => {
-              const Icon = step.state === 'done' ? CircleCheckIcon : CircleIcon;
-              return (
-                <li key={step.step_id} className="flex items-center gap-3">
-                  <Icon aria-hidden className="size-6 shrink-0 text-primary" />
-                  <span className="min-w-0 flex-1">
-                    {step.kind === 'test' ? 'Test' : 'AI interview'}, {step.minutes} min
-                  </span>
-                  <strong>{STEP_STATES[step.state]}</strong>
-                </li>
-              );
-            })}
-          </ol>
-        </Panel>
-      )}
+      {page.progress.length > 0 && <Rounds rounds={page.progress} />}
 
       {!['selected', 'rejected', 'campaign_closed'].includes(next.code) && <HelpPanel page={page} />}
 
@@ -210,6 +195,58 @@ function Mine({ page, isSigningOut, onSignOut }: MineProps) {
         onConfirm={() => deletion.mutate(undefined, { onError, onSettled: () => setIsConfirming(false) })}
       />
     </>
+  );
+}
+
+/** Every round of the job, as the company set them up: any kind, in any order. */
+function Rounds({ rounds }: { rounds: CandidatePage['progress'] }) {
+  return (
+    <Panel>
+      <h2>Your rounds</h2>
+      <ol>
+        {rounds.map(({ step_id: id, kind, name, minutes, state }, index) => {
+          const isDone = state === 'done';
+          const isNow = state === 'open' || state === 'in_progress';
+          return (
+            <li
+              key={id}
+              aria-current={isNow ? 'step' : undefined}
+              className={cn(
+                'grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-x-4 gap-y-2 border-b py-4 last:border-0 sm:grid-cols-[3rem_minmax(0,1fr)_auto]',
+                isNow && 'rounded-xl border-0 bg-sun-soft px-4 text-sun-foreground',
+              )}
+            >
+              <span
+                className={cn(
+                  'grid size-11 place-items-center rounded-full bg-muted text-lg font-bold tabular-nums sm:size-12',
+                  isNow && 'bg-sun',
+                  isDone && 'bg-primary text-primary-foreground',
+                )}
+              >
+                {isDone ? <CheckIcon aria-hidden className="size-6" /> : index + 1}
+              </span>
+              <div className="min-w-0">
+                <h3 className="wrap-break-word">{name || stepLabels[kind]}</h3>
+                <p>
+                  {stepLabels[kind]}, {minutes} min
+                </p>
+              </div>
+              <Badge variant={isDone ? 'success' : isNow ? 'plain' : 'secondary'} className="max-sm:col-start-2">
+                {isDone
+                  ? 'Finished'
+                  : state === 'in_progress'
+                    ? 'Started'
+                    : isNow
+                      ? 'Open now'
+                      : index
+                        ? `Opens after round ${index}`
+                        : 'Not open yet'}
+              </Badge>
+            </li>
+          );
+        })}
+      </ol>
+    </Panel>
   );
 }
 

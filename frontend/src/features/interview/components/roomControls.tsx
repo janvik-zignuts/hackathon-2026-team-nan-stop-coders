@@ -6,12 +6,13 @@ import {
   MessageSquareIcon,
   MicIcon,
   MicOffIcon,
+  PauseIcon,
   ScreenShareIcon,
   ScreenShareOffIcon,
   VideoIcon,
   VideoOffIcon,
 } from 'lucide-react';
-import type { ComponentProps, Ref } from 'react';
+import type { ComponentProps, ReactNode, Ref } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -32,6 +33,12 @@ type RoomControlsProps = {
   unread: number;
   onChat: () => void;
   chatRef: Ref<HTMLButtonElement>;
+  /** Left out where the candidate cannot ask for a pause. */
+  pause?: { isBusy: boolean; onPause: () => void };
+  /** At the left end and before the leave button. Only on wide screens. */
+  start?: ReactNode;
+  end?: ReactNode;
+  leaveLabel?: string;
   onLeave: () => void;
   /** Off while the chat covers the page. */
   inert: boolean;
@@ -48,6 +55,10 @@ export function RoomControls({
   unread,
   onChat,
   chatRef,
+  pause,
+  start,
+  end,
+  leaveLabel = 'Leave',
   onLeave,
   inert,
 }: RoomControlsProps) {
@@ -64,7 +75,8 @@ export function RoomControls({
         aria-label="Call controls"
         className="flex flex-wrap items-center justify-center gap-1 min-[24rem]:gap-2 sm:gap-3 lg:contents"
       >
-        <div className="contents lg:col-start-2 lg:flex lg:gap-3">
+        {start && <div className="hidden lg:col-start-1 lg:row-start-1 lg:block">{start}</div>}
+        <div className="contents lg:col-start-2 lg:row-start-1 lg:flex lg:gap-3">
           <RoundButton
             label="Microphone"
             tip={microphone.isOn ? 'Turn off your microphone' : 'Turn on your microphone'}
@@ -128,17 +140,31 @@ export function RoomControls({
               </span>
             )}
           </RoundButton>
+          {pause && (
+            <RoundButton
+              label="Pause"
+              tip="Pause"
+              tone="off"
+              isUnavailable={phase !== 'live' || pause.isBusy}
+              onClick={pause.onPause}
+            >
+              <PauseIcon aria-hidden />
+            </RoundButton>
+          )}
         </div>
-        <Button
-          type="button"
-          variant="destructive"
-          disabled={phase === 'ending'}
-          className="max-sm:size-11 max-sm:p-0 lg:col-start-3 lg:justify-self-end"
-          onClick={onLeave}
-        >
-          <LogOutIcon aria-hidden />
-          <span className="max-sm:sr-only">Leave</span>
-        </Button>
+        <div className="contents lg:col-start-3 lg:row-start-1 lg:flex lg:items-center lg:gap-3 lg:justify-self-end">
+          {end && <div className="hidden lg:block">{end}</div>}
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={phase === 'ending'}
+            className="max-sm:size-11 max-sm:p-0"
+            onClick={onLeave}
+          >
+            <LogOutIcon aria-hidden />
+            <span className="max-sm:sr-only">{leaveLabel}</span>
+          </Button>
+        </div>
       </div>
     </footer>
   );

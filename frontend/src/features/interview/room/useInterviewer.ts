@@ -24,5 +24,11 @@ export function useInterviewer() {
     recording: attributes?.['verviq.recording'],
     hasEnded: Boolean(attributes?.['verviq.ended']),
     error: attributes?.['verviq.error'],
+    /** Only in a call that starts with a group discussion: `discussion`, then `interview`. */
+    stage: attributes?.['verviq.stage'] || null,
+    discussionPhase: attributes?.['verviq.gd.phase'] || null,
+    discussionTopic: attributes?.['verviq.gd.topic'] || null,
+    /** Who speaks in the discussion, or spoke last. */
+    speakerId: attributes?.['verviq.gd.speaker_id'] || null,
   };
 }

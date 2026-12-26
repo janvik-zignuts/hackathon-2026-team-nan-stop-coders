@@ -32,4 +32,12 @@ export const interviewQueries = {
       queryFn: ({ signal }) => interviewService.getSession({ signal }),
       staleTime: 0,
     }),
+  /** Asking twice changes nothing, so it can be a query that repeats. */
+  scan: (sessionId: string) =>
+    queryOptions({
+      meta: CANDIDATE,
+      queryKey: [...all, 'scan', sessionId],
+      queryFn: ({ signal }) => interviewService.checkScan({ signal }),
+      staleTime: 0,
+    }),
 };

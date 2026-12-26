@@ -11,6 +11,20 @@ export type Notice = {
   sections: { heading: string; items: string[] }[];
 };
 
+export type DiscussionStance = 'free' | 'assigned_for' | 'assigned_against';
+
+/** The group discussion with AI people that comes first in the call. Never says who takes which side. */
+export type DiscussionInfo = {
+  topic: string;
+  brief: string;
+  /** Already part of the minutes of the interview. */
+  minutes: number;
+  format: 'free_flow' | 'structured';
+  conclusion: 'candidate_summarises' | 'moderator_summarises' | 'none';
+  candidate_stance: DiscussionStance;
+  people: { name: string; is_moderator: boolean; is_ai: boolean }[];
+};
+
 export type InterviewInfo = {
   state: 'upcoming' | 'open' | 'running' | 'stopped' | 'finished';
   first_name: string;
@@ -42,6 +56,8 @@ export type InterviewInfo = {
     proctoring_notice?: Notice | null;
   };
   next_steps: string;
+  /** Left out by a backend that does not have discussions yet. */
+  discussion?: DiscussionInfo | null;
 };
 
 export type InvitationKey = { token: string } | { code: string };
@@ -55,7 +71,24 @@ export type ConsentInput = {
 };
 
 /** What the page needs to enter the LiveKit room. The token lives in memory only. */
-export type JoinDetails = { session_id: string; url: string; token: string; is_new: boolean };
+export type JoinDetails = {
+  session_id: string;
+  url: string;
+  token: string;
+  is_new: boolean;
+  /** Set while the interviewer waits for a look around the room. Left out by a backend without camera checks. */
+  scan?: ScanTask | null;
+};
+
+export type ScanTask = { seconds: number; check_every_seconds: number };
+
+export type ScanCheck = {
+  /** True once the look around is over, or took too long. */
+  is_interviewer_sent: boolean;
+  is_scanning: boolean;
+  /** The issues are names such as `scan_device_detected`. The backend can add new ones. */
+  result: { status: 'passed' | 'issues_found' | 'skipped'; issues: string[] } | null;
+};
 
 export type SavedChatMessage = {
   id: string;
@@ -100,11 +133,16 @@ export type ChatMessage = SavedChatMessage & { status: 'sent' | 'sending' | 'fai
 
 export type RoomTime = {
   leftS: number;
+  /** Of the group discussion, while it runs. `leftS` is for the whole call. */
+  discussionLeftS: number | null;
   isPaused: boolean;
   pauseLeftS: number;
   /** Clock of this page. */
   syncedAt: number;
 };
+
+/** Where a step stands among the screens before the call. */
+export type StepPosition = { number: number; total: number; name: string };
 
 // The candidate's own microphone and camera. One store owns the tracks from the test until the end of the
 // interview, so the browser asks for permission once. `livekit-client` is imported here for its types only.
@@ -146,8 +184,6 @@ export type MediaStore = {
   retry: (kind: MediaKind) => Promise<void>;
   /** Volume of the microphone now, from 0 to 1. Cheap: read it on every animation frame. */
   readLevel: () => number;
-  /** Three notes, through the same audio context. Resolves when they were played, and rejects when the browser did not. */
-  playTestSound: () => Promise<void>;
   /** Stops every track and the audio context. The store can be opened again. */
   close: () => void;
 };
@@ -195,6 +231,28 @@ export type RoomChat = {
   onTyping: (isTyping: boolean) => void;
 };
 
+/** Someone at the table of the group discussion, without the candidate. No two have the same name. */
+export type DiscussionPerson = { name: string; isModerator: boolean };
+
+export type RoomDiscussion = {
+  topic: string;
+  phase: string | null;
+  people: DiscussionPerson[];
+  conclusion: DiscussionInfo['conclusion'] | null;
+  stance: DiscussionStance;
+  /** Which AI person speaks now. */
+  speakerName: string | null;
+  /** Who asked the candidate to speak. Null once they answer. */
+  invitedBy: string | null;
+  /** The candidate speaks, and is heard. */
+  isTalking: boolean;
+  /** The banner about the microphone that is off. */
+  muteHint: 'muted' | 'talking' | null;
+  hasInterviewNext: boolean;
+  /** The discussion is over, and so is the call. */
+  isLast: boolean;
+};
+
 export type RoomViewProps = {
   info: InterviewInfo;
   /** The room is covered, or the warning for leaving is open. No other dialog may be open then. */
@@ -222,12 +280,21 @@ export type RoomViewProps = {
   /** Collected since the page joined, the newest last. */
   captions: Caption[];
   chat: RoomChat;
-  /** Only the interviewers start a pause, when the candidate leaves the page. */
+  /** Leaving the page also starts a pause. */
   pause: {
     reason: 'asked' | 'left_page' | null;
     isBusy: boolean;
     onResume: () => void;
+    /** Only the group discussion has a button for it. */
+    onPause: () => void;
   };
   /** Ends the interview for good. The view asks for confirmation first. */
   onLeave: () => void;
+};
+
+/** The group discussion on screen. It has the same call as the interview after it. */
+export type DiscussionViewProps = RoomViewProps & {
+  discussion: RoomDiscussion;
+  /** Volume of the candidate's own microphone, from 0 to 1. */
+  readOwnLevel: () => number;
 };

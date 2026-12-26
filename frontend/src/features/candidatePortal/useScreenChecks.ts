@@ -22,6 +22,11 @@ type ScreenChecksOptions = {
   place: string;
   /** Added to this computer's clock to get the server's. */
   offsetMs: number;
+  /**
+   * False when the step needs other programs, such as a task that asks for a file. Copy and paste then work and are
+   * only noted, and another window or closing full screen is not noted.
+   */
+  isStrict?: boolean;
   onWarning: (warning: NewWarning) => void;
 };
 
@@ -30,7 +35,7 @@ type ScreenChecksOptions = {
  * Copy, paste, dropping text and the right-click menu do not work during a step. Only the kind, time and length are kept, never what was copied. `latest` is the last one, to show it.
  * `finishAbsence` notes an absence that still goes on: after submitting, the server takes no more notes.
  */
-export function useScreenChecks({ place, offsetMs, onWarning }: ScreenChecksOptions) {
+export function useScreenChecks({ place, offsetMs, isStrict = true, onWarning }: ScreenChecksOptions) {
   const [latest, setLatest] = useState<WarningType | null>(null);
   const finishNow = useRef<() => void>(undefined);
 
@@ -38,11 +43,14 @@ export function useScreenChecks({ place, offsetMs, onWarning }: ScreenChecksOpti
     onWarning({ type, place, happened_at: new Date(startedAt + offsetMs).toISOString(), ...extra });
     setLatest(type);
   });
+  const isStrictNow = useEffectEvent(() => isStrict);
 
   useEffect(() => {
     let away: { type: 'left_screen' | 'other_window'; since: number } | null = null;
 
     const leave = () => {
+      // A frame on this page took the focus, such as the preview of a project. Nobody left.
+      if (!document.hidden && document.hasFocus()) return;
       const type = document.hidden ? 'left_screen' : 'other_window';
       // The window loses focus first, and only then does the page say that it is hidden.
       if (!away) away = { type, since: Date.now() };
@@ -53,7 +61,7 @@ export function useScreenChecks({ place, offsetMs, onWarning }: ScreenChecksOpti
       const { type, since } = away;
       away = null;
       const ms = Date.now() - since;
-      if (type === 'other_window' && ms < MIN_OTHER_WINDOW_MS) return;
+      if (type === 'other_window' && (!isStrictNow() || ms < MIN_OTHER_WINDOW_MS)) return;
       report(type, since, { seconds: Math.round(ms / 1000) });
     };
     finishNow.current = finish;
@@ -62,9 +70,11 @@ export function useScreenChecks({ place, offsetMs, onWarning }: ScreenChecksOpti
     };
     const onVisibility = () => (document.hidden ? leave() : comeBack());
     const onFullScreen = () => {
-      if (!document.fullscreenElement) report('closed_full_screen', Date.now());
+      if (!document.fullscreenElement && isStrictNow()) report('closed_full_screen', Date.now());
     };
-    const stop = (event: Event) => event.preventDefault();
+    const stop = (event: Event) => {
+      if (isStrictNow()) event.preventDefault();
+    };
     const onCopy = (event: ClipboardEvent) => {
       stop(event);
       report('copied', Date.now(), { characters: selectedLength() });
@@ -72,12 +82,14 @@ export function useScreenChecks({ place, offsetMs, onWarning }: ScreenChecksOpti
     const onPaste = (event: ClipboardEvent) => {
       stop(event);
       report('pasted', Date.now(), { characters: event.clipboardData?.getData('text').length ?? 0 });
-      warnPasteIsOff();
+      if (isStrictNow()) warnPasteIsOff();
     };
     const onDrop = (event: DragEvent) => {
       stop(event);
-      warnPasteIsOff();
+      if (isStrictNow()) warnPasteIsOff();
     };
+    // Leaving from inside a frame sends no event to this window.
+    const timer = setInterval(() => (document.hidden || !document.hasFocus() ? leave() : comeBack()), 1000);
 
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('blur', leave);
@@ -91,6 +103,7 @@ export function useScreenChecks({ place, offsetMs, onWarning }: ScreenChecksOpti
     document.addEventListener('drop', onDrop);
     document.addEventListener('contextmenu', stop);
     return () => {
+      clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('blur', leave);
       window.removeEventListener('focus', comeBack);

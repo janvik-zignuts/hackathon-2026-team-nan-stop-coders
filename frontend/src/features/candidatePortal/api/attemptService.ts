@@ -9,6 +9,7 @@ import type {
   Contact,
   Interview,
   OwnWarnings,
+  RunInput,
   RunResult,
   StepNotice,
   SubmitResult,
@@ -23,7 +24,7 @@ const TURN_TIMEOUT_MS = 60_000;
 
 const { CANDIDATE } = urls;
 
-/** Taking the test and the interview, with the candidate's own cookie. */
+/** Taking a test or an interview, and what every kind of step shares, with the candidate's own cookie. */
 export const attemptService = {
   notice: (stepId: string, options?: Options) => api.get<StepNotice>(CANDIDATE.STEP(stepId, 'notice'), options),
   acceptNotice: (stepId: string, version: number) => api.post<unknown>(CANDIDATE.STEP(stepId, 'notice'), { version }),
@@ -35,8 +36,7 @@ export const attemptService = {
   saveAnswer: (id: string, questionId: string, value: AnswerValue) =>
     api.put<{ saved_at: string }>(CANDIDATE.ANSWER(id, questionId), value),
   /** Only for a work task with code. Without `custom_input` the examples run. */
-  run: (id: string, input: { language: string; code: string; custom_input?: string }) =>
-    api.post<RunResult>(CANDIDATE.ATTEMPT_PART(id, 'run'), input),
+  run: (id: string, input: RunInput) => api.post<RunResult>(CANDIDATE.ATTEMPT_PART(id, 'run'), input),
   runResult: (id: string, runId: string) =>
     api.get<RunResult>(CANDIDATE.ATTEMPT_PART(id, `runs/${encodeURIComponent(runId)}`)),
   submit: (id: string) => api.post<SubmitResult>(CANDIDATE.ATTEMPT_PART(id, 'submit')),

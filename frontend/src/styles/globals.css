@@ -76,6 +76,37 @@
   --art-ritu-neck: #c98b66;
   --art-mouth: #7a2e1f;
   --art-mouth-light: #f3c7b4;
+  /* The people of the group discussion. Only for the discussion, and in line with its 3D scene. */
+  --art-nandini-hair: #1d1310;
+  --art-nandini-skin: #b0714e;
+  --art-nandini-neck: #8a5637;
+  --art-nandini-top: var(--coral);
+  --art-ishaan-hair: #2a1a14;
+  --art-ishaan-skin: #c98b66;
+  --art-ishaan-neck: #a96d48;
+  --art-ishaan-top: var(--foreground);
+  --art-arjun-hair: #17100d;
+  --art-arjun-skin: #8f5a3a;
+  --art-arjun-neck: #754629;
+  --art-arjun-top: var(--background);
+  --art-farhan-hair: #4a2d20;
+  --art-farhan-skin: #e2ab86;
+  --art-farhan-neck: #c98b66;
+  --art-farhan-top: #5aa79d;
+  --art-kavya-hair: #241713;
+  --art-kavya-skin: #a96d48;
+  --art-kavya-neck: #8a5637;
+  --art-kavya-top: var(--sun-soft);
+  --art-dev-hair: #241713;
+  --art-dev-skin: #b97b52;
+  --art-dev-neck: #96603e;
+  --art-dev-top: #f0b89f;
+  --art-sana-hair: #2b1a15;
+  --art-sana-skin: #d39a74;
+  --art-sana-neck: #b47a55;
+  --art-sana-top: var(--sun);
+  /* The room around the table of the group discussion. */
+  --stage: #0a4b47;
   /* Read by the toasts in components/ui/sonner.tsx. */
   --radius: 16px;
 }
@@ -134,6 +165,7 @@
   --color-coral: var(--coral);
   --color-coral-soft: var(--coral-soft);
   --color-logo-accent: var(--logo-accent);
+  --color-stage: var(--stage);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
@@ -553,6 +585,10 @@
   /* Keeps focused and linked-to content clear of the app's sticky header. */
   html:has([data-app-header]) {
     scroll-padding-top: 5.5rem;
+  }
+  /* Keeps what has the focus above the bar with the buttons of a step. */
+  html:has([data-step-footer]) {
+    scroll-padding-bottom: 10rem;
   }
 
   /* Thin, theme-coloured native scrollbar. `.no-scrollbar` elements opt out. */
