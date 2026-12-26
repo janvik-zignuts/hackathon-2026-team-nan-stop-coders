@@ -6,7 +6,6 @@ import { useId, useState } from 'react';
 
 import { OptionCard } from '@/components/optionCard';
 import { Panel } from '@/components/panel';
-import { SelectBox } from '@/components/selectBox';
 import { TextLink } from '@/components/textLink';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,26 +26,16 @@ type InvitePanelProps = {
   message: string;
   isSending: boolean;
   onCopy: (link: string) => void;
-  onSend: (choice: { templateId: string; mode: InterviewMode }) => void;
+  onSend: (choice: { mode: InterviewMode }) => void;
 };
 
 export function InvitePanel({ candidateId, setup, message, isSending, onCopy, onSend }: InvitePanelProps) {
   const id = useId();
-  const [templateId, setTemplateId] = useState(setup.suggestedTemplateId);
   const [mode, setMode] = useState<InterviewMode>('one_screen');
 
   return (
     <Panel as="aside" aria-label="Send the interview">
       <h2>Send the interview</h2>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-template`}>Template</Label>
-        <SelectBox
-          id={`${id}-template`}
-          options={setup.templates.map((template) => ({ value: template.id, label: template.label }))}
-          value={templateId}
-          onValueChange={setTemplateId}
-        />
-      </div>
       <fieldset className="flex min-w-0 flex-col gap-2">
         <legend className="mb-2 font-bold">How the interviewers appear</legend>
         {MODES.map(({ value, label }) => (
@@ -88,7 +77,7 @@ export function InvitePanel({ candidateId, setup, message, isSending, onCopy, on
           variant="outline"
           disabled={isSending}
           aria-busy={isSending}
-          onClick={() => onSend({ templateId, mode })}
+          onClick={() => onSend({ mode })}
         >
           <MailIcon aria-hidden />
           Send by email

@@ -43,7 +43,10 @@ CHANGE_ERRORS = {
     **READ_ERRORS,
     403: "No permission, or the request did not come from the frontend",
 }
-LOCKED = "Someone has started, or the campaign is closed"
+LOCKED = (
+    "A campaign only has a copy: change the job itself. Or someone has started, or it is "
+    "closed"
+)
 SETUP_ERRORS = {**CHANGE_ERRORS, 409: LOCKED}
 ADD_ERRORS = {**CHANGE_ERRORS, 409: f"{LOCKED}, or it has too many questions"}
 REMOVE_ERRORS = {

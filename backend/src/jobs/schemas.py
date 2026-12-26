@@ -96,18 +96,12 @@ class JobDetails(JobBrief):
 
 
 class CampaignJobRead(JobDetails):
+    """The details are read only here. They change in the job itself."""
+
     status: CampaignJobStatus = Field(
         description="`inactive`: nobody new can apply for it in this campaign"
     )
     job_status: JobStatus
-    can_edit: bool = Field(
-        description="False when someone applied for the job or another campaign uses "
-        "it. Openings and status can still change"
-    )
-    can_edit_title: bool = Field(
-        description="True also after someone applied. False when another campaign uses "
-        "the job"
-    )
 
 
 class JobCount(JobBrief):
@@ -115,46 +109,18 @@ class JobCount(JobBrief):
 
 
 class CampaignJobInput(BaseModel):
-    """One job of a campaign. Without `job_id` a new job is created."""
+    """One job of a campaign. Its details are not sent: they change in the job itself."""
 
-    job_id: IdStr | None = Field(
-        default=None,
-        description="A job that already exists, from this or another campaign. Then "
-        "send only the details that changed",
+    job_id: IdStr = Field(
+        description="A job of this campaign. Add one with "
+        "`POST /campaigns/{campaign_id}/jobs/from-opening`"
     )
-    title: Annotated[
-        str,
-        StringConstraints(strip_whitespace=True, max_length=TITLE_MAX_LENGTH),
-        BeforeValidator(_remove_null_characters),
-    ] = ""
-    description: Annotated[
-        str,
-        StringConstraints(max_length=DESCRIPTION_MAX_LENGTH),
-        BeforeValidator(_remove_null_characters),
-    ] = ""
-    industry: Industry = Field(
-        default="", description="AI uses the organisation's industry when it is empty"
-    )
-    requirements: Requirements = []
-    department: Annotated[
-        str,
-        StringConstraints(strip_whitespace=True, max_length=DEPARTMENT_MAX_LENGTH),
-        BeforeValidator(_remove_null_characters),
-    ] = ""
-    employment_type: EmploymentType | None = None
-    experience_min: Years | None = None
-    experience_max: Years | None = None
     openings: Annotated[int, Field(ge=1, le=MAX_OPENINGS)] = Field(
-        default=1, description="For this campaign"
+        default=1, description="For this campaign. Left out: no change"
     )
-    status: CampaignJobStatus = CampaignJobStatus.ACTIVE
-
-    @model_validator(mode="after")
-    def _check_experience(self) -> Self:
-        low, high = self.experience_min, self.experience_max
-        if low is not None and high is not None and high < low:
-            raise ValueError(JobMessage.EXPERIENCE_ORDER)
-        return self
+    status: CampaignJobStatus = Field(
+        default=CampaignJobStatus.ACTIVE, description="Left out: no change"
+    )
 
 
 SkillName = Annotated[
@@ -326,6 +292,10 @@ class JobListItem(BaseModel):
     active_applications: int = Field(
         description="People in progress for this job, from campaigns and added directly"
     )
+    is_ready: bool = Field(
+        description="Its setup is finalised and the job is not closed, so a campaign can "
+        "pick it"
+    )
     created_at: datetime
 
 
@@ -336,6 +306,12 @@ class JobRead(JobListItem):
     skills: list[JobSkillRead]
     campaign_count: int = Field(description="Campaigns that hire for this job")
     can_edit_details: bool = Field(
-        description="False when a campaign uses the job: its details then change in "
-        "that campaign. Status, openings and skills can always change"
+        description="False after the first application or invite, in any campaign. People "
+        "who only wait for the setup do not count. Title, status, openings and skills can "
+        "always change"
     )
+    setup_campaign_id: str | None = Field(
+        description="Use it with the `/campaigns/{campaign_id}/...` endpoints for skills, "
+        "rounds, questions and the final review. Null until `POST /jobs/{job_id}/setup`"
+    )
+    finalised_at: datetime | None = Field(description="When the setup was finalised")

@@ -5,6 +5,7 @@ from typing import Annotated, Self
 from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from src.background_jobs.constants import JobStatus as BackgroundJobStatus
+from src.campaigns.constants import CampaignStatus
 from src.candidates.constants import (
     EMAIL_MAX_LENGTH,
     NAME_MAX_LENGTH,
@@ -33,7 +34,6 @@ from src.direct_candidates.constants import (
     ReadingStatus,
 )
 from src.schemas import IdStr
-from src.templates.constants import ReadyMadeCode
 
 
 def _limited(*, min_length: int = 0, max_length: int) -> AfterValidator:
@@ -215,6 +215,10 @@ class CandidateFields(BaseModel):
 
 class CandidateCreate(CandidateFields):
     job_id: IdStr = Field(description="An active job, from `GET /jobs`")
+    send_email: bool = Field(
+        default=False,
+        description="Email the person now that they were added",
+    )
 
 
 class BulkCreate(BaseModel):
@@ -290,6 +294,30 @@ class ImportResult(BaseModel):
     skipped_rows: list[ImportRowRead]
 
 
+# The hiring setup of a job
+
+
+class HiringSetup(BaseModel):
+    job_id: str
+    campaign_id: str | None = Field(
+        description="Null until it is made. Use it with all `/campaigns/{campaign_id}/...` "
+        "endpoints for skills, rounds, content and finalising"
+    )
+    status: CampaignStatus | None = Field(
+        description="`draft`: being prepared. `published`: finalised and open"
+    )
+    is_ready: bool = Field(
+        description="Finalised: people of this job have their rounds, and new ones join "
+        "at once"
+    )
+    is_locked: bool = Field(
+        description="Someone joined, so the skills and rounds can no longer change"
+    )
+    waiting_count: int = Field(
+        description="People added to the job who wait for the setup to be finalised"
+    )
+
+
 # Reading and changing
 
 
@@ -310,8 +338,19 @@ class CandidateListItem(BaseModel):
     job: PersonRef = Field(description="The job: `id` and its title as `name`")
     campaign: PersonRef | None
     has_interview: bool = Field(
-        description="`NORMAL`: true after `POST /candidates/{application_id}/interview`. "
-        "The candidate then works like one of a campaign"
+        description="True once the person is in a hiring process, of a campaign or of "
+        "the job itself. The candidate then has rounds, messages and a report"
+    )
+    setup_campaign_id: str | None = Field(
+        description="`NORMAL` in the hiring process of the job: use it as `campaign_id`, "
+        "such as in `POST /campaigns/{campaign_id}/applications/bulk`. Else null"
+    )
+    can_move_forward: bool = Field(
+        description="In progress and in a hiring process, so a person can decide"
+    )
+    waits_for_setup: bool = Field(
+        description="`NORMAL`: the hiring setup of the job is not finalised yet. The "
+        "person joins by itself when it is"
     )
     stage: Stage
     on_hold: bool
@@ -341,22 +380,19 @@ class CandidateRead(CandidateListItem):
     match_status: MatchStatus | None
     added_by: PersonRef | None
     can_change_job: bool = Field(
-        description="Only for `NORMAL`, before any test or interview"
+        description="Only for `NORMAL`, at `applied` and before any round"
     )
 
 
-class InterviewFromTemplate(BaseModel):
-    template_id: ReadyMadeCode | IdStr = Field(
-        description="`id` of a saved template, or `campus`, `lateral` or `sales`. Only "
-        "its AI interview is used"
-    )
+class CandidateAdded(CandidateRead):
+    email_queued: bool = Field(description="An email to the person is on its way")
 
 
 class CandidateUpdate(BaseModel):
     """Send only what changed. `skills`, when sent, replaces the list."""
 
     job_id: IdStr | None = Field(
-        default=None, description="Only before any test or interview"
+        default=None, description="Only at `applied` and before any round"
     )
     name: Name | None = None
     email: Email | None = Field(

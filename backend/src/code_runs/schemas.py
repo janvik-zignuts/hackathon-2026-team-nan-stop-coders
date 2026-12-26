@@ -5,6 +5,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from src.attempts.constants import MAX_CODE_LENGTH
 from src.code_runs.constants import MAX_CUSTOM_INPUT, RunStatus, TestStatus
 from src.questions.constants import CodeLanguage
+from src.rounds.constants import MAX_CODE_PROBLEMS
 
 
 def _remove_null_characters(value: str) -> str:
@@ -19,6 +20,9 @@ SafeText = Annotated[str, AfterValidator(_remove_null_characters)]
 
 
 class RunRequest(BaseModel):
+    problem: int = Field(
+        default=1, ge=1, le=MAX_CODE_PROBLEMS, description="From `code_tasks`"
+    )
     language: CodeLanguage
     code: SafeText = Field(min_length=1, max_length=MAX_CODE_LENGTH)
     custom_input: SafeText | None = Field(
@@ -40,6 +44,7 @@ class RunResult(BaseModel):
 
 class RunRead(BaseModel):
     id: str
+    problem: int
     status: RunStatus = Field(
         description="`running`: load again every second. `failed`: offer to run again"
     )
@@ -72,3 +77,10 @@ class CodeResult(BaseModel):
         description="Only for older tests: AI about the quality of the code. Else empty"
     )
     tests: list[HiddenTestResult]
+
+
+class ProblemResult(CodeResult):
+    """The hidden tests of one coding problem of a work task."""
+
+    problem: int = Field(description="From 1")
+    title: str = Field(description="Can be empty")

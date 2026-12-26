@@ -9,7 +9,7 @@ from src.auth.dependencies import (
     require_permission,
 )
 from src.auth.service import AuthContext
-from src.candidate_portal.dependencies import limit_requests
+from src.candidate_portal.dependencies import CurrentCandidate, limit_requests
 from src.exceptions import raise_api_error
 from src.proctoring.schemas import ScanCheck
 from src.schemas import ApiResponse, EmptyData, IdStr, error_responses, success
@@ -32,6 +32,7 @@ from src.voice_interviews.schemas import (
     InterviewInfo,
     InvitationCreate,
     InvitationCreated,
+    InvitationEmailResult,
     InvitationLinkResult,
     InvitationOpen,
     InvitationResult,
@@ -79,15 +80,17 @@ CANDIDATE_ERRORS = {401: NO_CANDIDATE, 403: WRONG_ORIGIN, 422: "Validation faile
     summary="Open an interview with a link or a code",
     description=(
         "Public: the token or the code is the only credential. Sets the interview "
-        "cookie for 7 days. Works for people with and without a campaign. When it is "
-        "refused, `data.reason` is `not_found`, `revoked` or `expired`."
+        "cookie for 7 days. For people who have the link of their invitation; the "
+        "personal page uses `POST /candidate/voice-interview/open`. When it is refused, "
+        "`data.reason` is `not_found`, `revoked`, `expired` or `in_person`: that "
+        "interview takes place at the company, and its code is only for the team."
     ),
     dependencies=[Depends(limit_requests(OPEN_LIMIT))],
     responses=error_responses(
         {
             401: "The person or the company is no longer active",
             403: WRONG_ORIGIN,
-            404: "Unknown, withdrawn or expired invitation",
+            404: "Unknown, withdrawn or expired invitation, or one in person",
             422: "Validation failed",
             429: "Too many tries from this network in the last hour",
         }
@@ -102,6 +105,42 @@ async def open_interview_invitation(
             token=data.token.get_secret_value() if data.token else None,
             code=data.code.get_secret_value() if data.code else None,
         )
+        set_interview_cookie(response, invitation_id)
+        return success(VoiceMessage.OPENED, EmptyData())
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@candidate_router.post(
+    "/open",
+    operation_id="open_own_voice_interview",
+    summary="Start the voice interview from the personal page",
+    description=(
+        "Requires the candidate session of the personal page, not the interview "
+        "cookie. Finds the open interview round of this person and sets the interview "
+        "cookie for 7 days, so no link or code is needed. Call it when `next_step` has "
+        "`interview_mode` = `voice`, then show the interview page. It starts nothing "
+        "and uses no credit. Safe to repeat, also to go on with a started interview."
+    ),
+    dependencies=[Depends(limit_requests(SESSION_LIMIT))],
+    responses=error_responses(
+        {
+            401: "No candidate session",
+            403: WRONG_ORIGIN,
+            404: "The time has passed or the interview was withdrawn. `data.reason` is "
+            "`expired` or `revoked`",
+            409: "Not possible now. `data.reason` is `text_only`, `not_open`, "
+            "`not_ready`, `stopped`, `finished`, `topic_not_found` or "
+            "`discussion_too_long`",
+            429: "Too many requests from this network in the last hour",
+        }
+    ),
+)
+async def open_own_voice_interview(
+    candidate: CurrentCandidate, session: DbSession, response: Response
+) -> ApiResponse[EmptyData]:
+    try:
+        invitation_id = await service.open_from_portal(session, candidate)
         set_interview_cookie(response, invitation_id)
         return success(VoiceMessage.OPENED, EmptyData())
     except Exception as exc:
@@ -130,11 +169,12 @@ async def get_voice_interview(
 @candidate_router.post(
     "/consent",
     operation_id="accept_voice_interview_consent",
-    summary="Agree to the AI interview and its recording",
+    summary="Agree to the AI interview and its required recording",
     description=(
-        CANDIDATE_ONLY + "Nothing starts and nothing is recorded before this. In a "
-        "campaign it also accepts the data notice and the monitoring notice that "
-        "`consent` showed. Accepting twice changes nothing."
+        CANDIDATE_ONLY + "Nothing starts and nothing is recorded before this. "
+        "Camera and voice are always recorded, so without this there is no interview. It "
+        "also accepts the data notice and the monitoring notice that `consent` showed. "
+        "Accepting twice changes nothing."
     ),
     responses=error_responses(
         {**CANDIDATE_ERRORS, 409: "A notice has a newer version"}
@@ -159,8 +199,12 @@ async def accept_voice_interview_consent(
         "interview credit. Later calls return the same room, so use it again after a "
         "lost connection or a reload. The token is short-lived and only opens this "
         "room. On 409, `data.reason` is `consent_needed`, `too_early`, `not_open`, "
-        "`finished`, `stopped`, `text_only`, `started_in_writing`, `no_credits` or a "
-        "reason of the campaign step."
+        "`finished`, `stopped`, `text_only`, `started_in_writing`, `in_person` or a "
+        "reason of the campaign step. On 503, `data.reason` can be "
+        "`recording_unavailable`: the interview cannot be recorded now, so it does not "
+        "start and uses no credit. When the recording fails after joining, the call ends "
+        "and `GET .../session` shows `end_reason` = `recording_failed`: let them join "
+        "again."
     ),
     dependencies=[Depends(limit_requests(SESSION_LIMIT))],
     responses=error_responses(
@@ -168,7 +212,7 @@ async def accept_voice_interview_consent(
             **CANDIDATE_ERRORS,
             409: "The interview cannot start now. See `data.reason`",
             429: "Too many requests from this network in the last hour",
-            503: "The voice service is not available. Try again",
+            503: "The voice service or its recording is not available. Try again",
         }
     ),
 )
@@ -270,22 +314,29 @@ async def end_voice_interview(
 @team_router.post(
     "/applications/{application_id}/voice-invitation",
     operation_id="create_voice_invitation",
-    summary="Invite a candidate to a voice interview",
+    summary="Change the voice interview of a candidate",
     description=(
-        "Requires `candidates.update`. Returns the link and the code; "
-        "`GET .../voice-invitation/link` returns them again. Only their hashes are "
-        "saved. An earlier invitation stops working. In a campaign the offered "
-        "interview time and the minutes of the step are used. Without a campaign, send "
-        "`starts_at` and `ends_at`, and pass the link on yourself: Verviq cannot email "
-        "these people yet. `group_discussion` changes or removes the "
-        "discussion of the round for this person. Its topic is copied, so later changes "
-        "do not reach the call."
+        "Requires `candidates.update`. Only to change the extra questions, the group "
+        "discussion, the camera checks or the place of one person in an interview round: "
+        "the invitation itself is made when the interview time is set, and the candidate "
+        "starts from the personal page. It is also needed once when the round leaves "
+        "the topic of the discussion to a choice for each person. Everything that is "
+        "left out goes back to what the round says, and an earlier link stops working. "
+        "The time and the minutes of the round are used, and it is always recorded. "
+        "Returns the link and the code; `GET .../voice-invitation/link` returns them "
+        "again. `send_email` emails the candidate now. For `place: in_person`, the code "
+        "is only for the team: type it on each computer. Only the voice is recorded. "
+        "Turn a discussion of the round off with `group_discussion.choice: off`; camera "
+        "checks are always off."
     ),
     responses=error_responses(
         {
             **TEAM_ERRORS,
-            409: "Not possible now. `data.reason` says why. For a discussion: "
-            "`topic_needed`, `topic_not_found`, `discussion_too_long`",
+            409: "Not possible now. `data.reason` says why. `no_round`: the person is "
+            "in no interview round. `time_needed`: offer a time first. For a "
+            "discussion: `topic_needed`, `topic_not_found`, `discussion_too_long`. In "
+            "person: `too_many_interviewers` (more than 3), `discussion_not_possible`, "
+            "`proctoring_not_possible`",
         }
     ),
 )
@@ -308,13 +359,17 @@ async def create_voice_invitation(
     "/applications/{application_id}/voice-invitation",
     operation_id="get_voice_invitation",
     summary="The current invitation of a candidate",
-    description=REVIEW_ONLY + "`invitation` is null when there is none.",
+    description=(
+        REVIEW_ONLY + "`invitation` is null when there is none. `code` is only filled "
+        "in for `in_person` and for people with `candidates.update`. Never cached."
+    ),
     responses=error_responses(TEAM_ERRORS),
 )
 async def get_voice_invitation(
-    application_id: IdStr, context: CanReview, session: DbSession
+    application_id: IdStr, context: CanReview, session: DbSession, response: Response
 ) -> ApiResponse[InvitationResult]:
     try:
+        response.headers["Cache-Control"] = "no-store"
         result = await service.read_invitation(session, context, application_id)
         return success(VoiceMessage.INVITATIONS_FETCHED, result)
     except Exception as exc:
@@ -340,6 +395,37 @@ async def get_voice_invitation_link(
         response.headers["Cache-Control"] = "no-store"
         result = await service.read_invitation_link(session, context, application_id)
         return success(VoiceMessage.LINK_FETCHED, result)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@team_router.post(
+    "/applications/{application_id}/voice-invitation/email",
+    operation_id="email_voice_invitation",
+    summary="Email the current invitation, or send it again",
+    description=(
+        "Requires `candidates.update`. In person: time, address and room, never the "
+        "code. Virtual: time, link and code. The same email is sent at most once a "
+        "minute; then `email_queued` is false. See it in `GET /messages`."
+    ),
+    responses=error_responses(
+        {
+            **TEAM_ERRORS,
+            409: "`data.reason` is `no_invitation`, `time_passed` or `not_recoverable`",
+        }
+    ),
+)
+async def email_voice_invitation(
+    application_id: IdStr, context: CanUpdate, session: DbSession
+) -> ApiResponse[InvitationEmailResult]:
+    try:
+        result = await service.send_invitation_email(session, context, application_id)
+        return success(
+            VoiceMessage.EMAIL_QUEUED
+            if result.email_queued
+            else VoiceMessage.EMAIL_REPEATED,
+            result,
+        )
     except Exception as exc:
         raise_api_error(exc)
 

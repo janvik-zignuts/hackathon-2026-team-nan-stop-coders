@@ -5,6 +5,7 @@ import { urls } from '@/lib/api/urls';
 import type {
   Answers,
   CheckReview,
+  Comparison,
   Decision,
   DecisionEmail,
   DecisionRequest,
@@ -17,7 +18,9 @@ import type {
 
 type RequestOptions = { signal?: AbortSignal };
 
-const { APPLICATIONS, REVIEW, VOICE_INTERVIEWS } = urls;
+export type CompareQuery = { campaignId: string; jobId: string; ids: string[] };
+
+const { APPLICATIONS, CAMPAIGNS, REVIEW, VOICE_INTERVIEWS } = urls;
 
 /** Every `id` is the application's. */
 export const reportsService = {
@@ -46,6 +49,12 @@ export const reportsService = {
     api.get<{ items: { id: string }[] }>(APPLICATIONS.PART(id, 'voice-interviews'), options),
   discussion: (sessionId: string, options?: RequestOptions) =>
     api.get<Discussion>(VOICE_INTERVIEWS.DISCUSSION(sessionId), options),
+
+  compare: ({ campaignId, jobId, ids }: CompareQuery, options?: RequestOptions) =>
+    api.get<Comparison>(
+      `${CAMPAIGNS.COMPARE(campaignId, jobId)}?${new URLSearchParams(ids.map((id) => ['ids', id]))}`,
+      options,
+    ),
 
   /** The transcript page is not connected yet. null when the report exists but its transcript does not. */
   transcript: notConnected as (id: string, options?: RequestOptions) => Promise<Transcript | null>,

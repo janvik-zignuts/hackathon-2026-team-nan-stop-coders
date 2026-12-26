@@ -7,7 +7,6 @@ import type { Module } from '@/lib/rbac/permissions';
 export const OPTIONAL_MODULES = [
   { code: 'campaigns', name: 'Jobs' },
   { code: 'candidates', name: 'Candidates' },
-  { code: 'templates', name: 'Templates' },
   { code: 'interviews', name: 'Interviews' },
   { code: 'practicals', name: 'Practicals' },
   { code: 'group_discussions', name: 'Group discussions' },

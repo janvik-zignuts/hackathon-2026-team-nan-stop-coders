@@ -3,7 +3,17 @@ import type { ComponentProps } from 'react';
 import type { Badge } from '@/components/ui/badge';
 import { stageDisplay } from '@/lib/candidateStage';
 
-import type { AskedBy, CheckReview, DecisionEmail, Outcome, Report, ReportStage, StepKind } from './types';
+import type {
+  AskedBy,
+  CheckReview,
+  ComparedCandidate,
+  ComparedRecommendation,
+  DecisionEmail,
+  Outcome,
+  Report,
+  ReportStage,
+  StepKind,
+} from './types';
 
 type BadgeVariant = ComponentProps<typeof Badge>['variant'];
 
@@ -77,3 +87,23 @@ export const getProfileHref = ({ id, campaign_id, type }: Pick<Report, 'id' | 'c
   type === 'CAMPAIGN'
     ? `/campaigns/${encodeURIComponent(campaign_id)}/candidates/${encodeURIComponent(id)}`
     : `/candidates/${encodeURIComponent(id)}`;
+
+export const stepNames: Record<StepKind, string> = {
+  test: 'Online test',
+  interview: 'Interview',
+  work_task: 'Work task',
+  group_discussion: 'Group discussion',
+};
+
+export const confidenceLabels: Record<ComparedRecommendation['confidence'], string> = {
+  low: 'AI is not very sure',
+  medium: 'AI is fairly sure',
+  high: 'AI is sure',
+};
+
+/** Withdrawn wins over a decision, which wins over "on hold". */
+export function getComparedStage({ stage, on_hold, withdrawn }: ComparedCandidate['application']) {
+  if (withdrawn) return { label: 'Withdrawn', variant: 'secondary' as const };
+  if (on_hold && stage !== 'selected' && stage !== 'rejected') return { label: 'On hold', variant: 'warning' as const };
+  return reportStageDisplay[stage];
+}

@@ -38,6 +38,9 @@ from src.files.router import router as files_router
 from src.gd_evaluations.router import router as gd_evaluations_router
 from src.group_discussions.router import router as group_discussions_router
 from src.interview_agent.router import router as interview_agent_router
+from src.interview_stations.router import public_router as stations_public_router
+from src.interview_stations.router import station_router
+from src.interview_stations.router import team_router as stations_team_router
 from src.interviews.router import router as interviews_router
 from src.jobs.router import router as jobs_router
 from src.live_view.router import router as live_view_router
@@ -59,7 +62,7 @@ from src.reports.router import router as reports_router
 from src.reviews.router import router as reviews_router
 from src.rounds.router import router as rounds_router
 from src.schemas import ApiResponse
-from src.templates.router import router as templates_router
+from src.templates import models as template_models  # noqa: F401
 from src.voice_interviews.router import candidate_router as voice_candidate_router
 from src.voice_interviews.router import platform_router as voice_platform_router
 from src.voice_interviews.router import public_router as voice_public_router
@@ -146,7 +149,6 @@ api_v1.include_router(background_jobs_router)
 api_v1.include_router(campaigns_router)
 api_v1.include_router(rounds_router)
 api_v1.include_router(jobs_router)
-api_v1.include_router(templates_router)
 api_v1.include_router(questions_router)
 api_v1.include_router(candidates_router)
 api_v1.include_router(direct_candidates_router)
@@ -162,6 +164,9 @@ api_v1.include_router(voice_public_router)
 api_v1.include_router(voice_candidate_router)
 api_v1.include_router(voice_team_router)
 api_v1.include_router(voice_platform_router)
+api_v1.include_router(stations_team_router)
+api_v1.include_router(stations_public_router)
+api_v1.include_router(station_router)
 api_v1.include_router(recordings_router)
 api_v1.include_router(proctoring_router)
 api_v1.include_router(live_view_router)

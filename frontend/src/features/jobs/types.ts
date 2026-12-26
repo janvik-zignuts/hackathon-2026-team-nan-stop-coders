@@ -19,6 +19,8 @@ export type JobListItem = {
   status: JobStatus;
   skill_count: number;
   active_applications: number;
+  /** Its setup is finalised and it is not closed, so campaigns can use it. */
+  is_ready: boolean;
   /** ISO time */
   created_at: string;
 };
@@ -26,13 +28,18 @@ export type JobListItem = {
 /** `GET /jobs/{job_id}`, and the answer of `POST /jobs`. */
 export type Job = JobListItem & {
   description: string;
+  industry: string;
+  /** What a person must have. AI makes these must-have skills. */
+  requirements: string[];
   skills: JobSkill[];
   campaign_count: number;
   /**
-   * False once a campaign uses this job, or someone has applied to it: title, description,
-   * department, employment type and experience can no longer change.
+   * False once someone has applied or was invited: description, requirements, industry, department, employment type and experience can no longer change.
    */
   can_edit_details: boolean;
+  /** The hidden campaign with its skills, rounds and questions. Null until the setup was started. */
+  setup_campaign_id: string | null;
+  finalised_at: string | null;
 };
 
 export type JobList = { items: JobListItem[]; total: number; page: number; page_size: number };
@@ -42,6 +49,8 @@ export type JobListQuery = { search?: string; status?: JobStatus; page?: number;
 export type JobCreateInput = {
   title: string;
   description?: string;
+  industry?: string;
+  requirements?: string[];
   department?: string;
   employment_type?: EmploymentType;
   experience_min?: number;
@@ -49,22 +58,22 @@ export type JobCreateInput = {
   openings?: number;
   /** The form only offers "Closed" while editing, so a new opening is never created already closed. */
   status?: 'draft' | 'active';
-  skills: { name: string; need?: SkillNeed }[];
 };
 
 /**
- * Only the changed fields. `title`, `description`, `department`, `openings`, `status` and `skills`
- * cannot be sent as `null`. `employment_type`, `experience_min` and `experience_max` can be sent as
+ * Only the changed fields. `title`, `description`, `industry`, `requirements`, `department`, `openings`
+ * and `status` cannot be sent as `null`. `employment_type`, `experience_min` and `experience_max` can be sent as
  * `null` to clear them.
  */
 export type JobUpdatePatch = Partial<{
   title: string;
   description: string;
+  industry: string;
+  requirements: string[];
   department: string;
   employment_type: EmploymentType | null;
   experience_min: number | null;
   experience_max: number | null;
   openings: number;
   status: JobStatus;
-  skills: { name: string; need?: SkillNeed }[];
 }>;

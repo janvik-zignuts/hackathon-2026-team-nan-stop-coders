@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
-import { CampaignTabs } from '@/features/campaigns/components/campaignTabs';
-import { DeletionRequestsSection } from '@/features/campaigns/components/deletionRequestsSection';
+import { CampaignTabs } from '@/features/campaignOps/components/campaignTabs';
+import { DeletionRequestsSection } from '@/features/campaignOps/components/deletionRequestsSection';
 
 export const metadata: Metadata = { title: 'Deletion requests' };
 

@@ -4,6 +4,7 @@ import io
 import logging
 import zipfile
 from collections.abc import Collection
+from typing import Any
 
 from openpyxl import load_workbook
 from PIL import Image, ImageOps
@@ -19,11 +20,22 @@ from src.work_tasks.constants import (
     MAX_SHEET_UNPACKED,
     PICTURE_SIDE,
 )
+from src.work_tasks.models import WorkSubmission
 
 logger = logging.getLogger(__name__)
 
 # A longer text is cut, so one file cannot fill the whole AI request
 MAX_TEXT = 30_000
+
+
+def list_code_answers(saved: WorkSubmission) -> list[dict[str, Any]]:
+    """`{problem, language, code}` for each problem with code, in order."""
+    if saved.code_answers:
+        return sorted(saved.code_answers, key=lambda row: row["problem"])
+    # Saved when a task could have only one problem
+    if saved.code.strip():
+        return [{"problem": 1, "language": saved.language, "code": saved.code}]
+    return []
 
 
 def list_extensions(types: Collection[str]) -> list[str]:

@@ -35,6 +35,19 @@ Rules for the function:
 - For a problem that a retry cannot fix, raise `JobFailedError("file_has_no_text")`. The code is shown to the frontend.
 - When a candidate waits for the result, add the kind and its number of places to `LIVE_PLACES` in `scripts/worker.py`. These places are kept free, so the job never queues behind marking.
 - It has 5 minutes. A failure that may pass is tried 3 times in total, after 30 and then 60 seconds.
+- When a provider asks to wait, raise `JobFailedError(code, retry_after=...)`. The job runs again then, this try is not counted, and its place in the worker pauses too.
+
+Emails to candidates have one place of their own, so they go out one after the other and never wait for AI work. Each has an idempotency key (the ID of the message), so another try after a timeout never sends it twice. When Brevo accepts no more emails, now or for today, the message stays `queued` and is sent later. After 3 days it is `failed`, and the team can send it again.
+
+Every email has the same look, built in `src/email/utils.py` from the pieces in `src/email/constants.py`, and is sent as HTML and as plain text. A message to a candidate is saved and previewed as plain text, also after the team edited it. The email finds its parts in that text, so it always says the same:
+
+| In the text | In the email |
+|---|---|
+| A first line such as `Hello Sana,` | Part of the big heading |
+| Two or more lines together such as `From: ...` | The mint box |
+| Lines that start with `- ` | Short lines with an icon |
+| The personal link, or a meeting link under its standard line | A button, with the address below it |
+| A last part such as `Kind regards,` and a name | The closing |
 
 ## Ask the AI
 

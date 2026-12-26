@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
-import { HomeActionsSection } from '@/features/campaigns/components/homeActionsSection';
+import { HomeActionsSection } from '@/features/campaignOps/components/homeActionsSection';
 import { DashboardSection } from '@/features/dashboard/components/dashboardSection';
 import { CreditsNoticeSection } from '@/features/payments/components/owner/creditsNoticeSection';
 

@@ -1,8 +1,11 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
+import { LoadingRegion } from '@/components/skeletons';
+import { CampaignTabs } from '@/features/campaignOps/components/campaignTabs';
+import { CampaignListHeader } from '@/features/campaigns/components/campaignListHeader';
 import { CampaignListSection } from '@/features/campaigns/components/campaignListSection';
-import { CampaignTabs } from '@/features/campaigns/components/campaignTabs';
+import { CampaignListSkeleton } from '@/features/campaigns/components/campaignListSkeleton';
 
 export const metadata: Metadata = { title: 'Campaigns' };
 
@@ -10,8 +13,15 @@ export default function CampaignsPage() {
   return (
     <>
       <CampaignTabs />
-      {/* The status filter is read from the URL. */}
-      <Suspense fallback={<p role="status">Loading campaigns…</p>}>
+      <CampaignListHeader />
+      {/* The search, filters and page number are read from the URL. */}
+      <Suspense
+        fallback={
+          <LoadingRegion label="Loading campaigns…">
+            <CampaignListSkeleton />
+          </LoadingRegion>
+        }
+      >
         <CampaignListSection />
       </Suspense>
     </>

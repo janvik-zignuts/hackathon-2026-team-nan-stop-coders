@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 
 import { LandingSection, Lead, SectionTitle } from './landingSection';
 
-/** `start` is where the arc of the part begins on the wheel, out of 100. The numbers are the "Lateral IT" template. */
+/** `start` is where the arc of the part begins on the wheel, out of 100. The numbers are an example. */
 const PARTS = [
   {
     name: 'Resume match',
@@ -48,8 +48,8 @@ export function RoundsSection() {
         <div className="mx-auto flex max-w-180 flex-col gap-3 text-center">
           <SectionTitle id="rounds-title">Use a test, an interview, or both</SectionTitle>
           <Lead>
-            Start from a ready template. You choose the minutes and how much each part counts, and every candidate for
-            the job is scored on the same skills.
+            You choose the minutes and how much each part counts, and every candidate for the job is scored on the same
+            skills.
           </Lead>
         </div>
         <div className="grid items-center gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] lg:gap-16">
@@ -82,9 +82,7 @@ export function RoundsSection() {
                 minutes
               </text>
             </svg>
-            <figcaption className="text-muted-foreground">
-              Example: the ready template for experienced developers
-            </figcaption>
+            <figcaption className="text-muted-foreground">Example: a plan for experienced developers</figcaption>
           </figure>
           <ul className="flex flex-col gap-4">
             {PARTS.map(({ name, percent, minutes, Icon, tile, text }, index) => (

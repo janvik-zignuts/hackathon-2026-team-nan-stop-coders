@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { AsyncContent } from '@/components/asyncContent';
 import { Modal } from '@/components/modal';
+import { PdfViewer } from '@/components/pdfViewer';
 import { notify } from '@/lib/notify';
 import { usePermissions } from '@/lib/rbac/usePermissions';
 
@@ -14,7 +15,6 @@ import { useResumePdf } from '../api/hooks/useResumePdf';
 import { isWithdrawn } from '../display';
 import type { BackgroundJobStatus } from '../types';
 import { CandidateProfileView } from './candidateProfileView';
-import { PdfFrame } from './pdfFrame';
 
 type CandidateProfileSectionProps = {
   candidateId: string;
@@ -72,8 +72,8 @@ export function CandidateProfileSection({ candidateId, invitation, interviewResu
             interviewResults={interviewResults}
             aside={!isWithdrawn(candidate) && invitation}
           />
-          <Modal open={!!pdfUrl} onOpenChange={() => setPdfUrl('')} title={`Resume of ${candidate.name}`} size="lg">
-            <PdfFrame url={pdfUrl} title={`Resume of ${candidate.name}`} />
+          <Modal open={!!pdfUrl} onOpenChange={() => setPdfUrl('')} title={`Resume of ${candidate.name}`} size="xl">
+            <PdfViewer url={pdfUrl} title={`Resume of ${candidate.name}`} className="h-[calc(100dvh-11rem)]" />
           </Modal>
         </>
       )}

@@ -209,6 +209,11 @@
   --animate-twinkle: twinkle 1.2s ease-in-out infinite alternate;
   --animate-looking-for: looking-for 6s ease-in-out infinite;
 
+  /* The 3D picture of components/aiWorkingArt.tsx, while AI prepares something. */
+  --animate-orbit: orbit 16s linear infinite;
+  --animate-page-sway: page-sway 4s ease-in-out infinite alternate;
+  --animate-lift-off: lift-off 3.2s ease-out infinite backwards;
+
   /* The ring of a pop-up that closes by itself. Set the duration where it is used. */
   --animate-countdown: countdown 5s linear forwards;
   /* Landing page only: the main title and the section titles. */
@@ -285,6 +290,49 @@
     6%,
     24% {
       background-color: var(--sun);
+    }
+  }
+
+  /* Around the middle and always facing the reader. Paler at the back. */
+  @keyframes orbit {
+    from {
+      transform: rotateY(0deg) translateZ(var(--orbit)) rotateY(0deg);
+    }
+
+    50% {
+      opacity: 0.5;
+    }
+
+    to {
+      transform: rotateY(360deg) translateZ(var(--orbit)) rotateY(-360deg);
+    }
+  }
+
+  @keyframes page-sway {
+    from {
+      transform: translateY(3px) rotateY(-16deg);
+    }
+
+    to {
+      transform: translateY(-5px) rotateY(16deg);
+    }
+  }
+
+  /* A piece of text leaves the page, towards the reader. */
+  @keyframes lift-off {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 0, 4px);
+    }
+
+    20% {
+      opacity: 1;
+    }
+
+    80%,
+    to {
+      opacity: 0;
+      transform: translate3d(var(--lift-x), var(--lift-y), 70px);
     }
   }
 
@@ -655,5 +703,43 @@
     opacity: 1 !important;
     transform: none !important;
     stroke-dashoffset: 0 !important;
+  }
+}
+
+/* The text that lies unseen over a page of `PdfViewer`, so it can be selected. From pdf.js's own styles. */
+.pdf-text {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+
+  :is(span, br) {
+    position: absolute;
+    color: transparent;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0 0;
+  }
+
+  > :not(.markedContent),
+  .markedContent span:not(.markedContent) {
+    --font-height: 0;
+    --scale-x: 1;
+    --rotate: 0deg;
+    font-size: calc(var(--text-scale-factor) * var(--font-height));
+    transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+  }
+
+  .markedContent {
+    display: contents;
   }
 }

@@ -1,21 +1,22 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
-import { CampaignDetailSection } from '@/features/campaigns/components/campaignDetailSection';
+import { CampaignDetailSkeleton } from '@/features/campaigns/components/detail/campaignDetailSkeleton';
+
+import { CampaignDetailEntry } from './campaignDetailEntry';
 
 export const metadata: Metadata = { title: 'Campaign' };
 
-type PageParams = Pick<PageProps<'/campaigns/[campaignId]'>, 'params'>;
-
-export default function CampaignPage({ params }: PageParams) {
+export default function CampaignPage({ params }: PageProps<'/campaigns/[campaignId]'>) {
   return (
-    <Suspense fallback={<p role="status">Loading…</p>}>
-      <CampaignEntry params={params} />
+    // The ID, the tab and the filters are read from the URL.
+    <Suspense fallback={<CampaignDetailSkeleton />}>
+      <CampaignDetail params={params} />
     </Suspense>
   );
 }
 
-async function CampaignEntry({ params }: PageParams) {
+async function CampaignDetail({ params }: Pick<PageProps<'/campaigns/[campaignId]'>, 'params'>) {
   const { campaignId } = await params;
-  return <CampaignDetailSection campaignId={campaignId} />;
+  return <CampaignDetailEntry campaignId={campaignId} />;
 }

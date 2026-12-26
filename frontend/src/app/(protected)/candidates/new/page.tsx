@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
+import { FreshOnReturn } from '@/components/freshOnReturn';
 import { PageHeader } from '@/components/pageHeader';
 import { Button } from '@/components/ui/button';
 import { NewCandidateSection } from '@/features/candidates/components/newCandidateSection';
@@ -19,7 +20,9 @@ export default function NewCandidatePage() {
           </Button>
         }
       />
-      <NewCandidateSection />
+      <FreshOnReturn>
+        <NewCandidateSection />
+      </FreshOnReturn>
     </>
   );
 }

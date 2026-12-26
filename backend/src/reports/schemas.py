@@ -20,7 +20,7 @@ from src.candidates.constants import (
     RuleResult,
     Stage,
 )
-from src.code_runs.schemas import CodeResult
+from src.code_runs.schemas import CodeResult, ProblemResult
 from src.interviews.constants import TurnKind
 from src.jobs.schemas import JobBrief
 from src.projects.schemas import ProjectResult
@@ -485,9 +485,9 @@ class AttemptAnswers(BaseModel):
         description="Work task: what was handed in. Open a file with "
         "`GET /applications/{application_id}/work-files/{file_id}/link`"
     )
-    code_result: CodeResult | None = Field(
-        description="Work task with code: the hidden tests. Null before they ran, without "
-        "hidden tests, or while marks are hidden"
+    code_results: list[ProblemResult] = Field(
+        description="Work task with code: the hidden tests of each problem. Empty before "
+        "they ran, without hidden tests, or while marks are hidden"
     )
     project_result: ProjectResult | None = Field(
         description="Work task with a project: the hidden tests. Null before they ran, "

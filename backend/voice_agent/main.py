@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,8 @@ from voice_agent.contract import (
     ChatPayload,
     ClaimResult,
     LivePlan,
+    Place,
+    RoleType,
     RoomEvent,
     RoomEventType,
     TypingPayload,
@@ -63,10 +65,11 @@ from voice_agent.plan_source import (
 )
 from voice_agent.recorder import HttpRecorder, LocalRecorder, Recorder
 from voice_agent.replay import replay
-from voice_agent.room import PageEvents, RoomPublisher
+from voice_agent.room import PageEvents, RoomPublisher, StationEvents
 from voice_agent.runner import InterviewRunner, PausableClock
 from voice_agent.screen import ScreenReader
 from voice_agent.speech_to_text import FluxSTT, TurnListener
+from voice_agent.stations import STATION_TIMEOUT_S, StationRoom, StationWatch
 from voice_agent.timeline import FILE_PREFIX, Timeline
 from voice_agent.turn_call import TurnCaller
 
@@ -109,10 +112,17 @@ async def interview(ctx: JobContext) -> None:
 
     # Audio only: a camera is for the recording, and a shared screen is asked for later
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
-    # The console has no room, so nobody joins it
-    candidate = (
-        "" if ctx.is_fake_job() else await _wait_for_candidate(ctx, interview_id)
-    )
+    # The plan comes only after the claim, so the backend also names the computers here
+    roles = read_stations(ctx.job.metadata)
+    candidate: str | None
+    if ctx.is_fake_job():
+        # The console has no room, so nobody joins it
+        candidate = ""
+    elif roles:
+        stations = StationRoom(ctx.room, interview_id, roles)
+        candidate = await stations.wait_for_all(JOIN_TIMEOUT_S)
+    else:
+        candidate = await _wait_for_candidate(ctx, interview_id)
     if candidate is None:
         # Nothing was claimed. The backend notes the no-show when the time is over
         logger.warning("Nobody joined, so the interview was not started")
@@ -169,6 +179,7 @@ async def _run_interview(
     candidate: str,
 ) -> None:
     plan = claim.plan
+    is_in_person = plan.place is Place.IN_PERSON
     timeline = create_timeline(plan)
     openai_client = create_openai_client(
         settings.OPEN_AI_KEY.get_secret_value(), timeline
@@ -198,8 +209,11 @@ async def _run_interview(
             unclear_speech_s=settings.UNCLEAR_SPEECH_S,
             recorder=recorder,
             publisher=publisher,
-            rejoin_timeout_s=settings.REJOIN_TIMEOUT_S,
+            rejoin_timeout_s=(
+                STATION_TIMEOUT_S if is_in_person else settings.REJOIN_TIMEOUT_S
+            ),
             timeline=timeline,
+            is_in_person=is_in_person,
         )
         built.screen = ScreenReader(
             openai_client,
@@ -223,6 +237,7 @@ async def _run_interview(
     task: asyncio.Task[None] | None = None
     keeping: asyncio.Task[None] | None = None
     ending: asyncio.Task[None] | None = None
+    watching: asyncio.Task[None] | None = None
 
     async def cancel_interview() -> None:
         if task is not None:
@@ -240,6 +255,8 @@ async def _run_interview(
         if ctx.is_fake_job():
             await asyncio.to_thread(stop_audio)
         await cancel_interview()
+        if watching is not None:
+            watching.cancel()
         if keeping is not None:
             keeping.cancel()
         runner.abandon()
@@ -256,7 +273,11 @@ async def _run_interview(
     ctx.add_shutdown_callback(finish)
 
     session = create_session(
-        ctx.proc.userdata["vad"], timeline, runner, keyterms=names_in(plan)
+        ctx.proc.userdata["vad"],
+        timeline,
+        runner,
+        keyterms=names_in(plan),
+        is_in_person=is_in_person,
     )
 
     def attach_interview(interview: InterviewRunner) -> InterviewerAgent:
@@ -308,21 +329,51 @@ async def _run_interview(
 
     session.on("close", on_close)
     try:
-        await start_session(session, first, ctx.room)
+        await start_session(session, first, ctx.room, candidate)
     except Exception as exc:
         runner.on_error(exc, "livekit", "start_session", is_recovered=False)
         # Another agent can try it, once our ownership has run out
         logger.exception("The voice session could not start")
         ctx.shutdown("session not started")
         return
-    if candidate:
+
+    def is_present() -> bool:
+        return not candidate or candidate in ctx.room.remote_participants
+
+    if candidate and is_in_person:
+        stations = StationRoom(
+            ctx.room, plan.interview_id, [agent.role_type for agent in plan.agents]
+        )
+        watch = StationWatch(
+            ctx.room,
+            stations,
+            session,
+            runner,
+            source,
+            interview_id=plan.interview_id,
+            epoch=claim.epoch,
+        )
+        # Before the first words, so that nobody talks to a room that is not ready
+        watch.check()
+
+        def is_present() -> bool:
+            return watch.is_complete
+
+        events = StationEvents(
+            plan.interview_id,
+            stations.identities.values(),
+            lambda: watch.microphone_identity,
+        )
+        _follow_page(ctx.room, events, runner)
+        watching = asyncio.create_task(watch.run(), name="stations")
+    elif candidate:
         _follow_candidate(ctx.room, candidate, runner)
         _follow_page(ctx.room, PageEvents(plan.interview_id, candidate), runner)
 
     task = asyncio.create_task(run_call(), name="interview")
     lost: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     keeping = asyncio.create_task(
-        _keep_ownership(ctx, source, claim, candidate, runner, publisher, lost),
+        _keep_ownership(source, claim, is_present, runner, publisher, lost),
         name="ownership",
     )
 
@@ -362,10 +413,9 @@ async def _run_interview(
 
 
 async def _keep_ownership(
-    ctx: JobContext,
     source: PlanSource,
     claim: ClaimResult,
-    candidate: str,
+    is_present: Callable[[], bool],
     runner: CallRouter,
     publisher: RoomPublisher,
     lost: asyncio.Future[None],
@@ -387,10 +437,7 @@ async def _keep_ownership(
         await asyncio.sleep(claim.lease_s / HEARTBEATS_PER_LEASE)
         try:
             result = await source.heartbeat(
-                interview_id,
-                claim.epoch,
-                candidate_present=not candidate
-                or candidate in ctx.room.remote_participants,
+                interview_id, claim.epoch, candidate_present=is_present()
             )
         except Exception as exc:
             logger.warning("Heartbeat failed", extra={"error": type(exc).__name__})
@@ -554,6 +601,7 @@ def create_session(
     listener: TurnListener | None = None,
     *,
     keyterms: Sequence[str] = (),
+    is_in_person: bool = False,
 ) -> AgentSession[None]:
     """Without a language model: the runner makes the only model call itself."""
     eager = settings.FLUX_EAGER_EOT_THRESHOLD
@@ -574,6 +622,9 @@ def create_session(
             # Flux decides the end of the turn. The default would add 0.5 seconds
             "endpointing": {"min_delay": 0.0},
             "interruption": {
+                # In person, the microphone hears our own voice from the other computers.
+                # LiveKit then gives silence to Flux while an interviewer speaks
+                "enabled": not is_in_person,
                 # The default in development uses LiveKit Inference, which we do not use
                 "mode": "vad",
                 "min_duration": settings.INTERRUPTION_MIN_DURATION_S,
@@ -592,6 +643,7 @@ async def start_session(
     session: AgentSession[None],
     first: InterviewerAgent | DiscussionAgent,
     room: rtc.Room,
+    candidate: str = "",
 ) -> None:
     await session.start(
         first,
@@ -600,6 +652,8 @@ async def start_session(
             # Typed messages would bypass the interview flow
             text_input=False,
             video_input=False,
+            # Otherwise LiveKit listens to whoever joined first
+            participant_identity=candidate or NOT_GIVEN,
             # The runner gives the candidate time to rejoin
             close_on_disconnect=False,
         ),
@@ -788,6 +842,13 @@ def read_interview_id(metadata: str) -> str:
     if not metadata:
         return GD_FIXTURE_ID if settings.GD_FIXTURE else FIXTURE_ID
     return str(json.loads(metadata)["interview_id"])
+
+
+def read_stations(metadata: str) -> list[RoleType]:
+    """The computers to wait for. Empty for an interview that is not in person."""
+    if not metadata:
+        return []
+    return [RoleType(role) for role in json.loads(metadata).get("stations", [])]
 
 
 def create_recorder(

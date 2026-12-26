@@ -21,7 +21,7 @@ from src.campaigns.models import CampaignStep
 from src.candidate_portal.dependencies import CandidateContext
 from src.candidates import service as candidate_service
 from src.code_runs.utils import can_run as can_run_code
-from src.code_runs.utils import list_code_tests, list_languages
+from src.code_runs.utils import find_problem, list_languages, list_problems
 from src.exceptions import NotFoundError
 from src.files import service as file_service
 from src.files.constants import MAX_FILE_SIZE, WORK_MIME_TYPES, FileKind
@@ -45,13 +45,19 @@ from src.work_tasks.exceptions import (
 )
 from src.work_tasks.models import WorkFile, WorkSubmission
 from src.work_tasks.schemas import (
+    CodeAnswer,
     CodeTask,
     WorkFileRead,
     WorkRead,
     WorkSave,
     WorkTaskRead,
 )
-from src.work_tasks.utils import find_extension, list_extensions, read_text
+from src.work_tasks.utils import (
+    find_extension,
+    list_code_answers,
+    list_extensions,
+    read_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -89,8 +95,11 @@ async def load_work(
         result[attempt_id] = WorkRead(
             text=saved.body if saved else "",
             link=saved.link if saved else "",
-            language=saved.language if saved else "",
-            code=saved.code if saved else "",
+            code_answers=[
+                CodeAnswer.model_construct(**row) for row in list_code_answers(saved)
+            ]
+            if saved
+            else [],
             files=files.get(attempt_id, []),
             project_files=[
                 ProjectFile.model_construct(**row)
@@ -156,7 +165,7 @@ async def read_work_task(
         submit_as=[SubmitAs(value) for value in step.content.get("submit_as", [])],
         file_types=file_types,
         accepted_extensions=list_extensions(file_types),
-        code_task=None if is_finished else _read_code_task(step),
+        code_tasks=[] if is_finished else _list_code_tasks(step),
         project=None if is_finished else _read_project(step),
         attachments=[]
         if is_finished
@@ -188,17 +197,22 @@ async def create_attachment_link(
     return await _create_link(file)
 
 
-def _read_code_task(step: CampaignStep) -> CodeTask | None:
-    """Without the hidden tests."""
+def _list_code_tasks(step: CampaignStep) -> list[CodeTask]:
+    """The problems without their hidden tests. One when only the brief describes it."""
     if SubmitAs.CODE not in step.content.get("submit_as", []):
-        return None
-    languages = list_languages(step.content)
-    return CodeTask(
-        languages=languages,
-        can_run=[language for language in languages if can_run_code(language)],
-        starter=(step.content.get("code_task") or {}).get("starter") or {},
-        sample_tests=list_code_tests(step.content, "sample_tests"),
-    )
+        return []
+    return [
+        CodeTask(
+            problem=number,
+            title=problem.get("title", ""),
+            description=problem.get("description", ""),
+            languages=(languages := list_languages(problem)),
+            can_run=[language for language in languages if can_run_code(language)],
+            starter=problem.get("starter") or {},
+            sample_tests=problem.get("sample_tests") or [],
+        )
+        for number, problem in enumerate(list_problems(step.content) or [{}], start=1)
+    ]
 
 
 def _read_project(step: CampaignStep) -> ProjectTask | None:
@@ -231,16 +245,24 @@ async def save_work(
     for name, value in (
         (SubmitAs.TEXT, data.text),
         (SubmitAs.LINK, data.link),
-        (SubmitAs.CODE, data.code),
     ):
         if value.strip() and name not in accepted:
             raise InvalidFieldError(f"body.{name}", WorkTaskMessage.NOT_ACCEPTED)
-    if (
-        data.code.strip()
-        and step.content.get("code_task")
-        and data.language not in list_languages(step.content)
-    ):
-        raise InvalidFieldError("body.language", WorkTaskMessage.LANGUAGE_NOT_OFFERED)
+    code_answers = []
+    for index, answer in enumerate(data.code_answers):
+        if not answer.code.strip():
+            continue
+        field = f"body.code_answers.{index}"
+        if SubmitAs.CODE not in accepted:
+            raise InvalidFieldError(f"{field}.code", WorkTaskMessage.NOT_ACCEPTED)
+        problem = find_problem(step.content, answer.problem)
+        if problem is None:
+            raise InvalidFieldError(f"{field}.problem", WorkTaskMessage.PROBLEM_UNKNOWN)
+        if answer.language not in list_languages(problem):
+            raise InvalidFieldError(
+                f"{field}.language", WorkTaskMessage.LANGUAGE_NOT_OFFERED
+            )
+        code_answers.append(answer.model_dump(mode="json"))
     if data.project_files:
         project = step.content.get("project")
         if not project or SubmitAs.PROJECT not in accepted:
@@ -256,8 +278,10 @@ async def save_work(
     values = {
         "body": data.text,
         "link": data.link,
-        "language": data.language or "",
-        "code": data.code,
+        # Of an older row, from when a task had one problem
+        "language": "",
+        "code": "",
+        "code_answers": code_answers or None,
         "project_files": [file.model_dump() for file in data.project_files] or None,
         "saved_at": now,
     }

@@ -4,6 +4,7 @@ import { Panel, type PanelTone } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { getOpeningPath } from '@/lib/openingPath';
 import { Can } from '@/lib/rbac/can';
 
 import { describeExperience, employmentTypeLabel, JOB_STATUS_LABELS } from '../display';
@@ -21,12 +22,16 @@ export function JobCard({ job }: { job: JobListItem }) {
     .filter(Boolean)
     .join(' · ');
 
+  // A backend from before this field does not send it.
+  const isUnprepared = job.is_ready === false && job.status !== 'closed';
+
   return (
     <Panel as="article" tone={STATUS_TONE[job.status]} className="h-full">
       <div className="flex min-w-0 flex-col gap-2">
         <p className="flex flex-wrap items-center gap-2">
           {job.department || 'No department set'}
           <Badge variant={STATUS_BADGE[job.status]}>{JOB_STATUS_LABELS[job.status]}</Badge>
+          {isUnprepared && <Badge variant="warning">Not ready for campaigns</Badge>}
         </p>
         <h2 className="break-words">{job.title}</h2>
         <p>{details || 'No employment type or experience set'}</p>
@@ -44,9 +49,10 @@ export function JobCard({ job }: { job: JobListItem }) {
             <Button
               variant="outline"
               nativeButton={false}
-              render={<Link href={`/openings/new?${new URLSearchParams({ id: job.id })}`} />}
+              render={<Link href={getOpeningPath(job.id, isUnprepared ? 'skills' : undefined)} />}
             >
-              Edit opening<span className="sr-only"> {job.title}</span>
+              {isUnprepared ? 'Prepare opening' : 'Edit opening'}
+              <span className="sr-only"> {job.title}</span>
             </Button>
           </Can>
           <Button

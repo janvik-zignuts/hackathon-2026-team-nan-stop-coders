@@ -64,10 +64,10 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   // Pages below a candidate have the ID in the middle, so the edit page adds its permission itself.
   { path: '/candidates', accountType: 'organisation', module: 'candidates', permissions: ['candidates.read'] },
   { path: '/candidates/new', accountType: 'organisation', permissions: ['candidates.create'] },
-  { path: '/templates', accountType: 'organisation', module: 'templates' },
   { path: '/discussions', accountType: 'organisation', module: 'group_discussions' },
   // The API's own rule for a report. Interviewers have only `candidates.review`, and no reports module.
   { path: '/reports', accountType: 'organisation', anyPermission: ['candidates.read', 'candidates.review'] },
+  { path: '/compare', accountType: 'organisation', permissions: ['candidates.read'] },
   { path: '/team', accountType: 'organisation', permissions: ['team.read'] },
   // Shown as "Payments". The API answers only the owner, and its emails link to this address.
   { path: '/billing', accountType: 'organisation', ownerOnly: true },
@@ -88,8 +88,7 @@ const NAV_ITEMS = [
   { href: '/dashboard', label: 'Dashboard' },
   { href: '/openings', label: 'Openings' },
   { href: '/campaigns', label: 'Campaigns' },
-  { href: '/candidates', label: 'Candidates', alsoCovers: ['/reports'] },
-  { href: '/templates', label: 'Templates' },
+  { href: '/candidates', label: 'Candidates', alsoCovers: ['/reports', '/compare'] },
   { href: '/discussions', label: 'Discussions' },
   { href: '/team', label: 'Team & roles' },
   { href: '/billing', label: 'Payments' },

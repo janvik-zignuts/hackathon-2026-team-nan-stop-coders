@@ -237,3 +237,53 @@ export type Transcript = {
   duration: number;
   turns: TranscriptTurn[];
 };
+
+// Compare
+
+/** One skill of one person, as the AI read it. */
+export type ComparedSkill = {
+  skill_id: string;
+  score: number | null;
+  /** Exact words from an answer. */
+  quote: string | null;
+};
+
+export type ComparedRecommendation = {
+  label_text: string;
+  confidence: 'low' | 'medium' | 'high';
+  note: string;
+  is_outdated: boolean;
+};
+
+/** `GET /campaigns/{id}/jobs/{id}/compare`. In the order that was asked: nobody is ranked. */
+export type Comparison = {
+  job: { job_id: string; title: string };
+  steps: { step_id: string; kind: StepKind; name: string; weight: number; pass_mark: number }[];
+  skills: { skill_id: string; name: string; weight: number }[];
+  candidates: ComparedCandidate[];
+};
+
+export type ComparedCandidate = {
+  application: {
+    id: string;
+    name: string;
+    stage: ReportStage;
+    on_hold: boolean;
+    marks_hidden: boolean;
+    withdrawn: boolean;
+    /** 0 to 100, not part of the score. */
+    resume_match_score: number | null;
+    score: {
+      status: 'complete' | 'incomplete' | 'not_started';
+      total: number | null;
+      /** Without the steps that were left out. */
+      steps: { step_id: string; score: number | null; below_pass_mark: boolean; not_asked: number }[];
+    } | null;
+  };
+  experience_years: number | null;
+  location: string;
+  skills: ComparedSkill[];
+  recommendation: ComparedRecommendation | null;
+  /** The team's ratings, from 1 to 5. Only skills that someone rated. */
+  ratings: { skill_id: string; average: number; people: number }[];
+};

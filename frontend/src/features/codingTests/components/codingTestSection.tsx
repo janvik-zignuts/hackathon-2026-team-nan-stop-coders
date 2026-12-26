@@ -1,11 +1,8 @@
 'use client';
 
-import Link from 'next/link';
-
 import { AsyncContent } from '@/components/asyncContent';
 import { EmptyState } from '@/components/emptyState';
 import { PageHeader } from '@/components/pageHeader';
-import { Button } from '@/components/ui/button';
 import { Can } from '@/lib/rbac/can';
 
 import { useSaveCodingTest } from '../api/hooks/useSaveCodingTest';
@@ -56,15 +53,7 @@ export function CodingTestSection() {
               <TestProblemList problems={chosen} onChange={setProblemIds} />
             </CodingTestForm>
           ) : (
-            <EmptyState
-              title="No problems picked yet"
-              description="Two or three problems suit a 45 minute test."
-              actions={
-                <Button nativeButton={false} render={<Link href="/templates/coding" />}>
-                  Pick problems
-                </Button>
-              }
-            />
+            <EmptyState title="No problems picked yet" description="Two or three problems suit a 45 minute test." />
           )
         }
       </AsyncContent>

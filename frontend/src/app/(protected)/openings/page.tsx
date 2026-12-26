@@ -15,7 +15,7 @@ export default function JobsPage() {
     <>
       <PageHeader
         title="Openings"
-        description="Each opening keeps one set of scoring criteria for every candidate."
+        description="Prepare an opening once: details, skills, rounds and questions. Then use it in any campaign."
         actions={
           <Can permissions={['campaigns.create']}>
             <Button nativeButton={false} render={<Link href="/openings/new" />}>

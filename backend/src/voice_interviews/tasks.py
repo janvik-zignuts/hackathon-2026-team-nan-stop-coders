@@ -18,6 +18,7 @@ from src.attempts.utils import is_quote_in, mentions_honesty
 from src.audit.service import record_event
 from src.background_jobs.exceptions import JobFailedError
 from src.background_jobs.models import BackgroundJob
+from src.candidates.constants import FINAL_STAGES
 from src.candidates.models import Application, Resume
 from src.database import async_session_factory
 from src.exceptions import AppError, ExternalServiceError
@@ -26,9 +27,9 @@ from src.interviews.models import (
     InterviewTurn,
     InterviewWindow,
 )
-from src.livekit import client as livekit_client
 from src.models import generate_id
 from src.questions.models import InterviewQuestion, TestQuestion
+from src.reviews.models import StepLeftOut
 from src.voice_interviews import service
 from src.voice_interviews.constants import (
     EVALUATION_FEATURE,
@@ -369,14 +370,13 @@ async def _recover_one(session_id: str, room: str, status: str) -> None:
                 status=SessionStatus.FAILED,
                 end_reason=live_contract.EndReason.ERROR,
             )
+        plan = voice.plan
         await session.commit()
     if is_over:
         await service.close_room(room)
         return
     try:
-        await livekit_client.open_room_with_agent(
-            room, json.dumps({"interview_id": session_id})
-        )
+        await service.send_agent(session_id, room, plan)
     except AppError as exc:
         logger.warning("Agent not sent again: %s", type(exc).__name__)
 
@@ -413,6 +413,13 @@ async def mark_no_shows() -> None:
                 Application.deleted_at.is_(None),
                 Application.withdrawn_at.is_(None),
                 ends_at < datetime.now(UTC),
+                # Everyone with a time has an invitation, also after a decision
+                Application.stage.not_in(FINAL_STAGES),
+                ~exists().where(
+                    StepLeftOut.application_id == InterviewInvitation.application_id,
+                    StepLeftOut.step_id == InterviewInvitation.step_id,
+                    StepLeftOut.deleted_at.is_(None),
+                ),
                 # Also not in writing, on the personal page
                 ~exists().where(
                     Attempt.application_id == InterviewInvitation.application_id,

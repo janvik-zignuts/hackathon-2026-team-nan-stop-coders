@@ -1,9 +1,9 @@
-import { queryOptions } from '@tanstack/react-query';
+import { queryOptions, skipToken } from '@tanstack/react-query';
 
 import { ApiError } from '@/lib/api/errors';
 
 import type { Discussion } from '../types';
-import { reportsService } from './reportsService';
+import { reportsService, type CompareQuery } from './reportsService';
 
 /** How often a report that is being made is read again. */
 const POLL_MS = 5000;
@@ -55,6 +55,13 @@ export const reportQueries = {
             : [],
         );
       },
+    }),
+
+  /** null until the address names 2 to 4 people. */
+  compare: (query: CompareQuery | null) =>
+    queryOptions({
+      queryKey: [...reportQueries.all(), 'compare', query],
+      queryFn: query ? ({ signal }) => reportsService.compare(query, { signal }) : skipToken,
     }),
 
   transcript: (candidateId: string) =>

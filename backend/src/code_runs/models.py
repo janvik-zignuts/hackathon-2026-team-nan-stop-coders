@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, text
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -25,6 +25,7 @@ class CodeRun(AuditedBase):
         Index(
             "uq_code_run_attempt_id_final_work_task",
             "attempt_id",
+            "problem",
             unique=True,
             postgresql_where=text(
                 "is_final AND question_id IS NULL AND deleted_at IS NULL"
@@ -41,6 +42,11 @@ class CodeRun(AuditedBase):
         ForeignKey("test_question.id"),
         index=True,
         comment="Only for runs of a test, from before code was run in work tasks",
+    )
+    problem: Mapped[int] = mapped_column(
+        Integer,
+        server_default=text("1"),
+        comment="Which coding problem of the work task, from 1",
     )
     is_final: Mapped[bool] = mapped_column(
         server_default=text("false"),

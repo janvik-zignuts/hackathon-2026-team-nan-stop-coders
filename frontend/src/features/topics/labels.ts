@@ -1,18 +1,19 @@
 import type { IllustrationName } from '@/components/illustration';
 import type { PanelTone } from '@/components/panel';
+import { WORK_FIELD_LABELS, WORK_FIELDS, type WorkField } from '@/lib/workFields';
 
-import { TOPIC_LEVELS, WORK_FIELDS, type TopicLevel, type WorkField } from './types';
+import { TOPIC_LEVELS, type TopicLevel } from './types';
 
 export const FIELD_DISPLAY: Record<WorkField, { label: string; picture: IllustrationName; tone: PanelTone }> = {
-  it: { label: 'IT', picture: 'field-it', tone: 'mint' },
-  management: { label: 'Management', picture: 'field-management', tone: 'coral' },
-  law: { label: 'Law', picture: 'field-law', tone: 'mint' },
-  commerce: { label: 'Commerce', picture: 'field-commerce', tone: 'sun' },
-  marketing_sales: { label: 'Marketing and sales', picture: 'field-marketing', tone: 'sun' },
-  design: { label: 'Design', picture: 'field-design', tone: 'coral' },
-  engineering: { label: 'Engineering', picture: 'field-engineering', tone: 'sun' },
-  education: { label: 'Education', picture: 'field-education', tone: 'mint' },
-  healthcare: { label: 'Healthcare', picture: 'field-healthcare', tone: 'coral' },
+  it: { label: WORK_FIELD_LABELS.it, picture: 'field-it', tone: 'mint' },
+  management: { label: WORK_FIELD_LABELS.management, picture: 'field-management', tone: 'coral' },
+  law: { label: WORK_FIELD_LABELS.law, picture: 'field-law', tone: 'mint' },
+  commerce: { label: WORK_FIELD_LABELS.commerce, picture: 'field-commerce', tone: 'sun' },
+  marketing_sales: { label: WORK_FIELD_LABELS.marketing_sales, picture: 'field-marketing', tone: 'sun' },
+  design: { label: WORK_FIELD_LABELS.design, picture: 'field-design', tone: 'coral' },
+  engineering: { label: WORK_FIELD_LABELS.engineering, picture: 'field-engineering', tone: 'sun' },
+  education: { label: WORK_FIELD_LABELS.education, picture: 'field-education', tone: 'mint' },
+  healthcare: { label: WORK_FIELD_LABELS.healthcare, picture: 'field-healthcare', tone: 'coral' },
 };
 
 export const ANY_FIELD_LABEL = 'Any field';

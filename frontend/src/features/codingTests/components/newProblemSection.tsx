@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 
 import { useRunChecks } from '../api/hooks/useRunChecks';
@@ -10,7 +9,6 @@ import { ProblemForm } from './problemForm';
 const INPUT_NAME = 'Input';
 
 export function NewProblemSection() {
-  const router = useRouter();
   const runChecks = useRunChecks();
   const saveProblem = useSaveProblem();
 
@@ -33,7 +31,6 @@ export function NewProblemSection() {
       onSubmit={async (input) => {
         await saveProblem.mutateAsync({ input });
         toast.success('Problem saved.');
-        router.push('/templates/coding');
       }}
     />
   );

@@ -1,6 +1,5 @@
 from datetime import datetime
 from typing import Annotated, Literal, Self
-from zoneinfo import ZoneInfo
 
 from pydantic import (
     AwareDatetime,
@@ -9,7 +8,6 @@ from pydantic import (
     Field,
     SecretStr,
     StringConstraints,
-    field_validator,
     model_validator,
 )
 
@@ -24,14 +22,14 @@ from src.proctoring.schemas import ProctoringSetup, ScanTask
 from src.questions.constants import InterviewerRole
 from src.schemas import IdStr
 from src.voice_interviews.constants import (
-    DEFAULT_MINUTES,
+    MAX_ADDRESS_LENGTH,
     MAX_EVENTS_PER_REQUEST,
-    MAX_MINUTES,
     MAX_OWN_QUESTIONS,
-    MIN_MINUTES,
+    MAX_ROOM_NAME_LENGTH,
     BrowserEvent,
     DiscussionChoice,
     EvaluationStatus,
+    InterviewPlace,
     InvitationState,
     LinkUnavailableReason,
     RecordingMode,
@@ -66,8 +64,8 @@ class InvitationDiscussion(BaseModel):
 
     choice: DiscussionChoice = Field(
         default=DiscussionChoice.USE_ROUND,
-        description="`use_round`: as the interview round says; without a campaign that "
-        "is none. `off`: none. `custom`: `setup`",
+        description="`use_round`: as the interview round says. "
+        "`off`: none. `custom`: `setup`",
     )
     setup: DiscussionSetup | None = Field(default=None, description="Only for `custom`")
     topic_id: IdStr | None = Field(
@@ -89,19 +87,22 @@ class InvitationDiscussion(BaseModel):
 
 
 class InvitationCreate(BaseModel):
-    starts_at: AwareDatetime | None = Field(
-        default=None,
-        description="Only without a campaign. In a campaign the interview time is used",
+    """The time and the minutes come from the interview round. It is always recorded."""
+
+    place: InterviewPlace = Field(
+        default=InterviewPlace.VIRTUAL,
+        description="`virtual`: on the candidate's own computer, with a link and a "
+        "code. `in_person`: at the company, on one computer for each interviewer. Then "
+        "only the hiring team uses the code",
     )
-    ends_at: AwareDatetime | None = None
-    time_zone: str = "Asia/Kolkata"
-    minutes: int | None = Field(
-        default=None,
-        ge=MIN_MINUTES,
-        le=MAX_MINUTES,
-        description=f"Only without a campaign; {DEFAULT_MINUTES} when left out",
-    )
-    recording_mode: RecordingMode = RecordingMode.AUDIO
+    address: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=MAX_ADDRESS_LENGTH),
+    ] = Field(default="", description="Required for `in_person`, and only for it")
+    room_name: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=MAX_ROOM_NAME_LENGTH),
+    ] = Field(default="", description="Such as `Room 2`. Only for `in_person`")
     questions: list[InvitationQuestion] = Field(
         default_factory=list,
         max_length=MAX_OWN_QUESTIONS,
@@ -113,34 +114,44 @@ class InvitationCreate(BaseModel):
     )
     proctoring: ProctoringSetup | None = Field(
         default=None,
-        description="The box \"Enable proctoring\". Left out: as the interview round "
-        "says; without a campaign that is off. Send `settings` only without a campaign",
+        description='The box "Enable proctoring". Left out: as the interview round '
+        "says. Never send `settings`: they are part of the round",
     )
 
-    @field_validator("time_zone")
-    @classmethod
-    def _zone_exists(cls, value: str) -> str:
-        try:
-            ZoneInfo(value)
-        except (KeyError, ValueError, OSError) as exc:
-            raise ValueError("Must be an IANA timezone.") from exc
-        return value
+    send_email: bool = Field(
+        default=False,
+        description="Email the candidate now. In person: time and place, never the "
+        "code. Virtual: time, link and code",
+    )
 
     @model_validator(mode="after")
-    def _times_belong_together(self) -> Self:
-        if (self.starts_at is None) != (self.ends_at is None):
-            raise ValueError("Send both starts_at and ends_at, or neither.")
+    def _place_fits(self) -> Self:
+        if self.place is InterviewPlace.IN_PERSON:
+            if not self.address:
+                raise ValueError("Send the address for an in-person interview.")
+        elif self.address or self.room_name:
+            raise ValueError("Send address and room_name only for in_person.")
         return self
 
 
 class InvitationRead(BaseModel):
     id: str
     state: InvitationState
+    place: InterviewPlace
+    address: str = Field(description="Empty for `virtual`")
+    room_name: str
+    code: str | None = Field(
+        description="Only for `in_person`, and only for people with "
+        "`candidates.update`: type it on each computer. Never give it to the candidate. "
+        "Null when it cannot be shown again"
+    )
     starts_at: datetime
     ends_at: datetime
     time_zone: str
     minutes: int
-    recording_mode: RecordingMode
+    recording_mode: RecordingMode = Field(
+        description="`video`. `audio` in person, and with approved help without camera"
+    )
     questions: list[InvitationQuestion]
     group_discussion: DiscussionSetup | None = Field(
         description="As it was when the invitation was made. Null: none"
@@ -160,10 +171,19 @@ class InvitationResult(BaseModel):
 class InvitationCreated(BaseModel):
     invitation: InvitationRead
     url: str = Field(
-        description="Read it again with `GET /applications/{id}/voice-invitation/link`"
+        description="Read it again with `GET /applications/{id}/voice-invitation/link`. "
+        "Empty for `in_person`"
     )
     code: str = Field(
-        description="6 letters and digits. Read it again in the same way as `url`"
+        description="6 letters and digits. Read it again in the same way as `url`; in "
+        "person it is `invitation.code`"
+    )
+    email_queued: bool = Field(description="An email to the candidate is on its way")
+
+
+class InvitationEmailResult(BaseModel):
+    email_queued: bool = Field(
+        description="False when the same email was already sent in this minute"
     )
 
 
@@ -179,7 +199,9 @@ class InvitationLinkResult(BaseModel):
     unavailable_reason: LinkUnavailableReason | None = Field(
         description="`none`: no active invitation. `closed`: the interview has ended or "
         "stopped, or its time has passed. `not_recoverable`: an older invitation that "
-        "still works, but whose link cannot be shown again. Null: `link` is set"
+        "still works, but whose link cannot be shown again. `in_person`: there is no "
+        "link; the code is in `GET /applications/{id}/voice-invitation`. Null: `link` "
+        "is set"
     )
 
 
@@ -227,7 +249,10 @@ class InterviewInfo(BaseModel):
     waiting_room_at: datetime = Field(description="When the waiting room opens")
     time_zone: str
     server_now: datetime
-    recording_mode: RecordingMode = Field(description="What will really be recorded")
+    recording_mode: RecordingMode = Field(
+        description="What will be recorded: `video`, or `audio` for a person with "
+        "approved help without camera"
+    )
     needs_camera: bool = Field(
         description="Turn the camera on in the call: for a video recording, or because "
         "they agreed to camera checks"
@@ -284,7 +309,11 @@ class ChatRead(BaseModel):
 class SessionState(BaseModel):
     session_id: str | None = Field(description="Null before the first join")
     status: SessionStatus | None
-    end_reason: str | None
+    end_reason: str | None = Field(
+        description="`recording_failed` with `is_saved` false: the recording could not "
+        "start. Offer to try again: join again with `POST .../session`. After 3 tries "
+        "joining says `stopped`"
+    )
     is_saved: bool = Field(description="Every answer was handed in")
     questions: list[CandidateQuestionRead]
     chat: list[ChatRead]

@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
-import { UploadSection } from '@/features/campaigns/components/upload/uploadSection';
+import { FreshOnReturn } from '@/components/freshOnReturn';
+import { UploadSection } from '@/features/campaignOps/components/upload/uploadSection';
 import { RouteGuard } from '@/lib/rbac/routeGuard';
 
 export const metadata: Metadata = { title: 'Add many people' };
@@ -21,7 +22,9 @@ async function UploadEntry({ params }: PageParams) {
   return (
     // The route's own rule is for reading campaigns. Adding people needs this too.
     <RouteGuard rule={{ permissions: ['candidates.create'] }}>
-      <UploadSection campaignId={campaignId} />
+      <FreshOnReturn>
+        <UploadSection campaignId={campaignId} />
+      </FreshOnReturn>
     </RouteGuard>
   );
 }

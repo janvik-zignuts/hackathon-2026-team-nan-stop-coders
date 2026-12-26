@@ -132,7 +132,7 @@ class TemplateStep(BaseModel):
 class TemplateRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    code: CampaignTemplate = Field(description="Send it to `POST /campaigns`")
+    code: CampaignTemplate
     title: str
     notes: str
     steps: list[TemplateStep]
@@ -358,7 +358,7 @@ class JobSetup(BaseModel):
     )
     is_locked: bool = Field(
         description="Someone applied or was invited: the job details, skills, rounds, "
-        "interviewers and questions are read only. Duplicate the job to change them"
+        "interviewers and questions are read only. Add a new job to hire with another setup"
     )
     suggestions_simulated: bool = Field(
         description="The last suggestions came from a prepared template, not from AI"
@@ -369,8 +369,9 @@ class JobSetup(BaseModel):
     finalised_at: datetime | None = Field(
         description="A person confirmed the whole setup. It is read only until reopened"
     )
-    source_template_id: str | None = Field(
-        description="The template it was made from, saved or ready-made, or null"
+    can_update_from_opening: bool = Field(
+        description="Only in a draft: the setup of the job itself is newer. Offer "
+        "`POST /campaigns/{campaign_id}/jobs/{job_id}/sync`"
     )
 
 
@@ -392,7 +393,6 @@ class CampaignSetup(BaseModel):
     reviewers: list[PersonRead] = Field(description="Teammates who rate candidates")
     public_slug: str | None = Field(description="Null until published")
     public_url: str | None = Field(description="Apply page to share. Null until then")
-    copied_from_id: str | None
     published_at: datetime | None
     closed_at: datetime | None
     has_applications: bool = Field(
@@ -433,11 +433,21 @@ class CampaignRead(BaseModel):
 
 
 class CampaignCreate(BaseModel):
-    template: CampaignTemplate = Field(
-        default=CampaignTemplate.BLANK,
-        description="Leave it out. A template is now chosen for each job, with "
-        "`POST /campaigns/{campaign_id}/jobs/from-template`",
-    )
+    """Nothing to send: a campaign always starts blank. Older fields are ignored."""
+
+
+class JobPick(BaseModel):
+    job_id: IdStr = Field(description="A job with `is_ready` true, from `GET /jobs`")
+    updated_at: LoadedVersion
+
+
+class JobSync(BaseModel):
+    updated_at: LoadedVersion
+
+
+class JobAdded(BaseModel):
+    job_id: str
+    campaign: CampaignRead
 
 
 class CampaignUpdate(BaseModel):
@@ -464,10 +474,9 @@ class CampaignUpdate(BaseModel):
         Annotated[list[CampaignJobInput], Field(max_length=MAX_CAMPAIGN_JOBS)] | None
     ) = Field(
         default=None,
-        description="Replaces the whole list, in this order. A job that is left out "
-        "leaves the campaign with its setup, which is refused when someone applied for "
-        "it here. A new job has no skills and rounds yet. After publishing, add it as "
-        "`inactive`, prepare and finalise it, and then make it `active`",
+        description="The jobs of this campaign that stay, in this order. A job that is "
+        "left out leaves the campaign with its setup, which is refused when someone "
+        "applied for it here. Add one with `POST .../jobs/from-opening`",
     )
     registration_enabled: bool | None = None
     opens_on: date | None = Field(default=None, description="Null only in a draft")

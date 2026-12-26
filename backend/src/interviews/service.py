@@ -940,6 +940,10 @@ async def offer_window(
         time_zone=data.time_zone,
         actor_id=context.user.id,
     )
+    # Imported here, because the voice interviews use this module
+    from src.voice_interviews import service as voice_service
+
+    await voice_service.ensure_invitation(session, application, step, window, context)
     record_event(
         session,
         action=AuditAction.WINDOW_CHANGED,

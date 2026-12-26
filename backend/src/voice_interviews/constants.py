@@ -23,6 +23,13 @@ class RecordingMode(StrEnum):
     VIDEO = "video"
 
 
+class InterviewPlace(StrEnum):
+    # On the candidate's own computer
+    VIRTUAL = "virtual"
+    # At the company, on one computer for each interviewer
+    IN_PERSON = "in_person"
+
+
 class DiscussionChoice(StrEnum):
     # What the interview round of the campaign says
     USE_ROUND = "use_round"
@@ -59,6 +66,8 @@ class LinkUnavailableReason(StrEnum):
     CLOSED = "closed"
     # Made before links could be read again, or with another SECRET_KEY
     NOT_RECOVERABLE = "not_recoverable"
+    # Held at the company. Only the hiring team uses the code, so there is no link
+    IN_PERSON = "in_person"
 
 
 class BrowserEvent(StrEnum):
@@ -107,15 +116,18 @@ INVITATION_PATH = "/interview/"
 
 # Holds the invitation, so the cookie of a replaced one stops working
 INTERVIEW_COOKIE = "voice_interview"
-# 2: the group discussion is scored. 3: people can watch live, and camera checks
-CONSENT_VERSION = 3
+# 2: the group discussion is scored. 3: people can watch live, and camera checks.
+# 4: video and voice are always recorded
+CONSENT_VERSION = 4
 # How early the waiting room opens before the interview time
 EARLY_ARRIVAL = timedelta(minutes=30)
 MIN_MINUTES = 5
 MAX_MINUTES = 90
-DEFAULT_MINUTES = 30
-MAX_WINDOW = timedelta(days=60)
 MAX_OWN_QUESTIONS = 10
+MAX_ADDRESS_LENGTH = 500
+MAX_ROOM_NAME_LENGTH = 100
+# In person, each interviewer needs a computer, and there are three
+MAX_STATIONS = 3
 MAX_EVENTS_PER_REQUEST = 50
 MAX_EVENTS_PER_SESSION = 1000
 
@@ -131,6 +143,11 @@ OPEN_LIMIT = 30
 SESSION_LIMIT = 120
 # How often the page asks whether the interviewer is on the way
 SCAN_CHECK_SECONDS = 5
+
+# An interview whose recording could not start. They can join again to try once more
+RECORDING_FAILED = "recording_failed"
+# After this many tries, a person decides how it goes on
+RECORDING_TRIES = 3
 
 EVALUATE_JOB = "evaluate_interview"
 REMOVED_REASON = "data_deleted"
@@ -174,6 +191,8 @@ class VoiceMessage:
     LINK_FETCHED = "Interview link checked successfully."
     INVITATIONS_FETCHED = "Interview invitation fetched successfully."
     REVOKED = "Interview invitation withdrawn."
+    EMAIL_QUEUED = "The email is on its way."
+    EMAIL_REPEATED = "This email was already sent a moment ago."
     OPENED = "Welcome."
     FETCHED = "Interview fetched successfully."
     CONSENT_SAVED = "Your agreement is saved."
@@ -200,20 +219,29 @@ class VoiceMessage:
     TOO_EARLY = "Your interview has not opened yet. Please come back at your time."
     NOT_OPEN = "This interview is not open. Please contact the company."
     FINISHED = "This interview is already finished."
+    NOT_READY = (
+        "Your interview is still being prepared. Please try again later, or contact the "
+        "company."
+    )
+    RECORDING_UNAVAILABLE = (
+        "Your interview cannot start right now because it cannot be recorded. Please try "
+        "again in a few minutes. Nothing is lost."
+    )
     STOPPED = (
         "This interview stopped because of a technical problem. The company will tell "
         "you what happens next. This is not counted against you."
     )
     TEXT_ONLY = "This interview is answered in writing. Open your personal page."
-    NO_CREDITS = "This interview cannot start yet. Please contact the company."
     TIME_NEEDED = "Offer an interview time for this candidate first."
-    OWN_TIME = "This candidate's time is set on the interview time screen."
-    OWN_PROCTORING = "The camera checks of this candidate are set in the interview round."
-    TIMES_REQUIRED = "Choose when the interview starts and ends."
-    WRONG_ORDER = "The end must be after the start and in the future."
-    TOO_LONG = "The interview can be open for at most 60 days."
+    OWN_PROCTORING = (
+        "The camera checks of this candidate are set in the interview round."
+    )
     NOT_IN_INTERVIEW = "This candidate is not in the interview stage."
     CLOSED = "This application is closed."
+    NO_ROUND = (
+        "This person is not in a hiring process with an interview round. Add them to a "
+        "campaign or a job with rounds first."
+    )
     NO_STEP = "There is no AI interview in this campaign."
     RUNNING = "The interview is going on, so its invitation cannot change."
     NO_SKILLS = "Add at least one skill to the job first."
@@ -228,4 +256,37 @@ class VoiceMessage:
     DISCUSSION_TOO_LONG = (
         "The group discussion must leave at least 5 minutes for the interview."
     )
+    AT_COMPANY = (
+        "This interview takes place at the company. Please go there at your time. You "
+        "do not need a code or a device."
+    )
+    TOO_MANY_INTERVIEWERS = (
+        "An in-person interview can have at most 3 interviewers, one for each computer."
+    )
+    NO_DISCUSSION_IN_PERSON = (
+        "A group discussion is not possible in person. Turn it off for this candidate."
+    )
+    NO_PROCTORING_IN_PERSON = "Camera checks are not possible in person."
+    NOT_IN_PERSON = "This is an online interview. Use the link from the invitation."
+    STATIONS_TOO_EARLY = (
+        "The computers can be connected from 30 minutes before the interview."
+    )
+    CANDIDATE_CONSENT_NEEDED = (
+        "The candidate has not accepted the interview notice yet."
+    )
+    NO_INVITATION_TO_SEND = "Create an invitation first."
+    TIME_PASSED = "The time of this interview has passed."
+    LINK_NOT_RECOVERABLE = (
+        "The link of this invitation cannot be shown again. Create a new invitation."
+    )
     NOT_ENDED = "The assessment starts when the interview has ended."
+
+
+# Reasons why an in-person interview does not start, for the team
+TEAM_START_PROBLEMS = {
+    "too_early": "The interview can start from its start time.",
+    "not_open": "The interview time is over, or the candidate is on hold.",
+    "stopped": "The interview stopped. Let the candidate continue first.",
+    "finished": "This interview is already finished.",
+    "no_credits": "No interview credit is left.",
+}

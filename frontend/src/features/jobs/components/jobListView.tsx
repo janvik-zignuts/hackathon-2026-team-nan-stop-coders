@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { useRef } from 'react';
 
 import { EmptyState } from '@/components/emptyState';
-import { FilterPills } from '@/components/filterPills';
 import { SearchInput } from '@/components/searchInput';
+import { StatusFilterMenu } from '@/components/statusFilterMenu';
 import { Button } from '@/components/ui/button';
 import { useFlip } from '@/lib/motion/useFlip';
 import { REVEAL_GROUP } from '@/lib/motion/useRevealOnScroll';
@@ -63,21 +63,24 @@ export function JobListView({ jobs, total, isRefreshing, filters, onFiltersChang
 
   return (
     <div className="flex flex-col gap-4">
-      <SearchInput
-        label="Search by title"
-        placeholder="Search openings"
-        value={filters.search}
-        onValueChange={(search) => onFiltersChange({ search })}
-      />
-      <FilterPills
-        label="Filter by status"
-        value={filters.status}
-        onValueChange={(status) => {
-          capture();
-          onFiltersChange({ status });
-        }}
-        options={STATUS_OPTIONS}
-      />
+      <div role="search" className="flex items-end gap-3">
+        <SearchInput
+          label="Search by title"
+          placeholder="Search openings"
+          value={filters.search}
+          onValueChange={(search) => onFiltersChange({ search })}
+          containerClassName="flex-1"
+        />
+        <StatusFilterMenu
+          label="Filter by status"
+          value={filters.status}
+          onValueChange={(status) => {
+            capture();
+            onFiltersChange({ status });
+          }}
+          options={STATUS_OPTIONS}
+        />
+      </div>
       <p role="status" className="text-muted-foreground">
         <span className="sr-only">{isRefreshing ? 'Updating openings…' : ''}</span>
         {isRefreshing ? '\u00A0' : `Showing ${jobs.length} of ${total}`}

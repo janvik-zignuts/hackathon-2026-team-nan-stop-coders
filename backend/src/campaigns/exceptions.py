@@ -14,6 +14,11 @@ class CampaignLockedError(AppError):
     message = CampaignMessage.JOB_LOCKED
 
 
+class SetupInJobError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = CampaignMessage.SETUP_IN_JOB
+
+
 class SetupFinalisedError(AppError):
     status_code = status.HTTP_409_CONFLICT
     message = CampaignMessage.FINALISED
@@ -37,6 +42,11 @@ class CampaignClosedError(AppError):
 class DetailsLockedError(AppError):
     status_code = status.HTTP_409_CONFLICT
     message = CampaignMessage.DETAILS_LOCKED
+
+
+class DirectSetupError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = CampaignMessage.DIRECT_ONLY_JOB
 
 
 class SetupIncompleteError(AppError):

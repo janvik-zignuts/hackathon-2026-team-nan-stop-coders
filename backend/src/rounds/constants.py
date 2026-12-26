@@ -32,6 +32,9 @@ MIN_SUGGESTED_ROUNDS = 2
 MAX_SUGGESTED_ROUNDS = 4
 DEFAULT_PASS_MARK = 50
 MAX_CRITERIA = 10
+# Programs in one work task. AI suggests how many fit in the minutes, and HR decides
+MAX_CODE_PROBLEMS = 3
+MINUTES_PER_PROBLEM = 20
 # Files that HR gives to the candidates of a work task
 MAX_ATTACHMENTS = 5
 REQUEST_MAX_LENGTH = 300
@@ -113,6 +116,11 @@ class RoundMessage:
     FILE_UNKNOWN = "This file was not found. Please upload it again."
     WRONG_KIND = "This content does not fit this kind of round."
     SKILL_UNKNOWN = "This skill does not belong to this job."
+    PROBLEM_UNKNOWN = "Choose a coding problem that this round has."
+    NO_PROBLEMS = "Only a practical round has coding problems."
+    CODE_NOT_AVAILABLE = (
+        "Code cannot be run right now, so AI cannot write coding problems."
+    )
     NOT_READY = "This round is not complete yet."
     JOB_NOT_READY = "This job is not complete yet."
     PUBLISHED = "People can already apply for this job, so it stays finalised."

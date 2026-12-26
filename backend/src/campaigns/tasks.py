@@ -111,6 +111,10 @@ async def suggest_setup(job: BackgroundJob) -> None:
             # Someone edited the skills in the meantime, and their work comes first
             raise JobFailedError("setup_changed")
         await _save_skills(session, campaign, link, skills)
+        await session.flush()
+        await campaign_job_service.copy_setup_skills(
+            session, linked.job, await service.list_job_skills(session, link.id), None
+        )
         await service.remove_approval(
             session, campaign.id, link.id, ApprovalPart.SKILLS, None
         )
@@ -192,19 +196,7 @@ async def _can_replace_rule(session: AsyncSession, campaign: Campaign) -> bool:
     if len(await campaign_job_service.list_jobs_of(session, campaign.id)) == 1:
         return True
     rule = await service.get_rule(session, campaign.id)
-    return rule is None or not (
-        rule.degrees
-        or rule.locations
-        or any(
-            value is not None
-            for value in (
-                rule.year_from,
-                rule.year_to,
-                rule.min_marks,
-                rule.min_experience,
-            )
-        )
-    )
+    return rule is None or service.is_empty_rule(rule)
 
 
 def _prepare_setup(template: CampaignTemplate) -> question_schemas.SuggestedSetup:

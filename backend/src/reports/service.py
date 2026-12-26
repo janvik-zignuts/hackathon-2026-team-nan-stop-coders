@@ -46,8 +46,8 @@ from src.candidates.constants import (
 )
 from src.candidates.models import Application, Candidate, Resume
 from src.code_runs import service as code_run_service
-from src.code_runs.schemas import CodeResult
-from src.code_runs.utils import list_code_tests
+from src.code_runs.schemas import ProblemResult
+from src.code_runs.utils import list_problems
 from src.exceptions import NotFoundError
 from src.gd_evaluations.constants import EvaluationStatus as DiscussionStatus
 from src.gd_evaluations.models import DiscussionEvaluation
@@ -2299,14 +2299,19 @@ async def get_answers(
             for number, line in enumerate(content.get("criteria", []))
         ]
 
-    def read_code(attempt: Attempt) -> CodeResult | None:
-        run = final_runs.get((attempt.id, None))
-        if run is None:
-            return None
-        content = steps_by_id[attempt.step_id].content
-        return code_run_service.read_final_run(
-            run, list_code_tests(content, "hidden_tests")
-        )
+    def read_code(attempt: Attempt) -> list[ProblemResult]:
+        problems = list_problems(steps_by_id[attempt.step_id].content)
+        return [
+            ProblemResult(
+                problem=number,
+                title=problem["title"],
+                **code_run_service.read_final_run(
+                    run, problem["hidden_tests"]
+                ).model_dump(),
+            )
+            for number, problem in enumerate(problems, start=1)
+            if (run := final_runs.get((attempt.id, None, number)))
+        ]
 
     def read_project(attempt: Attempt) -> ProjectResult | None:
         run = project_runs.get(attempt.id)
@@ -2341,7 +2346,7 @@ async def get_answers(
             code_result=code_run_service.read_final_run(
                 final_run, (question.code or {}).get("hidden_tests") or []
             )
-            if (final_run := final_runs.get((attempt.id, question.id)))
+            if (final_run := final_runs.get((attempt.id, question.id, 1)))
             else None,
         )
 
@@ -2383,7 +2388,7 @@ async def get_answers(
                 not_asked=not_asked.get(attempt.id, []),
                 criteria=read_criteria(attempt),
                 work=work.get(attempt.id),
-                code_result=read_code(attempt),
+                code_results=read_code(attempt),
                 project_result=read_project(attempt),
             )
             for attempt in attempts

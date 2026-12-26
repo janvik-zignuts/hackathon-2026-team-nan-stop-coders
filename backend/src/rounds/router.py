@@ -10,7 +10,7 @@ from src.background_jobs.models import BackgroundJob
 from src.exceptions import raise_api_error
 from src.jobs.schemas import SetupJobId
 from src.rounds import service
-from src.rounds.constants import RoundMessage
+from src.rounds.constants import MAX_CODE_PROBLEMS, RoundMessage
 from src.rounds.schemas import (
     InterviewSetupUpdate,
     JobRounds,
@@ -34,7 +34,7 @@ NO_PERMISSION = "No permission for this action"
 NOT_FOUND = "Not found in your organisation"
 INVALID = "Validation failed. `data.errors` lists each `field` and `error`"
 CONFLICT = (
-    "Someone else saved first, the job is finalised, the campaign is closed, or someone "
+    "The round is in a campaign, which only has a copy: change the job itself. Or someone else saved first, the job is finalised, the campaign is closed, or someone "
     "applied or was invited"
 )
 AI_CONFLICT = (
@@ -239,7 +239,9 @@ async def get_round_request(
         "Requires `campaigns.update`. Replaces the content of this round only, and removes its "
         "approval. When a person changed the content, the answer is 409 with "
         "`data.needs_confirmation`: ask, then send `replace_edits=true`. "
-        "Follow the job with `GET /background-jobs/{job_id}`, then load the rounds again."
+        "Follow the job with `GET /background-jobs/{job_id}`, then load the rounds again. "
+        "`number_of_problems` is only for a `work_task` with code: AI then writes exactly "
+        "so many coding problems. Leave it out and AI chooses what fits in the minutes."
     ),
     responses=error_responses(
         {
@@ -247,7 +249,8 @@ async def get_round_request(
             403: NO_PERMISSION,
             404: NOT_FOUND,
             409: AI_CONFLICT,
-            422: INVALID,
+            422: f"{INVALID}. Also for `number_of_problems` in another kind of round, or "
+            "while code cannot be run",
         }
     ),
 )
@@ -256,10 +259,18 @@ async def suggest_round_content(
     context: CanUpdate,
     session: DbSession,
     replace_edits: ReplaceEdits = False,
+    number_of_problems: Annotated[
+        int | None,
+        Query(ge=1, le=MAX_CODE_PROBLEMS, description="Coding problems of the round"),
+    ] = None,
 ) -> ApiResponse[job_schemas.JobQueued]:
     try:
         result = await service.request_content(
-            session, context, step_id, replace_edits=replace_edits
+            session,
+            context,
+            step_id,
+            replace_edits=replace_edits,
+            number_of_problems=number_of_problems,
         )
         return success(
             RoundMessage.CONTENT_STARTED, _queued(result), status.HTTP_202_ACCEPTED
@@ -480,7 +491,9 @@ async def reopen_round(
         "Requires `campaigns.update`. The last step before publishing. Skills, rounds and the "
         "content of every round must be approved; if not, the answer is 409 and `data.missing` "
         "lists `{step, job_id, text}`. A finalised job is read only until it is reopened. A "
-        "job with a round that cannot run on Verviq yet can be finalised, but not published."
+        "job with a round that cannot run on Verviq yet can be finalised, but not published. "
+        "The hiring setup of a job opens as soon as it is finalised, so there such a round "
+        "is listed in `data.missing`."
     ),
     responses=error_responses(
         {

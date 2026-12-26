@@ -2,4 +2,5 @@ import { useQuery } from '@tanstack/react-query';
 
 import { campaignQueries } from '../campaignsQueries';
 
-export const useMissing = (id: string) => useQuery(campaignQueries.missing(id));
+/** What blocks publishing. The API only checks a draft. */
+export const useMissing = (id: string, enabled: boolean) => useQuery({ ...campaignQueries.missing(id), enabled });

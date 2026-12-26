@@ -1,17 +1,9 @@
-export const WORK_FIELDS = [
-  'it',
-  'management',
-  'law',
-  'commerce',
-  'marketing_sales',
-  'design',
-  'engineering',
-  'education',
-  'healthcare',
-] as const;
+import type { WorkField } from '@/lib/workFields';
+
+export { WORK_FIELDS, type WorkField } from '@/lib/workFields';
+
 export const TOPIC_LEVELS = ['easy', 'medium', 'hard'] as const;
 
-export type WorkField = (typeof WORK_FIELDS)[number];
 export type TopicLevel = (typeof TOPIC_LEVELS)[number];
 
 export type Topic = {

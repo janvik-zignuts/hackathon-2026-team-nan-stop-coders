@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 
+import type { CampaignListQuery } from '../../types';
 import { campaignQueries } from '../campaignsQueries';
-import type { CampaignListParams } from '../campaignsService';
 
-export const useCampaigns = (params: CampaignListParams) => useQuery(campaignQueries.list(params));
+export const useCampaigns = (filters: CampaignListQuery) => useQuery(campaignQueries.list(filters));

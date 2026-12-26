@@ -5,14 +5,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import exists, func, select, update
+from sqlalchemy import ColumnElement, and_, exists, func, not_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.attempts.models import Attempt
 from src.audit import service as audit_service
 from src.auth.service import AuthContext
-from src.campaigns.constants import CampaignStatus, SkillNeed
+from src.campaigns.constants import NAME_MAX_LENGTH, CampaignStatus, SkillNeed
 from src.campaigns.exceptions import SetupFieldError
-from src.campaigns.models import Campaign, CampaignJob
+from src.campaigns.models import Campaign, CampaignJob, CampaignSkill
 from src.candidates import utils as candidate_utils
 from src.candidates.constants import FINAL_STAGES
 from src.candidates.models import Application
@@ -28,12 +29,10 @@ from src.jobs.constants import (
     JobStatus,
 )
 from src.jobs.exceptions import (
+    JobAlreadyAddedError,
     JobHasApplicationsError,
-    JobInCampaignError,
     JobInUseError,
     JobNotFoundError,
-    JobSharedError,
-    TooManyJobsError,
 )
 from src.jobs.models import Job, JobSkill
 from src.jobs.schemas import (
@@ -194,19 +193,12 @@ def read_details(linked: LinkedJob) -> JobDetails:
     )
 
 
-async def read_campaign_jobs(
-    session: AsyncSession, campaign_id: str, jobs: Sequence[LinkedJob]
-) -> list[CampaignJobRead]:
-    ids = [linked.job.id for linked in jobs]
-    shared = await _find_shared(session, campaign_id, ids)
-    fixed = shared | await _find_applied(session, ids)
+def read_campaign_jobs(jobs: Sequence[LinkedJob]) -> list[CampaignJobRead]:
     return [
         CampaignJobRead(
             **read_details(linked).model_dump(),
             status=CampaignJobStatus(linked.link.status),
             job_status=JobStatus(linked.job.status),
-            can_edit=linked.job.id not in fixed,
-            can_edit_title=linked.job.id not in shared,
         )
         for linked in jobs
     ]
@@ -225,32 +217,49 @@ def find_problems(job: Job) -> list[str]:
 # Saving
 
 
-async def _find_shared(
-    session: AsyncSession, campaign_id: str, job_ids: Collection[str]
-) -> set[str]:
-    """Which of these jobs another campaign uses too."""
-    if not job_ids:
-        return set()
-    rows = await session.scalars(
-        select(CampaignJob.job_id)
-        .join(Campaign, Campaign.id == CampaignJob.campaign_id)
+def _in_process() -> ColumnElement[bool]:
+    """Someone who only waits for the job's setup is not measured on anything yet."""
+    return or_(
+        Application.campaign_id.is_not(None),
+        exists().where(
+            Attempt.application_id == Application.id, Attempt.deleted_at.is_(None)
+        ),
+    )
+
+
+async def _touch_setups(
+    session: AsyncSession, job: Job, actor_id: str, *, is_renamed: bool
+) -> None:
+    """The job changed, so open screens of its setup must load it again. No commit."""
+    campaigns = await session.scalars(
+        select(Campaign)
+        .join(CampaignJob, CampaignJob.campaign_id == Campaign.id)
         .where(
-            CampaignJob.job_id.in_(job_ids),
-            CampaignJob.campaign_id != campaign_id,
+            CampaignJob.job_id == job.id,
             CampaignJob.deleted_at.is_(None),
+            Campaign.is_direct.is_(True),
             Campaign.deleted_at.is_(None),
         )
     )
-    return set(rows)
+    for campaign in campaigns:
+        if is_renamed:
+            # Named like the job, which candidates see in emails
+            campaign.name = job.title[:NAME_MAX_LENGTH]
+        campaign.updated_at = datetime.now(UTC)
+        campaign.mark_updated(actor_id)
 
 
 async def _find_applied(session: AsyncSession, job_ids: Collection[str]) -> set[str]:
-    """Which of these jobs someone applied for, in any campaign."""
+    """Which of these jobs someone is in the process of, in any campaign."""
     if not job_ids:
         return set()
     rows = await session.scalars(
         select(Application.job_id)
-        .where(Application.job_id.in_(job_ids), Application.deleted_at.is_(None))
+        .where(
+            Application.job_id.in_(job_ids),
+            Application.deleted_at.is_(None),
+            _in_process(),
+        )
         .distinct()
     )
     # A setup stays locked when that person is gone
@@ -270,172 +279,156 @@ async def save_campaign_jobs(
     items: Sequence[CampaignJobInput],
     actor_id: str,
 ) -> list[LinkedJob]:
-    """Replace the jobs of a campaign and return the removed ones. Does not commit.
+    """Order, change or remove the jobs of a campaign. Does not commit.
 
-    The caller holds the lock of the campaign, so nobody can apply in the meantime. It
-    also checks the setup of the jobs.
+    Returns the removed ones. A job is added with `link_job`, and its details change only
+    in the job itself. The caller holds the lock of the campaign, so nobody can apply in
+    the meantime. It also checks the setup of the jobs.
     """
     current = {
         linked.job.id: linked for linked in await list_jobs_of(session, campaign.id)
     }
-    known = await _lock_jobs(session, campaign, items)
-    shared = await _find_shared(session, campaign.id, known)
-    applied = await _find_applied(session, known)
     kept: set[str] = set()
     for position, item in enumerate(items):
-        field = f"body.jobs.{position}"
-        if item.job_id is None:
-            job = _create_job(session, campaign, item, actor_id)
-            # Before the link, which points to it
-            await session.flush()
-        else:
-            job = known[item.job_id]
-            if job.status == JobStatus.CLOSED and job.id not in current:
-                raise SetupFieldError(f"{field}.job_id", JobMessage.JOB_CLOSED)
-            _change_job(job, item, field, shared, applied, actor_id)
-        if (
-            campaign.status != CampaignStatus.DRAFT
-            and item.status == CampaignJobStatus.ACTIVE
-            and job.status == JobStatus.DRAFT
-        ):
-            job.status = JobStatus.ACTIVE
-        kept.add(job.id)
-        _save_link(
-            session, campaign, current.get(job.id), job, item, position, actor_id
-        )
+        field = f"body.jobs.{position}.job_id"
+        if item.job_id in kept:
+            raise SetupFieldError(field, JobMessage.REPEATED)
+        if item.job_id not in current:
+            raise SetupFieldError(field, JobMessage.PICK)
+        kept.add(item.job_id)
+        _change_link(current[item.job_id], item, position, actor_id)
     removed = [linked for key, linked in current.items() if key not in kept]
     await _remove_links(session, removed, actor_id)
+    if campaign.status != CampaignStatus.DRAFT:
+        await activate_jobs(session, campaign.id, actor_id)
     await session.flush()
     return removed
 
 
-async def add_job_to_campaign(
-    session: AsyncSession, campaign: Campaign, item: CampaignJobInput, actor_id: str
-) -> LinkedJob:
-    """Add one new job after the others. The caller holds the lock of the campaign."""
-    current = await list_jobs_of(session, campaign.id)
-    if len(current) >= MAX_CAMPAIGN_JOBS:
-        raise TooManyJobsError
-    job = _create_job(session, campaign, item, actor_id)
-    # Before the link, which points to it
-    await session.flush()
-    link = CampaignJob(
-        organisation_id=campaign.organisation_id,
-        campaign_id=campaign.id,
-        job_id=job.id,
-        openings=item.openings,
-        status=item.status,
-        position=max((linked.link.position for linked in current), default=-1) + 1,
-    )
-    link.mark_created(actor_id)
-    session.add(link)
-    await session.flush()
-    return LinkedJob(link, job)
-
-
-async def _lock_jobs(
-    session: AsyncSession, campaign: Campaign, items: Sequence[CampaignJobInput]
-) -> dict[str, Job]:
-    """Load the jobs that already exist. Two campaigns can change the same one."""
-    ids = [item.job_id for item in items if item.job_id is not None]
-    rows = await session.scalars(
-        select(Job)
-        .where(
-            Job.id.in_(ids),
-            Job.organisation_id == campaign.organisation_id,
-            Job.deleted_at.is_(None),
-        )
-        # Always in the same order, so two saves never wait for each other
-        .order_by(Job.id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    known = {job.id: job for job in rows}
-    seen: set[str] = set()
-    for position, item in enumerate(items):
-        if item.job_id is None:
-            continue
-        if item.job_id not in known:
-            raise SetupFieldError(f"body.jobs.{position}.job_id", JobMessage.NOT_FOUND)
-        if item.job_id in seen:
-            raise SetupFieldError(f"body.jobs.{position}.job_id", JobMessage.REPEATED)
-        seen.add(item.job_id)
-    return known
-
-
-def _create_job(
-    session: AsyncSession, campaign: Campaign, item: CampaignJobInput, actor_id: str
-) -> Job:
-    job = Job(
-        organisation_id=campaign.organisation_id,
-        **item.model_dump(include=set(JOB_FIELDS)),
-        openings=item.openings,
-        status=JobStatus.DRAFT,
-    )
-    job.mark_created(actor_id)
-    session.add(job)
-    return job
-
-
-def _change_job(
-    job: Job,
-    item: CampaignJobInput,
-    field: str,
-    shared: Collection[str],
-    applied: Collection[str],
-    actor_id: str,
+def _change_link(
+    linked: LinkedJob, item: CampaignJobInput, position: int, actor_id: str
 ) -> None:
-    """Save the details that were sent and are different."""
-    changes = {
-        name: value
-        for name, value in item.model_dump(
-            include=set(JOB_FIELDS), exclude_unset=True
-        ).items()
-        if getattr(job, name) != value
-    }
-    if not changes:
-        return
-    # The title does not change what anyone is measured on
-    if job.id in applied and changes.keys() != {"title"}:
-        raise JobHasApplicationsError
-    if job.id in shared:
-        raise JobSharedError
-    for name, value in changes.items():
-        setattr(job, name, value)
-    low, high = job.experience_min, job.experience_max
-    if low is not None and high is not None and high < low:
-        raise SetupFieldError(f"{field}.experience_max", JobMessage.EXPERIENCE_ORDER)
-    job.mark_updated(actor_id)
-
-
-def _save_link(
-    session: AsyncSession,
-    campaign: Campaign,
-    linked: LinkedJob | None,
-    job: Job,
-    item: CampaignJobInput,
-    position: int,
-    actor_id: str,
-) -> None:
-    if linked is None:
-        link = CampaignJob(
-            organisation_id=campaign.organisation_id,
-            campaign_id=campaign.id,
-            job_id=job.id,
-            # A job from another campaign keeps its own openings when none are sent
-            openings=item.openings if "openings" in item.model_fields_set else None,
-            status=item.status,
-            position=position,
-        )
-        link.mark_created(actor_id)
-        session.add(link)
-        return
     changes: dict[str, object] = {"position": position}
     changes |= item.model_dump(include={"openings", "status"}, exclude_unset=True)
     if any(getattr(linked.link, name) != value for name, value in changes.items()):
         for name, value in changes.items():
             setattr(linked.link, name, value)
         linked.link.mark_updated(actor_id)
+
+
+async def link_job(
+    session: AsyncSession, campaign: Campaign, job: Job, actor_id: str
+) -> CampaignJob:
+    """Add a job at the end of a campaign, still without a setup. Does not commit."""
+    current = await list_jobs_of(session, campaign.id)
+    if any(linked.job.id == job.id for linked in current):
+        raise JobAlreadyAddedError
+    if len(current) >= MAX_CAMPAIGN_JOBS:
+        raise SetupFieldError("body.job_id", JobMessage.TOO_MANY)
+    link = CampaignJob(
+        id=generate_id(),
+        organisation_id=campaign.organisation_id,
+        campaign_id=campaign.id,
+        job_id=job.id,
+        # Empty: the openings of the job
+        openings=None,
+        status=CampaignJobStatus.ACTIVE,
+        position=max((linked.link.position for linked in current), default=-1) + 1,
+    )
+    link.mark_created(actor_id)
+    session.add(link)
+    await session.flush()
+    return link
+
+
+# The setup of a job: a hidden campaign that holds its skills, rounds and questions
+
+
+# Finalised. While it is paused, people still join, and nobody can start a round
+READY_STATUSES = (CampaignStatus.PUBLISHED, CampaignStatus.PAUSED)
+
+
+def is_setup() -> ColumnElement[bool]:
+    """`campaign_job` rows that are a job's own setup.
+
+    Older hidden campaigns hold one interview of a template, which is named there. A
+    closed setup is over, so the job can get a new one.
+    """
+    return and_(
+        CampaignJob.deleted_at.is_(None),
+        CampaignJob.source_template_id.is_(None),
+        CampaignJob.source_template_code.is_(None),
+        Campaign.is_direct.is_(True),
+        Campaign.deleted_at.is_(None),
+        Campaign.status != CampaignStatus.CLOSED,
+    )
+
+
+def _is_ready() -> ColumnElement[bool]:
+    """Whether a campaign can pick the job: it is set up completely, and not closed."""
+    return and_(
+        Job.status != JobStatus.CLOSED,
+        select(CampaignJob.id)
+        .join(Campaign, Campaign.id == CampaignJob.campaign_id)
+        .where(
+            CampaignJob.job_id == Job.id,
+            CampaignJob.finalised_at.is_not(None),
+            is_setup(),
+            Campaign.status.in_(READY_STATUSES),
+        )
+        .correlate(Job)
+        .exists(),
+    )
+
+
+async def find_setup(
+    session: AsyncSession, job: Job
+) -> tuple[CampaignJob, Campaign] | None:
+    row = (
+        await session.execute(
+            select(CampaignJob, Campaign)
+            .join(Campaign, Campaign.id == CampaignJob.campaign_id)
+            .where(
+                CampaignJob.job_id == job.id,
+                Campaign.organisation_id == job.organisation_id,
+                is_setup(),
+            )
+            .order_by(CampaignJob.created_at)
+            .limit(1)
+        )
+    ).one_or_none()
+    return None if row is None else (row[0], row[1])
+
+
+async def find_ready_setup(session: AsyncSession, job: Job) -> CampaignJob | None:
+    """The finished setup of the job, or None while it is still being prepared.
+
+    The caller holds a lock of the job, so it is not finalised at this moment.
+    """
+    found = await find_setup(session, job)
+    if found is None:
+        return None
+    link, campaign = found
+    # Waits for someone who reopens or closes it now, and reads the status again
+    await session.refresh(campaign, with_for_update={"read": True, "key_share": True})
+    return link if campaign.status in READY_STATUSES else None
+
+
+async def list_setup_times(
+    session: AsyncSession, job_ids: Collection[str]
+) -> dict[str, datetime]:
+    """When the setup of each job that is ready was finalised."""
+    rows = await session.execute(
+        select(CampaignJob.job_id, CampaignJob.finalised_at)
+        .join(Campaign, Campaign.id == CampaignJob.campaign_id)
+        .where(
+            CampaignJob.job_id.in_(job_ids),
+            CampaignJob.finalised_at.is_not(None),
+            is_setup(),
+            Campaign.status.in_(READY_STATUSES),
+        )
+    )
+    return {job_id: finalised_at for job_id, finalised_at in rows}
 
 
 async def _remove_links(
@@ -464,36 +457,6 @@ async def activate_jobs(session: AsyncSession, campaign_id: str, actor_id: str) 
         if linked.is_active and linked.job.status == JobStatus.DRAFT:
             linked.job.status = JobStatus.ACTIVE
             linked.job.mark_updated(actor_id)
-
-
-def copy_campaign_jobs(
-    session: AsyncSession, jobs: Sequence[LinkedJob], campaign: Campaign, actor_id: str
-) -> dict[str, CampaignJob]:
-    """Use the same jobs in another campaign. Closed and inactive ones are left out.
-
-    Returns the new campaign job for the ID of each old one.
-    """
-    links: dict[str, CampaignJob] = {}
-    open_jobs = [
-        linked
-        for linked in jobs
-        if linked.is_active and linked.job.status != JobStatus.CLOSED
-    ]
-    for position, linked in enumerate(open_jobs):
-        link = CampaignJob(
-            id=generate_id(),
-            organisation_id=campaign.organisation_id,
-            campaign_id=campaign.id,
-            job_id=linked.job.id,
-            openings=linked.link.openings,
-            status=CampaignJobStatus.ACTIVE,
-            position=position,
-            suggestions_simulated=linked.link.suggestions_simulated,
-        )
-        link.mark_created(actor_id)
-        session.add(link)
-        links[linked.link.id] = link
-    return links
 
 
 async def count_applied(session: AsyncSession, campaign_id: str) -> dict[str, int]:
@@ -552,7 +515,7 @@ def _in_campaign(job_id: str):
     )
 
 
-def _list_item(job: Job, skill_count: int, active: int) -> JobListItem:
+def _list_item(job: Job, skill_count: int, active: int, is_ready: bool) -> JobListItem:
     return JobListItem(
         id=job.id,
         title=job.title,
@@ -564,6 +527,7 @@ def _list_item(job: Job, skill_count: int, active: int) -> JobListItem:
         status=JobStatus(job.status),
         skill_count=skill_count,
         active_applications=active,
+        is_ready=is_ready,
         created_at=job.created_at,
     )
 
@@ -575,23 +539,27 @@ async def list_jobs(
     page: PaginationParams,
     search: str | None,
     status: JobStatus | None,
+    is_ready: bool | None,
 ) -> tuple[list[JobListItem], int]:
-    """Every job of the organisation, from campaigns and created on its own."""
+    """Every job of the organisation."""
     query = select(
         Job,
         _skill_count().label("skill_count"),
         _active_application_count().label("active"),
+        _is_ready().label("is_ready"),
     ).where(Job.organisation_id == context.organisation_id, Job.deleted_at.is_(None))
     if search:
         query = query.where(Job.title.icontains(search, autoescape=True))
     if status is not None:
         query = query.where(Job.status == status)
+    if is_ready is not None:
+        query = query.where(_is_ready() if is_ready else not_(_is_ready()))
     query = query.order_by(Job.created_at.desc(), Job.id)
     rows, total = await organisation_service.fetch_page(session, query, page)
-    return [_list_item(job, skills, active) for job, skills, active in rows], total
+    return [_list_item(*row) for row in rows], total
 
 
-async def _load_job(
+async def load_job(
     session: AsyncSession, organisation_id: str, job_id: str, *, lock: bool = False
 ) -> Job:
     query = select(Job).where(
@@ -617,7 +585,7 @@ async def _list_skills(session: AsyncSession, job_id: str) -> list[JobSkill]:
 
 
 async def get_job(session: AsyncSession, context: AuthContext, job_id: str) -> JobRead:
-    job = await _load_job(session, context.organisation_id, job_id)
+    job = await load_job(session, context.organisation_id, job_id)
     skills = await _list_skills(session, job.id)
     active = await session.scalar(
         select(_active_application_count()).select_from(Job).where(Job.id == job.id)
@@ -625,14 +593,13 @@ async def get_job(session: AsyncSession, context: AuthContext, job_id: str) -> J
     campaigns = await session.scalar(
         select(func.count()).select_from(_in_campaign(job.id).subquery())
     )
-    has_applications = await session.scalar(
-        select(
-            exists().where(
-                Application.job_id == job.id, Application.deleted_at.is_(None)
-            )
-        )
+    link, campaign = await find_setup(session, job) or (None, None)
+    is_ready = (
+        campaign is not None
+        and campaign.status in READY_STATUSES
+        and job.status != JobStatus.CLOSED
     )
-    item = _list_item(job, len(skills), active or 0)
+    item = _list_item(job, len(skills), active or 0, is_ready)
     return JobRead(
         **item.model_dump(),
         description=job.description,
@@ -640,7 +607,9 @@ async def get_job(session: AsyncSession, context: AuthContext, job_id: str) -> J
         requirements=job.requirements,
         skills=[JobSkillRead.model_validate(skill) for skill in skills],
         campaign_count=campaigns or 0,
-        can_edit_details=not campaigns and not has_applications,
+        can_edit_details=not await _find_applied(session, [job.id]),
+        setup_campaign_id=campaign.id if campaign else None,
+        finalised_at=link.finalised_at if link else None,
     )
 
 
@@ -649,7 +618,7 @@ def _save_skills(
     job: Job,
     current: Sequence[JobSkill],
     wanted: Sequence[JobSkillInput],
-    actor_id: str,
+    actor_id: str | None,
 ) -> bool:
     """Make the job's skills the wanted list. Return whether anything changed."""
     by_name = {skill.name.casefold(): skill for skill in current}
@@ -740,9 +709,9 @@ async def create_job(
 async def update_job(
     session: AsyncSession, context: AuthContext, job_id: str, data: JobUpdate
 ) -> JobRead:
-    """Status, openings and skills can always change. The details only while no
-    campaign uses the job and nobody has applied, like in a campaign."""
-    job = await _load_job(session, context.organisation_id, job_id, lock=True)
+    """Title, status, openings and skills can always change. The other details until
+    the first application or invite, in any campaign. Campaigns show a change at once."""
+    job = await load_job(session, context.organisation_id, job_id, lock=True)
     before = _snapshot(job)
     sent = data.model_dump(exclude_unset=True, exclude={"skills"})
     details = {
@@ -750,17 +719,9 @@ async def update_job(
         for name, value in sent.items()
         if name in JOB_FIELDS and getattr(job, name) != value
     }
-    if details:
-        if await session.scalar(select(_in_campaign(job.id).exists())):
-            raise JobInCampaignError
-        if await session.scalar(
-            select(
-                exists().where(
-                    Application.job_id == job.id, Application.deleted_at.is_(None)
-                )
-            )
-        ):
-            raise JobHasApplicationsError
+    # The title does not change what anyone is measured on
+    if details.keys() - {"title"} and await _find_applied(session, [job.id]):
+        raise JobHasApplicationsError
     changes = {
         **details,
         **{
@@ -771,6 +732,10 @@ async def update_job(
     }
     for name, value in changes.items():
         setattr(job, name, value)
+    if details:
+        await _touch_setups(
+            session, job, context.user.id, is_renamed="title" in details
+        )
     low, high = job.experience_min, job.experience_max
     if low is not None and high is not None and high < low:
         raise SetupFieldError("body.experience_max", JobMessage.EXPERIENCE_ORDER)
@@ -788,6 +753,25 @@ async def update_job(
         _audit(session, context, job, AuditAction.JOB_UPDATED, before, after)
     await session.commit()
     return await get_job(session, context, job.id)
+
+
+async def copy_setup_skills(
+    session: AsyncSession,
+    job: Job,
+    skills: Sequence[CampaignSkill],
+    actor_id: str | None,
+) -> None:
+    """Give the job the skills of its setup, so nobody enters them twice.
+
+    They are matched with the resumes of people who wait for the setup. No commit.
+    """
+    wanted = [
+        JobSkillInput.model_construct(name=skill.name, need=SkillNeed(skill.need))
+        for skill in skills
+    ]
+    current = await _list_skills(session, job.id)
+    if _save_skills(session, job, current, wanted, actor_id):
+        await session.flush()
 
 
 async def list_skills_to_match(

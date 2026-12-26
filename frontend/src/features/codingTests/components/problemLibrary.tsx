@@ -1,10 +1,8 @@
 import { SearchXIcon } from 'lucide-react';
-import Link from 'next/link';
 
 import { DataTable, type DataTableColumn } from '@/components/dataTable';
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
-import { RowActions } from '@/components/rowActions';
 import { SearchInput } from '@/components/searchInput';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -73,23 +71,6 @@ export function ProblemLibrary({
       header: 'Checks',
       align: 'end',
       cell: ({ checkCount }) => <span className="tabular-nums">{checkCount}</span>,
-    },
-    {
-      id: 'actions',
-      header: 'Actions',
-      align: 'end',
-      cell: ({ id, name }) => (
-        <RowActions>
-          <Button
-            variant="outline"
-            size="sm"
-            nativeButton={false}
-            render={<Link href={`/templates/coding/problems/${encodeURIComponent(id)}`} />}
-          >
-            Open<span className="sr-only"> {name}</span>
-          </Button>
-        </RowActions>
-      ),
     },
   ];
 

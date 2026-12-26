@@ -1,6 +1,7 @@
 """People added for a job without a campaign: by HR, from resumes or from a list.
 
-Nothing here sends a message. The invite is sent later, from the person's profile.
+Only adding one person can send an email, when HR asks for it. Everyone else gets the
+first one when HR moves them forward.
 """
 
 import logging
@@ -11,7 +12,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import UploadFile
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -22,7 +23,9 @@ from src.auth.models import AppUser
 from src.auth.service import AuthContext
 from src.background_jobs import constants as background_job_constants
 from src.background_jobs import service as background_job_service
-from src.campaigns.models import Campaign
+from src.campaigns import service as campaign_service
+from src.campaigns.constants import CampaignStatus
+from src.campaigns.models import Campaign, CampaignJob
 from src.candidates import constants as candidate_constants
 from src.candidates import service as candidate_service
 from src.candidates.models import Application, Candidate, Resume
@@ -43,11 +46,11 @@ from src.direct_candidates.constants import (
     ReadingStatus,
 )
 from src.direct_candidates.exceptions import (
-    AlreadyClosedError,
     AlreadyInProgressError,
+    AlreadyTookPartError,
     DirectCandidateNotFoundError,
     EmailTakenError,
-    InterviewExistsError,
+    JobClosedError,
     JobLockedError,
     JobNotOpenError,
     NotDirectError,
@@ -62,11 +65,13 @@ from src.direct_candidates.schemas import (
     BulkCreate,
     BulkItemResult,
     BulkResult,
+    CandidateAdded,
     CandidateCreate,
     CandidateFields,
     CandidateListItem,
     CandidateRead,
     CandidateUpdate,
+    HiringSetup,
     ImportCheck,
     ImportRequest,
     ImportResult,
@@ -91,15 +96,17 @@ from src.exceptions import AppError, NotFoundError
 from src.files import constants as file_constants
 from src.files import utils as file_utils
 from src.files.models import FileAsset
+from src.jobs import service as job_service
 from src.jobs.constants import JobStatus
 from src.jobs.models import Job
+from src.messages import service as message_service
+from src.messages.constants import MessageTemplate
 from src.models import generate_id
 from src.organisations import service as organisation_service
 from src.pagination import PaginationParams
 from src.storage import client as storage_client
 from src.storage import constants as storage_constants
 from src.storage.exceptions import StorageError
-from src.templates import service as template_service
 from src.voice_interviews.models import InterviewInvitation
 
 logger = logging.getLogger(__name__)
@@ -119,6 +126,158 @@ def _in_progress():
     return and_(
         Application.withdrawn_at.is_(None),
         Application.stage.not_in(candidate_constants.FINAL_STAGES),
+    )
+
+
+def _has_own_voice_interview() -> ColumnElement[bool]:
+    """An old voice interview from the job's skills, outside any campaign."""
+    return or_(
+        exists().where(
+            Attempt.application_id == Application.id, Attempt.deleted_at.is_(None)
+        ),
+        exists().where(
+            InterviewInvitation.application_id == Application.id,
+            InterviewInvitation.revoked_at.is_(None),
+            InterviewInvitation.deleted_at.is_(None),
+        ),
+    )
+
+
+def _waits() -> ColumnElement[bool]:
+    """Added without a campaign, and not yet in the process of the job."""
+    return and_(
+        Application.type == CandidateType.NORMAL,
+        Application.campaign_id.is_(None),
+        Application.deleted_at.is_(None),
+        _in_progress(),
+        ~_has_own_voice_interview(),
+    )
+
+
+# The setup of a job, for people who are added to it directly
+
+
+async def _check_took_part(
+    session: AsyncSession,
+    campaign_id: str,
+    candidate_id: str,
+    other_than: str | None = None,
+) -> None:
+    query = select(Application.id).where(
+        Application.campaign_id == campaign_id,
+        Application.candidate_id == candidate_id,
+        Application.deleted_at.is_(None),
+    )
+    if other_than is not None:
+        query = query.where(Application.id != other_than)
+    application_id = await session.scalar(query.limit(1))
+    if application_id is not None:
+        raise AlreadyTookPartError(application_id)
+
+
+async def _read_setup(session: AsyncSession, job: Job) -> HiringSetup:
+    found = await job_service.find_setup(session, job)
+    waiting = await session.scalar(
+        select(func.count())
+        .select_from(Application)
+        .where(
+            Application.job_id == job.id,
+            Application.organisation_id == job.organisation_id,
+            _waits(),
+        )
+    )
+    link, campaign = found or (None, None)
+    return HiringSetup(
+        job_id=job.id,
+        campaign_id=campaign.id if campaign else None,
+        status=CampaignStatus(campaign.status) if campaign else None,
+        is_ready=campaign is not None
+        and campaign.status in job_service.READY_STATUSES
+        and job.status != JobStatus.CLOSED,
+        is_locked=link is not None and link.scoring_locked_at is not None,
+        waiting_count=waiting or 0,
+    )
+
+
+async def read_setup(
+    session: AsyncSession, context: AuthContext, job_id: str
+) -> HiringSetup:
+    return await _read_setup(
+        session, await job_service.load_job(session, context.organisation_id, job_id)
+    )
+
+
+async def open_setup(
+    session: AsyncSession, context: AuthContext, job_id: str
+) -> Campaign:
+    """Return the setup of the job, and make an empty one when there is none."""
+    # The lock makes a second click wait. It then finds the first one's setup
+    job = await job_service.load_job(
+        session, context.organisation_id, job_id, lock=True
+    )
+    found = await job_service.find_setup(session, job)
+    if found is not None:
+        return found[1]
+    if job.status == JobStatus.CLOSED:
+        raise JobClosedError
+    campaign = await campaign_service.create_direct_setup(session, context, job)
+    await session.commit()
+    return campaign
+
+
+async def lock_direct_job(
+    session: AsyncSession, context: AuthContext, campaign_id: str
+) -> None:
+    """Lock the job of a hiring setup, so nobody is added to it. Else do nothing."""
+    await session.execute(
+        select(Job.id)
+        .join(CampaignJob, CampaignJob.job_id == Job.id)
+        .join(Campaign, Campaign.id == CampaignJob.campaign_id)
+        .where(
+            Campaign.id == campaign_id,
+            Campaign.organisation_id == context.organisation_id,
+            job_service.is_setup(),
+        )
+        .with_for_update(of=Job)
+    )
+
+
+async def attach_waiting(
+    session: AsyncSession, context: AuthContext, linked: job_service.LinkedJob
+) -> None:
+    """Everyone who waits for the setup joins it at `applied`. Does not commit.
+
+    Nobody gets a message. The caller finalised the setup and holds the job's lock.
+    """
+    link, actor_id = linked.link, context.user.id
+    applications = list(
+        await session.scalars(
+            select(Application)
+            .where(
+                Application.job_id == link.job_id,
+                Application.organisation_id == link.organisation_id,
+                _waits(),
+            )
+            .order_by(Application.id)
+            .with_for_update()
+        )
+    )
+    if not applications:
+        return
+    for application in applications:
+        application.campaign_id = link.campaign_id
+        application.campaign_job_id = link.id
+        application.mark_updated(actor_id)
+    await job_service.lock_setup(session, [link.id])
+    # Changed by the statement above, and read again for the answer
+    await session.refresh(link)
+    await _restart_match(session, applications, actor_id)
+    _audit_added(
+        session,
+        context,
+        linked.job,
+        AuditAction.SETUP_JOINED,
+        [application.id for application in applications],
     )
 
 
@@ -466,14 +625,18 @@ async def _add_person(
     active = await _find_active(session, organisation_id, candidate_id)
     if active is not None:
         raise AlreadyInProgressError(active[1], active[0])
+    setup = await job_service.find_ready_setup(session, job)
+    if setup is not None:
+        await _check_took_part(session, setup.campaign_id, candidate_id)
+        await job_service.lock_setup(session, [setup.id])
 
     application = Application(
         id=generate_id(),
         organisation_id=organisation_id,
         type=CandidateType.NORMAL,
         job_id=job.id,
-        campaign_job_id=None,
-        campaign_id=None,
+        campaign_job_id=setup.id if setup else None,
+        campaign_id=setup.campaign_id if setup else None,
         candidate_id=candidate_id,
         name=person.name,
         phone=person.phone,
@@ -494,9 +657,11 @@ async def _add_person(
     except IntegrityError:
         # Added elsewhere at this very moment
         active = await _find_active(session, organisation_id, candidate_id)
-        if active is None:
-            raise
-        raise AlreadyInProgressError(active[1], active[0]) from None
+        if active is not None:
+            raise AlreadyInProgressError(active[1], active[0]) from None
+        if setup is not None:
+            await _check_took_part(session, setup.campaign_id, candidate_id)
+        raise
 
     profile = ApplicationProfile(
         organisation_id=organisation_id,
@@ -564,14 +729,26 @@ def _audit_added(
 
 async def add_candidate(
     session: AsyncSession, context: AuthContext, data: CandidateCreate
-) -> CandidateRead:
+) -> CandidateAdded:
+    """Add one person, and in the same transaction the email that HR asked for."""
     job = await _load_open_job(
         session, context.organisation_id, data.job_id, "body.job_id"
     )
     application = await _add_person(session, context, job, NewPerson.from_form(data))
     _audit_added(session, context, job, AuditAction.ADDED, [application.id])
+    email_queued = False
+    if data.send_email:
+        message = await message_service.queue_message(
+            session,
+            application=application,
+            template=MessageTemplate.ADDED_DIRECT,
+            dedupe_key=f"added_direct:{application.id}",
+            actor_id=context.user.id,
+        )
+        email_queued = message is not None
     await session.commit()
-    return await get_candidate(session, context, application.id)
+    candidate = await get_candidate(session, context, application.id)
+    return CandidateAdded(**candidate.model_dump(), email_queued=email_queued)
 
 
 async def add_bulk(
@@ -654,6 +831,28 @@ async def _emails_in_progress(
     return set(rows)
 
 
+async def _find_took_part(
+    session: AsyncSession, organisation_id: str, emails: set[str]
+) -> set[tuple[str, str]]:
+    """`(email, job_id)` of people who finished the process that a job has now."""
+    if not emails:
+        return set()
+    rows = await session.execute(
+        select(func.lower(Candidate.email), CampaignJob.job_id)
+        .join(Application, Application.candidate_id == Candidate.id)
+        .join(CampaignJob, CampaignJob.id == Application.campaign_job_id)
+        .join(Campaign, Campaign.id == CampaignJob.campaign_id)
+        .where(
+            Candidate.organisation_id == organisation_id,
+            Candidate.deleted_at.is_(None),
+            func.lower(Candidate.email).in_(emails),
+            Application.deleted_at.is_(None),
+            job_service.is_setup(),
+        )
+    )
+    return {(email, job_id) for email, job_id in rows}
+
+
 def _check_row(number: int, raw: ImportRow, jobs: dict[str, Job]) -> _CheckedRow:
     problems: list[str] = []
     email = raw.email.strip().lower()
@@ -732,6 +931,7 @@ async def _check_import(
     ]
     emails = {row.read.email for row in checked if row.read.email}
     in_progress = await _emails_in_progress(session, organisation_id, emails)
+    took_part = await _find_took_part(session, organisation_id, emails)
     first_rows: set[str] = set()
     for row in checked:
         email = row.read.email
@@ -739,6 +939,8 @@ async def _check_import(
             continue
         if email in in_progress:
             row.read.problems.append(ImportProblem.ALREADY_ADDED)
+        elif row.job is not None and (email, row.job.id) in took_part:
+            row.read.problems.append(ImportProblem.TOOK_PART)
         elif email in first_rows:
             row.read.problems.append(ImportProblem.SAME_EMAIL)
         first_rows.add(email)
@@ -785,6 +987,8 @@ async def confirm_import(
             row.read.problems.append(
                 ImportProblem.ALREADY_ADDED
                 if isinstance(exc, AlreadyInProgressError)
+                else ImportProblem.TOOK_PART
+                if isinstance(exc, AlreadyTookPartError)
                 else exc.message
             )
             skipped.append(row.read)
@@ -823,7 +1027,12 @@ async def list_candidates(
     """Everyone of the organisation: added directly and through campaigns."""
     query = (
         select(
-            Application, Candidate.email, Job.title, Campaign.name, Resume.match_score
+            Application,
+            Candidate.email,
+            Job.title,
+            Campaign.name,
+            Resume.match_score,
+            _waits().label("waits"),
         )
         .join(Candidate, Candidate.id == Application.candidate_id)
         .join(Job, Job.id == Application.job_id)
@@ -866,8 +1075,8 @@ async def list_candidates(
         query = query.order_by(Application.created_at.desc(), Application.id)
     rows, total = await organisation_service.fetch_page(session, query, page)
     return [
-        _list_item(application, email, job_title, campaign_name, score)
-        for application, email, job_title, campaign_name, score in rows
+        _list_item(application, email, job_title, campaign_name, score, waits=waits)
+        for application, email, job_title, campaign_name, score, waits in rows
     ], total
 
 
@@ -877,6 +1086,8 @@ def _list_item(
     job_title: str,
     campaign_name: str | None,
     score: int | None,
+    *,
+    waits: bool,
 ) -> CandidateListItem:
     return CandidateListItem(
         application_id=application.id,
@@ -890,6 +1101,12 @@ def _list_item(
         if application.campaign_id and application.type == CandidateType.CAMPAIGN
         else None,
         has_interview=application.campaign_id is not None,
+        setup_campaign_id=application.campaign_id
+        if application.type == CandidateType.NORMAL
+        else None,
+        can_move_forward=application.campaign_id is not None
+        and not _closed(application),
+        waits_for_setup=waits,
         stage=Stage(application.stage),
         on_hold=application.on_hold,
         is_closed=_closed(application),
@@ -911,14 +1128,44 @@ async def _has_started(session: AsyncSession, application_id: str) -> bool:
     )
 
 
+async def _has_template_interview(
+    session: AsyncSession, application: Application
+) -> bool:
+    """An older interview, which belongs to the job it was prepared for."""
+    if application.campaign_job_id is None:
+        return False
+    return bool(
+        await session.scalar(
+            select(
+                exists().where(
+                    CampaignJob.id == application.campaign_job_id,
+                    or_(
+                        CampaignJob.source_template_id.is_not(None),
+                        CampaignJob.source_template_code.is_not(None),
+                    ),
+                )
+            )
+        )
+    )
+
+
+async def _has_own_interview(session: AsyncSession, application_id: str) -> bool:
+    return bool(
+        await session.scalar(
+            select(Application.id).where(
+                Application.id == application_id, _has_own_voice_interview()
+            )
+        )
+    )
+
+
 async def _can_change_job(session: AsyncSession, application: Application) -> bool:
     return (
         application.type == CandidateType.NORMAL
-        # An interview belongs to the job it was prepared for
-        and application.campaign_id is None
         and application.stage == Stage.APPLIED
         and not _closed(application)
         and not await _has_started(session, application.id)
+        and not await _has_template_interview(session, application)
     )
 
 
@@ -941,6 +1188,7 @@ async def get_candidate(
                 Resume,
                 ApplicationProfile,
                 adder,
+                _waits(),
             )
             .select_from(Application)
             .join(Candidate, Candidate.id == Application.candidate_id)
@@ -963,13 +1211,14 @@ async def get_candidate(
             .where(Application.id == application.id)
         )
     ).one()
-    email, job_title, campaign_name, resume, profile, added_by = row
+    email, job_title, campaign_name, resume, profile, added_by, waits = row
     item = _list_item(
         application,
         email,
         job_title,
         campaign_name,
         resume.match_score if resume is not None else None,
+        waits=waits,
     )
     years = application.experience_years
     return CandidateRead(
@@ -1016,6 +1265,16 @@ async def update_candidate(
     data: CandidateUpdate,
 ) -> CandidateRead:
     """Change the details of a person added without a campaign."""
+    if data.job_id is not None:
+        # Before the person, like everywhere else, so two requests never wait for each
+        # other. Whether the job is open is checked below
+        await session.execute(
+            select(Job.id)
+            .where(
+                Job.id == data.job_id, Job.organisation_id == context.organisation_id
+            )
+            .with_for_update(read=True, key_share=True)
+        )
     try:
         application = await candidate_service.get_application(
             session, context, application_id, for_update=True
@@ -1036,7 +1295,7 @@ async def update_candidate(
         job = await _load_open_job(
             session, application.organisation_id, data.job_id, "body.job_id"
         )
-        application.job_id = job.id
+        await _change_job(session, application, job)
         changed.append("job_id")
 
     if "email" in sent:
@@ -1107,7 +1366,7 @@ async def update_candidate(
         application.mark_updated(actor_id)
         profile.mark_updated(actor_id)
         if "job_id" in changed:
-            await _restart_match(session, application, actor_id)
+            await _restart_match(session, [application], actor_id)
         audit_service.record_event(
             session,
             action=AuditAction.UPDATED,
@@ -1128,81 +1387,46 @@ async def update_candidate(
     return await get_candidate(session, context, application.id)
 
 
-async def _has_own_interview(session: AsyncSession, application_id: str) -> bool:
-    """A voice interview from the job's skills, without a template."""
-    has_attempt = exists().where(
-        Attempt.application_id == application_id, Attempt.deleted_at.is_(None)
-    )
-    is_invited = exists().where(
-        InterviewInvitation.application_id == application_id,
-        InterviewInvitation.revoked_at.is_(None),
-        InterviewInvitation.deleted_at.is_(None),
-    )
-    return bool(await session.scalar(select(or_(has_attempt, is_invited))))
-
-
-async def prepare_interview(
-    session: AsyncSession, context: AuthContext, application_id: str, template_id: str
-) -> CandidateRead:
-    """Give a person added without a campaign the interview of a template."""
-    try:
-        application = await candidate_service.get_application(
-            session, context, application_id, for_update=True
+async def _change_job(
+    session: AsyncSession, application: Application, job: Job
+) -> None:
+    """Move the person to the process of the new job, or let them wait for it."""
+    setup = await job_service.find_ready_setup(session, job)
+    if setup is not None and await _has_own_interview(session, application.id):
+        setup = None
+    if setup is not None:
+        await _check_took_part(
+            session, setup.campaign_id, application.candidate_id, application.id
         )
-    except NotFoundError as exc:
-        raise DirectCandidateNotFoundError from exc
-    if application.type != CandidateType.NORMAL:
-        raise NotDirectError
-    if _closed(application):
-        raise AlreadyClosedError
-    if application.campaign_id is not None or await _has_own_interview(
-        session, application.id
-    ):
-        raise InterviewExistsError
-    job = await session.get_one(Job, application.job_id)
-    link = await template_service.prepare_direct_interview(
-        session, context, job, application.candidate_id, template_id
-    )
-    application.campaign_id = link.campaign_id
-    application.campaign_job_id = link.id
-    application.mark_updated(context.user.id)
-    # The skills of the interview replace those of the job
-    await _restart_match(session, application, context.user.id)
-    audit_service.record_event(
-        session,
-        action=AuditAction.INTERVIEW_PREPARED,
-        entity_type=Application.__tablename__,
-        entity_id=application.id,
-        organisation_id=application.organisation_id,
-        actor_id=context.user.id,
-        actor_label=context.user.name,
-        after={"template_id": template_id, "campaign_id": link.campaign_id},
-    )
-    await session.commit()
-    return await get_candidate(session, context, application_id)
+        await job_service.lock_setup(session, [setup.id])
+    application.job_id = job.id
+    application.campaign_id = setup.campaign_id if setup else None
+    application.campaign_job_id = setup.id if setup else None
 
 
 async def _restart_match(
-    session: AsyncSession, application: Application, actor_id: str
+    session: AsyncSession, applications: Sequence[Application], actor_id: str
 ) -> None:
-    """Another job has other skills, so the resume is matched again."""
-    resume = await session.scalar(
+    """Other skills count now, so the resumes are matched again."""
+    organisations = {row.id: row.organisation_id for row in applications}
+    if not organisations:
+        return
+    resumes = await session.scalars(
         select(Resume).where(
-            Resume.application_id == application.id, Resume.deleted_at.is_(None)
+            Resume.application_id.in_(organisations), Resume.deleted_at.is_(None)
         )
     )
-    if resume is None:
-        return
-    resume.match_status = candidate_constants.MatchStatus.WAITING
-    resume.match_score = None
-    resume.match_items = []
-    resume.is_simulated = False
-    resume.mark_updated(actor_id)
-    await background_job_service.add_job(
-        session,
-        kind=candidate_constants.MATCH_RESUME_JOB,
-        subject_type=candidate_constants.APPLICATION_SUBJECT,
-        subject_id=application.id,
-        organisation_id=application.organisation_id,
-        actor_id=actor_id,
-    )
+    for resume in resumes.all():
+        resume.match_status = candidate_constants.MatchStatus.WAITING
+        resume.match_score = None
+        resume.match_items = []
+        resume.is_simulated = False
+        resume.mark_updated(actor_id)
+        await background_job_service.add_job(
+            session,
+            kind=candidate_constants.MATCH_RESUME_JOB,
+            subject_type=candidate_constants.APPLICATION_SUBJECT,
+            subject_id=resume.application_id,
+            organisation_id=organisations[resume.application_id],
+            actor_id=actor_id,
+        )

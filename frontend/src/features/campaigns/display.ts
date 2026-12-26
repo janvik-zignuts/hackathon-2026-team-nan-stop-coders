@@ -1,142 +1,146 @@
-import type { ComponentProps } from 'react';
+import { format, isBefore, parseISO, startOfToday } from 'date-fns';
 
-import type { IllustrationName } from '@/components/illustration';
-import type { PanelTone } from '@/components/panel';
-import type { Badge } from '@/components/ui/badge';
-import { ApiError } from '@/lib/api/errors';
-import { formatDay } from '@/lib/formatDate';
+import type { ApiError } from '@/lib/api/errors';
 
 import type {
-  AskedBy,
+  Campaign,
   CampaignListItem,
   CampaignStatus,
-  DecisionOutcome,
-  HelpType,
-  MessageStatus,
-  MessageTemplate,
-  QuestionType,
-  RoundKind,
+  CandidateSource,
+  EmploymentType,
+  FileType,
+  HiringStep,
+  Interviewer,
+  PositionStatus,
+  Proof,
   StepKind,
-  TimeWindow,
-  WarningReview,
-  WarningType,
+  SubmitWay,
 } from './types';
 
-type BadgeVariant = ComponentProps<typeof Badge>['variant'];
-
-export const campaignStatusDisplay: Record<
+export const STATUS_DISPLAY: Record<
   CampaignStatus,
-  { label: string; variant: BadgeVariant; tone: PanelTone; illustration: IllustrationName }
+  { label: string; badge: 'secondary' | 'success' | 'warning'; tone: 'coral' | 'mint' | 'sun' | 'muted' }
 > = {
-  published: { label: 'Open', variant: 'success', tone: 'mint', illustration: 'field-it' },
-  draft: { label: 'Draft', variant: 'secondary', tone: 'coral', illustration: 'field-commerce' },
-  paused: { label: 'Paused', variant: 'warning', tone: 'sun', illustration: 'field-marketing' },
-  closed: { label: 'Closed', variant: 'secondary', tone: 'muted', illustration: 'field-marketing' },
+  draft: { label: 'Draft', badge: 'secondary', tone: 'coral' },
+  published: { label: 'Active', badge: 'success', tone: 'mint' },
+  paused: { label: 'Paused', badge: 'warning', tone: 'sun' },
+  closed: { label: 'Closed', badge: 'secondary', tone: 'muted' },
 };
 
-export const stepLabels: Record<StepKind, string> = { test: 'Test', interview: 'AI interview' };
+export const POSITION_STATUS: Record<PositionStatus, { label: string; badge: 'secondary' | 'success' }> = {
+  active: { label: 'Taking new people', badge: 'success' },
+  inactive: { label: 'Not taking new people', badge: 'secondary' },
+};
 
-export const roundLabels: Record<RoundKind, string> = {
-  ...stepLabels,
-  roleplay: 'Roleplay',
+export const STEP_LABELS: Record<StepKind, string> = {
+  test: 'Online test',
+  interview: 'AI interview',
   work_task: 'Work task',
-  external: 'External round',
+  group_discussion: 'Group discussion',
+};
+export const STEP_ABOUT: Partial<Record<StepKind, string>> = {
+  test: 'Questions that people answer on their own, in the browser.',
+  interview: 'A talk with an AI interviewer. It uses 1 credit when it starts.',
+  work_task: 'People make something: a text, a file, a link or code.',
+};
+/** Candidates cannot take the other kinds yet. For a saved round, the API says it with `can_run`. */
+export const RUNNABLE_KINDS: readonly StepKind[] = ['test', 'interview', 'work_task'];
+export const PROOF_LABELS: Record<Proof, string> = {
+  know: 'Knows it (online test)',
+  explain: 'Explains it (AI interview)',
+  make: 'Makes something (work task)',
+};
+export const SUBMIT_DISPLAY: Record<SubmitWay, { label: string; about: string }> = {
+  text: { label: 'Text', about: 'People write in the browser. AI suggests the marks.' },
+  file: { label: 'File', about: 'People upload one or more files.' },
+  link: { label: 'Link', about: 'Such as a design. A person gives the marks, because AI cannot open links.' },
+  code: { label: 'Code', about: 'People write and run code in the browser.' },
+  project: { label: 'Project', about: 'Several files, with tests and a live preview.' },
+};
+export const FILE_TYPE_LABELS: Record<FileType, string> = {
+  pdf: 'PDF',
+  image: 'Pictures',
+  document: 'Word',
+  sheet: 'Excel and CSV',
+};
+export const KIT_LABELS: Record<string, string> = { frontend: 'Frontend', node: 'Node.js', python: 'Python' };
+export const ROLE_LABELS: Record<Interviewer['role'], string> = {
+  hr: 'HR',
+  technical: 'Technical expert',
+  domain: 'Job expert',
+  manager: 'Manager',
+  culture: 'Team and culture',
 };
 
-export const questionTypeLabels: Record<QuestionType, string> = {
-  choice: 'Multiple choice',
-  written: 'Written',
-  case: 'Case study',
-  code: 'Code',
+export const EMPLOYMENT_LABELS: Record<EmploymentType, string> = {
+  full_time: 'Full-time',
+  part_time: 'Part-time',
+  contract: 'Contract',
+  internship: 'Internship',
 };
 
-export const askedByLabels: Record<AskedBy, string> = { hr: 'HR', domain: 'Domain expert', manager: 'Manager' };
-
-export const decisionLabels: Record<DecisionOutcome, string> = {
-  move_forward: 'Moved forward',
-  hold: 'Put on hold',
-  end_hold: 'Hold ended',
-  select: 'Selected',
-  reject: 'Rejected',
+export const SOURCE_LABELS: Record<CandidateSource, string> = {
+  HR_MANUAL: 'Added by your team',
+  PUBLIC_LINK: 'Public link',
+  CSV_IMPORT: 'File upload',
+  REFERRAL: 'Referral',
+  LINKEDIN: 'LinkedIn',
+  JOB_PORTAL: 'Job portal',
+  ATS_IMPORT: 'Other hiring system',
+  OTHER: 'Other',
 };
 
-export function datesText({ status, closes_on: closesOn }: Pick<CampaignListItem, 'status' | 'closes_on'>): string {
+export const count = (value: number, one: string, many = `${one}s`) => `${value} ${value === 1 ? one : many}`;
+
+export const getName = ({ name }: { name: string }) => name || 'Campaign without a name';
+export const getTitle = ({ title }: { title: string }) => title || 'Opening without a title';
+
+/** A day without a time, "2027-01-15", as "15 Jan 2027". It must not move to another timezone. */
+export const formatDate = (day: string) => format(parseISO(day), 'd MMM yyyy');
+
+/** "Open until 15 Jan 2027" */
+export function describeDates({ status, opens_on, closes_on }: Pick<Campaign, 'status' | 'opens_on' | 'closes_on'>) {
   if (status === 'draft') return 'Not published yet';
-  if (status === 'paused') return 'Paused';
-  if (!closesOn) return status === 'closed' ? 'Closed' : 'Open';
-  return `${status === 'published' ? 'Open until' : 'Closed on'} ${formatDay(closesOn)}`;
+  if (status === 'closed') return 'Hiring has ended';
+  if (closes_on && isBefore(parseISO(closes_on), startOfToday()))
+    return `Last day to apply was ${formatDate(closes_on)}`;
+  if (opens_on && isBefore(startOfToday(), parseISO(opens_on))) return `Opens on ${formatDate(opens_on)}`;
+  if (status === 'paused') return 'Nobody can apply while it is paused';
+  return closes_on ? `Open until ${formatDate(closes_on)}` : 'Open';
 }
 
-export const scoreText = (total: number | null | undefined, hidden = false) =>
-  hidden ? 'Hidden until rated' : total === null || total === undefined ? 'Not scored yet' : `${total} of 100`;
+const list = new Intl.ListFormat('en-GB', { type: 'conjunction' });
+export const joinWords = (words: readonly string[]) => list.format(words);
 
-/** The message of any failed request, ready to show. */
-export const errorText = (error: unknown) =>
-  error instanceof ApiError ? error.message : 'Something went wrong. Please try again.';
-
-/** A list from the details of a refusal, such as `missing` of a 409. */
-export function refusalData<T>(error: unknown): Partial<T> {
-  return error instanceof ApiError && error.data && typeof error.data === 'object' ? (error.data as Partial<T>) : {};
+/** "Backend developer, React developer and 2 more" */
+export function describePositions({ jobs }: Pick<CampaignListItem, 'jobs'>): string {
+  if (!jobs.length) return 'No positions yet';
+  const names = jobs.map(getTitle);
+  return joinWords(names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names);
 }
 
-export const warningLabels: Record<WarningType, string> = {
-  left_screen: 'Left the page',
-  other_window: 'Used another window',
-  closed_full_screen: 'Closed full screen',
-  copied: 'Tried to copy text',
-  pasted: 'Tried to paste text',
-  no_face: 'No face in the camera',
-  many_faces: 'More than one face in the camera',
+export function describeSteps(steps: readonly HiringStep[]): string {
+  if (!steps.length) return 'No rounds yet';
+  const minutes = steps.reduce((sum, step) => sum + step.minutes, 0);
+  return `${steps.map((step) => step.name || STEP_LABELS[step.kind]).join(', then ')}, ${minutes} min`;
+}
+
+export function describeExperience(min: number | null, max: number | null): string {
+  if (min !== null && max !== null) return min === max ? `${min} years` : `${min} to ${max} years`;
+  if (min !== null) return `${min} years or more`;
+  return max !== null ? `Up to ${max} years` : '';
+}
+
+/** The API says "job" where the screens say "opening". A "job description" stays what it is. */
+export const toOpeningWords = (text: string) =>
+  text
+    .replace(/\b(a) (?=jobs?\b(?! description))/gi, '$1n ')
+    .replace(/\b(j)ob(s?)\b(?! description)/gi, (_match, first: string, plural: string) =>
+      first === 'J' ? `Opening${plural}` : `opening${plural}`,
+    );
+
+/** The most exact message of an error, for a place without form fields. */
+export const getErrorText = (error: Error): string => {
+  const { fieldErrors = {} } = error as Partial<ApiError>;
+  return toOpeningWords(Object.values(fieldErrors)[0] ?? error.message);
 };
-
-export const warningReviewDisplay: Record<WarningReview, { label: string; variant: BadgeVariant }> = {
-  concern: { label: 'Concern', variant: 'destructive' },
-  no_problem: { label: 'No problem', variant: 'success' },
-  not_sure: { label: 'Not sure', variant: 'warning' },
-};
-
-export const helpLabels: Record<HelpType, string> = {
-  extra_time: 'Needs more time',
-  text_only: 'Wants to answer by text only',
-  fewer_checks: 'Needs the camera checks off',
-  human_interview: 'Wants to talk to a person, not to AI',
-  no_agreement: 'Does not agree to the checks',
-  other: 'Something else',
-};
-
-export const messageStatusDisplay: Record<MessageStatus, { label: string; variant: BadgeVariant }> = {
-  queued: { label: 'Waiting', variant: 'secondary' },
-  sent: { label: 'Sent', variant: 'success' },
-  failed: { label: 'Not sent', variant: 'destructive' },
-  simulated: { label: 'Email is off', variant: 'warning' },
-};
-
-export const messageLabels: Record<MessageTemplate, string> = {
-  application_received: 'Application received',
-  added_by_company: 'Added by your team',
-  new_link: 'New personal link',
-  test_open: 'Test is open',
-  interview_invite: 'Interview invitation',
-  new_time: 'New interview time',
-  second_try: 'Second try',
-  help_reply: 'Answer to a request',
-  campaign_open_again: 'Campaign is open again',
-  selected: 'Selected',
-  not_selected: 'Not selected',
-  data_deleted: 'Data deleted',
-};
-
-/** What two `datetime-local` inputs hold, as the API wants it. */
-export const toTimeWindow = ({ startsAt, endsAt }: { startsAt: string; endsAt: string }): TimeWindow => ({
-  starts_at: new Date(startsAt).toISOString(),
-  ends_at: new Date(endsAt).toISOString(),
-  time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-});
-
-/** The fields of a refused time, for `applyApiErrors`. */
-export const WINDOW_ERRORS = {
-  starts_at: 'startsAt',
-  ends_at: 'endsAt',
-  'window.starts_at': 'startsAt',
-  'window.ends_at': 'endsAt',
-} as const;

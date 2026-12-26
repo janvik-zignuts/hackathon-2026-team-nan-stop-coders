@@ -87,7 +87,7 @@ CODE_MARKING_FEATURE = "code_marking"
 CODE_MARKING_PROMPT_VERSION = "1"
 RESULT_MARKING_FEATURE = "result_marking"
 # Change it when RESULT_MARKING_INSTRUCTIONS changes
-RESULT_MARKING_PROMPT_VERSION = "5"
+RESULT_MARKING_PROMPT_VERSION = "6"
 # Characters of all files that HR gave together
 MAX_GIVEN_FOR_AI = 30_000
 # Characters of a project
@@ -171,6 +171,9 @@ line needs one of them, score is null and the reason says what a person should l
 - `project` has the files that the candidate wrote or changed. You cannot see the page or \
 the program: a line about how it looks has a null score, and the reason says what a \
 person should look at.
+- `code` has every coding problem with the candidate's code for it. A line about one problem \
+is only about that code. Other lines are about all of it. Empty `code` means that they did \
+not hand in anything for that problem.
 - You only read the code. Tests that check whether it works mark other lines, which you do \
 not see. Never say that you ran it or that a test passed.
 - reason: one or two short, plain sentences: what is good and what is missing.
@@ -194,6 +197,7 @@ class StartProblem(StrEnum):
     INTERVIEW_NOT_OPEN = "interview_not_open"
     INTERVIEW_LIMIT_REACHED = "interview_limit_reached"
     ALREADY_FINISHED = "already_finished"
+    HELD_IN_PERSON = "held_in_person"
 
 
 START_PROBLEM_MESSAGES = {
@@ -208,6 +212,9 @@ START_PROBLEM_MESSAGES = {
         "This interview cannot start right now. Please contact the company."
     ),
     StartProblem.ALREADY_FINISHED: "You have already finished this step.",
+    StartProblem.HELD_IN_PERSON: (
+        "This interview takes place at the company. Please go there at your time."
+    ),
 }
 
 

@@ -80,7 +80,7 @@ class AuditAction(StrEnum):
     ADDED = "direct_candidate.added"
     IMPORTED = "direct_candidate.imported"
     UPDATED = "direct_candidate.updated"
-    INTERVIEW_PREPARED = "direct_candidate.interview_prepared"
+    SETUP_JOINED = "direct_candidate.setup_joined"
 
 
 READ_RESUME_JOB = "read_resume"
@@ -125,6 +125,7 @@ class ImportProblem:
     JOB_NOT_FOUND = "Job not found"
     JOB_CLOSED = "Job is closed"
     ALREADY_ADDED = "Already added"
+    TOOK_PART = "Already took part in this job's hiring process"
     SAME_EMAIL = "Same email twice"
     COULD_NOT_READ = "Could not read"
 
@@ -157,12 +158,18 @@ class DirectMessage:
     ALREADY_IN_PROGRESS = "Already in progress for {job}."
     EMAIL_TAKEN = "Another candidate already has this email."
     NOT_DIRECT = "This candidate came through a campaign. Change them there."
-    JOB_LOCKED = "The job can change only before any test or interview starts."
+    JOB_LOCKED = (
+        "The job can change only while the person is at the start and has not taken "
+        "any round."
+    )
     RESUME_OR_LINK = "Add a resume or a LinkedIn or portfolio link."
     CONSENT_NEEDED = "Confirm that the person agreed to share their details."
     SKILL_NEEDED = "Add at least one skill."
     SKILL_REPEATED = "Each skill can be listed only once."
-    INTERVIEW_PREPARED = "The interview is ready. Offer the candidate a time."
-    INTERVIEW_EXISTS = "This candidate already has an interview."
-    ALREADY_CLOSED = "This candidate is already decided, so no interview can be added."
+    TOOK_PART = (
+        "This person already took part in the hiring process of this job, so they "
+        "cannot be added to it again."
+    )
+    SETUP_FETCHED = "Hiring setup fetched successfully."
+    SETUP_READY_TO_FILL = "Hiring setup opened. Add the skills and rounds of this job."
     NOT_NULL = "This field cannot be empty."

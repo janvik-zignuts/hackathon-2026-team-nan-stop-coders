@@ -2,8 +2,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 
-from src.auth.dependencies import DbSession, require_permission
+from src.auth.dependencies import (
+    DbSession,
+    require_any_permission,
+    require_permission,
+)
 from src.auth.service import AuthContext
+from src.campaigns import service as campaign_service
+from src.campaigns.schemas import CampaignRead
 from src.candidates.constants import CandidateType, Stage
 from src.direct_candidates import service
 from src.direct_candidates.constants import (
@@ -15,14 +21,15 @@ from src.direct_candidates.constants import (
 from src.direct_candidates.schemas import (
     BulkCreate,
     BulkResult,
+    CandidateAdded,
     CandidateCreate,
     CandidateListItem,
     CandidateRead,
     CandidateUpdate,
+    HiringSetup,
     ImportCheck,
     ImportRequest,
     ImportResult,
-    InterviewFromTemplate,
     ReadingList,
     ReadingPreview,
     ReadingQueued,
@@ -37,6 +44,11 @@ router = APIRouter(tags=["direct candidates"])
 CanRead = Annotated[AuthContext, Depends(require_permission("candidates.read"))]
 CanCreate = Annotated[AuthContext, Depends(require_permission("candidates.create"))]
 CanUpdate = Annotated[AuthContext, Depends(require_permission("candidates.update"))]
+# The setup is a hidden campaign, so it needs the same permissions as one
+CanSeeSetup = Annotated[
+    AuthContext, Depends(require_any_permission("campaigns.read", "candidates.read"))
+]
+CanOpenSetup = Annotated[AuthContext, Depends(require_permission("campaigns.update"))]
 Page = Annotated[PaginationParams, Depends(pagination_params)]
 
 NOT_LOGGED_IN = "Not logged in, or the session has ended"
@@ -45,9 +57,13 @@ INVALID = "Validation failed. `data.errors` lists each `field` and `error`"
 NOT_FOUND = "Not found in your organisation"
 IN_PROGRESS = (
     "The person already has an application in progress: `message` says for which "
-    "job, and `data.application_id` is that application"
+    "job, and `data.application_id` is that application. Or they already took part in "
+    "this job's hiring process: `data.reason` is `already_took_part`"
 )
-NO_MESSAGE = " Nothing is sent to the person: invite them later from the profile."
+NO_MESSAGE = (
+    " Nothing is sent to the person. They join the hiring process of the job at once "
+    "when it is ready, and otherwise wait for it."
+)
 
 
 @router.post(
@@ -165,22 +181,27 @@ async def get_resume_reading(
     description=(
         "Requires `candidates.create`. Needs a resume (`resume_reading_id`) or a "
         "LinkedIn or portfolio link, at least one skill and `consent: true`. A person "
-        "has one application in progress in the organisation, from any channel."
-        + NO_MESSAGE
+        "has one application in progress in the organisation, from any channel. "
+        "`interview` schedules the voice interview in the same step and also requires "
+        "`candidates.update`. `send_email` sends one email: that they were added or, "
+        "with `interview`, when and where the interview is. Without both, nothing is "
+        "sent. When the interview is refused, the person is not added either."
     ),
     responses=error_responses(
         {
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
             404: "The resume reading was not found",
-            409: f"{IN_PROGRESS}; or the resume is still being read, or already used",
+            409: f"{IN_PROGRESS}; or the resume is still being read, or already used; "
+            "or the interview is not possible: `data.reason` as in "
+            "`POST /applications/{id}/voice-invitation`",
             422: f"{INVALID}. Also when the job is missing or closed",
         }
     ),
 )
 async def add_direct_candidate(
     data: CandidateCreate, context: CanCreate, session: DbSession
-) -> ApiResponse[CandidateRead]:
+) -> ApiResponse[CandidateAdded]:
     try:
         candidate = await service.add_candidate(session, context, data)
         return success(DirectMessage.ADDED, candidate, status.HTTP_201_CREATED)
@@ -346,7 +367,7 @@ async def get_candidate_profile(
     summary="Change a candidate added without a campaign",
     description=(
         "Requires `candidates.update`. Send only what changed. The job can change only "
-        "before any test or interview, and the resume is then matched again. A new "
+        "at `applied` and before any round, and the resume is then matched again. A new "
         "email means the invite must be sent again."
     ),
     responses=error_responses(
@@ -355,7 +376,8 @@ async def get_candidate_profile(
             403: NO_PERMISSION,
             404: NOT_FOUND,
             409: "The person came through a campaign, the job can no longer change, "
-            "or another candidate has the email",
+            "they already took part for the new job (`data.reason` is "
+            "`already_took_part`), or another candidate has the email",
             422: f"{INVALID}. Also when the new job is missing or closed",
         }
     ),
@@ -372,38 +394,61 @@ async def update_direct_candidate(
         raise_api_error(exc)
 
 
-@router.post(
-    "/candidates/{application_id}/interview",
-    operation_id="prepare_direct_interview",
-    summary="Give a direct candidate an AI interview",
+# The hiring setup of a job
+
+
+@router.get(
+    "/jobs/{job_id}/setup",
+    operation_id="get_job_setup",
+    summary="Get the state of a job's setup",
     description=(
-        "Requires `candidates.update`. For someone added without a campaign. Copies the "
-        "AI interview of a template with its questions and skills, and approves it in "
-        "your name, so show the questions first (`GET /templates/{template_id}`). People "
-        "of the same job and template get the same questions. Nothing is sent yet: next, "
-        "offer a time with `POST /applications/{application_id}/decisions` and "
-        "`move_forward`. It cannot be changed afterwards."
+        "Requires `campaigns.read` or `candidates.read`. The skills and rounds for people "
+        "who are added to the job without a campaign. `campaign_id` is null when nobody "
+        "made it yet."
+    ),
+    responses=error_responses(
+        {401: NOT_LOGGED_IN, 403: NO_PERMISSION, 404: NOT_FOUND, 422: INVALID}
+    ),
+)
+async def get_job_setup(
+    job_id: IdStr, context: CanSeeSetup, session: DbSession
+) -> ApiResponse[HiringSetup]:
+    try:
+        setup = await service.read_setup(session, context, job_id)
+        return success(DirectMessage.SETUP_FETCHED, setup)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/jobs/{job_id}/setup",
+    operation_id="open_job_setup",
+    summary="Open the setup of a job",
+    description=(
+        "Requires `campaigns.update`. Returns the setup of the job, and makes an empty "
+        "one when there is none. Safe to call again. Fill it with the "
+        "`/campaigns/{campaign_id}/...` endpoints: skills, rounds, questions, and "
+        "`finalisation` as the last step. The job is then ready: campaigns can pick it, "
+        "and everyone who was added to it directly joins at `applied`, without an email."
     ),
     responses=error_responses(
         {
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
-            404: "The candidate or the template was not found in your organisation",
-            409: "Came through a campaign, is already decided, or already has one",
-            422: "The template has no AI interview with questions",
+            404: NOT_FOUND,
+            409: "The job is closed",
+            422: INVALID,
         }
     ),
 )
-async def prepare_direct_interview(
-    application_id: IdStr,
-    data: InterviewFromTemplate,
-    context: CanUpdate,
-    session: DbSession,
-) -> ApiResponse[CandidateRead]:
+async def open_job_setup(
+    job_id: IdStr, context: CanOpenSetup, session: DbSession
+) -> ApiResponse[CampaignRead]:
     try:
-        candidate = await service.prepare_interview(
-            session, context, application_id, data.template_id
+        campaign = await service.open_setup(session, context, job_id)
+        return success(
+            DirectMessage.SETUP_READY_TO_FILL,
+            await campaign_service.read_campaign(session, context, campaign),
         )
-        return success(DirectMessage.INTERVIEW_PREPARED, candidate)
     except Exception as exc:
         raise_api_error(exc)
