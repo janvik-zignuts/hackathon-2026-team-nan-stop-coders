@@ -26,14 +26,14 @@ type View = (typeof VIEWS)[number]['value'];
 /** A group discussion has a score instead of an assessment of answers. */
 const DISCUSSION_VIEWS = VIEWS.map((view) => (view.value === 'assessment' ? { ...view, label: 'Score' } : view));
 
-/** Everything about the voice interviews of one person. Shows nothing before the first one. */
+/** Everything about the interviews of one person. Shows nothing before the first one. */
 export function InterviewResults({ applicationId }: { applicationId: string }) {
   const id = useId();
   const interviews = useVoiceInterviews(applicationId);
   if (interviews.data?.length === 0 || (interviews.isPending && !interviews.error)) return null;
   return (
     <Panel aria-labelledby={id}>
-      <h2 id={id}>Voice interview results</h2>
+      <h2 id={id}>Interview results</h2>
       <AsyncContent data={interviews.data} error={interviews.error} onRetry={() => void interviews.refetch()}>
         {(items) => <Tries applicationId={applicationId} interviews={items} />}
       </AsyncContent>

@@ -68,7 +68,7 @@ export function RoomControls({
   return (
     <footer
       inert={inert}
-      className="grid shrink-0 items-center border-t bg-background pt-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] lg:grid-cols-[1fr_auto_1fr] lg:px-6 lg:pt-4 lg:pb-[max(1rem,env(safe-area-inset-bottom))] short:pt-2 short:pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+      className="grid shrink-0 items-center border-t bg-background pt-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] lg:grid-cols-[1fr_auto_1fr] lg:px-6 lg:pt-2.5 lg:pb-[max(0.625rem,env(safe-area-inset-bottom))] short:pt-2 short:pb-[max(0.5rem,env(safe-area-inset-bottom))]"
     >
       <div
         role="group"
@@ -76,7 +76,7 @@ export function RoomControls({
         className="flex flex-wrap items-center justify-center gap-1 min-[24rem]:gap-2 sm:gap-3 lg:contents"
       >
         {start && <div className="hidden lg:col-start-1 lg:row-start-1 lg:block">{start}</div>}
-        <div className="contents lg:col-start-2 lg:row-start-1 lg:flex lg:gap-3">
+        <div className="contents lg:col-start-2 lg:row-start-1 lg:flex lg:gap-3 lg:rounded-full lg:bg-muted lg:p-1.5">
           <RoundButton
             label="Microphone"
             tip={microphone.isOn ? 'Turn off your microphone' : 'Turn on your microphone'}

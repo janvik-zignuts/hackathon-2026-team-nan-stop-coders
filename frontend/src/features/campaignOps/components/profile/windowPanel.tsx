@@ -10,18 +10,20 @@ import { FormFields } from '@/components/form/formFields';
 import { SubmitButton } from '@/components/form/submitButton';
 import { OptionCard } from '@/components/optionCard';
 import { Panel } from '@/components/panel';
+import { ProctoringOption } from '@/components/proctoringOption';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/formatDate';
+import { useProctoringOptions } from '@/lib/hooks/useProctoringOptions';
 import { notify } from '@/lib/notify';
 import { isCall } from '@/lib/roundKind';
 
 import { useInterviewWindow } from '../../api/hooks/useInterviewWindow';
 import { useSaveWindow } from '../../api/hooks/useSaveWindow';
-import { toTimeWindow, WINDOW_ERRORS } from '../../display';
+import { canUseCamera, PROCTORING_NOT_SAVED, toTimeWindow, WINDOW_ERRORS } from '../../display';
 import { applyApiErrors } from '../../formErrors';
 import { windowSchema, type WindowFormInput } from '../../schema';
-import type { ApplicationDetail, MessageTemplate } from '../../types';
+import type { ApplicationDetail } from '../../types';
 import { MessageField } from '../messageField';
 import { WindowFields } from '../windowFields';
 
@@ -75,11 +77,7 @@ function InterviewTime({ application }: { application: ApplicationDetail }) {
             )}
             {application.allowed.can_update &&
               (isEditing ? (
-                <WindowForm
-                  applicationId={application.id}
-                  template={current ? 'new_time' : isDiscussion ? 'discussion_next' : 'interview_invite'}
-                  onDone={() => setIsEditing(false)}
-                />
+                <WindowForm application={application} isFirst={!current} onDone={() => setIsEditing(false)} />
               ) : (
                 <Button type="button" variant="outline" onClick={() => setIsEditing(true)}>
                   {current ? 'Offer a new time' : 'Offer a time'}
@@ -92,25 +90,33 @@ function InterviewTime({ application }: { application: ApplicationDetail }) {
   );
 }
 
-type WindowFormProps = { applicationId: string; template: MessageTemplate; onDone: () => void };
+type WindowFormProps = { application: ApplicationDetail; isFirst: boolean; onDone: () => void };
 
-function WindowForm({ applicationId, template, onDone }: WindowFormProps) {
+function WindowForm({ application, isFirst, onDone }: WindowFormProps) {
+  const { id: applicationId, stage } = application;
+  const firstTemplate = stage === 'group_discussion' ? 'discussion_next' : 'interview_invite';
   const save = useSaveWindow(applicationId);
+  const proctoring = useProctoringOptions();
+  const canProctor = proctoring.data?.can_proctor;
+  // A new time keeps the proctoring that the interview already has.
+  const hasProctoring = isFirst && canUseCamera(application);
   const form = useForm<WindowFormInput>({
     resolver: zodResolver(windowSchema),
     mode: 'all',
-    defaultValues: { startsAt: '', endsAt: '', notify: true, message: '' },
+    defaultValues: { startsAt: '', endsAt: '', notify: true, message: '', isProctored: false },
   });
   const isNotifying = useWatch({ control: form.control, name: 'notify' });
 
-  const submit = async ({ notify: shouldNotify, message, ...times }: WindowFormInput) => {
+  const submit = async ({ notify: shouldNotify, message, isProctored, ...times }: WindowFormInput) => {
     try {
-      const { message_queued: isQueued } = await save.mutateAsync({
+      const { message_queued: isQueued, isProctoringSaved } = await save.mutateAsync({
         ...toTimeWindow(times),
         notify: shouldNotify,
         ...(shouldNotify && message && { message }),
+        ...(hasProctoring && canProctor && { isProctored }),
       });
       notify.success(isQueued ? 'Saved. The candidate gets an email.' : 'Saved. No email was sent.');
+      if (!isProctoringSaved) notify.warning(PROCTORING_NOT_SAVED);
       onDone();
     } catch (error) {
       applyApiErrors(error, { ...WINDOW_ERRORS, message: 'message' }, form.setError);
@@ -123,9 +129,20 @@ function WindowForm({ applicationId, template, onDone }: WindowFormProps) {
         <FormFields>
           <div className="flex flex-col gap-4">
             <WindowFields<WindowFormInput> />
+            {hasProctoring && (
+              <ProctoringOption
+                {...form.register('isProctored')}
+                canProctor={canProctor}
+                hasError={!!proctoring.error}
+              />
+            )}
             <OptionCard {...form.register('notify')}>Send the candidate an email</OptionCard>
             {isNotifying && (
-              <MessageField<WindowFormInput> applicationId={applicationId} template={template} hasWindow />
+              <MessageField<WindowFormInput>
+                applicationId={applicationId}
+                template={isFirst ? firstTemplate : 'new_time'}
+                hasWindow
+              />
             )}
             <FormError />
             <div className="flex flex-wrap gap-3">
