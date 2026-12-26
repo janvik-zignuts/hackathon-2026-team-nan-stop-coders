@@ -14,6 +14,7 @@ import { formatDay } from '@/lib/formatDate';
 import { notify } from '@/lib/notify';
 import { Can } from '@/lib/rbac/can';
 import { usePermissions } from '@/lib/rbac/usePermissions';
+import { isCall } from '@/lib/roundKind';
 
 import { useApplication } from '../api/hooks/useApplication';
 import { usePersonalLink } from '../api/hooks/usePersonalLink';
@@ -32,7 +33,7 @@ import { WarningsPanel } from './profile/warningsPanel';
 import { WindowPanel } from './profile/windowPanel';
 
 export type InterviewSlots = {
-  /** The link of the interview. Shown while the interview is the person's current step. */
+  /** The link of the interview or the group discussion. Shown while that is the person's current step. */
   invitation?: ReactNode;
   /** What came out of the interview. */
   interviewResults?: ReactNode;
@@ -51,7 +52,7 @@ export function ApplicationActions({ application, invitation }: HiringProps & Pi
         {!application.withdrawn_at && (
           <>
             <WindowPanel application={application} />
-            {application.stage === 'interview' ? invitation : <InterviewAhead application={application} />}
+            {isCall(application.stage) ? invitation : <InterviewAhead application={application} />}
             <PersonalLink applicationId={application.id} />
           </>
         )}
@@ -60,19 +61,23 @@ export function ApplicationActions({ application, invitation }: HiringProps & Pi
   );
 }
 
-/** Says where the link will be, for someone who still has an interview before them. */
+/** Says where the link will be, for someone who still has an interview or a group discussion before them. */
 function InterviewAhead({ application: { stage, steps, attempts } }: HiringProps) {
   const id = useId();
   const isDecided = stage === 'selected' || stage === 'rejected';
-  const isAhead = steps.some(
+  const next = steps.find(
     ({ step_id, kind, left_out }) =>
-      kind === 'interview' && !left_out && !attempts.some((attempt) => attempt.step_id === step_id),
+      isCall(kind) && !left_out && !attempts.some((attempt) => attempt.step_id === step_id),
   );
-  if (isDecided || !isAhead) return null;
+  if (isDecided || !next) return null;
+  const isDiscussion = next.kind === 'group_discussion';
+  const word = isDiscussion ? 'discussion' : 'interview';
   return (
     <Panel aria-labelledby={id}>
-      <h2 id={id}>Interview</h2>
-      <p>The interview link shows here when this person is in the interview round. “Move forward” takes them there.</p>
+      <h2 id={id}>{isDiscussion ? 'Group discussion' : 'Interview'}</h2>
+      <p>
+        The {word} link shows here when this person is in the {word} round. “Move forward” takes them there.
+      </p>
     </Panel>
   );
 }
