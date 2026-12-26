@@ -64,13 +64,13 @@ While an in-person invitation is active, `interview_invite` and `new_time` becom
 
 Python runs the interview; the language model reads a reply and proposes. The orchestrator checks each proposal:
 
-- **Next question:** required questions first, then the skill that was just mentioned, then the interviewer who asked least. Nobody asks more than two main questions in a row.
-- **Follow-up:** must be a real question, about a known skill, not a repeat, not about a private matter, and asked by an interviewer of this part. Otherwise the follow-up a person approved is used, or the next question.
-- **Required questions** are asked word for word.
+- **Main question:** in a campaign interview the model writes every one (`settings.is_ai_led`, prompt `QUESTION`). It gets the job, the years of experience, the role of the interviewer, the skills, a resume line and what was asked already. It is written while the candidate answers, so nobody waits. The code refuses repeats, private matters and more than one question at once; then a neutral question for the role is asked (`FALLBACK_QUESTIONS`).
+- **Level:** read from the job title, `job.experience` and the description. A management job gets questions about people, priorities and decisions, never about how a tool or language works.
+- **Follow-up:** must be a real question, about a known skill, not a repeat, not about a private matter, and asked by an interviewer of this part. Otherwise the next question comes. At most one for each answer, at a normal level: whether they understand what they just said, not fine details.
 - **Hints:** 2 per interview and 1 per question, counted in the saved state.
 - **Other language:** asks once for English, keeps the original text and leaves a note. An uncertain case is never a violation.
 - **Out of time:** goes to the closing part.
-- **Role:** only the technical interviewer and the domain expert ask how a technology works. Managers, HR and culture ask about the same skill from their own side. This is a rule in the prompts for follow-ups, the extra question, must-ask questions and resume questions (`ROLE_RULE`). A question that was already approved is never changed or moved: rewrite it in the round.
+- **Role:** only the technical interviewer and the domain expert ask how a technology works. Managers, HR and culture ask about the same skill from their own side. This is a rule in the prompts for main questions, follow-ups and the extra question, and in `ROLE_RULE` for the saved questions of a written interview.
 - **Wish to end:** the candidate asks to stop, or says that the job is not for them, such as another field or tech stack. The agent asks once more, and only a yes ends the interview (`candidate_ended`). Lacking one skill is a normal answer. After "no" it asks the question again.
 
 ## The plan of a campaign interview
@@ -79,23 +79,30 @@ Python runs the interview; the language model reads a reply and proposes. The or
 
 | Part | Where it comes from |
 |---|---|
-| Rounds of the call | One for each section in `interview_setup`, in the order HR chose. A section without questions is left out |
+| Rounds of the call | One for each section in `interview_setup`, in the order HR chose |
 | Interviewer | The role of the section. Name, voice, tone and strictness of the section win over the standard of the role; `focus` is added to the instructions |
-| Time | `minutes` of each section, or a share by its questions, fitted to the time before the closing part |
-| Questions | The same as in the written interview: all must-ask questions, one about the candidate's own test answer, and those about the resume. Only the last ones are optional |
-| Questions of the invitation | Asked too, in the section of their role, or else in the expert's section |
+| Time | `minutes` of each section, or an equal share of what is left, fitted to the time before the closing part |
+| Questions | Places only, one for each 150 seconds of the section, at most `max_questions`. AI writes the questions during the call. Saved questions, resume questions and questions of the invitation are not used |
+| Skills | Those of the round, or every skill of the job when none was chosen. Experts go through them in turn; the others choose what fits their role |
+| Resume | Lines of matched skills, unless `resume_percent` is 0 |
 | Follow-ups | 0 or 1 for each question (`max_follow_ups`) |
 | Extra question | `extra_question_skill`. The agent makes up one question about it at the end of the section, also when other questions were about that skill. Only when at least 60 seconds of the section are left, and never at the cost of a must-ask question |
 
 Old interviews without a round have no sections: one panel of three interviewers asks about the job's skills.
 
-**Must-ask questions and time.** They are asked even after the time of a section is over. The agent keeps 90 seconds free for each one that waits (`must_ask_reserve_s`): with less, follow-ups and optional questions are skipped. Only the total time stops them. A must-ask question that was never asked leaves the round without a score; it is never a zero.
+**Time.** The first question of each section is asked even after the time of a section is over. The agent keeps 90 seconds free for each one that waits (`must_ask_reserve_s`): with less, follow-ups and optional questions are skipped. Only the total time stops them.
 
-**Questions about the resume.**
+**Score.** The rule "a must-ask question that was never asked leaves the round without a score" is only for interviews that began with saved questions. Each candidate gets other questions, so marks are given on the skills and their score guide, without expected points.
 
-- `prepare_resume_questions` starts when the interview time is set, and when a resume arrives after that. The number follows the mix that HR approved.
+**Nothing is prepared for an interview round.** The setup has no questions for it, and AI does not write any before the interview. Saved questions from before this change stay in the database, and only a written interview that already began with them still uses them.
+
+**Written interview** (approved `text_only`). There is no agent to write questions during it, so each interviewer asks up to 3 general questions (`FALLBACK_QUESTIONS`), then the questions that AI wrote from this person's resume.
+
+**Questions about the resume, for the written interview.**
+
+- `prepare_resume_questions` starts for people with `text_only` only: when that help is approved, when the interview time is set, and when a resume arrives after that. The number is `resume_percent` of the questions that fit in the minutes. For a voice interview it is never started.
 - Name, contact details and personal lines are removed before AI reads the resume. Each question needs a skill of the round and a quote that is really in the resume. `interviews/utils.is_personal` refuses personal topics, also when a person edits.
-- They are saved in `candidate_question`. HR can change or remove them until the first try starts. Without a readable resume, only the must-ask questions are asked.
+- They are saved in `candidate_question`. HR can change or remove them until the first try starts. Without a readable resume, only the general questions are asked.
 
 ## When something breaks
 

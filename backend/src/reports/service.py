@@ -496,9 +496,17 @@ async def _load_facts(
 
 
 def _was_not_asked() -> ColumnElement[bool]:
-    """A must-ask question without a turn in the attempt."""
+    """A must-ask question without a turn in the attempt.
+
+    None in an interview that used no saved question, because AI wrote them all.
+    """
     return and_(
         InterviewQuestion.deleted_at.is_(None),
+        exists().where(
+            InterviewTurn.attempt_id == Attempt.id,
+            InterviewTurn.question_id.is_not(None),
+            InterviewTurn.deleted_at.is_(None),
+        ),
         ~exists().where(
             InterviewTurn.attempt_id == Attempt.id,
             InterviewTurn.question_id == InterviewQuestion.id,

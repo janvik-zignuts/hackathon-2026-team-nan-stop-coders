@@ -293,6 +293,9 @@ class PlanSettings(ContractModel):
     max_dynamic_questions: Annotated[int, Field(ge=0, le=10)] = 3
     # How often to ask for English again before the reply is kept as it is
     language_retries: Annotated[int, Field(ge=0, le=3)] = 1
+    # The agent writes every main question during the call. Then an item is only a place
+    # for one: its text is asked when no question could be written
+    is_ai_led: bool = False
 
 
 class PlanSkill(ContractModel):
@@ -309,6 +312,8 @@ class PlanJob(ContractModel):
 
     title: Text
     responsibilities: str = ""
+    # Such as "5 to 8 years". Empty when the job does not say it
+    experience: str = ""
     skills: list[PlanSkill] = []
 
 
@@ -352,6 +357,8 @@ class PlanRound(ContractModel):
     max_followups: Annotated[int, Field(ge=0)]
     items: list[PlanItem]
     probe_topics: list[Text] = []
+    # AI-led: what the questions of this round can be about
+    skills: list[Text] = []
 
 
 def _check_unique(values: Iterable[object], name: str) -> None:
@@ -923,3 +930,12 @@ class TurnReply(Decision):
     to approve it is known before the first word is spoken."""
 
     say: str
+
+
+class WrittenQuestion(BaseModel):
+    """A main question that the model wrote. No defaults, as above."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    skill: str
+    question: str

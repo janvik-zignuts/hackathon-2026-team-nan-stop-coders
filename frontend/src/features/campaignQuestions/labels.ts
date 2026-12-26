@@ -1,4 +1,4 @@
-import { QUESTION_TYPES, type CodeLanguage, type Difficulty, type QuestionType } from './types';
+import { QUESTION_TYPES, type CodeLanguage, type QuestionType } from './types';
 
 export const TYPE_DISPLAY: Record<QuestionType, { label: string; description: string }> = {
   choice: { label: 'Multiple choice', description: 'People pick one answer. Marked automatically.' },
@@ -15,7 +15,5 @@ export const LANGUAGE_LABELS: Record<CodeLanguage, string> = {
   java: 'Java',
   cpp: 'C++',
 };
-
-export const DIFFICULTY_LABELS: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 
 export const countOf = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;

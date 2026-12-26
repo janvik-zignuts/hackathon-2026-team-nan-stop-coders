@@ -304,7 +304,6 @@ export const urls = {
   QUESTIONS: {
     TEST: (id: string) => `/test-questions/${encodeURIComponent(id)}`,
     APPROVE_TEST: (id: string) => `/test-questions/${encodeURIComponent(id)}/approve`,
-    INTERVIEW: (id: string) => `/interview-questions/${encodeURIComponent(id)}`,
     SAVED: '/saved-questions',
     SAVED_ITEM: (id: string) => `/saved-questions/${encodeURIComponent(id)}`,
   },

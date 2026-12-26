@@ -26,10 +26,9 @@ import { useSetupNavigation } from './setupContext';
 import { ProblemNotice, StepFooter, StepIntro } from './setupParts';
 import { WorkTaskPanel } from './workTaskPanel';
 
-/** What AI writes for a round. */
-const CONTENT_WORDS: Record<StepKind, { first: string; again: string }> = {
+/** What AI prepares for a round. It writes the questions of an interview during the interview. */
+const CONTENT_WORDS: Record<Exclude<StepKind, 'interview'>, { first: string; again: string }> = {
   test: { first: 'Let AI write the questions', again: 'Want new questions?' },
-  interview: { first: 'Let AI write the questions', again: 'Want new questions?' },
   work_task: { first: 'Let AI write the task', again: 'Want another task?' },
   group_discussion: { first: 'Let AI write the discussion', again: 'Want another discussion?' },
 };
@@ -47,8 +46,7 @@ type ProblemCount = (typeof PROBLEM_COUNTS)[number]['value'];
 const needsProblem = ({ content }: Round) =>
   content?.kind === 'work_task' && content.submit_as.includes('code') && !content.code_tasks.length;
 
-const hasContent = ({ content, test_questions, interview_questions }: Round) =>
-  !!content || test_questions.length + interview_questions.length > 0;
+const hasContent = ({ content, test_questions }: Round) => !!content || test_questions.length > 0;
 
 /** The questions or the task of each round, one round at a time. */
 export function RoundsContentStep(parts: PositionStepParts) {
@@ -69,9 +67,7 @@ function Content({ plan, ...parts }: PositionStepParts & { plan: PositionRounds 
     ),
   );
 
-  const intro = (
-    <StepIntro title="Questions and tasks">Check what each round asks. Then mark the round as ready.</StepIntro>
-  );
+  const intro = <StepIntro title="Questions and tasks">Check each round. Then mark it as ready.</StepIntro>;
   if (!rounds.length || (!plan.rounds_approved && !isReadOnly)) {
     return (
       <>
@@ -91,7 +87,7 @@ function Content({ plan, ...parts }: PositionStepParts & { plan: PositionRounds 
 
   const round =
     rounds.find(({ id }) => id === params.round) ?? rounds.find(({ approved_at }) => !approved_at) ?? rounds[0];
-  const empty = rounds.filter((item) => !hasContent(item) && !isWorking(item.writing_job));
+  const empty = rounds.filter((item) => item.kind !== 'interview' && !hasContent(item) && !isWorking(item.writing_job));
   return (
     <>
       {intro}
@@ -172,7 +168,7 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
           <strong>First, {discussion.minutes} minutes of group discussion:</strong>{' '}
           {discussion.topic || 'you choose the topic for each person'}. With{' '}
           {discussion.participants.length || discussion.participant_count} AI people. You can change it in Rounds. The
-          questions below are for the interview after it.
+          interview comes after it.
         </Note>
       )}
       {round.interview_setup && (
@@ -183,7 +179,13 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
           canEdit={!isReadOnly}
         />
       )}
-      {!isReadOnly && (
+      {kind === 'interview' && (
+        <Note>
+          <strong>There are no questions to prepare.</strong> During the interview, AI writes each one for the job, its
+          level, the person&rsquo;s resume and answers, and the interviewer who asks it.
+        </Note>
+      )}
+      {!isReadOnly && kind !== 'interview' && (
         <AskAi
           campaignId={campaign.id}
           title={CONTENT_WORDS[kind][isWritten ? 'again' : 'first']}
@@ -226,7 +228,7 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
         <WorkTaskPanel {...parts} round={round} onContinue={goOn} />
       ) : kind === 'group_discussion' ? (
         <DiscussionPanel {...parts} round={round} onContinue={goOn} />
-      ) : (
+      ) : kind === 'test' ? (
         slots.renderQuestions({
           campaignId: campaign.id,
           jobId: position.job_id,
@@ -234,7 +236,7 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
           isLocked: setup.is_locked,
           canEdit: !isReadOnly,
         })
-      )}
+      ) : null}
       {/* A form has its own footer that saves first. */}
       {!isForm && (
         <>

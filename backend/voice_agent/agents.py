@@ -199,6 +199,7 @@ def describe_approved_info(plan: LivePlan) -> dict[str, Any]:
     """All that a candidate may hear. Nothing else is ever given to the model."""
     return {
         "job": plan.job.title,
+        "experience": plan.job.experience,
         "responsibilities": plan.job.responsibilities,
         "skills": [
             {

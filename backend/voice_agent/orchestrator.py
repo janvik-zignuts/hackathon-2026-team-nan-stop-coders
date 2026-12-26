@@ -9,6 +9,7 @@ chooses the next planned question or the end of the interview.
 """
 
 import copy
+import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
@@ -28,6 +29,7 @@ from voice_agent.contract import (
     PlanAgent,
     PlanItem,
     PlanRound,
+    PlanSourceType,
     QuestionOrigin,
     RoleType,
     RoundType,
@@ -36,6 +38,8 @@ from voice_agent.contract import (
 from voice_agent.lines import Line, LinePicker
 
 SNAPSHOT_VERSION = 1
+# They ask about the work itself. The others ask from the side of their role
+_EXPERTS = (RoleType.TECHNICAL, RoleType.DOMAIN_EXPERT)
 
 
 @dataclass(frozen=True)
@@ -134,6 +138,13 @@ class MakeProbe:
 
 
 @dataclass(frozen=True)
+class WriteQuestion:
+    """Write the next main question, then call `on_question_written`."""
+
+    brief: str
+
+
+@dataclass(frozen=True)
 class SaveAnswer:
     question_id: str
     text: str
@@ -160,7 +171,18 @@ class End:
         return cls(CompletionStatus.COMPLETED, reason)
 
 
-Command = HandOff | Say | Lead | Ask | Speak | MakeProbe | SaveAnswer | LogEvent | End
+Command = (
+    HandOff
+    | Say
+    | Lead
+    | Ask
+    | Speak
+    | MakeProbe
+    | WriteQuestion
+    | SaveAnswer
+    | LogEvent
+    | End
+)
 
 
 class CodingRound(Protocol):
@@ -173,6 +195,7 @@ class _Phase(StrEnum):
     NOT_STARTED = "not_started"
     QUESTION = "question"
     WRITING_PROBE = "writing_probe"
+    WRITING_QUESTION = "writing_question"
     CLOSING = "closing"
     ENDED = "ended"
 
@@ -236,6 +259,8 @@ class Orchestrator:
         self._round_index = -1
         self._round_started_at = 0.0
         self._queue: list[PlanItem] = []
+        # AI-led: the place that the question being written belongs to
+        self._open_item: PlanItem | None = None
         self._asked_in_round = 0
         self._topic: _Topic | None = None
 
@@ -342,8 +367,21 @@ class Orchestrator:
         """The topic of the next new question, so that it can be written in advance."""
         if self._phase is not _Phase.QUESTION or len(self._queue) > 1:
             return None
+        if self._queue and self._is_ai_led:
+            return None
         skill = self._next_probe_skill()
         return self._describe_probe(skill) if skill else None
+
+    @property
+    def next_brief(self) -> str | None:
+        """AI-led: the brief of the next question, so that it is written in advance.
+
+        It has every question so far, so a follow-up leads to a new brief.
+        """
+        is_waiting = self._phase is _Phase.QUESTION and self._is_ai_led
+        if not is_waiting or not self._queue:
+            return None
+        return self._describe_question(self._choose_item())
 
     def next_planned_question(self, text: str = "") -> str | None:
         """What a finished answer would lead to now. Nothing changes by asking."""
@@ -456,6 +494,7 @@ class Orchestrator:
             "closing_elapsed_s": now - self._closing_since,
             # Planned questions that are still to come
             "pending_items": [item.plan_item_id for item in self._queue],
+            "open_item": self._open_item.plan_item_id if self._open_item else None,
             "asked_in_round": self._asked_in_round,
             "topic": topic,
             "silence_step": self._silence_step,
@@ -482,6 +521,8 @@ class Orchestrator:
         if floor not in self._agents:
             raise ValueError("The saved state has an unknown interviewer.")
         queue = [items[item_id] for item_id in state["pending_items"]]
+        # A state that was saved by an older agent has no such field
+        open_item = state.get("open_item")
         topic = None
         if state["topic"] is not None:
             saved = dict(state["topic"])
@@ -502,6 +543,7 @@ class Orchestrator:
         self._closing_since = now - state["closing_elapsed_s"]
         self._listening_since = now
         self._queue = queue
+        self._open_item = items[open_item] if open_item else None
         self._asked_in_round = state["asked_in_round"]
         self._topic = topic
         self._silence_step = state["silence_step"]
@@ -549,6 +591,10 @@ class Orchestrator:
         elif self._phase is _Phase.WRITING_PROBE:
             self._lead(Line.RECOVERED)
             self._leave_items()
+        elif self._phase is _Phase.WRITING_QUESTION and self._open_item is not None:
+            self._lead(Line.RECOVERED)
+            brief = self._describe_question(self._open_item)
+            self._out.append(WriteQuestion(brief))
         else:
             self._lead(Line.RECOVERED)
             # The same ID again, so a question that was already saved stays one question
@@ -718,6 +764,28 @@ class Orchestrator:
         else:
             self._system_event("question_refused", problem or "empty")
             self._leave_items()
+        return self._flush()
+
+    def on_question_written(self, text: str | None, skill: str) -> list[Command]:
+        """The main question, or None when it could not be written."""
+        item = self._open_item
+        if self._phase is not _Phase.WRITING_QUESTION or item is None:
+            return []
+        self._open_item = None
+        problem = relevance.problem_with(text or "", asked=self._asked_texts)
+        if not text or problem is not None:
+            self._system_event("question_refused", problem or "empty")
+            text, skill = item.text, item.skill
+        # The marks need a skill of the job, in its exact words
+        names = {name.casefold(): name for name in self._current_round.skills}
+        question = self._new_question(
+            QuestionOrigin.DYNAMIC,
+            text,
+            item=item,
+            skill=names.get(skill.casefold().strip(), item.skill),
+            context_ref=f"plan:{item.source.value}",
+        )
+        self._open_topic(question, item.time_limit_s)
         return self._flush()
 
     def on_end_requested(
@@ -1091,6 +1159,11 @@ class Orchestrator:
         self._in_a_row = self._in_a_row + 1 if asker == self._floor else 1
         self._asked_by[asker] = self._asked_by.get(asker, 0) + 1
         self._give_floor(asker)
+        if self._is_ai_led:
+            self._phase = _Phase.WRITING_QUESTION
+            self._open_item = item
+            self._out.append(WriteQuestion(self._describe_question(item)))
+            return
         question = self._new_question(
             QuestionOrigin.PREDEFINED,
             item.text,
@@ -1107,8 +1180,8 @@ class Orchestrator:
         about something the candidate just mentioned. An interviewer asks at most two in
         a row, and then the one who asked least goes on.
         """
-        if self._position == 0:
-            # The first question opens the interview, so its place is on purpose
+        if self._is_ai_led or self._position == 0:
+            # In order, so that the next one can be written in advance. And the first question opens the interview, so its place is on purpose
             return min(self._queue, key=lambda i: (not i.is_mandatory, i.ord))
         answer = (self._last_answer or "").casefold()
 
@@ -1169,6 +1242,37 @@ class Orchestrator:
         """One interviewer leads the round alone. A panel has more of them."""
         return not self._current_round.panel_agent_ids
 
+    @property
+    def _is_ai_led(self) -> bool:
+        return self.plan.settings.is_ai_led
+
+    def _describe_question(self, item: PlanItem) -> str:
+        """The brief for the model. It holds nothing that a candidate may not hear."""
+        round_, job = self._current_round, self.plan.job
+        agent = self._agents[self._asker_for(item)]
+        is_expert = agent.role_type in _EXPERTS
+        # Experts go through the skills. The others choose what fits their role
+        names = [item.skill] if is_expert else (round_.skills or [item.skill])
+        brief: dict[str, object] = {
+            "job": job.title,
+            "experience": job.experience,
+            "job_description": job.responsibilities,
+            "interviewer_role": agent.role_type.value,
+            "part_of_interview": round_.name,
+            "guidance": agent.instructions,
+            "skills": names,
+            "is_first_question": not self._asked_texts,
+            "already_asked": self._asked_texts,
+        }
+        if item.source is PlanSourceType.RESUME:
+            wanted = {name.casefold() for name in names}
+            brief["resume_lines"] = [
+                skill.resume_quote
+                for skill in job.skills
+                if skill.name.casefold() in wanted and skill.resume_quote
+            ]
+        return json.dumps(brief, ensure_ascii=False)
+
     def _probe_key(self, skill: str) -> str:
         """Two sections can choose the same skill. Then each one asks."""
         return f"{self._current_round.round_id}:{skill}" if self._is_section else skill
@@ -1191,7 +1295,7 @@ class Orchestrator:
             item.text
             for round_ in self.plan.interview_rounds
             for item in round_.items
-            if item.skill.casefold() == skill.casefold()
+            if item.skill.casefold() == skill.casefold() and not self._is_ai_led
         ]
         topic += f". This part of the interview: {self._current_round.name}"
         return (
@@ -1207,11 +1311,10 @@ class Orchestrator:
             focus = {s.casefold() for s in self._agents[agent_id].focus_skills}
             if skill.casefold() in focus:
                 return agent_id
-        technical = (RoleType.TECHNICAL, RoleType.DOMAIN_EXPERT)
         known = {s.name.casefold() for s in self.plan.job.skills}
         if skill.casefold() in known:
             for agent_id in round_.panel_agent_ids:
-                if self._agents[agent_id].role_type in technical:
+                if self._agents[agent_id].role_type in _EXPERTS:
                     return agent_id
         return round_.lead_agent_id
 

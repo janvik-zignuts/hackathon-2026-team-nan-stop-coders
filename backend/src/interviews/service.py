@@ -29,8 +29,10 @@ from src.candidates import service as candidate_service
 from src.candidates.constants import FINAL_STAGES, MatchStatus
 from src.candidates.models import Application, Resume
 from src.exceptions import NotFoundError
+from src.interview_plans.constants import FALLBACK_QUESTIONS
 from src.interviews.constants import (
     EXPERT_ROLES,
+    MAX_GENERAL_QUESTIONS,
     OWN_ANSWER_FOLLOW_UP,
     OWN_ANSWER_QUESTION,
     OWN_ANSWER_QUOTE_LENGTH,
@@ -75,7 +77,12 @@ from src.interviews.utils import (
 from src.messages import service as message_service
 from src.messages.constants import MessageTemplate
 from src.questions import service as question_service
-from src.questions.constants import Difficulty, InterviewerRole, QuestionType
+from src.questions.constants import (
+    DEFAULT_FOLLOW_UP,
+    Difficulty,
+    InterviewerRole,
+    QuestionType,
+)
 from src.questions.models import TestQuestion
 from src.reviews.exceptions import InvalidFieldError
 from src.reviews.models import StepLeftOut
@@ -102,7 +109,7 @@ class PlannedQuestion:
 
     @property
     def key(self) -> str:
-        """The ID of the question behind it. It is unique in the plan."""
+        """The ID of the question behind it, or its words. Unique in the plan."""
         return _question_key(self)
 
     @property
@@ -111,7 +118,9 @@ class PlannedQuestion:
 
 
 def _question_key(row: "PlannedQuestion | InterviewTurn") -> str:
-    return row.question_id or row.candidate_question_id or row.test_question_id or ""
+    ids = (row.question_id, row.candidate_question_id, row.test_question_id)
+    # A question that was not prepared has only its words
+    return next((value for value in ids if value), row.body)
 
 
 async def find_interview_step(
@@ -195,17 +204,49 @@ async def _plan_own_answer(
     return None
 
 
-async def build_question_plan(
-    session: AsyncSession, application: Application, step: CampaignStep
+async def _plan_general_questions(
+    session: AsyncSession, step: CampaignStep, roles: Sequence[InterviewerRole]
 ) -> list[PlannedQuestion]:
-    """The part of each interviewer, one after the other.
+    """Questions that fit every job, one part for each interviewer."""
+    skills = await campaign_service.list_job_skills(session, step.campaign_job_id)
+    chosen = [skill for skill in skills if skill.id in step.skill_ids] or skills
+    if not chosen:
+        return []
+    total = step.minutes // MINUTES_PER_QUESTION
+    count = round_utils.clamp(total // len(roles), 1, MAX_GENERAL_QUESTIONS)
+    bodies = [
+        (role, body) for role in roles for body in FALLBACK_QUESTIONS[role][:count]
+    ]
+    return [
+        PlannedQuestion(
+            asked_by=role,
+            kind=TurnKind.QUESTION,
+            skill_id=chosen[number % len(chosen)].id,
+            body=body,
+            follow_up=DEFAULT_FOLLOW_UP,
+        )
+        for number, (role, body) in enumerate(bodies)
+    ]
 
-    Every must-ask question is in it, the same for everyone. The questions about the
-    resume come at the end of a part, and the question about the candidate's own test
-    answer at the end of the expert's must-ask questions.
+
+async def build_question_plan(
+    session: AsyncSession,
+    application: Application,
+    step: CampaignStep,
+    turns: Sequence[InterviewTurn] = (),
+) -> list[PlannedQuestion]:
+    """The part of each interviewer in a written interview, one after the other.
+
+    A part has general questions, then those that AI wrote from the resume. The question
+    about the candidate's own test answer is in the expert's part. Saved questions are
+    only for an interview that already began with them.
     """
-    questions = await question_service.list_interview_questions(
-        session, step.campaign_job_id, step_id=step.id
+    questions = (
+        await question_service.list_interview_questions(
+            session, step.campaign_job_id, step_id=step.id
+        )
+        if any(turn.question_id for turn in turns)
+        else []
     )
     resume_questions = await list_resume_questions(session, application.id, step.id)
     setup = round_utils.read_interview_setup(step)
@@ -215,6 +256,7 @@ async def build_question_plan(
     own_answer = await _plan_own_answer(session, application.id, expert)
     # Someone who is no longer in the setup still asks what was approved
     asking = [*roles, *(InterviewerRole(row.asked_by) for row in questions)]
+    general = [] if questions else await _plan_general_questions(session, step, roles)
 
     plan: list[PlannedQuestion] = []
     for role in dict.fromkeys(asking):
@@ -232,6 +274,7 @@ async def build_question_plan(
             for question in questions
             if question.asked_by == role
         ]
+        plan += [question for question in general if question.asked_by == role]
         if own_answer is not None and role == expert:
             plan.append(own_answer)
         personal = [row for row in resume_questions if row.asked_by == role]
@@ -397,7 +440,7 @@ async def get_interview(
         await attempt_service.check_not_by_voice(session, attempt)
         attempt_service.note_contact(attempt, now)
     turns = await _list_turns(session, attempt.id)
-    plan = await build_question_plan(session, candidate.application, step)
+    plan = await build_question_plan(session, candidate.application, step, turns)
     await session.commit()
 
     current = None
@@ -447,7 +490,7 @@ async def answer_turn(
     if earlier is not None:
         if earlier.id != turn.id:
             raise RequestIdUsedError
-        plan = await build_question_plan(session, candidate.application, step)
+        plan = await build_question_plan(session, candidate.application, step, turns)
         until_next = turns[: turns.index(turn) + 2]
         return _build_result(
             attempt,
@@ -471,7 +514,7 @@ async def answer_turn(
     turn.request_id = data.request_id
     turn.mark_updated(None)
 
-    plan = await build_question_plan(session, candidate.application, step)
+    plan = await build_question_plan(session, candidate.application, step, turns)
     next_turn = None
     # After the deadline the current question is finished and no new one is asked
     if not attempt_service.is_time_up(attempt, now):
@@ -548,6 +591,12 @@ async def _find_resume(session: AsyncSession, application_id: str) -> Resume | N
     )
 
 
+def _wants_resume_questions(application: Application, step: CampaignStep) -> bool:
+    """Only for a written interview. In a call AI writes them while it runs."""
+    setup = round_utils.read_interview_setup(step)
+    return application.text_only and setup.resume_percent > 0
+
+
 async def queue_resume_questions(
     session: AsyncSession,
     application: Application,
@@ -556,13 +605,14 @@ async def queue_resume_questions(
 ) -> None:
     """Let AI prepare the questions, once for each resume. Does not commit.
 
-    Called when the interview is offered, and when a resume arrives after that. Changes
+    Called when the interview is offered, when a resume arrives after that, and when
+    help to answer in writing is approved. Changes
     that a person made are never replaced here.
     """
     if application.campaign_job_id is None or application.withdrawn_at is not None:
         return
     step = step or await find_interview_step(session, application)
-    if step is None or not round_utils.read_interview_setup(step).resume_percent:
+    if step is None or not _wants_resume_questions(application, step):
         return
     resume = await _find_resume(session, application.id)
     if resume is None or await has_started(session, application.id, step.id):
@@ -615,13 +665,12 @@ async def _read_resume_questions(
     step = await find_interview_step(session, application)
     if step is None:
         raise NotFoundError
-    must_ask = len(
-        await question_service.list_interview_questions(
-            session, step.campaign_job_id, step_id=step.id
+    planned = (
+        round_utils.count_resume_questions(
+            round_utils.read_interview_setup(step), step.minutes
         )
-    )
-    planned = round_utils.count_resume_questions(
-        round_utils.read_interview_setup(step), must_ask
+        if _wants_resume_questions(application, step)
+        else 0
     )
     items = await list_resume_questions(session, application.id, step.id)
     jobs = await campaign_service.list_background_jobs(
@@ -645,7 +694,8 @@ async def _read_resume_questions(
     return ResumeQuestions(
         status=status,
         items=[ResumeQuestionRead.model_validate(row) for row in items],
-        must_ask=must_ask,
+        # Nothing is prepared for everyone any more
+        must_ask=0,
         planned=planned,
         can_edit=application.withdrawn_at is None
         and not await has_started(session, application.id, step.id),
@@ -708,7 +758,7 @@ async def request_resume_questions(
 ) -> BackgroundJob:
     """Prepare them now, or again. New ones replace the old ones."""
     application, step = await _lock_resume_questions(session, context, application_id)
-    if not round_utils.read_interview_setup(step).resume_percent:
+    if not _wants_resume_questions(application, step):
         raise QuestionsNotPossibleError
     resume = await _find_resume(session, application.id)
     if resume is None:

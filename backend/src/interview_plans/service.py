@@ -7,7 +7,6 @@ read here, so they cannot reach a live interview. The evaluation reads them itse
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from itertools import groupby
 
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -16,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.ai_interviewers.constants import STARTER_INTERVIEWERS, Voice
 from src.ai_interviewers.models import AiInterviewer
 from src.campaigns import service as campaign_service
-from src.campaigns.constants import StepKind, Tone
+from src.campaigns.constants import MAX_SECTION_QUESTIONS, StepKind, Tone
 from src.campaigns.models import CampaignStep
 from src.campaigns.schemas import SectionLead
 from src.candidates.constants import MatchResult
@@ -28,6 +27,7 @@ from src.interview_plans.constants import (
     CLAIMED_SKILL_QUESTION,
     CLOSING_SHARE,
     COMPANY_BLURB,
+    FALLBACK_QUESTIONS,
     GENERAL_SKILL,
     INTRODUCTION_QUESTION,
     MAX_CLOSING_SECONDS,
@@ -49,7 +49,7 @@ from src.interview_plans.constants import (
 )
 from src.interview_plans.exceptions import PlanNotPossibleError
 from src.interview_plans.schemas import PlanRequest
-from src.interviews import service as interview_service
+from src.interviews.constants import EXPERT_ROLES
 from src.jobs.models import Job, JobSkill
 from src.messages.utils import first_name
 from src.models import generate_id
@@ -202,35 +202,6 @@ async def _load_claims(session: AsyncSession, application_id: str) -> dict[str, 
     }
 
 
-async def _plan_campaign(
-    session: AsyncSession,
-    application: Application,
-    step: CampaignStep,
-    skills: Sequence[_Skill],
-) -> list[_Planned]:
-    names = {skill.id: skill.name for skill in skills}
-    planned = await interview_service.build_question_plan(session, application, step)
-    return [
-        _Planned(
-            asked_by=question.asked_by,
-            text=question.body,
-            skill=names.get(question.skill_id, GENERAL_SKILL),
-            source=(
-                live_contract.PlanSourceType.RESUME
-                if question.is_about_resume
-                else live_contract.PlanSourceType.BANK
-            ),
-            # Everyone gets the approved questions. Those about the resume can wait
-            is_mandatory=not question.is_about_resume,
-            follow_up=question.follow_up,
-            difficulty=question.difficulty,
-            time_limit_s=question.answer_seconds,
-            id=question.key,
-        )
-        for question in planned
-    ]
-
-
 def _plan_direct(
     job_title: str, skills: Sequence[_Skill], claims: dict[str, str]
 ) -> list[_Planned]:
@@ -288,18 +259,6 @@ def _share_seconds(
     return [max(MIN_SECTION_SECONDS, int(total * share / whole)) for share in shares]
 
 
-def _place_in_sections(
-    planned: Sequence[_Planned], leads: Sequence[SectionLead]
-) -> list[_Planned]:
-    """A question of a role that has no section goes to the expert's section."""
-    roles = [lead.role for lead in leads]
-    expert = round_utils.choose_expert(roles)
-    return [
-        question if question.asked_by in roles else replace(question, asked_by=expert)
-        for question in planned
-    ]
-
-
 def _build_item(
     question: _Planned, position: int, agent_id: str
 ) -> live_contract.PlanItem:
@@ -322,52 +281,96 @@ def _build_item(
     )
 
 
+def _choose_round_skills(step: CampaignStep, skills: Sequence[_Skill]) -> list[_Skill]:
+    """What the round is about. Without a choice, every skill of the job."""
+    return [skill for skill in skills if skill.id in step.skill_ids] or list(skills)
+
+
+def _describe_experience(job: Job) -> str:
+    """Such as "5 to 8 years". The agent reads the level of its questions from it."""
+    low, high = (
+        None if years is None else f"{years.normalize():f}"
+        for years in (job.experience_min, job.experience_max)
+    )
+    if low is not None and high is not None:
+        return f"{low} years" if low == high else f"{low} to {high} years"
+    if low is not None:
+        return f"{low} years or more"
+    return f"up to {high} years" if high is not None else ""
+
+
 def _build_sections(
     step: CampaignStep,
-    planned: Sequence[_Planned],
     agent_ids: dict[InterviewerRole, str],
     skills: Sequence[_Skill],
+    claims: dict[str, str],
     seconds: int,
-    round_minutes: int,
 ) -> list[live_contract.PlanRound]:
-    """One round for each section, in the order that HR chose."""
-    leads = {
-        lead.role: lead for lead in round_utils.read_interview_setup(step).interviewers
-    }
-    order = list(agent_ids)
-    ordered = sorted(planned, key=lambda q: order.index(InterviewerRole(q.asked_by)))
-    sections = [
-        (leads[InterviewerRole(role)], list(rows))
-        for role, rows in groupby(ordered, key=lambda question: question.asked_by)
-    ]
+    """One round for each section, in the order that HR chose.
+
+    AI writes the questions during the call, from the job, its level, the resume and who
+    asks. Prepared questions are not used. So an item only holds a place for a question.
+    """
+    setup = round_utils.read_interview_setup(step)
     durations = _share_seconds(
-        seconds, [(lead.minutes, len(rows)) for lead, rows in sections], round_minutes
+        seconds, [(lead.minutes, 1) for lead in setup.interviewers], step.minutes
     )
-    names = {skill.name for skill in skills}
-    return [
-        live_contract.PlanRound(
-            round_id=generate_id(),
-            ord=number,
-            name=lead.section,
-            type=live_contract.RoundType.CONVERSATION,
-            lead_agent_id=agent_ids[lead.role],
-            duration_s=duration,
-            target_questions=len(rows),
-            max_followups=lead.max_follow_ups,
-            items=[
-                _build_item(question, position, agent_ids[lead.role])
-                for position, question in enumerate(rows)
-            ],
-            probe_topics=(
-                [lead.extra_question_skill]
-                if lead.extra_question_skill in names
-                else []
-            ),
+    chosen = _choose_round_skills(step, skills)
+    names = [skill.name for skill in chosen] or [GENERAL_SKILL]
+    lines = {
+        skill.name for skill in chosen if setup.resume_percent and claims.get(skill.id)
+    }
+    known = {skill.name for skill in skills}
+    rounds = []
+    # Two experts do not start with the same skill
+    start = 0
+    for number, (lead, duration) in enumerate(
+        zip(setup.interviewers, durations, strict=True)
+    ):
+        fallbacks = FALLBACK_QUESTIONS[lead.role]
+        most = lead.max_questions or MAX_SECTION_QUESTIONS
+        count = min(max(1, duration // SECONDS_PER_QUESTION), most)
+        places = [names[(start + index) % len(names)] for index in range(count)]
+        if lead.role in EXPERT_ROLES:
+            start += count
+        rounds.append(
+            live_contract.PlanRound(
+                round_id=generate_id(),
+                ord=number,
+                name=lead.section,
+                type=live_contract.RoundType.CONVERSATION,
+                lead_agent_id=agent_ids[lead.role],
+                duration_s=duration,
+                target_questions=count,
+                max_followups=lead.max_follow_ups,
+                items=[
+                    _build_item(
+                        _Planned(
+                            asked_by=lead.role,
+                            text=fallbacks[position % len(fallbacks)],
+                            skill=skill,
+                            source=(
+                                live_contract.PlanSourceType.RESUME
+                                if skill in lines
+                                else live_contract.PlanSourceType.JD
+                            ),
+                            # Every section asks at least one, also when time is short
+                            is_mandatory=position == 0,
+                        ),
+                        position,
+                        agent_ids[lead.role],
+                    )
+                    for position, skill in enumerate(places)
+                ],
+                probe_topics=(
+                    [lead.extra_question_skill]
+                    if lead.extra_question_skill in known
+                    else []
+                ),
+                skills=names,
+            )
         )
-        for number, ((lead, rows), duration) in enumerate(
-            zip(sections, durations, strict=True)
-        )
-    ]
+    return rounds
 
 
 def _build_panel(
@@ -468,14 +471,8 @@ async def build_plan(
     if _is_discussion(step):
         if request.discussion is None:
             raise PlanNotPossibleError
-    elif step is not None:
-        leads = round_utils.read_interview_setup(step).interviewers
-        questions = own + await _plan_campaign(session, application, step, skills)
-        planned = _place_in_sections(questions, leads)
-    else:
+    elif step is None:
         planned = own + _plan_direct(title, skills, claims)
-    if not planned and not _is_discussion(step):
-        raise PlanNotPossibleError
 
     personas = await load_personas(session, step)
     agent_ids = {persona.role: generate_id() for persona in personas}
@@ -501,14 +498,7 @@ async def build_plan(
                 )
             ]
         else:
-            rounds += _build_sections(
-                step,
-                planned,
-                agent_ids,
-                skills,
-                total - closing,
-                step.minutes,
-            )
+            rounds += _build_sections(step, agent_ids, skills, claims, total - closing)
         return live_contract.LivePlan(
             contract_version=4,
             interview_id=request.interview_id,
@@ -520,6 +510,7 @@ async def build_plan(
             job=live_contract.PlanJob(
                 title=title,
                 responsibilities=_shorten(job.description, MAX_JOB_TEXT),
+                experience=_describe_experience(job),
                 skills=[
                     live_contract.PlanSkill(
                         name=skill.name,
@@ -544,6 +535,7 @@ async def build_plan(
                 total_duration_s=total,
                 answer_time_limit_s=ANSWER_LIMIT_SECONDS,
                 closing_s=closing,
+                is_ai_led=step is not None and not _is_discussion(step),
             ),
             agents=[
                 live_contract.PlanAgent(

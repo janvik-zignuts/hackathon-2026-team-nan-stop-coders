@@ -16,7 +16,7 @@ export function PositionSetupView({ campaignId, position, setup }: PositionSetup
   const { slots } = useSetupNavigation();
   const [isOpen, setIsOpen] = useState(false);
   const { job_id: jobId, steps } = position;
-  const hasQuestions = steps.some(({ kind }) => kind === 'test' || kind === 'interview');
+  const hasQuestions = steps.some(({ kind }) => kind === 'test');
   return (
     <div className="flex flex-col gap-4 border-t pt-4">
       <div className="flex flex-col gap-1">
@@ -39,7 +39,7 @@ export function PositionSetupView({ campaignId, position, setup }: PositionSetup
               <span className="block text-muted-foreground">
                 Checks{' '}
                 {joinWords(setup.skills.filter((skill) => skill_ids.includes(skill.id)).map((skill) => skill.name)) ||
-                  'no skill yet'}
+                  'all skills'}
               </span>
             </li>
           ))}

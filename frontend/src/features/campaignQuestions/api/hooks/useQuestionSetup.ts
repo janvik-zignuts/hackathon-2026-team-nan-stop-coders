@@ -12,7 +12,7 @@ export const useQuestionSetup = (campaignId: string, jobId: string) =>
       const job = setup?.jobs.find((item) => item.job_id === jobId);
       return {
         skills: job?.skills ?? [],
-        rounds: (position?.steps ?? []).filter(({ kind }) => kind === 'test' || kind === 'interview'),
+        rounds: (position?.steps ?? []).filter(({ kind }) => kind === 'test'),
         isFinalised: !!job?.finalised_at,
         isPrepared: job?.suggestions_simulated ?? false,
       };

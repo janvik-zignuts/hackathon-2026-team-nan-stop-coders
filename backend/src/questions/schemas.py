@@ -393,10 +393,6 @@ class SuggestedTest(BaseModel):
     questions: list[SuggestedTestQuestion]
 
 
-class SuggestedInterview(BaseModel):
-    questions: list[SuggestedInterviewQuestion]
-
-
 class SuggestedQuestions(BaseModel):
     """Only for the prepared suggestions of the demo mode."""
 

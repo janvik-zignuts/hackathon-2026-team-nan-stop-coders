@@ -595,15 +595,6 @@ async def remove_interview_question(
     campaign, linked, question = await _load_interview_question(
         session, context, question_id
     )
-    others = await list_interview_questions(
-        session, linked.link.id, step_id=question.step_id
-    )
-    await _check_not_last(
-        session,
-        campaign,
-        linked.link,
-        remaining=len(others) - 1,
-    )
     await _reopen_round_of(session, context, campaign, linked.link, question)
     question.mark_deleted(context.user.id)
     _record(

@@ -71,8 +71,7 @@ export function AiDiscussionFields({ index, hasShare, interviewMinutes, skillNam
       </div>
       <Note>
         An AI interview of {interviewMinutes} minutes follows in the same call.
-        {skillNames.length > 0 && ` It asks about ${joinWords(skillNames)}.`} You prepare its questions in the next
-        step.
+        {skillNames.length > 0 && ` It asks about ${joinWords(skillNames)}.`} AI writes its questions during the call.
       </Note>
     </>
   );

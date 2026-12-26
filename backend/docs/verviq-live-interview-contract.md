@@ -59,8 +59,13 @@ Outcomes: `saved` (also when it was there before), `retry` (something it needs i
 | `settings.closing_s` | 60 to 180, a tenth of the interview |
 | `settings.max_dynamic_questions` | 3 |
 | `settings.language_retries` | 1 |
+| `settings.is_ai_led` | `false`. `true` in every new campaign interview |
 
 `job.skills[].is_claimed` says whether the resume mentions a skill. When it is false, no interviewer says that the candidate claimed it.
+
+### AI-led interview
+
+With `settings.is_ai_led` the agent writes every main question during the call. An item of a round is then only a place for one, and its `text` is asked when none could be written. `rounds[].skills` says what the questions can be about, and `job.experience` (such as `5 to 8 years`) sets their level. The `question` record has `origin: dynamic` and one of these skills. Plans without the field run as before. An older agent refuses the new fields, so deploy the agent first.
 
 ### Group discussion (version 4)
 

@@ -53,7 +53,9 @@ export function WorkTaskPanel({ campaign, setup, isReadOnly, round, onContinue }
   const saveTask = useSaveContent(campaign.id, stepId);
   const approve = useApproveRound(campaign.id);
   // Only the skills of this round, which are the ones it is scored on.
-  const skills = setup.skills.filter(({ id }) => round.skill_ids.includes(id));
+  const chosen = setup.skills.filter(({ id }) => round.skill_ids.includes(id));
+  // Without a choice, the round is about every skill
+  const skills = chosen.length ? chosen : setup.skills;
   const { form, isDirty, isSubmitting, isOutdated, loadLatest } = useSectionForm(
     resolver,
     toWorkTaskInput(saved, skills),

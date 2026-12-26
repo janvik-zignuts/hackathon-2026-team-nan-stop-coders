@@ -64,5 +64,35 @@ OWNERSHIP_QUESTION = (
     "Tell me about a decision at work that you owned from start to end. What would you "
     "do differently now?"
 )
+
+# In a round of a campaign, AI writes every main question during the call. These are asked
+# only when it could not. They name no tool, so they fit every job and level
+FALLBACK_QUESTIONS = {
+    InterviewerRole.HR: (
+        "Could you introduce yourself, and say what interests you about this job?",
+        "What matters most to you in your next job?",
+        "How do you explain something difficult so that others understand it?",
+    ),
+    InterviewerRole.MANAGER: (
+        "Tell me about a decision at work that you owned from start to end.",
+        "How do you choose what to do first when several things are urgent?",
+        "Tell me about a time when a plan did not work out. What did you do?",
+    ),
+    InterviewerRole.CULTURE: (
+        "Tell me about a time when you and a colleague saw something differently.",
+        "What feedback has changed the way you work?",
+        "How do you deal with a big change at work?",
+    ),
+    InterviewerRole.DOMAIN: (
+        "Tell me about a piece of work that fits this job well, and what your part was.",
+        "What was a difficult problem in your work, and how did you approach it?",
+        "How do you check that your work is good enough before you hand it over?",
+    ),
+    InterviewerRole.TECHNICAL: (
+        "Tell me about a technical problem you solved, and why you solved it that way.",
+        "Which technical choice in your work would you make differently today, and why?",
+        "How do you find the cause when something you built does not work?",
+    ),
+}
 GENERAL_SKILL = "Communication"
 OWNERSHIP_SKILL = "Ownership"

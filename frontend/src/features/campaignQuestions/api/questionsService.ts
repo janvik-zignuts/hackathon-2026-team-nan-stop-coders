@@ -9,8 +9,6 @@ import type {
   CampaignVersion,
   FromSavedBody,
   InRound,
-  InterviewQuestionBody,
-  InterviewQuestionChanged,
   Questions,
   QuestionType,
   SavedQuestion,
@@ -55,12 +53,6 @@ export const questionsService = {
       `${urls.CAMPAIGNS.QUESTIONS_FROM_SAVED(campaignId)}${toQuery({ job_id: jobId })}`,
       body,
     ),
-
-  addInterview: (campaignId: string, body: InterviewQuestionBody & InRound) =>
-    api.post<InterviewQuestionChanged>(urls.CAMPAIGNS.INTERVIEW_QUESTIONS(campaignId), body),
-  updateInterview: (id: string, body: Partial<InterviewQuestionBody>) =>
-    api.patch<InterviewQuestionChanged>(urls.QUESTIONS.INTERVIEW(id), body),
-  removeInterview: (id: string) => api.delete<CampaignVersion>(urls.QUESTIONS.INTERVIEW(id)),
 
   /** Works in the background. The question keeps its ID and place, and its round needs approval again. */
   requestAnother: (stepId: string, questionId: string) =>

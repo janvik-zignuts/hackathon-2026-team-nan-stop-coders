@@ -27,6 +27,7 @@ from src.candidates.utils import (
 )
 from src.database import async_session_factory
 from src.files.models import FileAsset
+from src.interview_plans.constants import FALLBACK_QUESTIONS
 from src.interviews import service
 from src.interviews.constants import (
     RESUME_QUESTIONS_FEATURE,
@@ -39,7 +40,6 @@ from src.interviews.models import CandidateQuestion
 from src.interviews.schemas import SuggestedResumeQuestion, SuggestedResumeQuestions
 from src.interviews.utils import is_personal, remove_personal_lines
 from src.jobs.models import Job
-from src.questions import service as question_service
 from src.questions.constants import DEFAULT_FOLLOW_UP, MAX_EXPECTED_POINTS
 from src.rounds import utils as round_utils
 from src.storage import client as storage_client
@@ -56,7 +56,6 @@ class ResumeToAsk:
     step: CampaignStep
     setup: InterviewSetup
     skills: list[CampaignSkill]
-    must_ask: list[str]
     position: dict[str, object]
     file_id: str
     storage_key: str
@@ -67,7 +66,7 @@ class ResumeToAsk:
 
     @property
     def wanted(self) -> int:
-        return round_utils.count_resume_questions(self.setup, len(self.must_ask))
+        return round_utils.count_resume_questions(self.setup, self.step.minutes)
 
 
 async def prepare_resume_questions(job: BackgroundJob) -> None:
@@ -130,15 +129,11 @@ async def _load(session: AsyncSession, job: BackgroundJob) -> ResumeToAsk | None
     if step is None or await service.has_started(session, application.id, step.id):
         return None
     skills = await campaign_service.list_job_skills(session, step.campaign_job_id)
-    questions = await question_service.list_interview_questions(
-        session, step.campaign_job_id, step_id=step.id
-    )
     return ResumeToAsk(
         step=step,
         setup=round_utils.read_interview_setup(step),
         # Only the approved skills of this round
         skills=[skill for skill in skills if skill.id in step.skill_ids] or skills,
-        must_ask=[question.body for question in questions],
         position=await campaign_service.describe_job(session, campaign, position),
         file_id=file.id,
         storage_key=file.storage_key,
@@ -164,7 +159,11 @@ async def _ask_ai(
             "interviewers": [
                 lead.model_dump(mode="json") for lead in found.setup.interviewers
             ],
-            "must_ask_questions": found.must_ask,
+            "already_asked": [
+                body
+                for lead in found.setup.interviewers
+                for body in FALLBACK_QUESTIONS[lead.role]
+            ],
             "number_of_questions": found.wanted,
             "resume": resume,
         },
@@ -207,7 +206,7 @@ def _keep_valid(
     clean, clean_list = round_utils.clean, round_utils.clean_list
     skills = {skill.name.casefold(): skill for skill in found.skills}
     roles = [lead.role for lead in found.setup.interviewers]
-    taken = {body.casefold() for body in found.must_ask}
+    taken: set[str] = set()
     kept: list[dict[str, Any]] = []
     for item in suggested:
         skill = skills.get(clean(item.skill).casefold())

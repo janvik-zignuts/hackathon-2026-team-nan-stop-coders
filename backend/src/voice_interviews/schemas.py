@@ -97,7 +97,8 @@ class InvitationCreate(BaseModel):
     questions: list[InvitationQuestion] = Field(
         default_factory=list,
         max_length=MAX_OWN_QUESTIONS,
-        description="Extra questions for this person. They are always asked",
+        description="Saved, but no longer asked: AI writes every question of a voice "
+        "interview",
     )
     group_discussion: InvitationDiscussion = Field(
         default_factory=InvitationDiscussion,

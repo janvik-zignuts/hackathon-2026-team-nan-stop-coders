@@ -57,7 +57,7 @@ STARTER_INTERVIEWERS = (
         Voice.CLEAR,
         (
             "Be exact and patient. Ask how things work and why the candidate chose them, and "
-            "go one step deeper when an answer is only a definition."
+            "ask for an example when an answer is only a definition."
         ),
     ),
     (

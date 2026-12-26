@@ -479,7 +479,7 @@ async def save_campaign_steps(
     description=(
         "Requires `campaigns.update`. `skills` and `steps` (the rounds, "
         "without their content) are approved for each job and need shares that total 100. "
-        "Every must-have skill must be in a round. `rules` belong to all jobs, so `job_id` is ignored. The body "
+        "A round does not need skills of its own. `rules` belong to all jobs, so `job_id` is ignored. The body "
         "is optional. Approving twice keeps the first approval."
     ),
     responses=error_responses(
@@ -488,8 +488,7 @@ async def save_campaign_steps(
             403: NO_PERMISSION,
             404: NOT_FOUND,
             409: CHANGED_OR_LOCKED,
-            422: "Nothing to approve, the shares do not total 100, or the rounds miss a "
-            "must-have skill",
+            422: "Nothing to approve, or the shares do not total 100",
         }
     ),
 )

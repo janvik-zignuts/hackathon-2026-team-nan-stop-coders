@@ -184,8 +184,8 @@ class SectionLead(BaseModel):
     )
     max_questions: Annotated[int, Field(ge=1, le=MAX_SECTION_QUESTIONS)] | None = Field(
         default=None,
-        description="Most questions in this part. The must-ask ones are always asked, "
-        "so it only limits those about the resume. Null: no limit",
+        description="Most main questions in this part of a voice interview. In a "
+        "written one it only limits those about the resume. Null: no limit",
     )
     max_follow_ups: Annotated[int, Field(ge=0, le=MAX_FOLLOW_UPS)] = Field(
         default=MAX_FOLLOW_UPS, description="After each answer: 0 or 1"
@@ -212,7 +212,7 @@ class SectionLead(BaseModel):
     ] = Field(
         default="",
         description="Name of a skill of this job. In a voice call AI makes up one more "
-        "question about it when time is left. Empty: only prepared questions",
+        "question about it when time is left. Empty: no extra question",
     )
 
 
@@ -223,8 +223,9 @@ class InterviewSetup(BaseModel):
         list[SectionLead], Field(min_length=1, max_length=MAX_INTERVIEWERS)
     ] = Field(description="1 to 5, in the order they speak")
     resume_percent: Annotated[int, Field(ge=0, le=MAX_RESUME_PERCENT)] = Field(
-        description="Share of questions about the candidate's own resume. The rest are "
-        "the must-ask questions, the same for everyone"
+        description="Written interview: share of questions about the candidate's own "
+        "resume. Voice interview: AI writes every question; 0 means that it does not "
+        "use the resume"
     )
     proctoring: ProctoringSetup | None = Field(
         default=None,
@@ -564,7 +565,9 @@ class StepInput(BaseModel):
         default=None, description="A new round without a name gets the name of its kind"
     )
     skill_ids: Annotated[list[IdStr], Field(max_length=MAX_SKILLS)] | None = Field(
-        default=None, description="Skills of this job that the round checks"
+        default=None,
+        description="Skills of this job that the round checks. Optional. Empty: all "
+        "skills of the job",
     )
     topics: Topics | None = None
     minutes: Annotated[int, Field(ge=MIN_MINUTES, le=MAX_MINUTES)]

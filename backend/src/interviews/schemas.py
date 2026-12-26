@@ -140,7 +140,7 @@ class ResumeQuestions(BaseModel):
         "questions are asked. `not_started`: prepared when the interview time is set"
     )
     items: list[ResumeQuestionRead] = Field(description="In order")
-    must_ask: int = Field(description="Questions that everyone gets")
+    must_ask: int = Field(description="Always 0: nothing is prepared for everyone")
     planned: int = Field(description="Resume questions that fit the approved mix")
     can_edit: bool = Field(description="False once the interview has started")
     job: job_schemas.JobRead | None = Field(

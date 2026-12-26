@@ -116,6 +116,7 @@ from src.gd_evaluations.models import (
     DiscussionEvaluation,
     DiscussionMetric,
 )
+from src.interviews import service as interview_service
 from src.interviews.constants import (
     TurnKind,
 )
@@ -939,6 +940,11 @@ async def reply_to_help(
         if setting is not None:
             setattr(application, setting, True)
             application.mark_updated(user.id)
+        if request.type == HelpType.TEXT_ONLY:
+            # Only a written interview has questions that are prepared
+            await interview_service.queue_resume_questions(
+                session, application, user.id
+            )
     if data.action == HelpAction.ARRANGE:
         await _leave_out_interview(session, application, user.id)
     reply = data.reply or DEFAULT_REPLIES[data.action]

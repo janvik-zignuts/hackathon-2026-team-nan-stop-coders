@@ -71,17 +71,12 @@ export function RoundsStep(parts: PositionStepParts) {
 }
 
 /** The team's rule: nothing is saved that could not be marked as ready. The server's rules, in these words. */
-function findBlockedReason(rounds: RoundsOutput['rounds'], skills: readonly Skill[]): string | undefined {
+function findBlockedReason(rounds: RoundsOutput['rounds']): string | undefined {
   const total = rounds.reduce((sum, { weight }) => sum + weight, 0);
   // One round always counts for everything.
   if (rounds.length > 1 && total !== FULL_SHARE) return `The shares add up to ${total}%. Make them ${FULL_SHARE}%.`;
-  const without = rounds.find(({ skill_ids }) => !skill_ids.length);
-  if (without?.kind === 'group_discussion') return `Change "${without.name}" to a discussion with AI people first.`;
-  if (without) return `Choose at least one skill for "${without.name}".`;
-  const missing = skills.find(
-    ({ id, need }) => need === 'required' && !rounds.some(({ skill_ids }) => skill_ids.includes(id)),
-  );
-  return missing && `Choose the required skill "${missing.name}" in a round.`;
+  const old = rounds.find(({ kind, skill_ids }) => kind === 'group_discussion' && !skill_ids.length);
+  return old && `Change "${old.name}" to a discussion with AI people first.`;
 }
 
 const findTask = (saved: readonly Round[], id: string) => {
@@ -110,7 +105,7 @@ function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionSte
   const save = (markReady: boolean) =>
     form.handleSubmit(async (values) => {
       const rounds = addDiscussionSkills(values.rounds, setup.skills);
-      const problem = findBlockedReason(rounds, setup.skills);
+      const problem = findBlockedReason(rounds);
       if (problem) {
         form.setError('root.server', { type: 'server', message: `Not saved. ${problem}` });
         return;
@@ -334,7 +329,7 @@ function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
                           ? `${discussion.topic || 'Choose a topic'} · ${discussion.people} AI people`
                           : names.length
                             ? `Checks ${joinWords(names)}`
-                            : 'Choose the skills that it checks'}
+                            : 'Uses all skills of this opening'}
                     </p>
                     {task && (
                       <p className="text-muted-foreground">
@@ -477,7 +472,8 @@ function SkillRoundFields({ index, skills, hasShare }: Pick<RoundFieldsProps, 'i
   return (
     <>
       <FieldSet>
-        <FieldLegend>Skills that it checks</FieldLegend>
+        <FieldLegend>Skills that it checks (optional)</FieldLegend>
+        <p className="text-muted-foreground">Choose none to use all skills of this opening.</p>
         <div className="grid gap-2 sm:grid-cols-2">
           {skills.map(({ id, name, need }) => (
             <OptionCard

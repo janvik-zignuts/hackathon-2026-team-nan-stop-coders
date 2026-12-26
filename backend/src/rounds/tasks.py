@@ -43,17 +43,15 @@ from src.projects import tasks as project_tasks
 from src.projects.constants import KITS, ProjectKit
 from src.projects.schemas import ProjectContent
 from src.projects.utils import add_hidden_tests, as_files, is_same_project
-from src.questions import constants as question_constants
 from src.questions import schemas as question_schemas
 from src.questions import service as question_service
 from src.questions import utils as question_utils
 from src.questions.constants import (
     CodeLanguage,
-    InterviewerRole,
     QuestionSource,
     QuestionType,
 )
-from src.questions.models import InterviewQuestion, TestQuestion
+from src.questions.models import TestQuestion
 from src.rounds import utils
 from src.rounds.constants import (
     DEFAULT_PASS_MARK,
@@ -83,7 +81,7 @@ from src.rounds.utils import clamp, clean, clean_list, to_hundred
 logger = logging.getLogger(__name__)
 
 FEATURE = "round_setup"
-PROMPT_VERSION = "8"
+PROMPT_VERSION = "9"
 
 MIN_TEST_QUESTIONS = 3
 MAX_SUGGESTED_QUESTIONS = 12
@@ -162,20 +160,6 @@ You write the questions of one test of a hiring process. {ROUND_RULE}
   Every type except `choice` has 2 to 5 short `expected_points`: what a good answer
   covers.
 - {CODE_RULE}
-- The text of a question must not give away its answer.
-
-{campaign_tasks.FAIRNESS_RULE}"""
-INTERVIEW_INSTRUCTIONS = f"""\
-You write the questions of one interview of a hiring process. {ROUND_RULE}
-
-- Everyone gets exactly these questions. Write `number_of_questions` of them. Every skill
-  has a question. They are spoken aloud, so keep each to one or two sentences.
-- `interviewers` says who asks. `asked_by` is only a `role` from that list, every
-  interviewer has at least one question, and it fits their `section` and `focus`. When
-  `technical` or `domain` is in the list, they get the questions about technical skills.
-{question_constants.ROLE_RULE}
-- Each has one `follow_up` question and 2 to 5 `expected_points`: what a good answer
-  covers.
 - The text of a question must not give away its answer.
 
 {campaign_tasks.FAIRNESS_RULE}"""
@@ -270,15 +254,13 @@ with AI people, who take different sides. {ROUND_RULE}
 REWRITE_INSTRUCTIONS = f"""\
 You write one new question to replace an old one of a hiring process. The user message is
 JSON with the job, the round, the old question and the other questions. Write simple
-English. Use the same skill, and the same `type` or `asked_by`, as the old question, but ask
-something clearly different from all of them.
+English. Use the same skill and the same `type` as the old question, but ask something
+clearly different from all of them.
 
 - `choice` has 4 different options and one that is clearly correct; `correct_option` is
   its index, starting at 0. Other types have no options and a null `correct_option`, and
   2 to 5 short `expected_points`: what a good answer covers.
 - `code` is null unless the old question has the type `code`. Then: {CODE_RULE}
-- These rules are only for a question with `asked_by`:
-{question_constants.ROLE_RULE}
 - The text of the question must not give away its answer.
 
 {campaign_tasks.FAIRNESS_RULE}"""
@@ -331,7 +313,8 @@ async def _load_round(
     if step is None:
         raise JobFailedError(JobErrorCode.NOT_FOUND)
     skills = await campaign_service.list_job_skills(session, link_id)
-    chosen = [skill for skill in skills if skill.id in step.skill_ids]
+    # Without a choice, the round is about every skill of the job
+    chosen = [skill for skill in skills if skill.id in step.skill_ids] or skills
     if not chosen:
         raise JobFailedError(JobErrorCode.SETUP_CHANGED)
     return RoundToWrite(
@@ -345,7 +328,7 @@ async def _load_round(
 
 
 def _versions(
-    rows: Sequence[CampaignStep | CampaignSkill | TestQuestion | InterviewQuestion],
+    rows: Sequence[CampaignStep | CampaignSkill | TestQuestion],
 ) -> list[tuple[object, ...]]:
     """Compared after the AI call. A difference means that a person changed something."""
     return [(row.id, row.updated_at) for row in rows]
@@ -359,9 +342,6 @@ async def _round_versions(
             found.step,
             *found.skills,
             *await question_service.list_test_questions(
-                session, found.linked.link.id, step_id=found.step.id
-            ),
-            *await question_service.list_interview_questions(
                 session, found.linked.link.id, step_id=found.step.id
             ),
         ]
@@ -621,13 +601,13 @@ async def write_round(job: BackgroundJob) -> None:
         before = await _round_versions(session, found)
 
     kind = StepKind(found.step.kind)
+    if kind == StepKind.INTERVIEW:
+        # Asked for before AI wrote these questions during the interview
+        raise JobFailedError(JobErrorCode.SETUP_CHANGED)
     tests: list[tuple[str, question_schemas.TestQuestionContent]] = []
-    interviews: list[tuple[str, question_schemas.InterviewQuestionCreate]] = []
     content: dict[str, Any] = {}
     if kind == StepKind.TEST:
         tests = await _write_test(found)
-    elif kind == StepKind.INTERVIEW:
-        interviews = await _write_interview(found)
     elif kind == StepKind.GROUP_DISCUSSION:
         content = await _write_discussion(found)
     else:
@@ -657,18 +637,6 @@ async def write_round(job: BackgroundJob) -> None:
             )
             for position, (skill, question) in enumerate(tests)
         )
-        session.add_all(
-            InterviewQuestion(
-                campaign_id=campaign.id,
-                campaign_job_id=link.id,
-                step_id=step.id,
-                skill_id=skill_ids[skill],
-                source=QuestionSource.AI,
-                position=position,
-                **question.model_dump(exclude={"skill_id", "step_id"}),
-            )
-            for position, (skill, question) in enumerate(interviews)
-        )
         step.content = content
         step.content_edited_at = None
         step.approved_at = step.approved_by = None
@@ -681,7 +649,7 @@ async def write_round(job: BackgroundJob) -> None:
             campaign,
             AuditAction.CONTENT_SUGGESTED,
             step_id=step.id,
-            questions=len(tests) + len(interviews),
+            questions=len(tests),
         )
         await session.commit()
 
@@ -721,50 +689,6 @@ async def _write_test(
             organisation_id=found.campaign.organisation_id,
         )
     questions = _check_test_questions(answer.questions, names)
-    if not questions:
-        raise JobFailedError(AIErrorCode.ANSWER_NOT_VALID, can_retry=True)
-    return questions
-
-
-async def _write_interview(
-    found: RoundToWrite,
-) -> list[tuple[str, question_schemas.InterviewQuestionCreate]]:
-    names = [skill.name for skill in found.skills]
-    setup = utils.read_interview_setup(found.step)
-    roles = [lead.role for lead in setup.interviewers]
-    wanted = utils.count_must_ask(setup, found.step.minutes, len(names))
-
-    def find_problems(answer: question_schemas.SuggestedInterview) -> list[str]:
-        kept = _check_interview_questions(answer.questions, names, roles)
-        problems = _find_unused(found, [skill for skill, _ in kept], minimum=wanted)
-        asking = {question.asked_by for _, question in kept}
-        return problems + [
-            f"The interviewer `{role}` has no question."
-            for role in roles
-            if role not in asking
-        ]
-
-    if _is_demo():
-        answer = utils.prepare_interview(
-            CampaignTemplate(found.campaign.template), names
-        )
-    else:
-        answer = await ai_service.generate_checked(
-            question_schemas.SuggestedInterview,
-            find_problems=find_problems,
-            instructions=INTERVIEW_INSTRUCTIONS,
-            content={
-                **_describe_round(found),
-                "interviewers": [
-                    lead.model_dump(mode="json") for lead in setup.interviewers
-                ],
-                "number_of_questions": wanted,
-            },
-            feature=FEATURE,
-            prompt_version=PROMPT_VERSION,
-            organisation_id=found.campaign.organisation_id,
-        )
-    questions = _check_interview_questions(answer.questions, names, roles)
     if not questions:
         raise JobFailedError(AIErrorCode.ANSWER_NOT_VALID, can_retry=True)
     return questions
@@ -814,38 +738,6 @@ def _check_test_question(
     ):
         return None
     return content
-
-
-def _check_interview_questions(
-    suggested: Sequence[question_schemas.SuggestedInterviewQuestion],
-    skills: Sequence[str],
-    roles: Sequence[InterviewerRole],
-) -> list[tuple[str, question_schemas.InterviewQuestionCreate]]:
-    names = {name.casefold(): name for name in skills}
-    kept: list[tuple[str, question_schemas.InterviewQuestionCreate]] = []
-    bodies: set[str] = set()
-    for item in suggested:
-        skill = names.get(clean(item.skill).casefold())
-        if skill is None:
-            continue
-        values = item.model_dump(exclude={"skill"})
-        if item.asked_by not in roles:
-            # Someone who is not in this interview cannot ask it
-            values["asked_by"] = utils.choose_expert(roles)
-        if not item.follow_up.strip():
-            values["follow_up"] = question_constants.DEFAULT_FOLLOW_UP
-        try:
-            # The caller adds the real skill, so any valid ID is used for the check
-            content = question_schemas.InterviewQuestionCreate.model_validate(
-                {**values, "skill_id": generate_id()}
-            )
-        except ValidationError:
-            continue
-        if content.body.casefold() in bodies:
-            continue
-        bodies.add(content.body.casefold())
-        kept.append((skill, content))
-    return kept[:MAX_SUGGESTED_QUESTIONS]
 
 
 async def _write_discussion(found: RoundToWrite) -> dict[str, Any]:
@@ -1198,22 +1090,14 @@ async def rewrite_question(job: BackgroundJob) -> None:
         if skill is None:
             raise JobFailedError(JobErrorCode.SETUP_CHANGED)
 
-    old: dict[str, object] = {"skill": skill.name, "body": question.body}
-    if isinstance(question, TestQuestion):
-        old["type"] = question.type
-    else:
-        old["asked_by"] = question.asked_by
+    old = {"skill": skill.name, "body": question.body, "type": question.type}
     content = {
         **_describe_round(found),
         "old_question": old,
         "other_questions": [other.body for other in others],
     }
     taken = {row.body.casefold() for row in [question, *others]}
-    values = (
-        await _rewrite_test(found, question, skill, content, taken)
-        if isinstance(question, TestQuestion)
-        else await _rewrite_interview(found, question, skill, content, taken)
-    )
+    values = await _rewrite_test(found, question, skill, content, taken)
 
     async with async_session_factory() as session:
         question, found, _ = await _load_question(session, job, for_update=True)
@@ -1222,8 +1106,7 @@ async def rewrite_question(job: BackgroundJob) -> None:
         for name, value in values.items():
             setattr(question, name, value)
         question.source = QuestionSource.AI
-        if isinstance(question, TestQuestion):
-            question.approved_at = question.approved_by = None
+        question.approved_at = question.approved_by = None
         question.mark_updated(None)
         found.step.approved_at = found.step.approved_by = None
         found.step.mark_updated(None)
@@ -1240,17 +1123,15 @@ async def rewrite_question(job: BackgroundJob) -> None:
 async def _load_question(
     session: AsyncSession, job: BackgroundJob, *, for_update: bool
 ) -> tuple[
-    TestQuestion | InterviewQuestion,
+    TestQuestion,
     RoundToWrite,
-    list[TestQuestion | InterviewQuestion],
+    list[TestQuestion],
 ]:
-    model: type[TestQuestion | InterviewQuestion] = (
-        TestQuestion
-        if job.subject_type == TestQuestion.__tablename__
-        else InterviewQuestion
+    # A job for an interview question is from before AI wrote those in the interview
+    query = select(TestQuestion).where(
+        TestQuestion.id == job.subject_id, TestQuestion.deleted_at.is_(None)
     )
-    query = select(model).where(model.id == job.subject_id, model.deleted_at.is_(None))
-    question: TestQuestion | InterviewQuestion | None = await session.scalar(query)
+    question = await session.scalar(query)
     if question is None or question.step_id is None:
         raise JobFailedError(JobErrorCode.NOT_FOUND)
     # Also checks that the question belongs to the organisation of the job
@@ -1261,14 +1142,9 @@ async def _load_question(
         if question is None:
             raise JobFailedError(JobErrorCode.NOT_FOUND)
     link_id = found.linked.link.id
-    rows: list[TestQuestion | InterviewQuestion] = [
-        *await question_service.list_test_questions(
-            session, link_id, step_id=found.step.id
-        ),
-        *await question_service.list_interview_questions(
-            session, link_id, step_id=found.step.id
-        ),
-    ]
+    rows = await question_service.list_test_questions(
+        session, link_id, step_id=found.step.id
+    )
     return question, found, [row for row in rows if row.id != question.id]
 
 
@@ -1307,49 +1183,6 @@ async def _rewrite_test(
     if checked is None:
         raise JobFailedError(AIErrorCode.ANSWER_NOT_VALID, can_retry=not _is_demo())
     return question_utils.content_values(checked)
-
-
-async def _rewrite_interview(
-    found: RoundToWrite,
-    question: InterviewQuestion,
-    skill: CampaignSkill,
-    content: dict[str, object],
-    taken: set[str],
-) -> dict[str, Any]:
-    def read(
-        answer: question_schemas.SuggestedInterviewQuestion,
-    ) -> question_schemas.InterviewQuestionCreate | None:
-        kept = _check_interview_questions(
-            [
-                answer.model_copy(
-                    update={"skill": skill.name, "asked_by": question.asked_by}
-                )
-            ],
-            [skill.name],
-            [InterviewerRole(question.asked_by)],
-        )
-        if not kept or kept[0][1].body.casefold() in taken:
-            return None
-        return kept[0][1]
-
-    if _is_demo():
-        answer = utils.prepare_interview_question(skill.name)
-    else:
-        answer = await ai_service.generate_checked(
-            question_schemas.SuggestedInterviewQuestion,
-            find_problems=lambda answer: (
-                [] if read(answer) else ["Give one complete, new question."]
-            ),
-            instructions=REWRITE_INSTRUCTIONS,
-            content=content,
-            feature=FEATURE,
-            prompt_version=PROMPT_VERSION,
-            organisation_id=found.campaign.organisation_id,
-        )
-    checked = read(answer)
-    if checked is None:
-        raise JobFailedError(AIErrorCode.ANSWER_NOT_VALID, can_retry=not _is_demo())
-    return checked.model_dump(exclude={"skill_id", "step_id"})
 
 
 # A round in HR's own words

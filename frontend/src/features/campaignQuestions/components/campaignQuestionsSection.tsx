@@ -11,8 +11,7 @@ import { usePermissions } from '@/lib/rbac/usePermissions';
 
 import { useQuestions } from '../api/hooks/useQuestions';
 import { useQuestionSetup } from '../api/hooks/useQuestionSetup';
-import type { InterviewQuestion, QuestionRound, TestQuestion } from '../types';
-import { InterviewQuestionsPanel } from './interviewQuestionsPanel';
+import type { QuestionRound, TestQuestion } from '../types';
 import { TestQuestionsPanel } from './testQuestionsPanel';
 
 type CampaignQuestionsSectionProps = {
@@ -24,9 +23,7 @@ type CampaignQuestionsSectionProps = {
   canEdit: boolean;
 };
 
-const TITLES: Record<string, string> = { test: 'Test questions', interview: 'Interview questions' };
-
-/** The questions of an opening, or read only the copy that a campaign has of them. */
+/** The test questions of an opening, or read only the copy that a campaign has of them. */
 export function CampaignQuestionsSection(props: CampaignQuestionsSectionProps) {
   const { can } = usePermissions();
   // The list holds the correct answers, so the API gives it only to people who may change the campaign.
@@ -52,7 +49,7 @@ function Questions({ campaignId, jobId, stepId, isLocked, canEdit }: CampaignQue
       loadingLabel="Loading questions…"
       skeleton={<CampaignQuestionsSkeleton />}
     >
-      {({ test_questions, interview_questions, locked, skills, rounds, isFinalised, isPrepared }) => {
+      {({ test_questions, locked, skills, rounds, isFinalised, isPrepared }) => {
         const isReadOnly = isLocked || locked;
         const canChange = canEdit && !isReadOnly && !isFinalised;
         const shared = { campaignId, skills, isPrepared, canChange };
@@ -60,9 +57,7 @@ function Questions({ campaignId, jobId, stepId, isLocked, canEdit }: CampaignQue
         const known = new Set(rounds.map(({ id }) => id));
         const isLeftOver = ({ step_id }: { step_id: string | null }) => !stepId && (!step_id || !known.has(step_id));
         const leftOverTest = test_questions.filter(isLeftOver);
-        const leftOverInterview = interview_questions.filter(isLeftOver);
-        const titleOf = ({ kind, name }: QuestionRound) =>
-          shown.filter((round) => round.kind === kind).length > 1 && name ? name : TITLES[kind];
+        const titleOf = ({ name }: QuestionRound) => (shown.length > 1 && name ? name : 'Test questions');
 
         const testPanel = (questions: TestQuestion[], round?: QuestionRound) => (
           <TestQuestionsPanel
@@ -75,17 +70,6 @@ function Questions({ campaignId, jobId, stepId, isLocked, canEdit }: CampaignQue
             total={test_questions.length}
           />
         );
-        const interviewPanel = (questions: InterviewQuestion[], round?: QuestionRound) => (
-          <InterviewQuestionsPanel
-            {...shared}
-            key={round?.id ?? 'left-over-interview'}
-            round={round}
-            title={round ? titleOf(round) : 'Interview questions without a round'}
-            questions={questions}
-            total={interview_questions.length}
-          />
-        );
-
         return (
           <div className="flex flex-col gap-6">
             {isReadOnly && canEdit && (
@@ -95,23 +79,17 @@ function Questions({ campaignId, jobId, stepId, isLocked, canEdit }: CampaignQue
               </Note>
             )}
             {shown.map((round) =>
-              round.kind === 'test'
-                ? testPanel(
-                    test_questions.filter(({ step_id }) => step_id === round.id),
-                    round,
-                  )
-                : interviewPanel(
-                    interview_questions.filter(({ step_id }) => step_id === round.id),
-                    round,
-                  ),
+              testPanel(
+                test_questions.filter(({ step_id }) => step_id === round.id),
+                round,
+              ),
             )}
             {leftOverTest.length > 0 && testPanel(leftOverTest)}
-            {leftOverInterview.length > 0 && interviewPanel(leftOverInterview)}
-            {!shown.length && !leftOverTest.length && !leftOverInterview.length && (
+            {!shown.length && !leftOverTest.length && (
               <EmptyState
                 icon={<ListChecksIcon />}
                 title="No round with questions"
-                description="Only online tests and AI interviews have questions. Add one of these rounds first."
+                description="Only online tests have prepared questions. Add one first."
               />
             )}
           </div>

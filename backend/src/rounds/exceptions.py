@@ -24,6 +24,11 @@ class RoundHasQuestionsError(AppError):
     message = RoundMessage.HAS_QUESTIONS
 
 
+class WrittenInInterviewError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = RoundMessage.WRITTEN_IN_INTERVIEW
+
+
 class RoundNotReadyError(AppError):
     """`data.problems` lists what the round still needs."""
 

@@ -1,12 +1,7 @@
 import * as z from 'zod';
 
-import { INTERVIEWER_ROLES } from '@/lib/interviewerRole';
-
 import {
-  DEFAULT_FOLLOW_UP,
-  MAX_ANSWER_SECONDS,
   MAX_BODY,
-  MAX_FOLLOW_UP,
   MAX_HIDDEN_TESTS,
   MAX_MARKS,
   MAX_OPTIONS,
@@ -15,19 +10,9 @@ import {
   MAX_SHORT_TEXT,
   MAX_STARTER,
   MAX_TEST_TEXT,
-  MIN_ANSWER_SECONDS,
   MIN_OPTIONS,
 } from './limits';
-import {
-  CODE_LANGUAGES,
-  DIFFICULTIES,
-  QUESTION_TYPES,
-  type CodeContent,
-  type InterviewQuestion,
-  type InterviewQuestionBody,
-  type TestQuestion,
-  type TestQuestionBody,
-} from './types';
+import { CODE_LANGUAGES, QUESTION_TYPES, type CodeContent, type TestQuestion, type TestQuestionBody } from './types';
 
 const atMost = (max: number) => `Use ${max.toLocaleString('en')} characters or fewer.`;
 
@@ -169,47 +154,6 @@ export function toTestQuestionBody(values: TestQuestionInput): TestQuestionBody 
     ...(type === 'code' && { code: toCodeContent(code) }),
   };
 }
-
-export const interviewQuestionSchema = z.object({
-  asked_by: z.enum(INTERVIEWER_ROLES, 'Choose who asks it.'),
-  skill_id: skillField,
-  body: bodyField,
-  follow_up: z.string().trim().min(1, 'Write a follow-up question.').max(MAX_FOLLOW_UP, atMost(MAX_FOLLOW_UP)),
-  expected_points: pointsField,
-  difficulty: z.enum(DIFFICULTIES, 'Choose how hard it is.'),
-  /** Empty: the standard time. */
-  answer_seconds: z
-    .string()
-    .trim()
-    .refine(
-      (value) =>
-        !value || (/^\d+$/.test(value) && Number(value) >= MIN_ANSWER_SECONDS && Number(value) <= MAX_ANSWER_SECONDS),
-      { message: `Enter ${MIN_ANSWER_SECONDS} to ${MAX_ANSWER_SECONDS} seconds, or leave it empty.` },
-    ),
-});
-
-export type InterviewQuestionInput = z.infer<typeof interviewQuestionSchema>;
-export const interviewQuestionFields = interviewQuestionSchema.keyof().options;
-
-export const toInterviewQuestionInput = (question: InterviewQuestion | null): InterviewQuestionInput => ({
-  asked_by: question?.asked_by ?? 'hr',
-  skill_id: question?.skill_id ?? '',
-  body: question?.body ?? '',
-  follow_up: question?.follow_up ?? DEFAULT_FOLLOW_UP,
-  expected_points: toRows(question?.expected_points),
-  difficulty: question?.difficulty ?? 'medium',
-  answer_seconds: String(question?.answer_seconds ?? ''),
-});
-
-export const toInterviewQuestionBody = ({
-  expected_points,
-  answer_seconds,
-  ...rest
-}: InterviewQuestionInput): InterviewQuestionBody => ({
-  ...rest,
-  expected_points: fromRows(expected_points),
-  answer_seconds: answer_seconds ? Number(answer_seconds) : null,
-});
 
 /** The fields of `next` that differ from `saved`. */
 export const getChanges = <T extends object>(next: T, saved: T): Partial<T> =>

@@ -32,7 +32,7 @@ const ROLE_OPTIONS = INTERVIEWER_ROLES.map((value) => ({ value, label: interview
 
 type InterviewersPanelProps = { campaignId: string; stepId: string; setup: InterviewSetup; canEdit: boolean };
 
-/** Who asks what in the AI interview. AI writes the questions for these interviewers. */
+/** Who asks what in the AI interview. AI writes their questions during the interview. */
 export function InterviewersPanel({ canEdit, setup, ...props }: InterviewersPanelProps) {
   const [isOpen, setIsOpen] = useState(false);
   return (
@@ -62,7 +62,7 @@ export function InterviewersPanel({ canEdit, setup, ...props }: InterviewersPane
         onOpenChange={setIsOpen}
         size="lg"
         title="Who asks the questions"
-        description="They speak in this order. Choose them before AI writes the questions."
+        description="They speak in this order. AI writes the questions of each one during the interview."
       >
         <InterviewersForm {...props} setup={setup} onSaved={() => setIsOpen(false)} />
       </Modal>
@@ -148,7 +148,7 @@ function InterviewersForm({ campaignId, stepId, setup, onSaved }: InterviewersFo
                   />
                 )}
               />
-              <p className="text-muted-foreground">The other questions are the same for everyone.</p>
+              <p className="text-muted-foreground">The other questions are about the job.</p>
             </div>
             <FormError />
           </div>

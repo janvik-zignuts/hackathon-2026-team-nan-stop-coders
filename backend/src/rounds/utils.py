@@ -34,8 +34,6 @@ from src.questions.constants import (
     QuestionType,
 )
 from src.questions.schemas import (
-    SuggestedInterview,
-    SuggestedInterviewQuestion,
     SuggestedTest,
     SuggestedTestQuestion,
 )
@@ -44,7 +42,6 @@ from src.rounds.constants import (
     KIND_NAMES,
     KIND_OF_PROOF,
     MAX_CODE_PROBLEMS,
-    MAX_MUST_ASK,
     MAX_RESUME_QUESTIONS,
     MAX_SUGGESTED_ROUNDS,
     MINUTES_PER_PROBLEM,
@@ -102,10 +99,11 @@ def to_hundred(weights: Sequence[int]) -> list[int]:
     return shares
 
 
-def find_plan_problems(
-    steps: Sequence[CampaignStep], skills: Sequence[CampaignSkill]
-) -> list[str]:
-    """What the rounds of a job still need before a person can approve them."""
+def find_plan_problems(steps: Sequence[CampaignStep]) -> list[str]:
+    """What the rounds of a job still need before a person can approve them.
+
+    Skills are optional. A round without a choice uses every skill of the job.
+    """
     if not steps:
         return ["Add at least one round"]
     problems: list[str] = []
@@ -121,18 +119,6 @@ def find_plan_problems(
         for step in steps
         if step.kind == StepKind.GROUP_DISCUSSION
         and not MIN_DISCUSSION <= step.minutes <= MAX_DISCUSSION
-    ]
-    known = {skill.id for skill in skills}
-    covered: set[str] = set()
-    for step in steps:
-        chosen = known & set(step.skill_ids)
-        covered |= chosen
-        if not chosen:
-            problems.append(f"Choose a skill for {quote_name(step)}")
-    problems += [
-        f"Add the must-have skill “{skill.name}” to a round"
-        for skill in skills
-        if skill.need == SkillNeed.REQUIRED and skill.id not in covered
     ]
     return problems
 
@@ -356,20 +342,12 @@ def choose_expert(roles: Sequence[InterviewerRole]) -> InterviewerRole:
     return roles[0]
 
 
-def count_resume_questions(setup: InterviewSetup, must_ask: int) -> int:
-    """How many questions about the resume make the chosen mix."""
-    if not setup.resume_percent or not must_ask:
+def count_resume_questions(setup: InterviewSetup, minutes: int) -> int:
+    """How many questions about the resume a written interview gets."""
+    if not setup.resume_percent:
         return 0
-    wanted = round(must_ask * setup.resume_percent / (100 - setup.resume_percent))
+    wanted = round(minutes / MINUTES_PER_QUESTION * setup.resume_percent / 100)
     return clamp(wanted, 1, MAX_RESUME_QUESTIONS)
-
-
-def count_must_ask(setup: InterviewSetup, minutes: int, skills: int) -> int:
-    """How many must-ask questions AI should write, so that the mix fits the time."""
-    total = max(1, minutes // MINUTES_PER_QUESTION)
-    wanted = round(total * (100 - setup.resume_percent) / 100)
-    lowest = min(max(skills, len(setup.interviewers)), MAX_MUST_ASK)
-    return clamp(wanted, lowest, MAX_MUST_ASK)
 
 
 def find_section_problem(
@@ -386,52 +364,17 @@ def find_section_problem(
     return None
 
 
-def find_interviewer_problems(step: CampaignStep, asked_by: Sequence[str]) -> list[str]:
-    """Questions of an interviewer who is no longer in the interview."""
-    if step.kind != StepKind.INTERVIEW:
-        return []
-    roles = {lead.role for lead in read_interview_setup(step).interviewers}
-    left = sum(role not in roles for role in asked_by)
-    if not left:
-        return []
-    noun = "question" if left == 1 else "questions"
-    return [f"Choose another interviewer for {left} {noun}"]
-
-
-def find_interview_warnings(step: CampaignStep, asked_by: Sequence[str]) -> list[str]:
+def find_interview_warnings(step: CampaignStep) -> list[str]:
     """What a person should know, although the round can be approved like this."""
     setup = read_interview_setup(step)
-    warnings: list[str] = []
-    needed = len(asked_by) * MINUTES_PER_QUESTION
     minutes = step.minutes
-    resume = count_resume_questions(setup, len(asked_by))
-    if needed > minutes:
-        warnings.append(
-            f"{len(asked_by)} must-ask questions need about {needed} minutes, and this "
-            f"interview has {minutes}. Add time or remove some questions"
-        )
-    elif needed + resume * MINUTES_PER_QUESTION > minutes:
-        warnings.append(
-            "Some resume questions may be left out, because the time may not be enough"
-        )
-    warnings += [
-        f"“{lead.section}” has no must-ask question yet"
-        for lead in setup.interviewers
-        if asked_by and lead.role not in asked_by
-    ]
+    warnings: list[str] = []
     chosen = sum(lead.minutes or 0 for lead in setup.interviewers)
     if chosen > minutes:
         warnings.append(
             f"The sections take {chosen} minutes, and this interview has {minutes}. "
             "Every section will be a little shorter"
         )
-    for lead in setup.interviewers:
-        section_needs = asked_by.count(lead.role) * MINUTES_PER_QUESTION
-        if lead.minutes is not None and section_needs > lead.minutes:
-            warnings.append(
-                f"“{lead.section}” needs about {section_needs} minutes for its must-ask "
-                f"questions, and has {lead.minutes}"
-            )
     voices = [lead.voice for lead in setup.interviewers if lead.voice]
     if len(set(voices)) < len(voices):
         warnings.append("Two interviewers have the same voice")
@@ -516,28 +459,6 @@ def prepare_test_question(skill: str, kind: QuestionType) -> SuggestedTestQuesti
             [] if is_choice else ["Names a real task", "Gives clear steps in order"]
         ),
         code=None,
-    )
-
-
-def prepare_interview(
-    template: CampaignTemplate, skills: Sequence[str]
-) -> SuggestedInterview:
-    _, prepared = question_utils.PREPARED_SUGGESTIONS[template]
-    questions = [row for row in prepared.interview_questions if row.skill in skills]
-    ready = {row.skill for row in questions}
-    questions += [
-        prepare_interview_question(skill) for skill in skills if skill not in ready
-    ]
-    return SuggestedInterview(questions=questions)
-
-
-def prepare_interview_question(skill: str) -> SuggestedInterviewQuestion:
-    return SuggestedInterviewQuestion(
-        asked_by=InterviewerRole.DOMAIN,
-        skill=skill,
-        body=f"Tell me about a time when {skill} was important in your work.",
-        follow_up="What would you do differently now?",
-        expected_points=["Describes a real situation", "Explains their own part"],
     )
 
 

@@ -25,6 +25,7 @@ from voice_agent.contract import (
     PlanAgent,
     TurnReply,
     Verdict,
+    WrittenQuestion,
 )
 from voice_agent.guardrails import find_blocked, pre_check
 from voice_agent.language import is_surely_not_english
@@ -50,6 +51,15 @@ RESPONSE_FORMAT: ResponseFormatJSONSchema = {
         "name": "turn_reply",
         "strict": True,
         "schema": TurnReply.model_json_schema(),
+    },
+}
+
+QUESTION_FORMAT: ResponseFormatJSONSchema = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "written_question",
+        "strict": True,
+        "schema": WrittenQuestion.model_json_schema(),
     },
 }
 
@@ -348,6 +358,32 @@ class TurnCaller:
             logger.warning("Probe was empty or blocked")
             return None
         return text
+
+    async def write_question(self, brief: str) -> WrittenQuestion | None:
+        """The next main question, or None when it could not be written safely."""
+        try:
+            async with asyncio.timeout(self._probe_timeout_s):
+                completion = await self._client.chat.completions.create(
+                    model=self._model,
+                    messages=[
+                        {"role": "system", "content": prompts.QUESTION},
+                        {"role": "user", "content": brief},
+                    ],
+                    response_format=QUESTION_FORMAT,
+                    reasoning_effort="none",
+                    max_completion_tokens=150,
+                    prompt_cache_key="verviq-question",
+                )
+            written = WrittenQuestion.model_validate_json(
+                completion.choices[0].message.content or ""
+            )
+        except Exception as exc:
+            logger.warning("Question call failed", extra={"error": type(exc).__name__})
+            return None
+        if not written.question.strip() or find_blocked(written.question):
+            logger.warning("Question was empty or blocked")
+            return None
+        return written
 
     async def aclose(self) -> None:
         tasks = list(self._tasks)

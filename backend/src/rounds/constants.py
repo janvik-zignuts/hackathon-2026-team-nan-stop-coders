@@ -41,8 +41,6 @@ REQUEST_MAX_LENGTH = 300
 # One interview question with its answer and a follow-up
 MINUTES_PER_QUESTION = 2
 MAX_RESUME_QUESTIONS = 10
-# How many AI writes. A person can add more
-MAX_MUST_ASK = 12
 
 
 class SubmitAs(StrEnum):
@@ -102,6 +100,9 @@ class RoundMessage:
     NOT_AN_INTERVIEW = "Only an AI interview has interviewers."
     SKILLS_FIRST = "Approve the skills first."
     PLAN_FIRST = "Approve the rounds first."
+    WRITTEN_IN_INTERVIEW = (
+        "AI writes the questions of an interview while it runs. Nothing is prepared."
+    )
     HAS_QUESTIONS = "This round has questions. Change those instead."
     NOT_A_PROJECT = "Only a project has hidden tests to check."
     CHECK_NEEDS = "Add and save the hidden tests and a solution first."

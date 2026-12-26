@@ -59,6 +59,7 @@ from src.rounds.exceptions import (
     RoundHasQuestionsError,
     RoundNotReadyError,
     SkillsNotApprovedError,
+    WrittenInInterviewError,
 )
 from src.rounds.schemas import (
     Attachment,
@@ -226,9 +227,7 @@ async def _read_job_rounds(
                 ],
                 has_edits=step.content_edited_at is not None,
                 problems=problems[step.id],
-                warnings=_find_warnings(
-                    step, [row.asked_by for row in interviews if row.step_id == step.id]
-                ),
+                warnings=_find_warnings(step),
                 can_run=step.kind in RUNNABLE_KINDS,
                 writing_job=_read_job(writing_jobs.get(step.id)),
                 checking_job=_read_job(checking_jobs.get(step.id)),
@@ -241,7 +240,7 @@ async def _read_job_rounds(
         rounds_approved=await campaign_service.is_approved(
             session, link, ApprovalPart.STEPS
         ),
-        plan_problems=utils.find_plan_problems(steps, skills),
+        plan_problems=utils.find_plan_problems(steps),
         plan_has_edits=_has_edits(steps),
         plan_job=_read_job(plan_jobs.get(link.id)),
         missing=(
@@ -256,9 +255,9 @@ async def _read_job_rounds(
     )
 
 
-def _find_warnings(step: CampaignStep, asked_by: list[str]) -> list[str]:
+def _find_warnings(step: CampaignStep) -> list[str]:
     if step.kind == StepKind.INTERVIEW:
-        return utils.find_interview_warnings(step, asked_by)
+        return utils.find_interview_warnings(step)
     if step.kind == StepKind.GROUP_DISCUSSION:
         return utils.find_discussion_warnings(step)
     return utils.find_work_task_warnings(step)
@@ -294,22 +293,21 @@ async def request_plan(
 async def request_all_content(
     session: AsyncSession, context: AuthContext, campaign_id: str, job_id: str | None
 ) -> list[BackgroundJob]:
-    """Queue the content of every round that has none yet."""
+    """Queue the content of every round that has none yet. An interview needs none."""
     campaign, linked = await campaign_service.prepare_setup_change(
         session, context, campaign_id, job_id=job_id, updated_at=None
     )
     link = linked.link
     await _check_can_suggest(session, campaign, link)
     await _check_plan_approved(session, link)
-    questions: list[TestQuestion | InterviewQuestion] = [
-        *await question_service.list_test_questions(session, link.id),
-        *await question_service.list_interview_questions(session, link.id),
-    ]
+    questions = await question_service.list_test_questions(session, link.id)
     written = {question.step_id for question in questions}
     empty = [
         step
         for step in await campaign_service.list_job_steps(session, link.id)
-        if not step.content and step.id not in written
+        if step.kind != StepKind.INTERVIEW
+        and not step.content
+        and step.id not in written
     ]
     if not empty:
         raise NothingToWriteError
@@ -331,6 +329,8 @@ async def request_content(
     Without `number_of_problems`, AI chooses how many coding problems fit.
     """
     campaign, linked, step = await _lock_round(session, context, step_id)
+    if step.kind == StepKind.INTERVIEW:
+        raise WrittenInInterviewError
     if number_of_problems is not None:
         problem = None
         if step.kind != StepKind.WORK_TASK:
@@ -378,14 +378,11 @@ async def request_question(
     """Queue a new version of one question of a round."""
     campaign, linked, step = await _lock_round(session, context, step_id)
     await _check_can_suggest(session, campaign, linked.link)
-    questions: list[TestQuestion | InterviewQuestion] = [
-        *await question_service.list_test_questions(
-            session, linked.link.id, step_id=step.id
-        ),
-        *await question_service.list_interview_questions(
-            session, linked.link.id, step_id=step.id
-        ),
-    ]
+    if step.kind == StepKind.INTERVIEW:
+        raise WrittenInInterviewError
+    questions = await question_service.list_test_questions(
+        session, linked.link.id, step_id=step.id
+    )
     question = next((row for row in questions if row.id == question_id), None)
     if question is None:
         raise NotFoundError
@@ -548,16 +545,7 @@ async def save_interview_setup(
         is_live = await campaign_service.must_stay_complete(
             session, campaign, linked.link
         )
-        if is_live:
-            asked_by = [
-                question.asked_by
-                for question in await question_service.list_interview_questions(
-                    session, linked.link.id, step_id=step.id
-                )
-            ]
-            if problems := utils.find_interviewer_problems(step, asked_by):
-                raise RoundNotReadyError(f"{problems[0]}.", data={"problems": problems})
-        else:
+        if not is_live:
             step.approved_at = step.approved_by = None
         # A new plan would replace this choice, so AI asks first
         step.edited_at = datetime.now(UTC)

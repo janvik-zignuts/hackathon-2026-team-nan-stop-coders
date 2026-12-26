@@ -41,6 +41,7 @@ from voice_agent.contract import (
     Speaker,
     TranscriptPhase,
     TurnRecord,
+    WrittenQuestion,
 )
 from voice_agent.errors import describe_error
 from voice_agent.guardrails import (
@@ -68,6 +69,7 @@ from voice_agent.orchestrator import (
     Say,
     Speak,
     SpeakKind,
+    WriteQuestion,
 )
 from voice_agent.recorder import Recorder
 from voice_agent.screen import ScreenReader
@@ -303,6 +305,8 @@ class InterviewRunner:
         self._lead = ""
         self._is_executing = False
         self._probes: dict[str, asyncio.Task[str | None]] = {}
+        # AI-led: the main questions, by their brief
+        self._written: dict[str, asyncio.Task[WrittenQuestion | None]] = {}
         self._background: set[asyncio.Task[Any]] = set()
         if saved is not None:
             self._seq = saved["seq"]
@@ -678,7 +682,11 @@ class InterviewRunner:
             self.on_error(exc, "agent", "interview", is_recovered=False)
             await self.stop(EndReason.ERROR)
         finally:
-            for task in [*self._background, *self._probes.values()]:
+            for task in [
+                *self._background,
+                *self._probes.values(),
+                *self._written.values(),
+            ]:
                 task.cancel()
 
     async def _talk(self, commands: Sequence[Command]) -> None:
@@ -1050,7 +1058,7 @@ class InterviewRunner:
             reply=self._model_reply(reply),
             question=question.text if question else None,
             skill=question.skill if question else None,
-            next_question=self._flow.next_planned_question(reply),
+            next_question=self._next_question(reply),
             follow_ups_used=self._flow.follow_ups_used,
             allows_follow_up=self._flow.allows_follow_up,
             allows_hint=self._flow.allows_hint,
@@ -1066,6 +1074,17 @@ class InterviewRunner:
             follow_up_agent_ids=self._flow.follow_up_agent_ids,
         )
 
+    def _next_question(self, reply: str) -> str | None:
+        """What comes after a finished answer, when it is known already."""
+        brief = self._flow.next_brief
+        if brief is None:
+            return self._flow.next_planned_question(reply)
+        task = self._written.get(brief)
+        if task is None or not task.done() or task.cancelled():
+            return None
+        written = task.result()
+        return written.question if written else None
+
     def _recent_turns(self) -> list[Turn]:
         """Up to what the agent said last. After that comes the reply itself."""
         end = len(self._history)
@@ -1077,6 +1096,10 @@ class InterviewRunner:
 
     async def _execute(self, commands: Sequence[Command]) -> None:
         is_nested, self._is_executing = self._is_executing, True
+        for command in commands:
+            if isinstance(command, WriteQuestion):
+                # While the lines before it are spoken, such as the greeting
+                self._start_writing(command.brief)
         try:
             await self._execute_all(commands)
         finally:
@@ -1161,6 +1184,14 @@ class InterviewRunner:
                 probe = await self._unless_ending(self._probe(topic))
                 if not self._is_cut_short:
                     await self._execute(self._flow.on_probe_ready(probe))
+            case WriteQuestion(brief):
+                written = await self._unless_ending(self._written_question(brief))
+                if not self._is_cut_short:
+                    commands = self._flow.on_question_written(
+                        written.question if written else None,
+                        written.skill if written else "",
+                    )
+                    await self._execute(commands)
             case SaveAnswer(question_id, text, status):
                 self._recorder.add(
                     AnswerRecord(
@@ -1307,10 +1338,23 @@ class InterviewRunner:
         return spoken
 
     def _prepare_probe(self) -> None:
-        """Write the probe while the round is still going on, so nobody waits for it."""
+        """Write what comes next during the answer, so that nobody waits for it."""
+        brief = self._flow.next_brief
+        if brief is not None:
+            self._start_writing(brief)
         topic = self._flow.next_probe_topic
         if topic is not None and topic not in self._probes:
             self._probes[topic] = asyncio.create_task(self._caller.write_probe(topic))
+
+    def _start_writing(self, brief: str) -> asyncio.Task[WrittenQuestion | None]:
+        task = self._written.get(brief)
+        if task is None:
+            task = asyncio.create_task(self._caller.write_question(brief))
+            self._written[brief] = task
+        return task
+
+    async def _written_question(self, brief: str) -> WrittenQuestion | None:
+        return await asyncio.shield(self._start_writing(brief))
 
     async def _probe(self, topic: str) -> str | None:
         task = self._probes.get(topic)
@@ -1514,7 +1558,7 @@ class InterviewRunner:
         )
 
 
-_SPEAKING = (Say, Lead, Ask, Speak, HandOff, MakeProbe)
+_SPEAKING = (Say, Lead, Ask, Speak, HandOff, MakeProbe, WriteQuestion)
 
 
 def _describe(question: Question) -> dict[str, Any]:

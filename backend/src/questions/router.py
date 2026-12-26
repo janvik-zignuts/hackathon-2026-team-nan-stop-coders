@@ -302,10 +302,10 @@ async def update_interview_question(
     operation_id="remove_interview_question",
     summary="Remove an interview question",
     description=(
-        "Requires `campaigns.update`. The last question of a published interview cannot "
-        "be removed."
+        "Requires `campaigns.update`. An interview can be left without saved questions: "
+        "in a voice interview AI writes its own."
     ),
-    responses=error_responses(REMOVE_ERRORS),
+    responses=error_responses(SETUP_ERRORS),
 )
 async def remove_interview_question(
     question_id: IdStr, context: CanUpdate, session: DbSession

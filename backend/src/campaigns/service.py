@@ -398,8 +398,7 @@ async def apply_skill_changes(
 ) -> None:
     """Only the rounds that use a changed skill need approval again.
 
-    The plan itself needs it only when it no longer fits the skills, for example when a
-    must-have skill is in no round.
+    The plan itself needs it only when it is no longer complete.
     """
     is_live = await must_stay_complete(session, campaign, link)
     steps = await list_job_steps(session, link.id)
@@ -412,7 +411,7 @@ async def apply_skill_changes(
             step.approved_at = step.approved_by = None
         step.mark_updated(actor_id)
     await session.flush()
-    if round_utils.find_plan_problems(steps, await list_job_skills(session, link.id)):
+    if round_utils.find_plan_problems(steps):
         await remove_approval(
             session, campaign.id, link.id, ApprovalPart.STEPS, actor_id
         )
@@ -1417,8 +1416,7 @@ async def approve_part(
         _check_shares(part, weights, CampaignMessage.SKILLS_MISSING)
     elif link_id is not None:
         problems = round_utils.find_plan_problems(
-            await list_job_steps(session, link_id),
-            await list_job_skills(session, link_id),
+            await list_job_steps(session, link_id)
         )
         if problems:
             raise SetupFieldError(part, f"{problems[0]}.")
@@ -1778,7 +1776,7 @@ async def find_missing_setup(
             _missing_for(linked, SetupStep.SUGGESTIONS, "Approve the skills")
         )
 
-    plan_problems = round_utils.find_plan_problems(steps, skills)
+    plan_problems = round_utils.find_plan_problems(steps)
     if not plan_problems and ApprovalPart.STEPS not in approved:
         plan_problems = ["Approve the rounds"]
     missing += [
@@ -1804,39 +1802,33 @@ async def find_round_problems(
     steps: Sequence[CampaignStep],
     skills: Sequence[CampaignSkill],
 ) -> dict[str, list[str]]:
-    """What the content of each round still needs, by the ID of the round."""
+    """What the content of each round still needs, by the ID of the round.
+
+    An interview needs nothing: AI writes its questions during the call.
+    """
     scored: dict[str, set[str]] = {step.id: set() for step in steps}
-    for question in (TestQuestion, InterviewQuestion):
-        rows = await session.execute(
-            select(question.step_id, question.skill_id)
-            .where(
-                question.campaign_job_id == campaign_job_id,
-                question.step_id.in_(scored),
-                question.deleted_at.is_(None),
-            )
-            .distinct()
+    for step_id, skill_id in await session.execute(
+        select(TestQuestion.step_id, TestQuestion.skill_id)
+        .where(
+            TestQuestion.campaign_job_id == campaign_job_id,
+            TestQuestion.step_id.in_(scored),
+            TestQuestion.deleted_at.is_(None),
         )
-        for step_id, skill_id in rows:
-            scored[step_id].add(skill_id)
-    asked_by: dict[str | None, list[str]] = {}
-    for step_id, role in await session.execute(
-        select(InterviewQuestion.step_id, InterviewQuestion.asked_by).where(
-            InterviewQuestion.campaign_job_id == campaign_job_id,
-            InterviewQuestion.step_id.in_(scored),
-            InterviewQuestion.deleted_at.is_(None),
-        )
+        .distinct()
     ):
-        asked_by.setdefault(step_id, []).append(role)
+        scored[step_id].add(skill_id)
     problems: dict[str, list[str]] = {}
     for step in steps:
-        if step.kind not in QUESTION_KINDS:
+        if step.kind == StepKind.INTERVIEW:
+            problems[step.id] = []
+        elif step.kind not in QUESTION_KINDS:
             problems[step.id] = round_utils.find_content_problems(step, skills)
         elif not scored[step.id]:
             problems[step.id] = ["Add at least one question"]
         else:
             problems[step.id] = round_utils.find_uncovered(
                 step, skills, scored[step.id]
-            ) + round_utils.find_interviewer_problems(step, asked_by.get(step.id, []))
+            )
     return problems
 
 
@@ -1888,16 +1880,6 @@ async def _find_missing_content(
             .group_by(TestQuestion.step_id)
         )
     }
-    interviews = set(
-        await session.scalars(
-            select(InterviewQuestion.step_id)
-            .where(
-                InterviewQuestion.step_id.in_(step_ids),
-                InterviewQuestion.deleted_at.is_(None),
-            )
-            .distinct()
-        )
-    )
     for step in steps:
         name = round_utils.quote_name(step)
         if step.kind == StepKind.TEST:
@@ -1910,10 +1892,7 @@ async def _find_missing_content(
                 add(
                     SetupStep.QUESTIONS, f"Approve or discard {drafts} {noun} of {name}"
                 )
-        elif step.kind == StepKind.INTERVIEW:
-            if step.id not in interviews:
-                add(SetupStep.QUESTIONS, f"Add at least one question to {name}")
-        else:
+        elif step.kind != StepKind.INTERVIEW:
             for problem in round_utils.find_content_problems(step, skills):
                 add(SetupStep.QUESTIONS, f"{name}: {problem}")
     return missing

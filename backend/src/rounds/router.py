@@ -130,7 +130,8 @@ async def suggest_job_rounds(
     description=(
         "Requires `campaigns.update`. Approve the rounds first (`POST "
         "/campaigns/{campaign_id}/approvals/steps`). Starts one background job for each round "
-        f"without content. Rounds that have content are not changed. {FOLLOW}"
+        "without content, except interviews, which need none. "
+        f" Rounds that have content are not changed. {FOLLOW}"
     ),
     responses=error_responses(
         {
@@ -236,7 +237,8 @@ async def get_round_request(
     operation_id="suggest_round_content",
     summary="Get new content for one round from AI",
     description=(
-        "Requires `campaigns.update`. Replaces the content of this round only, and removes its "
+        "Requires `campaigns.update`. Not for an `interview`: AI writes its questions while it "
+        "runs, so the answer is 409. Replaces the content of this round only, and removes its "
         "approval. When a person changed the content, the answer is 409 with "
         "`data.needs_confirmation`: ask, then send `replace_edits=true`. "
         "Follow the job with `GET /background-jobs/{job_id}`, then load the rounds again. "
@@ -321,7 +323,7 @@ async def check_round_project(
     operation_id="suggest_round_question",
     summary="Get another question from AI",
     description=(
-        "Requires `campaigns.update`. Replaces one question of a test or interview with a new "
+        "Requires `campaigns.update`. Replaces one question of a test with a new "
         "one about the same skill. It keeps its ID, place and type, and the round must be "
         "approved again."
     ),
@@ -397,7 +399,7 @@ async def save_round_content(
         "and the share of questions about the resume. Do it before AI writes the questions: "
         "it writes them for these interviewers. A change removes the approval of this round. "
         "A group discussion is a round of its own, not a part of an interview. "
-        "When a question belongs to an interviewer who was removed, `problems` says so."
+        "AI writes their questions during the interview, so nothing is prepared."
     ),
     responses=error_responses(
         {
