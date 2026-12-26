@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { formatDay } from '@/lib/formatDate';
 import { useProctoringOptions } from '@/lib/hooks/useProctoringOptions';
 import { notify } from '@/lib/notify';
-import { isCall, type StepKind } from '@/lib/roundKind';
+import { isCall, stepWords, type StepKind } from '@/lib/roundKind';
 
 import { useDecide } from '../api/hooks/useDecide';
 import { useDecisions } from '../api/hooks/useDecisions';
@@ -33,7 +33,7 @@ import type { ApplicationDetail, DecisionOutcome, MessageTemplate } from '../typ
 import { MessageField } from './messageField';
 import { WindowFields } from './windowFields';
 
-export const DECISION_ACTIONS: Record<DecisionOutcome, string> = {
+const DECISION_ACTIONS: Record<DecisionOutcome, string> = {
   move_forward: 'Move forward',
   select: 'Select',
   hold: 'Put on hold',
@@ -41,9 +41,22 @@ export const DECISION_ACTIONS: Record<DecisionOutcome, string> = {
   reject: 'Reject',
 };
 
+/** The button of a decision. Moving forward names the round it opens. */
+export function decisionAction(outcome: DecisionOutcome, { stage, allowed }: ApplicationDetail) {
+  const next = allowed.next_step;
+  if (outcome !== 'move_forward' || !next) return DECISION_ACTIONS[outcome];
+  return `Move to ${next.kind === stage ? 'next ' : ''}${stepWords[next.kind]}`;
+}
+
 export function outcomesFor({ stage, on_hold: onHold, allowed }: ApplicationDetail): DecisionOutcome[] {
   if (!allowed.can_decide || stage === 'selected' || stage === 'rejected') return [];
-  return [...(allowed.next_step ? (['move_forward'] as const) : []), 'select', onHold ? 'end_hold' : 'hold', 'reject'];
+  return [
+    ...(allowed.next_step ? (['move_forward'] as const) : []),
+    // The server refuses to select someone who has not been in a round
+    ...(stage !== 'applied' ? (['select'] as const) : []),
+    onHold ? 'end_hold' : 'hold',
+    'reject',
+  ];
 }
 
 export function DecisionPanel({ application }: { application: ApplicationDetail }) {
@@ -66,7 +79,7 @@ export function DecisionPanel({ application }: { application: ApplicationDetail 
               className="max-sm:w-full"
               onClick={() => setOutcome(item)}
             >
-              {DECISION_ACTIONS[item]}
+              {decisionAction(item, application)}
             </Button>
           ))}
           {!outcomes.length && <p className="text-muted-foreground">There is nothing for you to decide here.</p>}
@@ -181,7 +194,7 @@ export function DecisionForm({ application, outcome, onDone }: FormProps) {
                 variant={outcome === 'reject' ? 'destructive' : 'default'}
                 className="max-sm:w-full"
               >
-                {warning ? 'Decide anyway' : DECISION_ACTIONS[outcome]}
+                {warning ? 'Decide anyway' : decisionAction(outcome, application)}
               </SubmitButton>
               <Button type="button" variant="outline" className="max-sm:w-full" onClick={onDone}>
                 Cancel

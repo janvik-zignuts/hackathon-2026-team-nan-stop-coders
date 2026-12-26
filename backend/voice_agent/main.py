@@ -560,7 +560,8 @@ def use_discussion_timing(session: AgentSession[None]) -> None:
         {
             "min_duration": settings.GD_INTERRUPTION_MIN_DURATION_S,
             "min_words": 0,
-            "false_interruption_timeout": settings.GD_FALSE_INTERRUPTION_S,
+            # A paused voice goes on only when the room is quiet, which it may never be
+            "resume_false_interruption": False,
             # Otherwise Flux hears silence while an AI comes in on the candidate
             "discard_audio_if_uninterruptible": False,
         }
@@ -573,6 +574,7 @@ def use_interview_timing(session: AgentSession[None]) -> None:
             "min_duration": settings.INTERRUPTION_MIN_DURATION_S,
             "min_words": settings.INTERRUPTION_MIN_WORDS,
             "false_interruption_timeout": INTERVIEW_FALSE_INTERRUPTION_S,
+            "resume_false_interruption": True,
             "discard_audio_if_uninterruptible": True,
         }
     )

@@ -39,6 +39,16 @@ def find_pauses(words: list[dict[str, Any]]) -> Pauses | None:
     )
 
 
+def measure_words(words: list[dict[str, Any]]) -> float | None:
+    """Seconds from the first word to the end of the last one."""
+    if not words:
+        return None
+    start, end = words[0].get("start"), words[-1].get("end")
+    if start is None or end is None:
+        return None
+    return max(0.0, end - start)
+
+
 class TurnListener(Protocol):
     """Hears about the candidate's turn before LiveKit reports it as finished."""
 
@@ -66,6 +76,7 @@ class FluxSTT(deepgram.STTv2):
         self._timeline = timeline
         # Of the turn that ended last
         self.last_pauses: Pauses | None = None
+        self.last_words_s: float | None = None
 
     def stream(
         self,
@@ -105,6 +116,7 @@ class FluxSTT(deepgram.STTv2):
         )
         if event == "end_of_turn":
             self.last_pauses = find_pauses(words)
+            self.last_words_s = measure_words(words)
         if self._listener is None:
             return
         if event == "start_of_turn":

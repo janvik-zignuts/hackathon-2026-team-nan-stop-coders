@@ -37,7 +37,8 @@ AI participants cut each other off at most once in 45 s, only after 8 s, and nev
 ## Sounding real
 
 - The next turn is written and spoken into memory while the current one is still playing. It is used unless the candidate came in.
-- A sound pauses the AI; words end its turn; after a cough or "hmm" it goes on with the rest.
+- Only words stop an AI, never a sound: with steady noise, LiveKit would pause every voice until the room is quiet. After a "hmm" it goes on with the rest.
+- The candidate's speaking time runs from their first to their last word, so noise does not count as speech.
 - Points that were made are kept in a ledger. A prepared turn that repeats one is written again.
 - An AI that was cut off keeps its unfinished point and can come back to it.
 

@@ -14,13 +14,13 @@ import { formatDay } from '@/lib/formatDate';
 import { notify } from '@/lib/notify';
 import { Can } from '@/lib/rbac/can';
 import { usePermissions } from '@/lib/rbac/usePermissions';
-import { isCall } from '@/lib/roundKind';
+import { isCall, stepWords } from '@/lib/roundKind';
 
 import { useApplication } from '../api/hooks/useApplication';
 import { usePersonalLink } from '../api/hooks/usePersonalLink';
 import { errorText } from '../display';
 import type { ApplicationDetail } from '../types';
-import { DecisionPanel } from './decisionPanel';
+import { decisionAction, DecisionPanel } from './decisionPanel';
 import { MessageList } from './messageList';
 import { AnswersPanel } from './profile/answersPanel';
 import { HistoryPanel } from './profile/historyPanel';
@@ -62,21 +62,37 @@ export function ApplicationActions({ application, invitation }: HiringProps & Pi
 }
 
 /** Says where the link will be, for someone who still has an interview or a group discussion before them. */
-function InterviewAhead({ application: { stage, steps, attempts } }: HiringProps) {
+function InterviewAhead({ application }: HiringProps) {
+  const { stage, steps, attempts, allowed } = application;
   const id = useId();
   const isDecided = stage === 'selected' || stage === 'rejected';
-  const next = steps.find(
+  const opens = allowed.next_step;
+  // From the round that opens next, so an interview that the person was moved past does not count
+  const ahead = opens
+    ? steps.slice(
+        Math.max(
+          0,
+          steps.findIndex(({ step_id }) => step_id === opens.id),
+        ),
+      )
+    : [];
+  const next = ahead.find(
     ({ step_id, kind, left_out }) =>
       isCall(kind) && !left_out && !attempts.some((attempt) => attempt.step_id === step_id),
   );
-  if (isDecided || !next) return null;
+  if (isDecided || !opens || !next) return null;
   const isDiscussion = next.kind === 'group_discussion';
   const word = isDiscussion ? 'discussion' : 'interview';
   return (
     <Panel aria-labelledby={id}>
       <h2 id={id}>{isDiscussion ? 'Group discussion' : 'Interview'}</h2>
       <p>
-        The {word} link shows here when this person is in the {word} round. “Move forward” takes them there.
+        The {word} link shows here when this person is in the {word} round and has a time for it.
+      </p>
+      <p>
+        {opens.id === next.step_id
+          ? `Choose “${decisionAction('move_forward', application)}” and pick a time.`
+          : `The next round is the ${stepWords[opens.kind]}. The ${word} comes later.`}
       </p>
     </Panel>
   );

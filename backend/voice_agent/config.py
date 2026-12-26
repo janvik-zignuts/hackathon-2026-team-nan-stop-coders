@@ -78,10 +78,8 @@ class AgentSettings(BaseSettings):
 
     # The group discussion. `console` and local rooms use its sample plan with GD_FIXTURE
     GD_FIXTURE: bool = False
-    # Shorter than in an interview: the AI must stop as soon as the candidate speaks
+    # Counts only once the candidate's turn has ended. Before, their words stop the AI
     GD_INTERRUPTION_MIN_DURATION_S: float = Field(default=0.2, ge=0)
-    # A sound without words pauses the AI for this long, and then it goes on
-    GD_FALSE_INTERRUPTION_S: float = Field(default=0.8, gt=0)
     # How long to wait for the first words of an AI participant
     GD_UTTERANCE_TIMEOUT_MS: int = Field(default=3000, gt=0)
     # Open connections to Deepgram for the next speakers. Each project has a limit

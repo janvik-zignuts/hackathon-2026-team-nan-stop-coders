@@ -172,8 +172,7 @@ python -m voice_agent.tune_turns        # which Flux settings cut off people who
 | `FLUX_EOT_TIMEOUT_MS` | The longest silence before a turn ends, whatever the threshold says |
 | `FLUX_EAGER_EOT_THRESHOLD` | Lower starts the model earlier, but makes more calls that are not used. `0` turns it off |
 | `NOISE_LIMIT_S` | How long steady noise can keep the silence timer from running |
-| `GD_INTERRUPTION_MIN_DURATION_S` | Group discussion: how long a sound must last before an AI stops. Lower stops sooner, but also for a cough |
-| `GD_FALSE_INTERRUPTION_S` | Group discussion: after a sound without words, the AI goes on after this time |
+| `GD_INTERRUPTION_MIN_DURATION_S` | Group discussion: how long a sound must last to stop an AI once the candidate's turn has ended. Before that, only words stop an AI, never a sound |
 | `GD_UTTERANCE_TIMEOUT_MS` | Group discussion: how long to wait for the words of a turn before a fixed line is said |
 | `GD_WARM_VOICES` | Group discussion: voices with an open connection. Fewer uses fewer Deepgram streams, but the first word can come later |
 | `UNCLEAR_SPEECH_S` | Sound without a word for this long makes the agent say that it cannot hear the candidate clearly, once per question. `0` turns it off |

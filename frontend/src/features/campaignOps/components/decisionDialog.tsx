@@ -5,12 +5,10 @@ import { useState } from 'react';
 import { AsyncContent } from '@/components/asyncContent';
 import { Modal } from '@/components/modal';
 import { Button } from '@/components/ui/button';
-import { labelOf } from '@/lib/labelOf';
-import { stepLabels } from '@/lib/roundKind';
 
 import { useApplication } from '../api/hooks/useApplication';
 import type { ApplicationDetail, DecisionOutcome } from '../types';
-import { DECISION_ACTIONS, DecisionForm, outcomesFor } from './decisionPanel';
+import { decisionAction, DecisionForm, outcomesFor } from './decisionPanel';
 
 export type PersonToDecide = { id: string; name: string; outcome: DecisionOutcome | null };
 
@@ -46,7 +44,6 @@ type ChoiceProps = { application: ApplicationDetail; first: DecisionOutcome | nu
 function Choice({ application, first, onClose }: ChoiceProps) {
   const outcomes = outcomesFor(application);
   const [outcome, setOutcome] = useState(first && outcomes.includes(first) ? first : null);
-  const next = application.allowed.next_step;
 
   if (!outcomes.length) return <p>There is nothing for you to decide here.</p>;
   return (
@@ -54,17 +51,14 @@ function Choice({ application, first, onClose }: ChoiceProps) {
       <p>{application.next_action.text}</p>
       {outcome ? (
         <>
-          <h3>
-            {DECISION_ACTIONS[outcome]}
-            {outcome === 'move_forward' && next && ` to: ${labelOf(stepLabels, next.kind)}`}
-          </h3>
+          <h3>{decisionAction(outcome, application)}</h3>
           <DecisionForm key={outcome} application={application} outcome={outcome} onDone={onClose} />
         </>
       ) : (
         <div className="flex flex-wrap gap-3">
           {outcomes.map((item) => (
             <Button key={item} type="button" variant="outline" onClick={() => setOutcome(item)}>
-              {DECISION_ACTIONS[item]}
+              {decisionAction(item, application)}
             </Button>
           ))}
         </div>

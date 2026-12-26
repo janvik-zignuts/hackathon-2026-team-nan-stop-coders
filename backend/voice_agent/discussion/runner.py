@@ -118,11 +118,17 @@ class DiscussionAgent(Agent):
         text = (new_message.text_content or "").strip()
         if text:
             now = time.time()
+            started_at = new_message.metrics.get("started_speaking_at", now)
+            ended_at = new_message.metrics.get("stopped_speaking_at", now)
+            words_s = getattr(self.session.stt, "last_words_s", None)
+            if words_s is not None:
+                # LiveKit counts from the first sound, which can be noise long before
+                started_at = max(started_at, ended_at - words_s)
             self._on_turn(
                 CandidateTurn(
                     text,
-                    started_at=new_message.metrics.get("started_speaking_at", now),
-                    ended_at=new_message.metrics.get("stopped_speaking_at", now),
+                    started_at=started_at,
+                    ended_at=ended_at,
                     pauses=getattr(self.session.stt, "last_pauses", None),
                 )
             )
@@ -953,18 +959,16 @@ class DiscussionRunner:
         await source.wait_for_item()
         if self._is_interrupted:
             return _Played("", 0, time.time(), CONTROL)
-        # LiveKit holds other speech back until the room is quiet. That must not wait
-        # for a fan, and not when someone has to come in on the candidate
         self._is_coming_in = move.talks_over_candidate or self._is_leaving
-        is_protected = self._is_coming_in or (
-            self._sound_since is not None and not self._is_making_sound
-        )
         self._audible.clear()
         audio = utterance.audio
         handle = self._session.say(
             utterance.words.read(),
             audio=audio.read() if audio is not None else NOT_GIVEN,
-            allow_interruptions=False if is_protected else NOT_GIVEN,
+            # LiveKit holds other speech back, and stops it, for any sound until the room
+            # is quiet. With a fan or other people nearby, that is never. Only words of
+            # the candidate stop an AI, see `on_turn_started`
+            allow_interruptions=False,
         )
         self._speech = handle
         started = time.time()
