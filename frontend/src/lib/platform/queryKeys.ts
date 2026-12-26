@@ -11,4 +11,6 @@ export const PLATFORM_KEYS = {
   billing: ['platform-billing'],
   interviewers: ['platform-interviewers'],
   topics: ['platform-topics'],
+  /** The owner's own billing, not the super admin's. */
+  ownBilling: ['own-billing'],
 } as const;

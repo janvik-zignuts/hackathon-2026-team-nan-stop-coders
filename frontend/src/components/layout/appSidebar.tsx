@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDownIcon } from 'lucide-react';
+import { ChevronDownIcon, LockIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useId, useState, type ReactNode } from 'react';
 
@@ -28,6 +28,8 @@ export type SidebarItem = {
   icon?: NavIconName;
   /** Neighbours with the same group label show together under it. */
   group?: SidebarGroup;
+  /** Locks the entry: it links to `href` instead of its own page, and `hint` says why or what to do. */
+  lock?: { href: string; hint: string };
 };
 
 type Entry = { group?: SidebarGroup; items: SidebarItem[] };
@@ -47,20 +49,35 @@ const ENTRY =
   'nav-link h-11 gap-3 rounded-full px-4 text-base font-bold group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0! hover:bg-muted data-active:bg-sun-soft data-active:font-bold data-active:text-sun-foreground data-active:hover:bg-sun-soft data-active:hover:text-sun-foreground [&_svg]:size-5';
 
 function NavEntry({ item, isCurrent, className }: { item: SidebarItem; isCurrent: boolean; className?: string }) {
-  const { setOpenMobile } = useSidebar();
+  const { setOpenMobile, state, isMobile } = useSidebar();
+  const { label, lock } = item;
+  // The hint also shows beside the open menu; collapsed to icons, it has to name the entry too.
+  const lockTooltip = lock && {
+    children: state === 'collapsed' ? `${label}: ${lock.hint}` : lock.hint,
+    hidden: isMobile,
+  };
 
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
-        render={<Link href={item.href} />}
+        render={<Link href={lock?.href ?? item.href} />}
         isActive={isCurrent}
         aria-current={isCurrent ? 'page' : undefined}
-        tooltip={item.label}
+        tooltip={lockTooltip ?? label}
         onClick={() => setOpenMobile(false)}
-        className={cn(ENTRY, className)}
+        className={cn(ENTRY, lock && 'relative text-muted-foreground', className)}
       >
         {item.icon && <NavIcon name={item.icon} />}
-        <span className="group-data-[collapsible=icon]:sr-only">{item.label}</span>
+        <span className={cn('group-data-[collapsible=icon]:sr-only', lock && 'min-w-0 flex-1 truncate')}>{label}</span>
+        {lock && (
+          <>
+            <span className="sr-only">, locked. {lock.hint}</span>
+            <LockIcon
+              aria-hidden
+              className="size-4! group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:right-1.5 group-data-[collapsible=icon]:bottom-1.5 group-data-[collapsible=icon]:size-2.5! group-data-[collapsible=icon]:stroke-3"
+            />
+          </>
+        )}
       </SidebarMenuButton>
     </SidebarMenuItem>
   );

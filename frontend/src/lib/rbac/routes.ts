@@ -9,6 +9,8 @@ export type RouteRule = AccessRule & {
   path: string;
   /** Required here: it also decides which login page a signed-out visitor is sent to. */
   accountType: AccountType;
+  /** Stays open to an organisation that has no credits left. Every other organisation page is locked then. */
+  worksWithoutCredits?: boolean;
 };
 
 export const LOGIN_PATHS: Record<AccountType, string> = {
@@ -43,7 +45,7 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   // The account pages are reached from the name in the sidebar, so they are not in the menu.
   { path: '/admin/account', accountType: 'super_admin' },
 
-  { path: '/account', accountType: 'organisation' },
+  { path: '/account', accountType: 'organisation', worksWithoutCredits: true },
   { path: '/dashboard', accountType: 'organisation', module: 'dashboard' },
   // Interviewers have only `candidates.review`. The API shows them the campaigns they are assigned to.
   { path: '/campaigns', accountType: 'organisation', anyPermission: ['campaigns.read', 'candidates.review'] },
@@ -70,7 +72,7 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/compare', accountType: 'organisation', permissions: ['candidates.read'] },
   { path: '/team', accountType: 'organisation', permissions: ['team.read'] },
   // Shown as "Payments". The API answers only the owner, and its emails link to this address.
-  { path: '/billing', accountType: 'organisation', ownerOnly: true },
+  { path: '/billing', accountType: 'organisation', ownerOnly: true, worksWithoutCredits: true },
 ];
 
 /** Shown in this order, after removing the ones the user cannot open. */
@@ -114,6 +116,12 @@ export function findRouteRule(pathname: string): RouteRule | undefined {
   // /admin/login is below the protected /admin. Without this it would redirect to itself forever.
   if (Object.values(LOGIN_PATHS).includes(pathname)) return undefined;
   return ROUTE_RULES.filter((rule) => covers(rule.path, pathname)).sort((a, b) => b.path.length - a.path.length)[0];
+}
+
+/** Whether this page is locked while the organisation has no credits. */
+export function needsCredits(pathname: string): boolean {
+  const rule = findRouteRule(pathname);
+  return rule?.accountType === 'organisation' && !rule.worksWithoutCredits;
 }
 
 export function canAccessPath(session: Session | null, pathname: string): boolean {
