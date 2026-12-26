@@ -87,8 +87,9 @@ async def save_interview_records(
     operation_id="start_interview_recording",
     summary="Start the recording",
     description=(
-        INTERNAL + "Call it when the candidate is in the room. It does nothing without "
-        "their agreement. Calling it again starts a new part only when the earlier one "
+        INTERNAL + "Call it when the candidate is in the room. When it cannot start "
+        "and nothing was recorded before, the interview stops: the next heartbeat says "
+        "`is_owner` false, and the candidate can join again. Calling it again starts a new part only when the earlier one "
         "broke off."
     ),
     responses=error_responses(ERRORS),

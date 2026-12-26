@@ -26,17 +26,41 @@ def can_run(language: str) -> bool:
     return e2b_settings.has_kits
 
 
-def list_languages(content: dict[str, Any]) -> list[CodeLanguage]:
-    """The languages of a work task with code. HR can leave the choice open."""
-    starter = (content.get("code_task") or {}).get("starter")
+def list_problems(content: dict[str, Any]) -> list[dict[str, Any]]:
+    """The coding problems of a work task, in order. Problem 1 is the first one.
+
+    Empty when the task does not ask for code, or when only its brief says what to write.
+    """
+    if SubmitAs.CODE not in content.get("submit_as", []):
+        return []
+    if problems := content.get("code_tasks"):
+        return list(problems)
+    # Saved when a task could have only one
+    old = content.get("code_task")
+    return [{"title": "", "description": "", **old}] if old else []
+
+
+def find_problem(content: dict[str, Any], number: int) -> dict[str, Any] | None:
+    """One problem by its number. Empty when only the brief says what to write."""
+    if SubmitAs.CODE not in content.get("submit_as", []):
+        return None
+    problems = list_problems(content) or [{}]
+    return problems[number - 1] if 1 <= number <= len(problems) else None
+
+
+def list_languages(problem: dict[str, Any]) -> list[CodeLanguage]:
+    """The languages of a problem. HR can leave the choice open."""
+    starter = problem.get("starter")
     return [language for language in CodeLanguage if not starter or language in starter]
 
 
-def list_code_tests(content: dict[str, Any], field: str) -> list[dict[str, Any]]:
-    """The `sample_tests` or `hidden_tests` of a work task. Empty when it has none."""
-    if SubmitAs.CODE not in content.get("submit_as", []):
-        return []
-    return (content.get("code_task") or {}).get(field) or []
+def list_hidden_tests(content: dict[str, Any]) -> dict[int, list[dict[str, Any]]]:
+    """The hidden tests by the number of their problem. Problems without any are left out."""
+    return {
+        number: problem["hidden_tests"]
+        for number, problem in enumerate(list_problems(content), start=1)
+        if problem.get("hidden_tests")
+    }
 
 
 def build_command(program: Program) -> str:

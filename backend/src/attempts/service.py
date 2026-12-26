@@ -364,6 +364,7 @@ async def _has_result(
                     func.btrim(WorkSubmission.body) != "",
                     WorkSubmission.link != "",
                     func.btrim(WorkSubmission.code) != "",
+                    WorkSubmission.code_answers.is_not(None),
                     WorkSubmission.project_files.is_not(None),
                 ),
             ),

@@ -23,6 +23,7 @@ from src.campaigns.exceptions import (
 )
 from src.campaigns.models import Campaign, CampaignJob, CampaignStep
 from src.campaigns.schemas import InterviewSetup, StepRead
+from src.code_runs.utils import can_run as can_run_code
 from src.discussion_topics import service as topic_service
 from src.exceptions import NotFoundError
 from src.files import service as file_service
@@ -33,6 +34,7 @@ from src.projects.exceptions import ProjectsNotAvailableError
 from src.projects.utils import can_run as can_run_project
 from src.projects.utils import is_same_project
 from src.questions import service as question_service
+from src.questions.constants import CodeLanguage
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.questions.schemas import InterviewQuestionRead, TestQuestionRead
 from src.reviews.exceptions import InvalidFieldError
@@ -310,15 +312,37 @@ async def request_all_content(
 
 
 async def request_content(
-    session: AsyncSession, context: AuthContext, step_id: str, *, replace_edits: bool
+    session: AsyncSession,
+    context: AuthContext,
+    step_id: str,
+    *,
+    replace_edits: bool,
+    number_of_problems: int | None = None,
 ) -> BackgroundJob:
-    """Queue new content for one round. The other rounds stay as they are."""
+    """Queue new content for one round. The other rounds stay as they are.
+
+    Without `number_of_problems`, AI chooses how many coding problems fit.
+    """
     campaign, linked, step = await _lock_round(session, context, step_id)
+    if number_of_problems is not None:
+        problem = None
+        if step.kind != StepKind.WORK_TASK:
+            problem = RoundMessage.NO_PROBLEMS
+        elif not any(can_run_code(language) for language in CodeLanguage):
+            problem = RoundMessage.CODE_NOT_AVAILABLE
+        if problem:
+            raise SetupFieldError("query.number_of_problems", problem)
     await _check_can_suggest(session, campaign, linked.link)
     await _check_plan_approved(session, linked.link)
     if not replace_edits and step.content_edited_at:
         raise EditsWouldBeLostError
-    job = await _add_job(session, context, WRITE_ROUND_JOB, step)
+    job = await _add_job(
+        session,
+        context,
+        WRITE_ROUND_JOB,
+        step,
+        {"number_of_problems": number_of_problems} if number_of_problems else None,
+    )
     await session.commit()
     return job
 
@@ -446,6 +470,12 @@ async def save_content(
             )
     if isinstance(content, WorkTaskContent):
         await _fill_attachments(session, context, content)
+        for index, criterion in enumerate(content.criteria):
+            if (criterion.problem or 0) > len(content.code_tasks):
+                raise SetupFieldError(
+                    f"body.content.criteria.{index}.problem",
+                    RoundMessage.PROBLEM_UNKNOWN,
+                )
     values = content.model_dump(mode="json")
     if project := values.get("project"):
         # Only the server knows whether these tests were checked
@@ -612,7 +642,16 @@ async def finalise_job(
     job_id: str | None,
     updated_at: datetime,
 ) -> JobRounds:
-    """Confirm the whole setup of a job. It is read only until it is reopened."""
+    """Confirm the whole setup of a job. It is read only until it is reopened.
+
+    A setup for people added without a campaign opens at the same time, and everyone
+    who waits for it joins.
+    """
+    # Imported here, because direct candidates build on the campaign modules
+    from src.direct_candidates import service as direct_service
+
+    # First of all, so nobody is added to the job in the meantime
+    await direct_service.lock_direct_job(session, context, campaign_id)
     campaign, linked = await campaign_service.prepare_setup_change(
         session,
         context,
@@ -624,6 +663,8 @@ async def finalise_job(
     # A second click keeps the first one
     if linked.link.finalised_at is None:
         missing = await campaign_service.find_missing_setup(session, linked)
+        if campaign.is_direct:
+            missing += await campaign_service.find_run_problems(session, linked)
         if missing:
             raise SetupIncompleteError(
                 RoundMessage.JOB_NOT_READY, data=campaign_service.missing_data(missing)
@@ -638,6 +679,9 @@ async def finalise_job(
             AuditAction.JOB_FINALISED,
             {"job_id": linked.job.id},
         )
+        if campaign.is_direct:
+            await campaign_service.open_direct_setup(session, context, campaign)
+            await direct_service.attach_waiting(session, context, linked)
     await session.commit()
     return await _read_job_rounds(session, campaign, linked)
 
@@ -665,5 +709,7 @@ async def reopen_job(
             AuditAction.JOB_REOPENED,
             {"job_id": linked.job.id},
         )
+        if campaign.is_direct:
+            campaign_service.reopen_direct_setup(campaign, context.user.id)
     await session.commit()
     return await _read_job_rounds(session, campaign, linked)

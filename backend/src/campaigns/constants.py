@@ -81,9 +81,10 @@ class Availability(StrEnum):
 
 class AuditAction(StrEnum):
     CAMPAIGN_CREATED = "campaign.created"
+    JOB_PICKED = "campaign.job_picked"
+    JOB_UPDATED_FROM_OPENING = "campaign.job_updated_from_opening"
     CAMPAIGN_PUBLISHED = "campaign.published"
     CAMPAIGN_STATUS_CHANGED = "campaign.status_changed"
-    CAMPAIGN_COPIED = "campaign.copied"
     PART_APPROVED = "campaign.part_approved"
     APPROVAL_REMOVED = "campaign.approval_removed"
     MONITORING_CHANGED = "campaign.monitoring_changed"
@@ -110,7 +111,6 @@ MAX_RESUME_PERCENT = 50
 DEFAULT_RESUME_PERCENT = 30
 
 DEFAULT_LENGTH = timedelta(days=30)
-COPY_PREFIX = "Copy of "
 # Followed by the public slug
 PUBLIC_PATH = "/j/"
 # 16 bytes are 128 random bits
@@ -144,34 +144,8 @@ class TemplateDefault:
     steps: tuple[StepDefault, ...]
 
 
+# Every campaign starts blank. Kept for the old page that still asks for the choices
 CAMPAIGN_TEMPLATES = (
-    TemplateDefault(
-        code=CampaignTemplate.CAMPUS,
-        title="Campus drive",
-        notes="Many graduates. Choice questions and one coding question",
-        steps=(
-            StepDefault(StepKind.TEST, minutes=20, weight=40, pass_mark=50),
-            StepDefault(StepKind.INTERVIEW, minutes=15, weight=60, pass_mark=60),
-        ),
-    ),
-    TemplateDefault(
-        code=CampaignTemplate.LATERAL,
-        title="Lateral IT",
-        notes="Experienced developers",
-        steps=(
-            StepDefault(StepKind.TEST, minutes=20, weight=30, pass_mark=50),
-            StepDefault(StepKind.INTERVIEW, minutes=20, weight=70, pass_mark=60),
-        ),
-    ),
-    TemplateDefault(
-        code=CampaignTemplate.SALES,
-        title="Sales",
-        notes="A customer case. No coding",
-        steps=(
-            StepDefault(StepKind.TEST, minutes=20, weight=40, pass_mark=50),
-            StepDefault(StepKind.INTERVIEW, minutes=15, weight=60, pass_mark=60),
-        ),
-    ),
     TemplateDefault(
         code=CampaignTemplate.BLANK,
         title="Blank",
@@ -221,26 +195,37 @@ class CampaignMessage:
     MISSING_LISTED = "Missing items fetched successfully."
     PUBLISHED = "Campaign published successfully."
     STATUS_CHANGED = "Campaign status changed successfully."
-    COPIED = "Campaign copied successfully."
     QR_FETCHED = "QR code created successfully."
     PROGRESS_FETCHED = "Progress fetched successfully."
 
-    CLOSED = "This campaign is closed. Copy it to hire again."
+    CLOSED = "This campaign is closed. Create a new one to hire again."
     DETAILS_LOCKED = "The name cannot change after the first application."
     SETUP_MUST_STAY_COMPLETE = (
         "This campaign is already published, so its setup must stay complete."
     )
     STEP_IN_USE = "Someone is at this round, so it cannot be removed."
+    JOB_ADDED = "Job added with its setup."
+    UPDATED_FROM_OPENING = "The job has the latest setup now."
+    SETUP_IN_JOB = (
+        "Skills, rounds and questions change in Openings. Change the job there, then "
+        "update it here while the campaign is a draft."
+    )
     FINALISED = "This job is finalised. Reopen it to make changes."
     JOB_LOCKED = (
         "Someone has applied or was invited, so this job's setup cannot change. "
-        "Duplicate the job to make a new version."
+        "Add a new job to hire with another setup."
     )
     EDITS_WOULD_BE_LOST = (
         "Your own changes would be replaced by new suggestions. Confirm to continue."
     )
     STEP_UNKNOWN = "This round does not belong to this job."
     STEP_REPEATED = "This round is already in the list."
+    DIRECT_ONLY_JOB = (
+        "This is the setup of one job. It has no name, dates or other jobs of its own."
+    )
+    DIRECT_PUBLISH = (
+        "Finalise the job instead. Its hiring process then opens by itself."
+    )
     ONLY_DRAFT = "This is only possible while the campaign is a draft."
     NOT_PUBLISHED = "Publish the campaign first."
     STATUS_CHANGE_NOT_ALLOWED = "This is not possible in the campaign's status."

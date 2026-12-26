@@ -40,14 +40,13 @@ class JobMessage:
     CHOOSE = "Choose one of the jobs in this campaign."
     NONE = "Add a job first."
 
-    SHARED = (
-        "Another campaign uses this job, so its details cannot change here. Add a new "
-        "job instead."
-    )
+    PICK = "Pick this job from your openings to add it."
+    ALREADY_ADDED = "This job is already in the campaign."
+    NOT_READY = "Finish the setup of this job in Openings first."
     TOO_MANY = f"A campaign can have at most {MAX_CAMPAIGN_JOBS} jobs."
     HAS_APPLICATIONS = (
-        "Only the title of a job can change after the first application. Duplicate the "
-        "job to change more."
+        "Only the title of a job can change after the first application. Add a new job "
+        "to change more."
     )
     IN_USE = (
         "Someone applied for this job, so it cannot be removed. Make it inactive "
@@ -73,10 +72,6 @@ class JobInputMessage:
     SKILL_REPEATED = "Each skill can be listed only once."
     NOT_NULL = "This field cannot be empty."
     CLOSED_ON_CREATE = "A new job is a draft or active."
-    IN_CAMPAIGN = (
-        "A campaign uses this job, so its details change in that campaign. Status, "
-        "openings and skills can change here."
-    )
 
 
 class AuditAction(StrEnum):

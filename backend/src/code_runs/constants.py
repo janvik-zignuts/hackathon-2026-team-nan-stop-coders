@@ -96,6 +96,7 @@ class CodeRunMessage:
         "Code cannot be run right now. Your work is still saved, so please continue."
     )
     LANGUAGE_NOT_OFFERED = "This task does not offer this language."
+    NO_PROBLEM = "This task does not have this problem."
     NO_CODE = "This task does not ask for code."
     NO_EXAMPLES = "This task has no examples. Add your own input to run your code."
     WAIT = "Your last run is not finished yet. Please wait a moment."
@@ -104,3 +105,4 @@ class CodeRunMessage:
     # For the team, as the reason of a mark
     TESTS_PASSED = "{passed} of {total} hidden tests passed."
     TESTS_NOT_COMPILED = "The code could not be compiled, so no hidden test passed."
+    TESTS_NO_CODE = "Nothing was handed in for this problem, so no hidden test passed."

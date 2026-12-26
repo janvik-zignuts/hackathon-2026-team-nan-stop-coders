@@ -32,10 +32,16 @@ class WorkSubmission(AuditedBase):
         String(2000), server_default=text("''"), comment="Web address of the result"
     )
     language: Mapped[str] = mapped_column(
-        String(20), server_default=text("''"), comment="Language of the code"
+        String(20),
+        server_default=text("''"),
+        comment="Only older rows: language of `code`",
     )
     code: Mapped[str] = mapped_column(
-        Text, server_default=text("''"), comment="Read by AI and people, never run"
+        Text, server_default=text("''"), comment="Only older rows: code of problem 1"
+    )
+    code_answers: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        comment="[{problem, language, code}]. Empty: no code, or an older row",
     )
     project_files: Mapped[list[dict[str, Any]] | None] = mapped_column(
         JSONB(none_as_null=True), comment="[{path, content}], every file of a project"

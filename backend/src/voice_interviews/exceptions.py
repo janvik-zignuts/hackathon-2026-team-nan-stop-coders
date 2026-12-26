@@ -24,3 +24,15 @@ class VoiceConflictError(AppError):
 
     def __init__(self, message: str, reason: str) -> None:
         super().__init__(message, data={"reason": reason})
+
+
+class RecordingUnavailableError(AppError):
+    """Every interview is recorded, so none can start now. They can try again."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
+    def __init__(self) -> None:
+        super().__init__(
+            VoiceMessage.RECORDING_UNAVAILABLE,
+            data={"reason": "recording_unavailable"},
+        )

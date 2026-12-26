@@ -17,7 +17,7 @@
 | `candidate` | Each person in an organisation |
 | `application` | Each person and job. `campaign_job_id` says in which campaign |
 
-- `application.type` is `CAMPAIGN` with a `campaign_job_id`, or `NORMAL` without one. A check constraint keeps this true. `NORMAL` applications are made by HR without a campaign: see [direct-candidates.md](direct-candidates.md).
+- `application.type` is `CAMPAIGN` with a `campaign_job_id`, or `NORMAL`. `NORMAL` applications are made by HR without a campaign. They get a `campaign_job_id` when they join the hiring setup of their job: see [direct-candidates.md](direct-candidates.md).
 - `application.campaign_id` repeats the campaign of `campaign_job_id`, so lists need no extra join. One foreign key covers the campaign job, campaign, job and organisation together, so they always match.
 - A person applies for one job in a campaign, and has **one application in progress in the organisation**, from any channel. Selected, rejected and withdrawn ones do not count, so they can apply again later. Two partial unique indexes keep this true: `uq_application_campaign_id_candidate_id` and `uq_application_active_candidate`. Links, attempts, scores and decisions belong to the application.
 - `candidate.type` and `candidate.source` are set when the person is first added, and never change after that. The application has its own `type` and `source`.
@@ -30,11 +30,12 @@
 - The setup of a job goes in order: skills, rounds, content of each round, finalise. See [round-pipeline.md](round-pipeline.md).
 - Skill shares and step shares must each total 100 before approval. An edit removes the approval of that part.
 - The first application or invite locks the setup of that job (`campaign_job.scoring_locked_at`, set by `jobs.service.lock_setup`): details except the title, skills, rounds, interviewers and questions. It never opens again. Its other jobs stay open. Title, openings, status, rules, monitoring, dates and reviewers can still change.
-- The database refuses the same changes with triggers (`tr_*_locked`), for everything that goes around the API. To change a locked job, duplicate it: see [templates.md](templates.md).
-- A new job starts without skills and rounds. New rounds get the monitoring of the campaign. Removing a job removes its setup too.
+- The database refuses the same changes with triggers (`tr_*_locked`), for everything that goes around the API. A locked setup is never changed: add a new job instead.
+- Removing a job removes its setup too.
+- The hiring setup of one job, for people without a campaign, opens when it is finalised, without publishing.
 - Publishing checks every active job: it must be finalised, and candidates must be able to take each of its rounds. A job added after publishing must be `inactive` until its setup is complete and approved. Making it `active` runs the same checks.
 - AI prepares one job at a time: in a draft, or an inactive job that nobody applied for. They fill in who can apply only in a draft, when it is empty or the campaign has one job.
-- `draft` -> `published` <-> `paused` -> `closed`. A closed campaign is copied, never reopened.
+- `draft` -> `published` <-> `paused` -> `closed`. A closed campaign is never reopened: create a new one. There are no copies and no templates.
 
 ## Scores
 
@@ -59,14 +60,16 @@
 
 ## Running code
 
-- Only the code of a work task runs (`submit_as` `code`). Its `content.code_task` has the starter code, examples and hidden tests. The candidate runs the examples or own input, and the hidden tests run once after submitting. Code in an online test is only read by AI.
-- The share of hidden tests that passed is the mark of every line with `by_tests`. AI suggests the other lines and does not know the result.
+- Only the code of a work task runs (`submit_as` `code`). Its `content.code_tasks` has up to 3 separate problems, each with a title, description, starter code, examples and hidden tests. Older content with one `code_task` is read as problem 1 (`code_runs.utils.list_problems`). The candidate runs the examples or own input of each problem, and the hidden tests run once after submitting. Code in an online test is only read by AI.
+- The share of hidden tests that passed is the mark of every line with `by_tests`. A line with `problem` counts the tests of that problem, and a line without it counts those of all problems together. AI suggests the other lines, reads the code of every problem, and does not know the result.
+- The problems are tested one after the other, and each result is saved at once (`code_run.problem`), so a new try of the job skips the finished ones. A problem without code gets 0 when another one has code. Without any code, a person marks the lines.
+- AI chooses 1 to 3 problems, about 20 minutes each, never more than fit in the minutes. HR can ask for a number with `number_of_problems` on `POST /rounds/{step_id}/suggestions`, or change the list. Too many for the minutes gives a warning and blocks nothing.
 - `code_run.question_id` is empty for a work task. Rows with a question are from tests before this change.
 - Code of candidates runs only at E2B (`src/e2b/client.py`): a new sandbox for each run, without internet, removed afterwards. It never runs on our server.
 - `src/code_runs` is the judge. It starts the program once for each test, with one input at a time and a time limit, and compares the output itself. The right outputs never go to the sandbox. Spaces at the end of a line do not count.
 - After 3 tests that are too slow, the rest count as too slow.
 - Without `E2B_API_KEY`, or when E2B does not work after 3 tries, a person marks the lines with `by_tests`. Java and C++ also need the kits.
-- Nobody runs a right solution against the hidden tests of `code_task`, so a warning asks HR to read them. A project has such a check.
+- Nobody runs a right solution against the hidden tests of `code_tasks`, so a warning asks HR to read them. A project has such a check.
 
 ## Projects
 
@@ -133,3 +136,14 @@ The worker also checks expired attempts every minute. With `AI_PROVIDER=demo`, s
 ## Known limits
 
 Rate limits are kept in memory for each API process. Behind a proxy, uvicorn must trust the forwarded address, or everyone shares one limit.
+
+## Campaigns pick jobs
+
+Since December 26, 2026 a job is made and set up only in Openings. This replaces everything above about making or preparing a job inside a campaign.
+
+- `POST /campaigns/{id}/jobs/from-opening` links the job and copies its skills, rounds, questions, approvals and `finalised_at`. The job must be **ready**: its setup is finalised and it is not closed. The monitoring of the campaign wins over that of the setup.
+- Every change of skills, rounds or questions goes through `prepare_setup_change`, which refuses a normal campaign.
+- `POST /campaigns/{id}/jobs/{job_id}/sync` replaces the copy, only in a draft and before anyone was added. The copy is up to date while its `finalised_at` equals that of the setup.
+- The details are on the `job` row, so all campaigns show a change at once. They lock at the first application or invite, except the title, openings and status.
+- AI's suggestion of who can apply is saved with the setup. The first pick fills it in for a draft where nobody chose anything. It still needs approval.
+- Locks are taken in the order job, campaign, setup.

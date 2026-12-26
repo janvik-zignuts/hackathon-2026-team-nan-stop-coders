@@ -18,6 +18,7 @@ from src.attempts.utils import is_quote_in, mentions_honesty
 from src.audit.service import record_event
 from src.background_jobs.exceptions import JobFailedError
 from src.background_jobs.models import BackgroundJob
+from src.candidates.constants import FINAL_STAGES
 from src.candidates.models import Application, Resume
 from src.database import async_session_factory
 from src.exceptions import AppError, ExternalServiceError
@@ -28,6 +29,7 @@ from src.interviews.models import (
 )
 from src.models import generate_id
 from src.questions.models import InterviewQuestion, TestQuestion
+from src.reviews.models import StepLeftOut
 from src.voice_interviews import service
 from src.voice_interviews.constants import (
     EVALUATION_FEATURE,
@@ -411,6 +413,13 @@ async def mark_no_shows() -> None:
                 Application.deleted_at.is_(None),
                 Application.withdrawn_at.is_(None),
                 ends_at < datetime.now(UTC),
+                # Everyone with a time has an invitation, also after a decision
+                Application.stage.not_in(FINAL_STAGES),
+                ~exists().where(
+                    StepLeftOut.application_id == InterviewInvitation.application_id,
+                    StepLeftOut.step_id == InterviewInvitation.step_id,
+                    StepLeftOut.deleted_at.is_(None),
+                ),
                 # Also not in writing, on the personal page
                 ~exists().where(
                     Attempt.application_id == InterviewInvitation.application_id,

@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,6 +59,8 @@ _ORDER = {
 }
 # After this many parts, recording stays off for the rest of the interview
 MAX_PARTS = 3
+# A recording that broke off this early holds nothing of the interview
+MIN_RECORDED = timedelta(seconds=10)
 
 
 def is_available() -> bool:
@@ -80,6 +82,50 @@ async def read_state(session: AsyncSession, session_id: str) -> str:
     return status or "off"
 
 
+async def _load_parts(
+    session: AsyncSession, session_id: str
+) -> Sequence[InterviewRecording]:
+    rows = await session.scalars(
+        select(InterviewRecording)
+        .where(InterviewRecording.session_id == session_id)
+        .execution_options(populate_existing=True)
+    )
+    return rows.all()
+
+
+def _holds_something(part: InterviewRecording) -> bool:
+    if part.status != RecordingStatus.FAILED:
+        return part.status in (
+            RecordingStatus.ACTIVE,
+            RecordingStatus.ENDING,
+            RecordingStatus.COMPLETE,
+        )
+    if part.started_at is None:
+        return False
+    return part.ended_at is None or part.ended_at - part.started_at >= MIN_RECORDED
+
+
+def _is_failed_start(part: InterviewRecording) -> bool:
+    if part.status == RecordingStatus.SKIPPED:
+        return part.error_code in (SkipReason.TOO_MANY, SkipReason.DISABLED)
+    return part.status == RecordingStatus.FAILED and not _holds_something(part)
+
+
+async def has_recorded(session: AsyncSession, session_id: str) -> bool:
+    """Whether a part of this interview is recorded, or its recording is starting."""
+    return any(
+        part.status == RecordingStatus.STARTING or _holds_something(part)
+        for part in await _load_parts(session, session_id)
+    )
+
+
+async def count_failed_starts(session: AsyncSession, session_id: str) -> int:
+    """How often the recording of this interview could not start."""
+    return sum(
+        _is_failed_start(part) for part in await _load_parts(session, session_id)
+    )
+
+
 async def start(session: AsyncSession, voice: VoiceSession) -> str:
     """Start to record a live interview, or return the state of the running recording.
 
@@ -93,15 +139,13 @@ async def start(session: AsyncSession, voice: VoiceSession) -> str:
     if mode == RecordingMode.OFF or not is_available():
         await _note_skipped(session, voice)
         return "off"
-    parts = await session.scalar(
-        select(func.count())
-        .select_from(InterviewRecording)
-        .where(
-            InterviewRecording.session_id == session_id,
-            InterviewRecording.status != RecordingStatus.SKIPPED,
-        )
-    )
-    if (parts or 0) >= MAX_PARTS:
+    # A start that failed does not count: the interview waits until one works
+    parts = [
+        part
+        for part in await _load_parts(session, session_id)
+        if part.status != RecordingStatus.SKIPPED
+    ]
+    if sum(not _is_failed_start(part) for part in parts) >= MAX_PARTS:
         return await read_state(session, session_id)
 
     is_video = mode == RecordingMode.VIDEO
@@ -110,7 +154,7 @@ async def start(session: AsyncSession, voice: VoiceSession) -> str:
     recording = InterviewRecording(
         id=recording_id,
         session_id=session_id,
-        part=(parts or 0) + 1,
+        part=max((part.part for part in parts), default=0) + 1,
         mode=mode,
         status=RecordingStatus.STARTING,
         processing_status=ProcessingStatus.WAITING,

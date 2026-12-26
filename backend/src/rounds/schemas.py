@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     AwareDatetime,
@@ -28,6 +28,7 @@ from src.questions.schemas import (
 from src.rounds.constants import (
     DEFAULT_GROUP,
     MAX_ATTACHMENTS,
+    MAX_CODE_PROBLEMS,
     MAX_CRITERIA,
     MAX_GROUP,
     MIN_GROUP,
@@ -76,9 +77,20 @@ class Criterion(BaseModel):
     marks: Annotated[int, Field(ge=1, le=100)]
     by_tests: bool = Field(
         default=False,
-        description="Only with hidden tests, in `code_task` or `project`: they give the "
+        description="Only with hidden tests, in `code_tasks` or `project`: they give the "
         "mark of this line. AI suggests the others",
     )
+    problem: Annotated[int, Field(ge=1, le=MAX_CODE_PROBLEMS)] | None = Field(
+        default=None,
+        description="Only with `by_tests`: the number of a problem in `code_tasks`, from "
+        "1. Null: the hidden tests of all problems together",
+    )
+
+    @model_validator(mode="after")
+    def _problem_needs_tests(self) -> Self:
+        if not self.by_tests:
+            self.problem = None
+        return self
 
 
 Criteria = Annotated[
@@ -99,9 +111,23 @@ class Attachment(BaseModel):
     size: int = Field(default=0, description=f"In bytes. {SET_BY_SERVER}")
 
 
-class CodeTaskContent(BaseModel):
+class CodeProblem(BaseModel):
     """One program that reads standard input and prints its answer."""
 
+    title: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=200),
+        BeforeValidator(_remove_null_characters),
+    ] = Field(default="", description="Short name, read by the candidate")
+    description: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=5000),
+        BeforeValidator(_remove_null_characters),
+    ] = Field(
+        default="",
+        description="What to write. It can be empty when there is one problem and `brief` "
+        "says it",
+    )
     starter: Starter
     sample_tests: list[CodeTest] = Field(
         default=[],
@@ -130,17 +156,30 @@ class WorkTaskContent(BaseModel):
     file_types: list[FileType] = Field(
         default=[], max_length=len(FileType), description="Only with `file`"
     )
-    code_task: CodeTaskContent | None = Field(
-        default=None,
-        description="Only with `code`, and optional: starter code, examples and hidden "
-        "tests. Null: the candidate chooses the language and runs own input, and AI "
-        "suggests every mark",
+    code_tasks: list[CodeProblem] = Field(
+        default=[],
+        max_length=MAX_CODE_PROBLEMS,
+        description="Only with `code`, and optional: 1 to 3 problems with starter code, "
+        "examples and hidden tests. Empty: the candidate chooses the language and runs "
+        "own input, and AI suggests every mark",
     )
     project: ProjectContent | None = Field(
         default=None,
         description="Only with `project`. Choose from `GET /project-kits`",
     )
     criteria: Criteria
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_older_content(cls, values: Any) -> Any:
+        """Content from when a task could have only one problem."""
+        if not isinstance(values, dict) or "code_task" not in values:
+            return values
+        values = dict(values)
+        old = values.pop("code_task")
+        if old and not values.get("code_tasks"):
+            values["code_tasks"] = [old]
+        return values
 
     @field_validator("submit_as", "file_types")
     @classmethod
@@ -309,9 +348,12 @@ class SuggestedCriterion(BaseModel):
     text: str
     marks: int
     by_tests: bool
+    problem: int | None
 
 
-class SuggestedCodeTask(BaseModel):
+class SuggestedCodeProblem(BaseModel):
+    title: str
+    description: str
     starter: list[SuggestedStarter]
     sample_tests: list[SuggestedCodeTest]
     hidden_tests: list[SuggestedCodeTest]
@@ -321,7 +363,7 @@ class SuggestedWorkTask(BaseModel):
     brief: str
     submit_as: list[SubmitAs]
     file_types: list[FileType]
-    code_task: SuggestedCodeTask | None
+    code_tasks: list[SuggestedCodeProblem]
     project: SuggestedProject | None
     criteria: list[SuggestedCriterion]
 

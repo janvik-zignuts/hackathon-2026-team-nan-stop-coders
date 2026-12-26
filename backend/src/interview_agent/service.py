@@ -22,6 +22,7 @@ from src.models import AuditedBase
 from src.questions.constants import InterviewerRole
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.recordings import service as recording_service
+from src.recordings.constants import RecordingStatus
 from src.voice_interviews import service as voice_service
 from src.voice_interviews.constants import (
     LEASE_SECONDS,
@@ -53,6 +54,7 @@ _INCOMPLETE = frozenset(
         live_contract.EndReason.PAUSE_LIMIT,
     }
 )
+_NOT_RECORDED = ("off", RecordingStatus.FAILED)
 Outcome = tuple[live_contract.RecordStatus, str]
 SAVED: Outcome = (live_contract.RecordStatus.SAVED, "")
 
@@ -112,6 +114,11 @@ async def note_heartbeat(
             )
     recording = await recording_service.read_state(session, voice.id)
     await session.commit()
+    if is_owner and recording in _NOT_RECORDED:
+        # The agent asked for it before its first heartbeat. A recording that breaks off
+        # later does not stop the interview
+        await voice_service.stop_unrecorded(session, session_id)
+        is_owner = await _is_still_owner(session, session_id, data.epoch)
     return live_contract.HeartbeatResult(is_owner=is_owner, recording=recording)
 
 
@@ -127,7 +134,22 @@ async def start_recording(session: AsyncSession, session_id: str) -> str:
     voice = await voice_service.lock_session(session, session_id)
     if voice is None:
         raise NotFoundError
-    return await recording_service.start(session, voice)
+    state = await recording_service.start(session, voice)
+    if state in _NOT_RECORDED:
+        await voice_service.stop_unrecorded(session, session_id)
+    return state
+
+
+async def _is_still_owner(session: AsyncSession, session_id: str, epoch: int) -> bool:
+    """Read again, because the interview can have been stopped a moment ago."""
+    row = (
+        await session.execute(
+            select(VoiceSession.status, VoiceSession.lease_epoch).where(
+                VoiceSession.id == session_id
+            )
+        )
+    ).one()
+    return bool(row.status == SessionStatus.LIVE and row.lease_epoch == epoch)
 
 
 # Records

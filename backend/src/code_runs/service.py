@@ -32,7 +32,7 @@ from src.code_runs.schemas import (
     RunRequest,
     RunResult,
 )
-from src.code_runs.utils import can_run, list_code_tests, list_languages
+from src.code_runs.utils import can_run, find_problem, list_languages
 from src.exceptions import NotFoundError
 from src.models import generate_id
 from src.projects.models import ProjectRun
@@ -44,8 +44,11 @@ from src.work_tasks import service as work_task_service
 
 async def list_final_runs(
     session: AsyncSession, attempt_ids: Collection[str]
-) -> dict[tuple[str, str | None], CodeRun]:
-    """The hidden tests, by attempt and question. A work task has no question."""
+) -> dict[tuple[str, str | None, int], CodeRun]:
+    """The hidden tests, by attempt, question and problem.
+
+    A work task has no question. The runs of an older test are all of problem 1.
+    """
     rows = await session.scalars(
         select(CodeRun).where(
             CodeRun.attempt_id.in_(attempt_ids),
@@ -53,7 +56,7 @@ async def list_final_runs(
             CodeRun.deleted_at.is_(None),
         )
     )
-    return {(row.attempt_id, row.question_id): row for row in rows}
+    return {(row.attempt_id, row.question_id, row.problem): row for row in rows}
 
 
 def read_final_run(run: CodeRun, tests: Sequence[dict[str, Any]]) -> CodeResult:
@@ -124,9 +127,12 @@ async def start_run(
     attempt, step = await work_task_service.load_running(session, candidate, attempt_id)
     if SubmitAs.CODE not in step.content.get("submit_as", []):
         raise InvalidFieldError("body.code", CodeRunMessage.NO_CODE)
-    if data.language not in list_languages(step.content):
+    problem = find_problem(step.content, data.problem)
+    if problem is None:
+        raise InvalidFieldError("body.problem", CodeRunMessage.NO_PROBLEM)
+    if data.language not in list_languages(problem):
         raise InvalidFieldError("body.language", CodeRunMessage.LANGUAGE_NOT_OFFERED)
-    if data.custom_input is None and not list_code_tests(step.content, "sample_tests"):
+    if data.custom_input is None and not problem.get("sample_tests"):
         raise InvalidFieldError("body.custom_input", CodeRunMessage.NO_EXAMPLES)
     if not can_run(data.language):
         raise RunNotAvailableError
@@ -146,6 +152,7 @@ async def start_run(
     run = CodeRun(
         id=generate_id(),
         attempt_id=attempt.id,
+        problem=data.problem,
         is_final=False,
         language=data.language,
         code=data.code,
@@ -201,7 +208,7 @@ def list_tests(run: CodeRun, content: dict[str, Any]) -> list[dict[str, Any]]:
     """Input and right output of each test that the candidate runs."""
     if run.custom_input is not None:
         return [{"input": run.custom_input, "output": None}]
-    return list_code_tests(content, "sample_tests")
+    return (find_problem(content, run.problem) or {}).get("sample_tests") or []
 
 
 def _build(run: CodeRun, content: dict[str, Any], status: RunStatus) -> RunRead:
@@ -220,6 +227,7 @@ def _build(run: CodeRun, content: dict[str, Any], status: RunStatus) -> RunRead:
     ]
     return RunRead(
         id=run.id,
+        problem=run.problem,
         status=status,
         message=_describe(run, status),
         compile_error=run.compile_error,

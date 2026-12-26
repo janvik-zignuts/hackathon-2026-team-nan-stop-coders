@@ -62,7 +62,7 @@ from src.reports.router import router as reports_router
 from src.reviews.router import router as reviews_router
 from src.rounds.router import router as rounds_router
 from src.schemas import ApiResponse
-from src.templates.router import router as templates_router
+from src.templates import models as template_models  # noqa: F401
 from src.voice_interviews.router import candidate_router as voice_candidate_router
 from src.voice_interviews.router import platform_router as voice_platform_router
 from src.voice_interviews.router import public_router as voice_public_router
@@ -149,7 +149,6 @@ api_v1.include_router(background_jobs_router)
 api_v1.include_router(campaigns_router)
 api_v1.include_router(rounds_router)
 api_v1.include_router(jobs_router)
-api_v1.include_router(templates_router)
 api_v1.include_router(questions_router)
 api_v1.include_router(candidates_router)
 api_v1.include_router(direct_candidates_router)

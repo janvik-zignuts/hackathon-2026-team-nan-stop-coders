@@ -15,7 +15,6 @@ from src.background_jobs import schemas as job_schemas
 from src.background_jobs import service as job_service
 from src.background_jobs.models import BackgroundJob
 from src.campaigns.constants import (
-    COPY_PREFIX,
     DEFAULT_LENGTH,
     FULL_SHARE,
     NAME_MAX_LENGTH,
@@ -40,6 +39,7 @@ from src.campaigns.exceptions import (
     CampaignClosedError,
     CampaignLockedError,
     DetailsLockedError,
+    DirectSetupError,
     EditsWouldBeLostError,
     NoStepsError,
     NotDraftError,
@@ -47,6 +47,7 @@ from src.campaigns.exceptions import (
     SetupFieldError,
     SetupFinalisedError,
     SetupIncompleteError,
+    SetupInJobError,
     StatusChangeError,
     StepInUseError,
     SuggestionsNotAllowedError,
@@ -69,6 +70,7 @@ from src.campaigns.schemas import (
     CampaignRead,
     CampaignSetup,
     CampaignUpdate,
+    JobPick,
     JobSetup,
     MissingItem,
     PersonRead,
@@ -103,7 +105,8 @@ from src.candidates.constants import (
 from src.candidates.models import Application
 from src.exceptions import NotFoundError
 from src.jobs import service as campaign_job_service
-from src.jobs.constants import CampaignJobStatus, JobMessage
+from src.jobs.constants import CampaignJobStatus, JobMessage, JobStatus
+from src.jobs.exceptions import JobNotPickableError, JobNotReadyError
 from src.jobs.models import Job
 from src.jobs.schemas import CampaignJobInput, JobCount
 from src.jobs.service import LinkedJob
@@ -288,12 +291,15 @@ async def prepare_setup_change(
 ) -> tuple[Campaign, LinkedJob]:
     """Lock the campaign for a change of the skills, steps or questions of one job.
 
-    Refused when someone else saved first, when the campaign is closed, when the job is
-    finalised, and once the first person applied or was invited. Does not commit.
+    Refused in a normal campaign, which only has a copy of the job's setup. Also when
+    someone else saved first, when it is closed or finalised, and once the first person
+    joined. Does not commit.
     """
     campaign = await prepare_change(
         session, context, campaign_id, updated_at=updated_at
     )
+    if not campaign.is_direct:
+        raise SetupInJobError
     linked = await campaign_job_service.find_job(session, campaign.id, job_id)
     if linked.link.scoring_locked_at is not None:
         raise CampaignLockedError
@@ -311,6 +317,9 @@ async def must_stay_complete(
     session: AsyncSession, campaign: Campaign, link: CampaignJob
 ) -> bool:
     """Whether people can be in the steps of this job, so none of them may break."""
+    if campaign.is_direct:
+        # Nobody can apply on their own, so it can be reopened until someone is in it
+        return await campaign_job_service.has_applications(session, link.id)
     return campaign.status != CampaignStatus.DRAFT and (
         link.status == CampaignJobStatus.ACTIVE
         or await campaign_job_service.has_applications(session, link.id)
@@ -623,7 +632,7 @@ async def read_campaign(
     setup = None
     if "campaigns.update" in context.permissions:
         setup = await _read_setup(session, campaign, jobs, steps, rule)
-    details = await campaign_job_service.read_campaign_jobs(session, campaign.id, jobs)
+    details = campaign_job_service.read_campaign_jobs(jobs)
     return CampaignRead(
         id=campaign.id,
         name=campaign.name,
@@ -695,6 +704,17 @@ async def _read_setup(
         )
         .order_by(func.lower(AppUser.name), AppUser.id)
     )
+    setup_times: dict[str, datetime] = {}
+    if campaign.status == CampaignStatus.DRAFT and not campaign.is_direct:
+        setup_times = await campaign_job_service.list_setup_times(
+            session,
+            [
+                linked.job.id
+                for linked in jobs
+                if linked.link.scoring_locked_at is None
+                and linked.job.status != JobStatus.CLOSED
+            ],
+        )
     monitored = next((step for rows in steps.values() for step in rows), None)
     return CampaignSetup(
         setup_step=campaign.setup_step,
@@ -715,8 +735,10 @@ async def _read_setup(
                     else None
                 ),
                 finalised_at=linked.link.finalised_at,
-                source_template_id=linked.link.source_template_id
-                or linked.link.source_template_code,
+                can_update_from_opening=(
+                    linked.job.id in setup_times
+                    and setup_times[linked.job.id] != linked.link.finalised_at
+                ),
             )
             for linked in jobs
         ],
@@ -728,7 +750,6 @@ async def _read_setup(
         public_url=(
             build_public_url(campaign.public_slug) if campaign.public_slug else None
         ),
-        copied_from_id=campaign.copied_from_id,
         published_at=campaign.published_at,
         closed_at=campaign.closed_at,
         has_applications=await _has_applications(session, campaign.id),
@@ -739,16 +760,14 @@ async def _read_setup(
 # Create and edit
 
 
-async def create_campaign(
-    session: AsyncSession, context: AuthContext, template: CampaignTemplate
-) -> Campaign:
+async def create_campaign(session: AsyncSession, context: AuthContext) -> Campaign:
     actor_id = context.user.id
     settings = await _get_settings(session, context.organisation_id)
     today = today_in(settings.timezone)
     campaign = Campaign(
         id=generate_id(),
         organisation_id=context.organisation_id,
-        template=template,
+        template=CampaignTemplate.BLANK,
         name="",
         description="",
         registration_enabled=True,
@@ -771,10 +790,96 @@ async def create_campaign(
         context,
         campaign,
         AuditAction.CAMPAIGN_CREATED,
-        after={"template": template},
     )
     await session.commit()
     return campaign
+
+
+async def create_direct_setup(
+    session: AsyncSession, context: AuthContext, job: Job
+) -> Campaign:
+    """An empty, hidden campaign for people added to a job without one.
+
+    The caller holds the lock of the job, so it never gets two. Does not commit.
+    """
+    actor_id = context.user.id
+    campaign = Campaign(
+        id=generate_id(),
+        organisation_id=job.organisation_id,
+        template=CampaignTemplate.BLANK,
+        # Candidates see it in their emails
+        name=job.title[:NAME_MAX_LENGTH],
+        description="",
+        is_direct=True,
+        registration_enabled=False,
+        status=CampaignStatus.DRAFT,
+        setup_step=0,
+        first_step_access=FirstStepAccess.APPROVAL,
+    )
+    _add(session, campaign, actor_id)
+    touch_campaign(campaign, actor_id)
+    await session.flush()
+    link = CampaignJob(
+        id=generate_id(),
+        organisation_id=job.organisation_id,
+        campaign_id=campaign.id,
+        job_id=job.id,
+        openings=None,
+        status=CampaignJobStatus.ACTIVE,
+        position=0,
+    )
+    _add(session, link, actor_id)
+    rule = CampaignRule(campaign_id=campaign.id, degrees=[], locations=[])
+    _add(session, rule, actor_id)
+    await session.flush()
+    _record(
+        session,
+        context,
+        campaign,
+        AuditAction.CAMPAIGN_CREATED,
+        after={"is_direct": True, "job_id": job.id},
+    )
+    return campaign
+
+
+async def open_direct_setup(
+    session: AsyncSession, context: AuthContext, campaign: Campaign
+) -> None:
+    """Finalising is publishing here: there is no link and no date. No commit."""
+    campaign.status = CampaignStatus.PUBLISHED
+    campaign.published_at = datetime.now(UTC)
+    await campaign_job_service.activate_jobs(session, campaign.id, context.user.id)
+    touch_campaign(campaign, context.user.id)
+    _record(
+        session,
+        context,
+        campaign,
+        AuditAction.CAMPAIGN_PUBLISHED,
+        before={"status": CampaignStatus.DRAFT},
+        after={"status": CampaignStatus.PUBLISHED},
+    )
+
+
+def reopen_direct_setup(campaign: Campaign, actor_id: str) -> None:
+    """Reopened before anyone was in it, so it is a draft again. No commit."""
+    campaign.status = CampaignStatus.DRAFT
+    campaign.published_at = None
+    touch_campaign(campaign, actor_id)
+
+
+async def _check_direct_change(
+    session: AsyncSession, campaign: Campaign, data: CampaignUpdate, details: set[str]
+) -> None:
+    """The setup of one job keeps that job, and has no name, dates or link."""
+    if details:
+        raise DirectSetupError
+    if data.jobs is None:
+        return
+    current = await campaign_job_service.list_jobs_of(session, campaign.id)
+    if [item.job_id for item in data.jobs] != [row.job.id for row in current] or any(
+        item.status != CampaignJobStatus.ACTIVE for item in data.jobs
+    ):
+        raise DirectSetupError
 
 
 async def update_campaign(
@@ -794,6 +899,8 @@ async def update_campaign(
     details = changes.keys() - {"setup_step"}
     if (details or data.jobs is not None) and campaign.status == CampaignStatus.CLOSED:
         raise CampaignClosedError
+    if campaign.is_direct:
+        await _check_direct_change(session, campaign, data, details)
     if details and campaign.status != CampaignStatus.DRAFT:
         await _check_published_details(session, campaign, changes)
     if changes:
@@ -819,7 +926,7 @@ async def _save_jobs(
     removed = await campaign_job_service.save_campaign_jobs(
         session, campaign, items, actor_id
     )
-    await _remove_job_setups(session, removed, actor_id)
+    await _remove_job_setups(session, [row.link.id for row in removed], actor_id)
     jobs = await campaign_job_service.list_jobs_of(session, campaign.id)
     if campaign.status == CampaignStatus.DRAFT:
         return
@@ -831,7 +938,7 @@ async def _save_jobs(
         missing += _find_missing_details(linked)
         # The setup of the others is checked whenever it changes
         if linked.link.id not in active_ids:
-            missing += await _find_publish_problems(session, linked)
+            missing += await _find_publish_problems(session, campaign, linked)
     if missing:
         raise SetupIncompleteError(data=missing_data(missing))
 
@@ -842,10 +949,10 @@ async def get_monitoring(session: AsyncSession, campaign_id: str) -> str:
 
 
 async def _remove_job_setups(
-    session: AsyncSession, jobs: Sequence[LinkedJob], actor_id: str
+    session: AsyncSession, campaign_job_ids: Collection[str], actor_id: str
 ) -> None:
-    """Remove everything that was prepared for jobs that left the campaign."""
-    if not jobs:
+    """Remove the setup of jobs that left the campaign, or that get a new one."""
+    if not campaign_job_ids:
         return
     now = datetime.now(UTC)
     for model in (
@@ -858,7 +965,7 @@ async def _remove_job_setups(
         await session.execute(
             update(model)
             .where(
-                model.campaign_job_id.in_([linked.link.id for linked in jobs]),
+                model.campaign_job_id.in_(campaign_job_ids),
                 model.deleted_at.is_(None),
             )
             .values(deleted_at=now, deleted_by=actor_id, updated_by=actor_id)
@@ -1012,6 +1119,7 @@ async def save_skills(
             actor_id=actor_id,
         )
     await _check_published_setup(session, campaign, linked)
+    await campaign_job_service.copy_setup_skills(session, linked.job, after, actor_id)
     touch_campaign(campaign, actor_id)
     await session.commit()
     return campaign
@@ -1567,6 +1675,11 @@ async def set_reviewers(
 async def find_missing(session: AsyncSession, campaign: Campaign) -> list[MissingItem]:
     """Everything that still blocks publishing, each with the screen that fixes it."""
     missing: list[MissingItem] = []
+    if campaign.is_direct:
+        # No link, no dates and no rules, only the job
+        for linked in await campaign_job_service.list_jobs_of(session, campaign.id):
+            missing += await _find_publish_problems(session, campaign, linked)
+        return missing
 
     def add(step: SetupStep, text: str) -> None:
         missing.append(MissingItem(step=step, job_id=None, text=text))
@@ -1592,7 +1705,7 @@ async def find_missing(session: AsyncSession, campaign: Campaign) -> list[Missin
 
     # An inactive job can wait until it is made active
     for linked in jobs:
-        missing += await _find_publish_problems(session, linked)
+        missing += await _find_publish_problems(session, campaign, linked)
     return missing
 
 
@@ -1609,17 +1722,33 @@ def _find_missing_details(linked: LinkedJob) -> list[MissingItem]:
 
 
 async def _find_publish_problems(
-    session: AsyncSession, linked: LinkedJob
+    session: AsyncSession, campaign: Campaign, linked: LinkedJob
 ) -> list[MissingItem]:
     """What stops one job from being opened to candidates."""
     if linked.link.finalised_at is not None:
         missing = _find_missing_details(linked)
+    elif not campaign.is_direct:
+        # Prepared in the campaign itself, before jobs had their own setup
+        return [
+            _missing_for(
+                linked,
+                SetupStep.JOB,
+                "Finish the setup of this job in Openings, then update it here",
+            )
+        ]
     else:
         missing = await find_missing_setup(session, linked) or [
             _missing_for(linked, SetupStep.REVIEW, "Finalise this job")
         ]
+    return missing + await find_run_problems(session, linked)
+
+
+async def find_run_problems(
+    session: AsyncSession, linked: LinkedJob
+) -> list[MissingItem]:
+    """The rounds that candidates cannot take on Verviq today."""
     steps = await list_job_steps(session, linked.link.id)
-    return missing + [
+    return [
         _missing_for(linked, SetupStep.ROUNDS, problem)
         for problem in round_utils.find_run_problems(steps)
     ]
@@ -1822,6 +1951,8 @@ async def publish_campaign(
     campaign = await get_campaign(session, context, campaign_id, for_update=True)
     if campaign.status != CampaignStatus.DRAFT:
         raise NotDraftError
+    if campaign.is_direct:
+        raise DirectSetupError(CampaignMessage.DIRECT_PUBLISH)
     missing = await find_missing(session, campaign)
     if missing:
         things = "thing" if len(missing) == 1 else "things"
@@ -1945,64 +2076,154 @@ async def _tell_open_again(
         )
 
 
-# Copy
+# Jobs that are picked from the openings
 
 
-async def copy_campaign(
-    session: AsyncSession, context: AuthContext, campaign_id: str
+async def _find_source(
+    session: AsyncSession, context: AuthContext, job_id: str
+) -> tuple[Job, CampaignJob]:
+    """Lock a job that is ready, and return it with its setup. Call it first of all.
+
+    Everyone locks the job before a campaign, so two people never wait for each other.
+    """
+    job = await campaign_job_service.load_job(
+        session, context.organisation_id, job_id, lock=True
+    )
+    if job.status == JobStatus.CLOSED:
+        raise JobNotPickableError
+    source = await campaign_job_service.find_ready_setup(session, job)
+    if source is None or source.finalised_at is None:
+        raise JobNotReadyError
+    return job, source
+
+
+async def _prepare_pick(
+    session: AsyncSession,
+    context: AuthContext,
+    campaign_id: str,
+    updated_at: datetime,
 ) -> Campaign:
-    """Make a new draft with the same setup. Candidates and approvals are not copied."""
+    campaign = await prepare_change(
+        session, context, campaign_id, updated_at=updated_at
+    )
+    if campaign.is_direct:
+        raise DirectSetupError
+    return campaign
+
+
+async def add_from_opening(
+    session: AsyncSession, context: AuthContext, campaign_id: str, data: JobPick
+) -> Campaign:
+    """Add a job with its whole setup, so nobody has to review it again."""
     actor_id = context.user.id
-    source = await get_campaign(session, context, campaign_id)
-    settings = await _get_settings(session, source.organisation_id)
-    today = today_in(settings.timezone)
-    campaign = Campaign(
-        id=generate_id(),
-        organisation_id=source.organisation_id,
-        template=source.template,
-        name=f"{COPY_PREFIX}{source.name}"[:NAME_MAX_LENGTH] if source.name else "",
-        description=source.description,
-        registration_enabled=True,
-        opens_on=today,
-        closes_on=today + DEFAULT_LENGTH,
-        status=CampaignStatus.DRAFT,
-        setup_step=0,
-        first_step_access=source.first_step_access,
-        copied_from_id=source.id,
-    )
-    _add(session, campaign, actor_id)
-    touch_campaign(campaign, actor_id)
-    # The other rows point to the campaign, then to its jobs, and the questions also to
-    # the skills
-    await session.flush()
-    links = campaign_job_service.copy_campaign_jobs(
-        session,
-        await campaign_job_service.list_jobs_of(session, source.id),
-        campaign,
-        actor_id,
-    )
-    await session.flush()
-    await _copy_rule(session, source, campaign, actor_id)
-    for old_link_id, link in links.items():
-        skill_ids, step_ids = await _copy_setup(session, old_link_id, link, actor_id)
-        await session.flush()
-        await _copy_questions(session, old_link_id, link, skill_ids, step_ids, actor_id)
-    await _copy_reviewers(session, source, campaign, actor_id)
+    job, source = await _find_source(session, context, data.job_id)
+    campaign = await _prepare_pick(session, context, campaign_id, data.updated_at)
+    link = await campaign_job_service.link_job(session, campaign, job, actor_id)
+    await _copy_from_job(session, campaign, source, link, actor_id)
+    await _suggest_rule(session, campaign, source, actor_id)
+    if campaign.status != CampaignStatus.DRAFT:
+        missing = await _find_publish_problems(
+            session, campaign, LinkedJob(link=link, job=job)
+        )
+        if missing:
+            raise SetupIncompleteError(data=missing_data(missing))
+        await campaign_job_service.activate_jobs(session, campaign.id, actor_id)
     _record(
         session,
         context,
         campaign,
-        AuditAction.CAMPAIGN_COPIED,
-        after={"copied_from_id": source.id},
+        AuditAction.JOB_PICKED,
+        after={"job_id": job.id},
     )
+    touch_campaign(campaign, actor_id)
     await session.commit()
     return campaign
 
 
+async def update_from_opening(
+    session: AsyncSession,
+    context: AuthContext,
+    campaign_id: str,
+    job_id: str,
+    updated_at: datetime,
+) -> Campaign:
+    """Replace the setup of a job in a draft with the one the job has now."""
+    actor_id = context.user.id
+    job, source = await _find_source(session, context, job_id)
+    campaign = await _prepare_pick(session, context, campaign_id, updated_at)
+    linked = await campaign_job_service.find_job(session, campaign.id, job.id)
+    if campaign.status != CampaignStatus.DRAFT:
+        raise NotDraftError
+    if linked.link.scoring_locked_at is not None:
+        raise CampaignLockedError
+    await _copy_from_job(session, campaign, source, linked.link, actor_id)
+    _record(
+        session,
+        context,
+        campaign,
+        AuditAction.JOB_UPDATED_FROM_OPENING,
+        after={"job_id": job.id},
+    )
+    touch_campaign(campaign, actor_id)
+    await session.commit()
+    return campaign
+
+
+async def _copy_from_job(
+    session: AsyncSession,
+    campaign: Campaign,
+    source: CampaignJob,
+    link: CampaignJob,
+    actor_id: str,
+) -> None:
+    """Give a job of a campaign its own copy of the job's setup, with the approvals."""
+    # One choice for the whole campaign. Read before the old rounds are removed
+    steps = await list_campaign_steps(session, [campaign.id])
+    monitoring = steps[0].monitoring if steps else None
+    await _remove_job_setups(session, [link.id], actor_id)
+    skill_ids, step_ids = await _copy_setup(
+        session, source.id, link, monitoring, actor_id
+    )
+    # The questions point to the skills and rounds
+    await session.flush()
+    await _copy_questions(session, source.id, link, skill_ids, step_ids, actor_id)
+    approvals = await session.scalars(
+        select(CampaignApproval).where(
+            CampaignApproval.campaign_job_id == source.id,
+            CampaignApproval.deleted_at.is_(None),
+        )
+    )
+    for approval in approvals.all():
+        _add(
+            session,
+            CampaignApproval(
+                campaign_id=link.campaign_id,
+                campaign_job_id=link.id,
+                part=approval.part,
+                approved_by=approval.approved_by,
+                approved_at=approval.approved_at,
+            ),
+            actor_id,
+        )
+    link.suggestions_simulated = source.suggestions_simulated
+    # The same time as in the job tells that this copy is up to date
+    link.finalised_at = source.finalised_at
+    link.finalised_by = source.finalised_by
+    link.mark_updated(actor_id)
+    await session.flush()
+
+
 async def _copy_setup(
-    session: AsyncSession, old_link_id: str, link: CampaignJob, actor_id: str
+    session: AsyncSession,
+    old_link_id: str,
+    link: CampaignJob,
+    monitoring: str | None,
+    actor_id: str,
 ) -> tuple[dict[str, str], dict[str | None, str]]:
-    """Copy the skills and rounds of a job. Returns the new ID for each old one."""
+    """Copy the skills and rounds of a job. Returns the new ID for each old one.
+
+    `monitoring` is the choice of the campaign. None: it has no rounds yet.
+    """
     skill_ids: dict[str, str] = {}
     step_ids: dict[str | None, str] = {}
     for skill in await list_job_skills(session, old_link_id):
@@ -2043,11 +2264,13 @@ async def _copy_setup(
                 interview_setup=step.interview_setup,
                 edited_at=step.edited_at,
                 content_edited_at=step.content_edited_at,
+                approved_at=step.approved_at,
+                approved_by=step.approved_by,
                 position=step.position,
                 minutes=step.minutes,
                 weight=step.weight,
                 pass_mark=step.pass_mark,
-                monitoring=step.monitoring,
+                monitoring=monitoring or step.monitoring,
                 notice_version=1,
             ),
             actor_id,
@@ -2063,29 +2286,10 @@ def copy_content(
         return {}
     criteria = [
         {**row, "skill_id": skill_ids[row["skill_id"]]}
-        for row in content["criteria"]
+        for row in content.get("criteria", [])
         if row["skill_id"] in skill_ids
     ]
     return {**content, "criteria": criteria}
-
-
-async def _copy_rule(
-    session: AsyncSession, source: Campaign, campaign: Campaign, actor_id: str
-) -> None:
-    rule = await get_rule(session, source.id)
-    _add(
-        session,
-        CampaignRule(
-            campaign_id=campaign.id,
-            degrees=rule.degrees if rule else [],
-            year_from=rule.year_from if rule else None,
-            year_to=rule.year_to if rule else None,
-            min_marks=rule.min_marks if rule else None,
-            min_experience=rule.min_experience if rule else None,
-            locations=rule.locations if rule else [],
-        ),
-        actor_id,
-    )
 
 
 async def _copy_questions(
@@ -2135,45 +2339,66 @@ async def _copy_questions(
             InterviewQuestion.deleted_at.is_(None),
         )
     )
-    for question in interview_questions.all():
+    for asked in interview_questions.all():
         _add(
             session,
             InterviewQuestion(
                 campaign_id=link.campaign_id,
                 campaign_job_id=link.id,
-                skill_id=skill_ids[question.skill_id],
-                step_id=step_ids[question.step_id],
-                asked_by=question.asked_by,
-                body=question.body,
-                follow_up=question.follow_up,
-                expected_points=question.expected_points,
-                difficulty=question.difficulty,
-                answer_seconds=question.answer_seconds,
-                source=question.source,
-                position=question.position,
+                skill_id=skill_ids[asked.skill_id],
+                step_id=step_ids[asked.step_id],
+                asked_by=asked.asked_by,
+                body=asked.body,
+                follow_up=asked.follow_up,
+                expected_points=asked.expected_points,
+                difficulty=asked.difficulty,
+                answer_seconds=asked.answer_seconds,
+                source=asked.source,
+                position=asked.position,
             ),
             actor_id,
         )
 
 
-async def _copy_reviewers(
-    session: AsyncSession, source: Campaign, campaign: Campaign, actor_id: str
+async def _suggest_rule(
+    session: AsyncSession, campaign: Campaign, source: CampaignJob, actor_id: str
 ) -> None:
-    """Copy the reviewers who can still rate today."""
-    options = await list_reviewer_options(session, source.organisation_id)
-    user_ids = await session.scalars(
-        select(CampaignReviewer.user_id).where(
-            CampaignReviewer.campaign_id == source.id,
-            CampaignReviewer.user_id.in_([option.id for option in options]),
-            CampaignReviewer.deleted_at.is_(None),
+    """Fill in who can apply with what AI read in the job. A person still approves it.
+
+    Only in a draft where nobody chose anything yet.
+    """
+    if campaign.status != CampaignStatus.DRAFT:
+        return
+    suggested = await get_rule(session, source.campaign_id)
+    rule = await get_rule(session, campaign.id)
+    if suggested is None or (rule is not None and not is_empty_rule(rule)):
+        return
+    if await _get_approval(session, campaign.id, None, ApprovalPart.RULES) is not None:
+        return
+    if rule is None:
+        rule = CampaignRule(id=generate_id(), campaign_id=campaign.id)
+        _add(session, rule, actor_id)
+    rule.degrees, rule.locations = suggested.degrees, suggested.locations
+    rule.year_from, rule.year_to = suggested.year_from, suggested.year_to
+    rule.min_marks = suggested.min_marks
+    rule.min_experience = suggested.min_experience
+    rule.mark_updated(actor_id)
+
+
+def is_empty_rule(rule: CampaignRule) -> bool:
+    return not (
+        rule.degrees
+        or rule.locations
+        or any(
+            value is not None
+            for value in (
+                rule.year_from,
+                rule.year_to,
+                rule.min_marks,
+                rule.min_experience,
+            )
         )
     )
-    for user_id in user_ids.all():
-        _add(
-            session,
-            CampaignReviewer(campaign_id=campaign.id, user_id=user_id),
-            actor_id,
-        )
 
 
 # QR code and progress
