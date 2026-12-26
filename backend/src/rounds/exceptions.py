@@ -46,5 +46,10 @@ class NothingToWriteError(AppError):
     message = RoundMessage.ALL_WRITTEN
 
 
+class ProjectRoundNotAvailableError(AppError):
+    status_code = status.HTTP_409_CONFLICT
+    message = RoundMessage.PROJECTS_NOT_READY
+
+
 class ProjectNotCheckableError(AppError):
     status_code = status.HTTP_409_CONFLICT

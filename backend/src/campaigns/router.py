@@ -443,7 +443,10 @@ async def save_campaign_rules(
         "order: this adds, changes, reorders and removes rounds. Send the `id` of a saved "
         "round to keep its content. A change removes the approval of `steps`; a new name, "
         "skill or topic also removes the approval of that round. A removed round loses "
-        "its content."
+        "its content. `submit_as` is how a `work_task` is handed in: only `code`, only "
+        "`project`, or any of `text`, `file` and `link` together. Leave it out to keep "
+        "the saved choice. Changing `kind` or `submit_as` of a saved round removes its "
+        "content and its approval, without another question: ask the person first."
     ),
     responses=error_responses(
         {

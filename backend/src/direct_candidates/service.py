@@ -32,7 +32,7 @@ from src.campaigns.models import Campaign, CampaignJob
 from src.candidates import constants as candidate_constants
 from src.candidates import service as candidate_service
 from src.candidates.models import Application, Candidate, Resume
-from src.candidates.schemas import ApplicantDetails
+from src.candidates.schemas import ApplicantDetails, is_phone
 from src.direct_candidates.constants import (
     APPLICATION_SUBJECT,
     EMAIL_PATTERN,
@@ -114,6 +114,7 @@ from src.messages.constants import MessageTemplate
 from src.models import generate_id
 from src.organisations import service as organisation_service
 from src.pagination import PaginationParams
+from src.reviews.exceptions import InvalidFieldError
 from src.storage import client as storage_client
 from src.storage import constants as storage_constants
 from src.storage.exceptions import StorageError
@@ -394,10 +395,12 @@ def _reading_read(reading: ResumeReading, filename: str) -> ReadingRead:
     if status == ReadingStatus.READY:
         values = reading.fields
         years = values.get("experience_years")
+        phone = values.get("phone") or ""
         fields = ReadFields(
             name=values.get("name", ""),
             email=values.get("email", ""),
-            phone=values.get("phone", ""),
+            # A number that cannot be saved is left for HR to fill
+            phone=phone if is_phone(phone) else "",
             city=values.get("city", ""),
             experience_years=years,
             experience_band=band_from_years(years),
@@ -1091,6 +1094,8 @@ def _check_row(number: int, raw: ImportRow, jobs: dict[str, Job]) -> _CheckedRow
         or len(email) > candidate_constants.EMAIL_MAX_LENGTH
     ):
         problems.append(ImportProblem.EMAIL_NOT_COMPLETE)
+    if raw.phone and not is_phone(raw.phone):
+        problems.append(ImportProblem.PHONE_NOT_CORRECT)
     job = jobs.get(job_key(raw.job)) if raw.job else None
     if not raw.job:
         problems.append(ImportProblem.JOB_MISSING)
@@ -1105,7 +1110,6 @@ def _check_row(number: int, raw: ImportRow, jobs: dict[str, Job]) -> _CheckedRow
     if not notice_ok:
         problems.append(ImportProblem.could_not_read("can start in"))
     for value, limit, column in (
-        (raw.phone, candidate_constants.PHONE_MAX_LENGTH, "phone"),
         (raw.city, candidate_constants.DETAIL_MAX_LENGTH, "city"),
         (raw.current_role, 200, "current role"),
         (raw.current_company, 200, "current company"),
@@ -1512,6 +1516,12 @@ async def update_candidate(
     actor_id = context.user.id
     sent = data.model_dump(exclude_unset=True)
     changed: list[str] = []
+    phone = sent.get("phone")
+    # An older number that is not correct may stay, but not a new one
+    if phone and phone != application.phone and not is_phone(phone):
+        raise InvalidFieldError(
+            "body.phone", candidate_constants.CandidateMessage.PHONE_NOT_CORRECT
+        )
 
     if "job_id" in sent and data.job_id != application.job_id:
         if not await _can_change_job(session, application):

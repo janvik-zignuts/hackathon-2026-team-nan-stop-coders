@@ -187,7 +187,8 @@ class WindowInput(BaseModel):
     )
     ends_at: AwareDatetime = Field(
         description="With a timezone. In the future, after `starts_at`, and at most "
-        "60 days after it",
+        "60 days after it. The slot must be at least as long as the round, with the "
+        "candidate's extra time",
         examples=["2026-12-29T18:00:00+05:30"],
     )
     time_zone: str = Field(

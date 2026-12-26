@@ -834,6 +834,35 @@ async def get_window(
     )
 
 
+def get_round_minutes(application: Application, step: CampaignStep) -> int:
+    """The time limit of this candidate, with approved extra time."""
+    if application.extra_time:
+        return math.ceil(step.minutes * EXTRA_TIME_FACTOR)
+    return step.minutes
+
+
+def check_window_length(
+    application: Application,
+    step: CampaignStep,
+    *,
+    starts_at: datetime,
+    ends_at: datetime,
+    field: str,
+) -> None:
+    """Refuse a time slot in which this candidate cannot finish the round.
+
+    `field` is the path of the end time in the request, for the error.
+    """
+    minutes = get_round_minutes(application, step)
+    if ends_at - starts_at < timedelta(minutes=minutes):
+        raise InvalidFieldError(
+            field,
+            InterviewMessage.window_too_short(
+                minutes, extra_time=application.extra_time
+            ),
+        )
+
+
 async def set_window(
     session: AsyncSession,
     *,
@@ -843,13 +872,18 @@ async def set_window(
     ends_at: datetime,
     time_zone: str,
     actor_id: str | None,
+    field: str,
 ) -> InterviewWindow:
     """Create or replace the interview time and clear a request for another one.
 
     The caller locks the application and commits. Saving the same time again changes
     nothing, so `updated_at` tells whether this is a new offer. It is set here and not
-    by the database, so it can be read without another query.
+    by the database, so it can be read without another query. `field` is the path of
+    the end time in the request, for the error when the time slot is too short.
     """
+    check_window_length(
+        application, step, starts_at=starts_at, ends_at=ends_at, field=field
+    )
     window = await get_window(session, application.id)
     if window is None:
         window = InterviewWindow(
@@ -989,6 +1023,7 @@ async def offer_window(
         ends_at=data.ends_at,
         time_zone=data.time_zone,
         actor_id=context.user.id,
+        field="body.ends_at",
     )
     # Imported here, because the voice interviews use this module
     from src.voice_interviews import service as voice_service
@@ -1008,9 +1043,7 @@ async def offer_window(
 
     message = None
     if data.notify:
-        minutes = step.minutes
-        if application.extra_time:
-            minutes = math.ceil(minutes * EXTRA_TIME_FACTOR)
+        minutes = get_round_minutes(application, step)
         message = await message_service.queue_message(
             session,
             application=application,

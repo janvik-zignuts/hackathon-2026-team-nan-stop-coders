@@ -1,5 +1,7 @@
 """AI work for rounds: which rounds a job needs, and what is in each one."""
 
+import asyncio
+import copy
 import logging
 import time
 from collections.abc import Sequence
@@ -29,6 +31,8 @@ from src.campaigns.constants import (
     StepKind,
 )
 from src.campaigns.models import Campaign, CampaignSkill, CampaignStep
+from src.code_runs import tasks as code_run_tasks
+from src.code_runs.constants import TestStatus
 from src.code_runs.utils import can_run as can_run_code
 from src.database import async_session_factory
 from src.e2b.config import e2b_settings
@@ -42,7 +46,7 @@ from src.models import generate_id
 from src.projects import tasks as project_tasks
 from src.projects.constants import KITS, ProjectKit
 from src.projects.schemas import ProjectContent
-from src.projects.utils import add_hidden_tests, as_files, is_same_project
+from src.projects.utils import add_hidden_tests, as_files
 from src.questions import schemas as question_schemas
 from src.questions import service as question_service
 from src.questions import utils as question_utils
@@ -81,7 +85,7 @@ from src.rounds.utils import clamp, clean, clean_list, to_hundred
 logger = logging.getLogger(__name__)
 
 FEATURE = "round_setup"
-PROMPT_VERSION = "9"
+PROMPT_VERSION = "10"
 
 MIN_TEST_QUESTIONS = 3
 MAX_SUGGESTED_QUESTIONS = 12
@@ -110,6 +114,17 @@ PLAN_MENU = MENU + DISCUSSION_LINE
 DISCUSSION_RULE = """
 - At most one round is a `group_discussion`, and only when the job really needs people to
   work in a group. It never replaces the interview."""
+PLAN_CODE_RULE = (
+    """\
+  - Only `code`: logic, algorithms, data structures and other small programs in one file.
+  - Only `project`: building or changing an app, an API or a page, or anything with a
+    framework. Never use `code` for that."""
+    if e2b_settings.has_kits
+    else """\
+  - Only `code`: logic, algorithms, data structures and other small programs in one file.
+    Building an app, an API or a page, or anything with a framework, is never `code`: ask
+    for a `link` or a `file` instead. `project` is not available, so never use it."""
+)
 PLAN_INSTRUCTIONS = f"""\
 You plan the rounds of a hiring process for one job in any industry. The user message is
 JSON with the job and its skills. Each skill has `need`, `weight` and `proof`, which says
@@ -126,7 +141,15 @@ These are the only kinds of round. Never use or invent another one:
 - Every skill with `need` `required` is in at least one round.
 - `skills` holds skill names exactly as they are in the list.
 - `name` is short and made for this job, such as "Experience with difficult buyers".
-- `reason` is one sentence: why this job needs this round.
+- `submit_as`: only for a `work_task`, and empty for every other kind: how the person hands
+  in the work. Choose what people in this job really make:
+{PLAN_CODE_RULE}
+  - `text`: writing, plans and SQL.
+  - `file`: sheets and documents.
+  - `link` or `file`: a design or other work from another tool.
+  `text`, `file` and `link` can be together. `code` and `project` are always alone.
+- `reason` is one sentence: why this job needs this round. For a `work_task` it also says
+  why the work is handed in this way.
 - `topics` are 2 to 5 short topics of the round.
 - `minutes` is {MIN_MINUTES} to {MAX_MINUTES}.
 - `weight` is the share of the total score; all weights together make 100. `pass_mark` is
@@ -186,7 +209,9 @@ CODE_TASK_RULE = (
     class is called `Main`.
   - `sample_tests`: 2 examples that the candidate sees and can run.
   - `hidden_tests`: 5 to 8 other inputs, also the special cases of the description.
-  - Work out every `output` step by step. It is exactly what a right program prints."""
+  - Work out every `output` step by step. It is exactly what a right program prints.
+  - `solution`: a complete right program in one of the languages of `starter`. It is run
+    with every test, and must print exactly each `output`."""
     if RUN_LANGUAGES
     else "- `code_tasks` is empty."
 )
@@ -232,7 +257,10 @@ in. {ROUND_RULE}
   data that they need in the brief.
 - `submit_as`: the useful ones of `text`, `file` and `link`, or only `code`, or only `project`.
   Work from another tool, such as a design, is a `link` or a `file`. Other code, such as SQL,
-  is a `text`.
+  is a `text`. When the message has `round.submit_as`, a person chose it: use exactly it and
+  never another, whatever the rules below say about when to use each one.
+- `kind_note`: empty, except when `round.submit_as` does not fit this job well. Then still
+  write the best task that you can for it, and say in one sentence why it does not fit.
 - `file_types`: only with `file`: the useful ones of `pdf`, `image`, `document`, `sheet`.
 {CODE_TASK_RULE}
 {PROJECT_RULE}
@@ -370,6 +398,7 @@ def _list_attachments(step: CampaignStep) -> list[dict[str, Any]]:
 
 def _describe_round(found: RoundToWrite) -> dict[str, object]:
     step = found.step
+    submit_as = utils.simplify_submit_as(utils.read_submit_as(step))
     return {
         "job": found.position,
         "round": {
@@ -378,6 +407,7 @@ def _describe_round(found: RoundToWrite) -> dict[str, object]:
             "reason": step.reason,
             "topics": step.topics,
             "minutes": step.minutes,
+            **({"submit_as": submit_as} if submit_as else {}),
         },
         "given_files": [row["filename"] for row in _list_attachments(step)],
         "skills": _describe_skills(found.skills),
@@ -474,6 +504,7 @@ async def suggest_rounds(job: BackgroundJob) -> None:
                     reason=clean(item.reason),
                     skill_ids=[known[name.casefold()].id for name in item.skills],
                     topics=item.topics,
+                    submit_as=item.submit_as,
                     content={},
                     interview_setup=utils.new_interview_setup(item.kind),
                     position=index,
@@ -517,6 +548,10 @@ def find_plan_errors(plan: SuggestedPlan, skills: Sequence[CampaignSkill]) -> li
     for item in plan.rounds:
         if item.kind not in RUNNABLE_KINDS:
             problems.append(f"Round “{item.name}”: choose a kind from the list.")
+        if item.kind == StepKind.WORK_TASK and not item.submit_as:
+            problems.append(f"Round “{item.name}”: `submit_as` is empty.")
+        elif problem := utils.find_submit_as_problem(item.kind, item.submit_as):
+            problems.append(f"Round “{item.name}”, `submit_as`: {problem}")
         chosen = [known.get(clean(name).casefold()) for name in item.skills]
         if not chosen or None in chosen:
             problems.append(f"Round “{item.name}”: use only skill names from the list.")
@@ -556,6 +591,19 @@ def find_plan_errors(plan: SuggestedPlan, skills: Sequence[CampaignSkill]) -> li
     return problems
 
 
+def _keep_submit_as(item: SuggestedRound) -> list[SubmitAs]:
+    """Empty when nothing usable is left. AI then chooses with the content."""
+    if item.kind != StepKind.WORK_TASK:
+        return []
+    return utils.simplify_submit_as(
+        [
+            value
+            for value in item.submit_as
+            if value != SubmitAs.PROJECT or e2b_settings.has_kits
+        ]
+    )
+
+
 def _keep_valid_rounds(
     plan: SuggestedPlan, skills: Sequence[CampaignSkill]
 ) -> list[SuggestedRound]:
@@ -579,6 +627,7 @@ def _keep_valid_rounds(
                         limit=MAX_SUGGESTED_TOPICS,
                         length=MAX_TOPIC_LENGTH,
                     ),
+                    "submit_as": _keep_submit_as(item),
                     "minutes": clamp(item.minutes, MIN_DISCUSSION, MAX_DISCUSSION)
                     if item.kind == StepKind.GROUP_DISCUSSION
                     else clamp(item.minutes, MIN_MINUTES, MAX_MINUTES),
@@ -638,6 +687,7 @@ async def write_round(job: BackgroundJob) -> None:
             for position, (skill, question) in enumerate(tests)
         )
         step.content = content
+        step.submit_as = content.get("submit_as", [])
         step.content_edited_at = None
         step.approved_at = step.approved_by = None
         step.mark_updated(None)
@@ -792,7 +842,10 @@ async def _write_content(
 ) -> dict[str, Any]:
     """`number_of_problems` is what HR asked for. Without it, AI chooses."""
     if _is_demo():
-        answer = utils.prepare_content([row.name for row in found.skills])
+        answer = utils.prepare_content(
+            [row.name for row in found.skills],
+            utils.simplify_submit_as(utils.read_submit_as(found.step)),
+        )
         return _require_content(answer, found)
     started = time.monotonic()
     message = _describe_round(found)
@@ -801,18 +854,19 @@ async def _write_content(
     else:
         message["most_problems"] = utils.count_problems_that_fit(found.step.minutes)
     content = await _ask_content(found, message)
-    problems = await _try_project(content)
+    problems = await _try_project(content) + await _try_code(content)
     if problems and time.monotonic() - started < SECOND_TRY_BEFORE_SECONDS:
         message = {
             **message,
             "earlier_project": content["project"],
+            "earlier_code_tasks": content["code_tasks"],
             "problems_to_fix": problems,
         }
         content = await _ask_content(found, message)
-        problems = await _try_project(content)
+        problems = await _try_project(content) + await _try_code(content)
     if problems:
-        # Saved without `test_count`, so the person sees a warning before approving it
-        logger.info("A project still has %s problems", len(problems))
+        # Saved with `check_problems`, so a person has to fix it before approving it
+        logger.info("The tests of a task still have %s problems", len(problems))
     return content
 
 
@@ -833,8 +887,11 @@ async def _ask_content(
 
 def _require_content(answer: SuggestedWorkTask, found: RoundToWrite) -> dict[str, Any]:
     content = _check_content(answer, found.skills)
-    if content is None:
+    # The last answer can still have another kind than the chosen one
+    if content is None or _find_kind_errors(answer, found):
         raise JobFailedError(AIErrorCode.ANSWER_NOT_VALID, can_retry=True)
+    if not utils.read_submit_as(found.step):
+        content["kind_note"] = ""
     return content
 
 
@@ -880,37 +937,98 @@ async def _check_project(project: dict[str, Any]) -> None:
     project["test_count"] = None if problems else len(right.results)
 
 
+async def _try_code(content: dict[str, Any]) -> list[str]:
+    """Check the coding problems that AI wrote. A problem of E2B is no reason to lose
+    them."""
+    rows = utils.list_checkable_problems(content)
+    for result in await asyncio.gather(
+        *(_check_code(row) for row in rows), return_exceptions=True
+    ):
+        if isinstance(result, E2BError):
+            logger.warning("The tests of a problem were not checked: %s", result.code)
+        elif isinstance(result, BaseException):
+            raise result
+    return [
+        f"Problem {number}: {text}"
+        for number, row in enumerate(content.get("code_tasks", []), start=1)
+        for text in row["check_problems"]
+    ]
+
+
+async def _check_code(problem: dict[str, Any]) -> None:
+    """Run every test with the solution, and save the result in the problem."""
+    samples = problem.get("sample_tests") or []
+    tests = [*samples, *problem["hidden_tests"]]
+    solution = problem["solution"]
+    outcome = await code_run_tasks.run_tests(
+        solution["language"], solution["code"], tests
+    )
+    problems = []
+    if outcome.compile_error:
+        problems = [f"The solution does not compile: {outcome.compile_error[:500]}"]
+    else:
+        for index, (test, row) in enumerate(zip(tests, outcome.results, strict=True)):
+            if row["status"] == TestStatus.PASSED:
+                continue
+            name = (
+                f"Sample test {index + 1}"
+                if index < len(samples)
+                else f"Hidden test {index - len(samples) + 1}"
+            )
+            if row["status"] == TestStatus.WRONG_OUTPUT:
+                text = (
+                    f"expects “{test['output'][:200]}”, but the solution prints "
+                    f"“{row['output'][:200]}”"
+                )
+            elif row["status"] == TestStatus.TOO_SLOW:
+                text = "the solution takes too long"
+            else:
+                text = f"the solution stops with an error: {row['error'][-300:]}"
+            problems.append(f"{name}: {text}")
+    problem["check_problems"] = problems[:5]
+    problem["test_count"] = None if problems else len(tests)
+
+
 async def check_project(job: BackgroundJob) -> None:
-    """Check the hidden tests that a person wrote or changed. Nothing else changes."""
+    """Check the tests that a person wrote or changed, of code or a project."""
     async with async_session_factory() as session:
         found = await _load_round(session, job, job.subject_id, for_update=False)
-    project = dict((found.step.content or {}).get("project") or {})
-    if not project.get("hidden_tests") or not project.get("solution"):
+    content = copy.deepcopy(found.step.content or {})
+    if not utils.can_check(content):
         raise JobFailedError(JobErrorCode.SETUP_CHANGED)
-    await _check_project(project)
+    if project := content.get("project"):
+        await _check_project(project)
+    await asyncio.gather(
+        *(_check_code(row) for row in utils.list_checkable_problems(content))
+    )
 
     async with async_session_factory() as session:
         found = await _load_round(session, job, job.subject_id, for_update=True)
         step = found.step
-        current = (step.content or {}).get("project") or {}
-        if not is_same_project(project, current):
-            raise JobFailedError(JobErrorCode.SETUP_CHANGED)
+        current = copy.deepcopy(step.content or {})
+        if utils.keep_checks(current, content):
+            # Changed during the check: the next try checks the new tests
+            raise JobFailedError(JobErrorCode.SETUP_CHANGED, can_retry=True)
         # The approval stays, and `campaign.updated_at` too: a person who is editing the
         # setup can still save
-        step.content = {
-            **step.content,
-            "project": {
-                **current,
-                "test_count": project["test_count"],
-                "check_problems": project["check_problems"],
-            },
-        }
+        step.content = current
         await session.commit()
+
+
+def _find_kind_errors(answer: SuggestedWorkTask, found: RoundToWrite) -> list[str]:
+    """The person's choice of how the work is handed in always counts."""
+    chosen = utils.simplify_submit_as(utils.read_submit_as(found.step))
+    if not chosen or set(answer.submit_as) == set(chosen):
+        return []
+    names = ", ".join(f"`{value}`" for value in chosen)
+    return [f"Set `submit_as` to exactly {names}, and write a task for that."]
 
 
 def _find_content_errors(
     answer: SuggestedWorkTask, found: RoundToWrite, message: dict[str, object]
 ) -> list[str]:
+    if problems := _find_kind_errors(answer, found):
+        return problems
     if problems := _find_code_errors(answer, message) + _find_project_errors(answer):
         return problems
     return _find_guide_errors(answer, _check_content(answer, found.skills), found)

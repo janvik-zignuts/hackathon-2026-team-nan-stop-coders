@@ -38,6 +38,10 @@ OPEN_TEMPLATES = {
 }
 
 
+# Where the end of the interview time is in a request, for errors
+WINDOW_END_FIELD = "body.window.ends_at"
+
+
 class AuditAction(StrEnum):
     DECIDED = "application.decided"
     RATED = "application.rated"

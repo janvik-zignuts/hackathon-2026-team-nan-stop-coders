@@ -12,11 +12,14 @@ from src.candidates.constants import (
     MAX_REASON_LENGTH,
     MAX_UPLOAD_ROWS,
     MAX_YEAR,
+    MIN_PHONE_DIGITS,
     MIN_REASON_LENGTH,
     MIN_YEAR,
     NAME_MAX_LENGTH,
+    PHONE_CHARACTERS,
     PHONE_MAX_LENGTH,
     RAW_VALUE_MAX_LENGTH,
+    CandidateMessage,
     MatchResult,
     MatchStatus,
     ResumeFileStatus,
@@ -30,6 +33,28 @@ from src.schemas import IdStr
 def clean_line(value: str) -> str:
     """One line without control characters, which PostgreSQL cannot always save."""
     return " ".join("".join(c if c.isprintable() else " " for c in value).split())
+
+
+def is_phone(value: str) -> bool:
+    """The one rule for phone numbers, for candidates and for HR."""
+    digits = sum(character.isdigit() for character in value)
+    return (
+        digits >= MIN_PHONE_DIGITS
+        and len(value) <= PHONE_MAX_LENGTH
+        and PHONE_CHARACTERS.issuperset(value)
+    )
+
+
+def check_phone(value: str) -> str:
+    phone = clean_line(value)
+    if not is_phone(phone):
+        raise ValueError(CandidateMessage.PHONE_NOT_CORRECT)
+    return phone
+
+
+def _check_optional_phone(value: str) -> str:
+    phone = clean_line(value)
+    return check_phone(phone) if phone else phone
 
 
 def _round_to(places: str) -> AfterValidator:
@@ -51,6 +76,7 @@ def _clean_text(*, min_length: int = 0, max_length: int) -> AfterValidator:
 
 
 Detail = Annotated[str, _clean_text(max_length=DETAIL_MAX_LENGTH)]
+OptionalPhone = Annotated[str, AfterValidator(_check_optional_phone)]
 RawValue = Annotated[
     str, Field(max_length=RAW_VALUE_MAX_LENGTH), AfterValidator(clean_line)
 ]
@@ -60,7 +86,7 @@ class ApplicantDetails(BaseModel):
     """What a person gives for one job. Empty means not given."""
 
     name: Annotated[str, _clean_text(min_length=1, max_length=NAME_MAX_LENGTH)]
-    phone: Annotated[str, _clean_text(max_length=PHONE_MAX_LENGTH)] = ""
+    phone: OptionalPhone = Field(default="", description="Empty, or at least 7 digits")
     degree: Detail = ""
     graduation_year: Annotated[int, Field(ge=MIN_YEAR, le=MAX_YEAR)] | None = None
     marks_percent: (
@@ -82,7 +108,9 @@ class UploadRow(BaseModel):
     email: RawValue = Field(
         default="", description="Required, or the row has a problem"
     )
-    phone: RawValue = ""
+    phone: RawValue = Field(
+        default="", description="Empty, or at least 7 digits, else a problem"
+    )
     degree: RawValue = ""
     year: RawValue = Field(default="", description="Graduation year, such as `2026`")
     marks: RawValue = Field(default="", description="Percent, such as `78.5` or `78%`")

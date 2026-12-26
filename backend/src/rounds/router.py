@@ -131,7 +131,9 @@ async def suggest_job_rounds(
         "Requires `campaigns.update`. Approve the rounds first (`POST "
         "/campaigns/{campaign_id}/approvals/steps`). Starts one background job for each round "
         "without content, except interviews, which need none. "
-        f" Rounds that have content are not changed. {FOLLOW}"
+        "Rounds that have content are not changed. A round with `submit_as` `project` is left "
+        "out while projects are not available, and the answer is 409 when no other round is "
+        f"left. {FOLLOW}"
     ),
     responses=error_responses(
         {
@@ -243,7 +245,11 @@ async def get_round_request(
         "`data.needs_confirmation`: ask, then send `replace_edits=true`. "
         "Follow the job with `GET /background-jobs/{job_id}`, then load the rounds again. "
         "`number_of_problems` is only for a `work_task` with code: AI then writes exactly "
-        "so many coding problems. Leave it out and AI chooses what fits in the minutes."
+        "so many coding problems. Leave it out and AI chooses what fits in the minutes. "
+        "AI always keeps the `submit_as` of the round. While that is empty, AI chooses, and "
+        "the choice is saved in the round. When the choice does not fit the job well, "
+        "`content.kind_note` says why. A `project` round is 409 while projects are not "
+        "available."
     ),
     responses=error_responses(
         {
@@ -251,8 +257,8 @@ async def get_round_request(
             403: NO_PERMISSION,
             404: NOT_FOUND,
             409: AI_CONFLICT,
-            422: f"{INVALID}. Also for `number_of_problems` in another kind of round, or "
-            "while code cannot be run",
+            422: f"{INVALID}. Also for `number_of_problems` in another kind of round, when "
+            "`submit_as` is not `code`, or while code cannot be run",
         }
     ),
 )
@@ -285,20 +291,21 @@ async def suggest_round_content(
     "/rounds/{step_id}/project/check",
     status_code=status.HTTP_202_ACCEPTED,
     operation_id="check_round_project",
-    summary="Check the hidden tests of a project",
+    summary="Check the tests of code or a project",
     description=(
-        "Requires `campaigns.update`. Save the content first. Runs the saved hidden tests "
-        "with the saved solution: all must pass, and not all may pass with the starter "
-        f"files. {FOLLOW} Then `content.project.test_count` has a number when it is fine, "
-        "and `check_problems` says what is wrong when it is not. It never changes the "
-        "files or the approval."
+        "Requires `campaigns.update`. Save the content first: a change of the tests or "
+        "the solution already starts this by itself. Runs the saved tests with the saved "
+        "solution: all must pass, and for a project not all may pass with the starter "
+        f"files. {FOLLOW} Then `test_count` of `content.project`, or of each problem in "
+        "`content.code_tasks`, has a number when it is fine, and `check_problems` says "
+        "what is wrong when it is not. It never changes the files or the approval."
     ),
     responses=error_responses(
         {
             401: NOT_LOGGED_IN,
             403: NO_PERMISSION,
             404: NOT_FOUND,
-            409: "Not a project, no hidden tests or solution are saved, the job is "
+            409: "Not code or a project, no hidden tests or solution are saved, code cannot run, the job is "
             "finalised, or people can already apply",
             422: INVALID,
             503: "Projects cannot run right now",
@@ -363,7 +370,8 @@ async def suggest_round_question(
         "from 100 until the round is approved. A group discussion is one candidate with 2 "
         "to 5 AI people: the topic, the people, their voices and the moderator. It takes "
         "the minutes of the round, 5 to 20. `GET /discussion-voices` has the voices and a "
-        "setup to start with. A change removes the approval of this round."
+        "setup to start with. A change removes the approval of this round. "
+        "`content.submit_as` is also saved as `submit_as` of the round."
     ),
     responses=error_responses(
         {
