@@ -294,6 +294,7 @@ export const urls = {
     APPROVAL: (stepId: string) => `/rounds/${encodeURIComponent(stepId)}/approval`,
     /** The task of a round without questions. */
     CONTENT: (stepId: string) => `/rounds/${encodeURIComponent(stepId)}/content`,
+    PROJECT_KITS: '/project-kits',
     CHECK_PROJECT: (stepId: string) => `/rounds/${encodeURIComponent(stepId)}/project/check`,
     INTERVIEW_SETUP: (stepId: string) => `/rounds/${encodeURIComponent(stepId)}/interview-setup`,
     SUGGESTIONS: (stepId: string) => `/rounds/${encodeURIComponent(stepId)}/suggestions`,

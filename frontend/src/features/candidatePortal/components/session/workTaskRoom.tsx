@@ -20,7 +20,7 @@ import { useWorkTask } from '../../api/hooks/useWorkTask';
 import { errorText } from '../../display';
 import { fileSize } from '../../fileSize';
 import { workSchema, type WorkInput } from '../../schema';
-import type { Attempt, WorkFile, WorkSave, WorkTask } from '../../types';
+import type { Attempt, CodeAnswer, CodeTask, WorkFile, WorkSave, WorkTask } from '../../types';
 import { useTimedStep } from '../../useTimedStep';
 import { ChecksPanel } from './checksPanel';
 import { ProjectRoom } from './projectRoom';
@@ -51,25 +51,31 @@ const needsOtherPrograms = ({ submit_as, attachments }: WorkTask) =>
   attachments.length > 0 || submit_as.includes('file') || submit_as.includes('link');
 
 /** What can be saved now, or null. A link that is still being typed is left out, or nothing would be saved. */
-function toWork(values: WorkInput, { project, code_task }: WorkTask): WorkSave | null {
+function toWork(values: WorkInput, { project, code_tasks }: WorkTask): WorkSave | null {
   const hasProject = !!project;
   const { link, project_files: filesField } = workSchema.shape;
   if (hasProject && !filesField.safeParse(values.project_files).success) return null;
-  // The code they started with is not an answer.
-  const isOwnCode = !!values.code.trim() && values.code !== code_task?.starter[values.language];
-  const code = isOwnCode ? values.code : '';
   return {
     text: values.text,
     link: link.safeParse(values.link).data ?? '',
-    language: code ? values.language : null,
-    code,
+    // The code they started with is not an answer.
+    code_answers: values.code_answers.filter(
+      ({ code, language }, index) => !!code.trim() && code !== code_tasks[index]?.starter[language],
+    ),
     project_files: hasProject ? values.project_files : [],
   };
 }
 
+/** What was saved for a problem, or the code to start from. */
+function firstAnswer({ problem, languages, starter }: CodeTask, saved: readonly CodeAnswer[]): CodeAnswer {
+  const answer = saved.find((item) => item.problem === problem);
+  if (answer) return { problem, language: answer.language, code: answer.code };
+  const language = languages[0] ?? 'python';
+  return { problem, language, code: starter[language] ?? '' };
+}
+
 function Desk({ attempt, receivedAt, task }: WorkTaskRoomProps & { task: WorkTask }) {
-  const { project, work, code_task } = task;
-  const firstLanguage = work.language || code_task?.languages[0] || 'python';
+  const { project, work, code_tasks } = task;
   const isStrict = !needsOtherPrograms(task);
   const [isFinishing, setIsFinishing] = useState(false);
 
@@ -79,8 +85,7 @@ function Desk({ attempt, receivedAt, task }: WorkTaskRoomProps & { task: WorkTas
     defaultValues: {
       text: work.text,
       link: work.link,
-      language: firstLanguage,
-      code: work.code || (code_task?.starter[firstLanguage] ?? ''),
+      code_answers: code_tasks.map((codeTask) => firstAnswer(codeTask, work.code_answers)),
       project_files: work.project_files.length ? work.project_files : (project?.starter_files ?? []),
     },
   });

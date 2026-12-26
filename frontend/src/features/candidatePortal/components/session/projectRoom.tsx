@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent, useId, useState } from 'react';
 import { useController, useFormContext } from 'react-hook-form';
 
 import { CodeEditor } from '@/components/codeEditor';
+import { ProjectFileList } from '@/components/projectFileList';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { MAX_FILE_LENGTH, syntaxOf } from '@/lib/projectFiles';
@@ -14,7 +15,6 @@ import { useProjectRun } from '../../api/hooks/useProjectRun';
 import { errorText } from '../../display';
 import type { WorkInput } from '../../schema';
 import type { ProjectRun, WorkTask } from '../../types';
-import { ProjectFileList } from './projectFileList';
 import { StartOverButton } from './startOverButton';
 import { hiddenOnPhones, WorkspaceTabs } from './workspaceTabs';
 

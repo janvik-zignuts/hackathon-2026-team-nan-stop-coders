@@ -33,7 +33,7 @@ export const POSITION_STATUS: Record<PositionStatus, { label: string; badge: 'se
 export const STEP_ABOUT: Record<StepKind, string> = {
   test: 'Questions that people answer on their own, in the browser.',
   interview: 'A talk with an AI interviewer. It uses 1 credit when it starts.',
-  work_task: 'People make something: a text, a file, a link or code.',
+  work_task: 'People make something: a text, a file, a link, code or a project.',
   group_discussion:
     'The candidate discusses one topic with 2 to 5 AI people. A short interview follows in the same call. It uses 1 credit when it starts.',
 };

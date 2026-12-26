@@ -21,11 +21,12 @@ import { stepLabels, type StepKind } from '@/lib/roundKind';
 import { campaignsService } from '../../api/campaignsService';
 import { useApprovePart } from '../../api/hooks/useApprovePart';
 import { useSaveSteps } from '../../api/hooks/useSaveSteps';
-import { joinWords, RUNNABLE_KINDS, STEP_ABOUT, toOpeningWords } from '../../display';
+import { joinWords, RUNNABLE_KINDS, STEP_ABOUT, SUBMIT_DISPLAY, toOpeningWords } from '../../display';
 import {
   addDiscussionSkills,
   FULL_SHARE,
   getDiscussionRoundMinutes,
+  getRoundTaskChange,
   MAX_AI_BACKGROUND,
   MAX_AI_TOPIC,
   MAX_ROUNDS,
@@ -34,6 +35,7 @@ import {
   splitEvenly,
   toRoundsInput,
   toRoundsPayload,
+  toRoundTaskInput,
   type RoundsInput,
   type RoundsOutput,
 } from '../../schema';
@@ -41,6 +43,7 @@ import { STEP_KINDS, type PositionRounds, type Round, type Skill } from '../../t
 import { AiDiscussionFields } from './aiDiscussionFields';
 import { AiGate, AskAi } from './askAi';
 import { WithRounds, type PositionStepParts } from './positionParts';
+import { RoundTaskFields } from './roundTaskFields';
 import { showSaveProblem } from './saveProblem';
 import { useSetupNavigation } from './setupContext';
 import { OutdatedNotice, ReadyBadge, StepFooter, StepIntro } from './setupParts';
@@ -81,6 +84,11 @@ function findBlockedReason(rounds: RoundsOutput['rounds'], skills: readonly Skil
   return missing && `Choose the required skill "${missing.name}" in a round.`;
 }
 
+const findTask = (saved: readonly Round[], id: string) => {
+  const content = saved.find((round) => round.id === id)?.content;
+  return content?.kind === 'work_task' ? content : null;
+};
+
 function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionStepParts & { plan: PositionRounds }) {
   const { goNext, goTo } = useSetupNavigation();
   const saveSteps = useSaveSteps(campaign.id);
@@ -88,7 +96,11 @@ function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionSte
   const jobId = position.job_id;
   const { form, isDirty, isSubmitting, isOutdated, loadLatest } = useSectionForm(
     resolver,
-    toRoundsInput(position.steps, setup.skills),
+    toRoundsInput(
+      position.steps,
+      setup.skills,
+      position.steps.map(({ id }) => findTask(plan.rounds, id)),
+    ),
   );
   const approval = setup.approvals.find(({ part }) => part === 'steps');
   const isReady = isReadOnly || (!!approval && !isDirty);
@@ -105,13 +117,22 @@ function RoundsForm({ campaign, position, setup, isReadOnly, plan }: PositionSte
       }
       try {
         if (isDirty) {
+          const savedTasks = rounds.map(({ round_id }) => findTask(plan.rounds, round_id));
+          const tasks = rounds.map(({ task }, index) => getRoundTaskChange(task, savedTasks[index], setup.skills));
           const saved = await saveSteps.mutateAsync({
             jobId,
             steps: toRoundsPayload({ rounds }),
             discussions: rounds.map(({ discussion }) => discussion),
+            tasks,
           });
           const steps = saved.jobs.find((job) => job.job_id === jobId)?.steps ?? [];
-          form.reset(toRoundsInput(steps, setup.skills));
+          form.reset(
+            toRoundsInput(
+              steps,
+              setup.skills,
+              tasks.map((task, index) => task ?? savedTasks[index]),
+            ),
+          );
         }
         if (!markReady) return;
         await approve.mutateAsync({ part: 'steps', jobId });
@@ -250,6 +271,7 @@ function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
       weight: fields.length ? '0' : String(FULL_SHARE),
       pass_mark: '50',
       discussion: isDiscussion ? NEW_AI_DISCUSSION : null,
+      task: kind === 'work_task' ? toRoundTaskInput(null) : null,
     });
     setOpenIndex(fields.length);
   };
@@ -289,7 +311,7 @@ function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
           const isOpen = canRun && (openIndex === index || !!errors.rounds?.[index]);
           const { skill_ids } = withSkills[index] ?? round;
           const names = skills.filter(({ id }) => skill_ids.includes(id)).map(({ name }) => name);
-          const { discussion } = round;
+          const { discussion, task } = round;
           return (
             <li key={field.id}>
               <Panel as="div">
@@ -314,6 +336,13 @@ function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
                             ? `Checks ${joinWords(names)}`
                             : 'Choose the skills that it checks'}
                     </p>
+                    {task && (
+                      <p className="text-muted-foreground">
+                        {task.submit_as.length
+                          ? `People hand in: ${task.submit_as.map((way) => SUBMIT_DISPLAY[way].label).join(', ')}`
+                          : 'Not chosen yet how people hand it in'}
+                      </p>
+                    )}
                   </div>
                   {!isReadOnly && (
                     <div className="flex flex-wrap gap-2">
@@ -367,7 +396,13 @@ function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
                   </Button>
                 )}
                 {isOpen && (
-                  <RoundFields index={index} skills={skills} hasShare={fields.length > 1} reason={field.reason}>
+                  <RoundFields
+                    index={index}
+                    skills={skills}
+                    hasShare={fields.length > 1}
+                    reason={field.reason}
+                    task={task && <RoundTaskFields index={index} saved={findTask(saved, round.round_id)} />}
+                  >
                     {discussion && (
                       <AiDiscussionFields
                         index={index}
@@ -414,11 +449,13 @@ type RoundFieldsProps = {
   skills: Skill[];
   hasShare: boolean;
   reason: string;
+  /** What only a work task has. */
+  task: ReactNode;
   /** Shown instead of the skills, times and topics. */
   children?: ReactNode;
 };
 
-function RoundFields({ index, reason, children, ...props }: RoundFieldsProps) {
+function RoundFields({ index, reason, task, children, ...props }: RoundFieldsProps) {
   return (
     <div className="flex animate-in flex-col gap-4 border-t pt-4 duration-200 fade-in motion-reduce:animate-none">
       {reason && <p className="text-muted-foreground">Why AI suggests it: {reason}</p>}
@@ -429,6 +466,7 @@ function RoundFields({ index, reason, children, ...props }: RoundFieldsProps) {
         maxLength={120}
         required
       />
+      {task}
       {children || <SkillRoundFields index={index} {...props} />}
     </div>
   );

@@ -10,13 +10,13 @@ import { TextAreaField } from '@/components/form/textAreaField';
 import { TextField } from '@/components/form/textField';
 import { PillButton } from '@/components/pillButton';
 import { SelectBox } from '@/components/selectBox';
+import { CODE_LANGUAGES, languageNames } from '@/lib/codeLanguages';
 import { plural } from '@/lib/plural';
 import { cn } from '@/lib/utils';
 
-import { languageNames } from '../../display';
 import { MAX_ANSWER_TEXT, MAX_CODE, type WorkInput } from '../../schema';
-import { CODE_LANGUAGES, type CodeTask, type SubmitAs, type WorkTask } from '../../types';
-import { useCodeRuns } from '../../useCodeRuns';
+import type { CodeTask, SubmitAs, WorkTask } from '../../types';
+import { useCodeRuns, type ReadRuns } from '../../useCodeRuns';
 import { CodeTests } from './codeTests';
 import { StartOverButton } from './startOverButton';
 import { WorkFiles } from './workFiles';
@@ -41,6 +41,8 @@ type WorkFieldsProps = {
 /** Everything a task can ask for, except a project. Use inside the FormProvider of the work task. */
 export function WorkFields({ attemptId, task, ways, isLocked, isStrict }: WorkFieldsProps) {
   const [chosen, setChosen] = useState<Way>(ways[0]);
+  // Kept here, so that the results are still there after looking at another problem or another kind of answer.
+  const readRuns = useCodeRuns(attemptId);
 
   return (
     <section aria-label="Your work" className="flex min-w-0 flex-col gap-4">
@@ -64,7 +66,7 @@ export function WorkFields({ attemptId, task, ways, isLocked, isStrict }: WorkFi
         <legend className="sr-only">{WAYS[chosen].label}</legend>
         {chosen === 'text' && <TextAnswer />}
         {chosen === 'code' && (
-          <CodeField attemptId={attemptId} codeTask={task.code_task} isLocked={isLocked} isStrict={isStrict} />
+          <CodeFields readRuns={readRuns} codeTasks={task.code_tasks} isLocked={isLocked} isStrict={isStrict} />
         )}
         {chosen === 'link' && (
           <TextField<WorkInput>
@@ -105,24 +107,61 @@ function TextAnswer() {
   );
 }
 
-type CodeFieldProps = { attemptId: string; codeTask: CodeTask | null; isLocked: boolean; isStrict: boolean };
+type CodeFieldsProps = { readRuns: ReadRuns; codeTasks: readonly CodeTask[]; isLocked: boolean; isStrict: boolean };
 
-function CodeField({ attemptId, codeTask, isLocked, isStrict }: CodeFieldProps) {
+/** One problem at a time. The code of the others stays in the form, and all of it is handed in. */
+function CodeFields({ codeTasks, ...props }: CodeFieldsProps) {
+  const [current, setCurrent] = useState(0);
+  const codeTask = codeTasks[current];
+  if (!codeTask) return null;
+  const { problem, title, description } = codeTask;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-5">
+      {codeTasks.length > 1 && (
+        <div role="group" aria-label="Coding problem" className="flex flex-wrap gap-2">
+          {codeTasks.map((item, index) => (
+            <PillButton key={item.problem} pressed={index === current} onClick={() => setCurrent(index)}>
+              Problem {item.problem}
+            </PillButton>
+          ))}
+        </div>
+      )}
+      {(title || description) && (
+        <div className="flex min-w-0 flex-col gap-2">
+          <h2 className="wrap-anywhere">{title || `Problem ${problem}`}</h2>
+          {description && <p className="wrap-break-word whitespace-pre-wrap">{description}</p>}
+        </div>
+      )}
+      <CodeField
+        // Each problem has its own editor and its own input.
+        key={problem}
+        index={current}
+        codeTask={codeTask}
+        {...props}
+      />
+    </div>
+  );
+}
+
+type CodeFieldProps = Omit<CodeFieldsProps, 'codeTasks'> & { index: number; codeTask: CodeTask };
+
+function CodeField({ readRuns, index, codeTask, isLocked, isStrict }: CodeFieldProps) {
   const { control } = useFormContext<WorkInput>();
-  const { field: code } = useController({ control, name: 'code' });
-  const { field: language } = useController({ control, name: 'language' });
-  const runs = useCodeRuns({ attemptId, language: language.value, code: code.value });
+  const { field: code } = useController({ control, name: `code_answers.${index}.code` });
+  const { field: language } = useController({ control, name: `code_answers.${index}.language` });
+  const runs = readRuns({ problem: codeTask.problem, language: language.value, code: code.value });
 
-  const languages = codeTask?.languages.length ? codeTask.languages : CODE_LANGUAGES;
-  const samples = codeTask?.sample_tests ?? [];
-  const canRunHere = !!codeTask?.can_run.includes(language.value);
-  const starter = codeTask?.starter[language.value] ?? '';
+  const languages = codeTask.languages.length ? codeTask.languages : CODE_LANGUAGES;
+  const samples = codeTask.sample_tests;
+  const canRunHere = codeTask.can_run.includes(language.value);
+  const starter = codeTask.starter[language.value] ?? '';
 
   const changeLanguage = (next: string) => {
     const chosen = languages.find((item) => item === next);
     if (!chosen) return;
     // Own work stays. Only code that nobody changed makes room for the first code of the other language.
-    if (!code.value.trim() || code.value === starter) code.onChange(codeTask?.starter[chosen] ?? '');
+    if (!code.value.trim() || code.value === starter) code.onChange(codeTask.starter[chosen] ?? '');
     language.onChange(chosen);
   };
   const runExamples = () => {

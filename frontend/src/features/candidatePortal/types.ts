@@ -1,4 +1,5 @@
 export type FormField = 'degree' | 'graduation_year' | 'marks_percent' | 'experience_years' | 'location';
+import type { CodeLanguage } from '@/lib/codeLanguages';
 import type { ProjectFile } from '@/lib/projectFiles';
 import type { StepKind } from '@/lib/roundKind';
 
@@ -127,9 +128,6 @@ export type AttemptSummary = {
   submitted_at: string | null;
 };
 
-export const CODE_LANGUAGES = ['python', 'javascript', 'java', 'cpp'] as const;
-export type CodeLanguage = (typeof CODE_LANGUAGES)[number];
-
 export type TestQuestion = {
   id: string;
   type: 'choice' | 'written' | 'case' | 'code';
@@ -168,6 +166,8 @@ export type RunResult = {
 
 /** Only a work task runs code. The code of a test is read by AI after the test. */
 export type RunInput = {
+  /** Its number in `code_tasks`. */
+  problem: number;
   language: CodeLanguage;
   code: string;
   /** The candidate's own input. Without it, the examples are used. */
@@ -177,7 +177,14 @@ export type RunInput = {
 export type WorkFile = { id: string; filename: string; mime_type: string; size: number };
 export type SubmitAs = 'text' | 'file' | 'link' | 'code' | 'project';
 
+/** One coding problem of a work task. */
 export type CodeTask = {
+  /** From 1. It goes with the code and with each run. */
+  problem: number;
+  /** Can be empty. */
+  title: string;
+  /** Empty: the brief says what to write. */
+  description: string;
   /** The server refuses code in any other language. */
   languages: CodeLanguage[];
   /** The ones that can run right now. Code in the others can still be handed in. */
@@ -188,6 +195,8 @@ export type CodeTask = {
   sample_tests: { input: string; output: string }[];
 };
 
+export type CodeAnswer = { problem: number; language: CodeLanguage; code: string };
+
 export type WorkTask = {
   attempt_id: string;
   state: AttemptState;
@@ -196,8 +205,8 @@ export type WorkTask = {
   /** Any one of them is enough. */
   submit_as: SubmitAs[];
   accepted_extensions: string[];
-  /** Only when the task asks for code. */
-  code_task: CodeTask | null;
+  /** 1 to 3 when the task asks for code, else empty. */
+  code_tasks: CodeTask[];
   /** Null after submitting, and when the task is not a project. */
   project: {
     kit: { kit: string; name: string; includes: string; rules: string };
@@ -212,8 +221,8 @@ export type WorkTask = {
   work: {
     text: string;
     link: string;
-    language: CodeLanguage | '';
-    code: string;
+    /** Problems without code are left out. */
+    code_answers: CodeAnswer[];
     files: WorkFile[];
     project_files: ProjectFile[];
     saved_at: string | null;
@@ -224,8 +233,7 @@ export type WorkTask = {
 export type WorkSave = {
   text: string;
   link: string;
-  language: CodeLanguage | null;
-  code: string;
+  code_answers: CodeAnswer[];
   project_files: ProjectFile[];
 };
 

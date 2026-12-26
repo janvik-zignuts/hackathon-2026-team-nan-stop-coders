@@ -60,6 +60,11 @@ export const campaignQueries = {
       queryFn: ({ signal }) => campaignsService.discussionTopics(query, { signal }),
       placeholderData: keepPreviousData,
     }),
+  projectKits: () =>
+    queryOptions({
+      queryKey: ['project-kits'],
+      queryFn: ({ signal }) => campaignsService.projectKits({ signal }),
+    }),
   savedPosition: (id: string) =>
     queryOptions({
       queryKey: ['jobs', 'for-campaign', id],

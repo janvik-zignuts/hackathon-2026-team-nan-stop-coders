@@ -1,10 +1,14 @@
 import * as z from 'zod';
 
+import { CODE_LANGUAGES } from '@/lib/codeLanguages';
+import { isTestFile, MAX_PROJECT_LENGTH, type ProjectFile } from '@/lib/projectFiles';
+
 import { FILE_TYPES, INTERVIEWER_ROLES, PROOFS, SKILL_NEEDS, STEP_KINDS, SUBMIT_WAYS } from './types';
 import type {
   AiDiscussion,
   Campaign,
   CampaignChanges,
+  CodeProblem,
   Criterion,
   DiscussionContent,
   EditableCampaign,
@@ -292,6 +296,37 @@ export function getAiDiscussionChange(values: AiDiscussionOutput, saved: AiDiscu
   };
 }
 
+export const MAX_BRIEF = 5000;
+
+const briefField = z.string().trim().max(MAX_BRIEF, 'Use 5,000 characters or fewer.');
+const NO_BRIEF = 'Write what people have to do.';
+const NO_WAY = 'Choose at least one way.';
+
+/** The API saves how people hand it in only together with the text, so it needs both or none. */
+const roundTaskSchema = z
+  .object({
+    /** The task is saved already, so it cannot become empty again. */
+    is_written: z.boolean(),
+    submit_as: z.array(z.enum(SUBMIT_WAYS)),
+    file_types: z.array(z.enum(FILE_TYPES)),
+    brief: briefField,
+  })
+  .superRefine(({ is_written, submit_as, brief }, context) => {
+    if (!is_written && !submit_as.length && !brief) return;
+    if (!submit_as.length) context.addIssue({ code: 'custom', path: ['submit_as'], message: NO_WAY });
+    if (!brief) context.addIssue({ code: 'custom', path: ['brief'], message: NO_BRIEF });
+  });
+export type RoundTaskInput = z.input<typeof roundTaskSchema>;
+
+/** Null: nothing is written yet. */
+export const toRoundTaskInput = (content: WorkTaskContent | null): RoundTaskInput => ({
+  is_written: !!content,
+  // In the order of the screen, so that an unchanged choice compares as equal.
+  submit_as: SUBMIT_WAYS.filter((way) => content?.submit_as.includes(way)),
+  file_types: FILE_TYPES.filter((type) => content?.file_types.includes(type)),
+  brief: content?.brief ?? '',
+});
+
 export const roundsSchema = z.object({
   rounds: z
     .array(
@@ -308,6 +343,8 @@ export const roundsSchema = z.object({
         pass_mark: wholeNumber(0, 100),
         /** Only in an `interview` that starts with a discussion with AI people. */
         discussion: aiDiscussionSchema.nullable(),
+        /** Only in a `work_task`. */
+        task: roundTaskSchema.nullable(),
       }),
     )
     .min(1, 'Add at least one round.')
@@ -316,9 +353,16 @@ export const roundsSchema = z.object({
 export type RoundsInput = z.input<typeof roundsSchema>;
 export type RoundsOutput = z.output<typeof roundsSchema>;
 
-/** A skill that was removed in the meantime is left out, because the API refuses it. */
-export const toRoundsInput = (rounds: readonly HiringStep[], skills: readonly Skill[]): RoundsInput => ({
-  rounds: rounds.map((round) => ({
+/**
+ * A skill that was removed in the meantime is left out, because the API refuses it. `tasks` has the saved work task
+ * of each round, in the same order.
+ */
+export const toRoundsInput = (
+  rounds: readonly HiringStep[],
+  skills: readonly Skill[],
+  tasks: readonly (WorkTaskContent | null)[],
+): RoundsInput => ({
+  rounds: rounds.map((round, index) => ({
     round_id: round.id,
     kind: round.kind,
     name: round.name,
@@ -331,6 +375,7 @@ export const toRoundsInput = (rounds: readonly HiringStep[], skills: readonly Sk
     discussion: round.interview_setup?.group_discussion
       ? toAiDiscussionInput(round.interview_setup.group_discussion, round.minutes)
       : null,
+    task: round.kind === 'work_task' ? toRoundTaskInput(tasks[index] ?? null) : null,
   })),
 });
 
@@ -453,26 +498,145 @@ const toCriteriaInput = (criteria: readonly Criterion[], skills: readonly Skill[
 
 // Work task
 
-export const MAX_BRIEF = 5000;
 export const MAX_TASK_FILES = 5;
 
-export const workTaskSchema = z.object({
-  brief: z.string().trim().min(1, 'Write what people have to do.').max(MAX_BRIEF, 'Use 5,000 characters or fewer.'),
+// questions/constants.py, questions/schemas.py and rounds/schemas.py
+export const MAX_CODE_PROBLEMS = 3;
+export const MAX_PROBLEM_TITLE = 200;
+export const MAX_PROBLEM_TEXT = 5000;
+export const MAX_STARTER = 10_000;
+export const MAX_TEST_TEXT = 5000;
+export const MAX_SAMPLE_TESTS = 5;
+export const MAX_HIDDEN_TESTS = 20;
+
+const codeTestsField = z.array(z.object({ input: z.string(), output: z.string() }));
+const filesField = z.array(z.object({ path: z.string(), content: z.string() }));
+
+const workTaskObject = z.object({
+  brief: briefField.min(1, NO_BRIEF),
   attachments: z
     .array(z.object({ id: z.string(), filename: z.string(), mime_type: z.string(), size: z.number() }))
     .max(MAX_TASK_FILES),
-  submit_as: z.array(z.enum(SUBMIT_WAYS)).min(1, 'Choose at least one way.'),
+  submit_as: z.array(z.enum(SUBMIT_WAYS)).min(1, NO_WAY),
   file_types: z.array(z.enum(FILE_TYPES)),
   code_tasks: z.array(
     z.object({
-      title: z.string().trim().max(200, 'Use 200 characters or fewer.'),
-      description: z.string().trim().max(5000, 'Use 5,000 characters or fewer.'),
+      title: z.string().trim(),
+      description: z.string().trim(),
+      languages: z.array(z.enum(CODE_LANGUAGES)),
+      // Also of a language that is not chosen now, so that choosing it again brings its code back.
+      starter: z.object({ python: z.string(), javascript: z.string(), java: z.string(), cpp: z.string() }),
+      sample_tests: codeTestsField,
+      hidden_tests: codeTestsField,
     }),
   ),
+  /** Null: no kit is chosen yet. */
+  project: z
+    .object({ kit: z.string(), starter_files: filesField, hidden_tests: filesField, solution: filesField })
+    .nullable(),
   criteria: criteriaField,
+});
+
+type Report = (path: (string | number)[], message: string) => void;
+const tooLong = (max: number) => `Use ${max.toLocaleString('en')} characters or fewer.`;
+
+function checkCodeProblem(problem: z.output<typeof workTaskObject>['code_tasks'][number], report: Report) {
+  const { title, description, languages, starter } = problem;
+  if (title.length > MAX_PROBLEM_TITLE) report(['title'], tooLong(MAX_PROBLEM_TITLE));
+  if (description.length > MAX_PROBLEM_TEXT) report(['description'], tooLong(MAX_PROBLEM_TEXT));
+  if (!languages.length) report(['languages'], 'Choose at least one language.');
+  for (const language of languages) {
+    if (starter[language].length > MAX_STARTER) report(['starter', language], tooLong(MAX_STARTER));
+  }
+  for (const list of ['sample_tests', 'hidden_tests'] as const) {
+    problem[list].forEach((test, index) => {
+      for (const part of ['input', 'output'] as const) {
+        if (test[part].length > MAX_TEST_TEXT) report([list, index, part], tooLong(MAX_TEST_TEXT));
+      }
+    });
+  }
+}
+
+function checkProject(project: NonNullable<z.output<typeof workTaskObject>['project']>, report: Report) {
+  for (const list of ['starter_files', 'hidden_tests', 'solution'] as const) {
+    const length = project[list].reduce((sum, { content }) => sum + content.length, 0);
+    if (length > MAX_PROJECT_LENGTH) report([list], 'The files are too large together. Please make them smaller.');
+  }
+  const { hidden_tests, kit } = project;
+  if (hidden_tests.length && !hidden_tests.some(({ path }) => isTestFile(path, kit))) {
+    report(['hidden_tests'], 'Add at least one test file with a name that fits the kit.');
+  }
+}
+
+/** The form keeps what was written for a way that is not chosen any more, so only the chosen ways are checked. */
+export const workTaskSchema = workTaskObject.superRefine(({ submit_as, code_tasks, project }, context) => {
+  const reportIn =
+    (start: (string | number)[]): Report =>
+    (path, message) =>
+      context.addIssue({ code: 'custom', path: [...start, ...path], message });
+  if (submit_as.includes('code')) {
+    code_tasks.forEach((problem, index) => checkCodeProblem(problem, reportIn(['code_tasks', index])));
+  }
+  if (submit_as.includes('project') && project) checkProject(project, reportIn(['project']));
 });
 export type WorkTaskInput = z.input<typeof workTaskSchema>;
 export type WorkTaskOutput = z.output<typeof workTaskSchema>;
+
+export type CodeProblemInput = WorkTaskInput['code_tasks'][number];
+export type ProjectInput = NonNullable<WorkTaskInput['project']>;
+
+const toCodeProblemInput = (problem: CodeProblem | null): CodeProblemInput => ({
+  title: problem?.title ?? '',
+  description: problem?.description ?? '',
+  languages: CODE_LANGUAGES.filter((language) => !problem || problem.starter[language] !== undefined),
+  starter: {
+    python: problem?.starter.python ?? '',
+    javascript: problem?.starter.javascript ?? '',
+    java: problem?.starter.java ?? '',
+    cpp: problem?.starter.cpp ?? '',
+  },
+  sample_tests: (problem?.sample_tests ?? []).map(({ input, output }) => ({ input, output })),
+  hidden_tests: (problem?.hidden_tests ?? []).map(({ input, output }) => ({ input, output })),
+});
+export const newCodeProblem = () => toCodeProblemInput(null);
+
+/** The smallest program that each kit starts. The rules of the kits are in the backend's projects/constants.py. */
+const FIRST_FILES: Record<string, ProjectFile> = {
+  frontend: {
+    path: 'src/App.jsx',
+    content: 'export default function App() {\n  return <h1>Start here</h1>;\n}\n',
+  },
+  node: {
+    path: 'app.js',
+    content:
+      "import express from 'express';\n\nconst app = express();\napp.use(express.json());\n\napp.get('/', (request, response) => {\n  response.json({ message: 'Start here' });\n});\n\nexport default app;\n",
+  },
+  python: {
+    path: 'main.py',
+    content:
+      'from fastapi import FastAPI\n\napp = FastAPI()\n\n\n@app.get("/")\ndef read_root():\n    return {"message": "Start here"}\n',
+  },
+};
+export const newProject = (kit: string): ProjectInput => ({
+  kit,
+  starter_files: FIRST_FILES[kit] ? [{ ...FIRST_FILES[kit] }] : [],
+  hidden_tests: [],
+  solution: [],
+});
+
+const toFiles = (files: readonly ProjectFile[]) => files.map(({ path, content }) => ({ path, content }));
+/** Rows left empty are not saved. */
+const toTests = (tests: CodeProblemInput['hidden_tests']) =>
+  tests.filter(({ input, output }) => input.trim() || output.trim());
+
+/** Whether something is run after submitting, so that a line of the scoring guide can use it. */
+export const hasHiddenTests = ({
+  submit_as,
+  code_tasks,
+  project,
+}: Pick<WorkTaskInput, 'submit_as' | 'code_tasks' | 'project'>) =>
+  (submit_as.includes('code') && code_tasks.some(({ hidden_tests }) => toTests(hidden_tests).length > 0)) ||
+  (submit_as.includes('project') && !!project?.hidden_tests.length);
 
 /** Null: nothing is written yet. */
 export const toWorkTaskInput = (content: WorkTaskContent | null, skills: readonly Skill[]): WorkTaskInput => ({
@@ -486,29 +650,75 @@ export const toWorkTaskInput = (content: WorkTaskContent | null, skills: readonl
   // In the order of the screen, so that an unchanged choice compares as equal.
   submit_as: SUBMIT_WAYS.filter((way) => (content?.submit_as ?? ['text']).includes(way)),
   file_types: FILE_TYPES.filter((type) => content?.file_types.includes(type)),
-  code_tasks: (content?.code_tasks ?? []).map(({ title, description }) => ({ title, description })),
+  code_tasks: (content?.code_tasks ?? []).map(toCodeProblemInput),
+  project: content?.project
+    ? {
+        kit: content.project.kit,
+        starter_files: toFiles(content.project.starter_files),
+        hidden_tests: toFiles(content.project.hidden_tests),
+        solution: toFiles(content.project.solution),
+      }
+    : null,
   criteria: toCriteriaInput(content?.criteria ?? [], skills),
 });
 
-/** Saving replaces everything, so the code and project files that the screen only counts are sent back as they were. */
-export function toWorkTaskContent(values: WorkTaskOutput, saved: WorkTaskContent | null): WorkTaskContent {
-  const { submit_as, file_types, code_tasks, criteria } = values;
-  const problems = submit_as.includes('code') ? (saved?.code_tasks ?? []) : [];
-  const project = submit_as.includes('project') ? (saved?.project ?? null) : null;
-  const hasTests = problems.length > 0 || !!project;
+/** Saving replaces everything. Only what belongs to the chosen ways is sent. */
+export function toWorkTaskContent(values: WorkTaskOutput): WorkTaskContent {
+  const { submit_as, file_types, code_tasks, project, criteria } = values;
+  const problems = submit_as.includes('code') ? code_tasks : [];
+  const hasTests = hasHiddenTests(values);
   return {
     ...values,
     kind: 'work_task',
     file_types: submit_as.includes('file') ? file_types : [],
-    code_tasks: problems.map((problem, index) => ({ ...problem, ...code_tasks[index] })),
-    project,
+    code_tasks: problems.map(({ languages, starter, sample_tests, hidden_tests, ...words }) => ({
+      ...words,
+      starter: Object.fromEntries(
+        CODE_LANGUAGES.filter((language) => languages.includes(language)).map((language) => [
+          language,
+          starter[language],
+        ]),
+      ),
+      sample_tests: toTests(sample_tests),
+      hidden_tests: toTests(hidden_tests),
+    })),
+    // The server sets the last two itself.
+    project: submit_as.includes('project') && project ? { ...project, test_count: null, check_problems: [] } : null,
     // Without hidden tests, nothing but AI and people can give the marks.
     criteria: criteria.map(({ by_tests, problem, ...line }) => ({
       ...line,
       by_tests: hasTests && by_tests,
-      problem: problems.length && by_tests ? problem : null,
+      problem: hasTests && problems.length && by_tests ? problem : null,
     })),
   };
+}
+
+/**
+ * The whole task with what was changed in Rounds, or null when nothing is different. Everything else stays as it was
+ * saved, except what belongs to a way that is not chosen any more.
+ */
+export function getRoundTaskChange(
+  task: RoundTaskInput | null,
+  saved: WorkTaskContent | null,
+  skills: readonly Skill[],
+): WorkTaskContent | null {
+  if (!task?.submit_as.length) return null;
+  const { submit_as, brief } = task;
+  const file_types = submit_as.includes('file') ? task.file_types : [];
+  const before = toRoundTaskInput(saved);
+  const isSame =
+    before.brief === brief &&
+    before.submit_as.join() === submit_as.join() &&
+    before.file_types.join() === file_types.join();
+  if (isSame) return null;
+  return toWorkTaskContent({
+    ...toWorkTaskInput(saved, skills),
+    submit_as,
+    file_types,
+    brief,
+    // The API refuses a line with a skill that was removed in the meantime.
+    criteria: (saved?.criteria ?? []).filter(({ skill_id }) => skills.some(({ id }) => id === skill_id)),
+  });
 }
 
 // Group discussion

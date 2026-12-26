@@ -1,13 +1,6 @@
 import { ApiError } from '@/lib/api/errors';
 
-import type { CodeLanguage, HelpType, InterviewerRole, RunResult, WarningType } from './types';
-
-export const languageNames: Record<CodeLanguage, string> = {
-  python: 'Python',
-  javascript: 'JavaScript',
-  java: 'Java',
-  cpp: 'C++',
-};
+import type { HelpType, InterviewerRole, RunResult, WarningType } from './types';
 
 export const runStatusLabels: Record<RunResult['results'][number]['status'], string> = {
   passed: 'Passed',

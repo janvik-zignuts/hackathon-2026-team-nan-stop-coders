@@ -19,6 +19,7 @@ import type {
   OpeningSetup,
   Page,
   PositionRounds,
+  ProjectKits,
   ReviewerOption,
   RoundContent,
   RoundInput,
@@ -69,8 +70,9 @@ export const campaignsService = {
   /** For every round without content. The others stay as they are. */
   suggestAllContent: (id: string, jobId: string) =>
     api.post(`${urls.CAMPAIGNS.SUGGEST_CONTENT(id)}${forPosition(jobId)}`),
-  suggestContent: (stepId: string, replace_edits: boolean) =>
-    api.post(`${urls.ROUNDS.SUGGESTIONS(stepId)}${toQuery({ replace_edits })}`),
+  /** `number_of_problems`: only for a work task. AI then writes exactly so many coding problems. */
+  suggestContent: (stepId: string, replace_edits: boolean, number_of_problems?: number) =>
+    api.post(`${urls.ROUNDS.SUGGESTIONS(stepId)}${toQuery({ replace_edits, number_of_problems })}`),
 
   // Rounds
   rounds: (id: string, jobId: string, options?: RequestOptions) =>
@@ -79,6 +81,7 @@ export const campaignsService = {
     api.put<PositionRounds>(urls.ROUNDS.CONTENT(stepId), body),
   discussionTopics: (query: DiscussionTopicQuery, options?: RequestOptions) =>
     api.get<Page<DiscussionTopic>>(`${urls.DISCUSSION_TOPICS.LIST}${toQuery(query)}`, options),
+  projectKits: (options?: RequestOptions) => api.get<ProjectKits>(urls.ROUNDS.PROJECT_KITS, options),
   checkProject: (stepId: string) => api.post(urls.ROUNDS.CHECK_PROJECT(stepId)),
   uploadTaskFile: (file: File) => {
     const body = new FormData();

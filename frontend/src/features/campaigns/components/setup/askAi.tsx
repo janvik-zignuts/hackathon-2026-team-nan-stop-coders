@@ -50,6 +50,8 @@ type AskAiProps = {
   campaignId: string;
   title: string;
   children: ReactNode;
+  /** What a person can choose before asking, under the text. */
+  options?: ReactNode;
   label: string;
   ask: (replaceEdits: boolean) => Promise<unknown>;
   /** Something is there already, so asking is not the main thing to do. */
@@ -61,7 +63,7 @@ type AskAiProps = {
 };
 
 /** Offers the work to AI. When a person changed something, the API refuses once and we ask first. */
-export function AskAi({ campaignId, title, children, label, ask, isAgain, loses, job }: AskAiProps) {
+export function AskAi({ campaignId, title, children, options, label, ask, isAgain, loses, job }: AskAiProps) {
   const request = useAskAi(campaignId, ask);
   const [isAsking, setIsAsking] = useState(false);
 
@@ -89,6 +91,7 @@ export function AskAi({ campaignId, title, children, label, ask, isAgain, loses,
           {request.isPending ? 'Asking AI…' : label}
         </Button>
       </div>
+      {options}
       {request.error && !isAsking && <ProblemNotice>{getErrorText(request.error)}</ProblemNotice>}
       {!request.error && job?.status === 'failed' && (
         <ProblemNotice>
