@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 
 import type { Badge } from '@/components/ui/badge';
+import { labelOf } from '@/lib/labelOf';
 
 /** Where a person is in the hiring flow, in order. These are the API's own values. */
 export const STAGES = [
@@ -48,3 +49,10 @@ export const sourceLabels: Record<CandidateSource, string> = {
   ATS_IMPORT: 'ATS import',
   OTHER: 'Other',
 };
+
+type StageLook = (typeof stageDisplay)[Stage];
+const knownStages: Partial<Record<string, StageLook>> = stageDisplay;
+
+/** Use this for a stage from the API: one that this app does not know yet still gets a label. */
+export const getStageDisplay = (stage: string): StageLook =>
+  knownStages[stage] ?? { label: labelOf({}, stage), variant: 'secondary' };

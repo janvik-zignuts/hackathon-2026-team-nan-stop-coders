@@ -1,10 +1,10 @@
+import type { InterviewerRole } from '@/lib/interviewerRole';
+
 export const QUESTION_TYPES = ['choice', 'written', 'case', 'code'] as const;
-export const INTERVIEWER_ROLES = ['hr', 'domain', 'manager', 'technical', 'culture'] as const;
 export const DIFFICULTIES = ['easy', 'medium', 'hard'] as const;
 export const CODE_LANGUAGES = ['python', 'javascript', 'java', 'cpp'] as const;
 
 export type QuestionType = (typeof QUESTION_TYPES)[number];
-export type InterviewerRole = (typeof INTERVIEWER_ROLES)[number];
 export type Difficulty = (typeof DIFFICULTIES)[number];
 export type CodeLanguage = (typeof CODE_LANGUAGES)[number];
 /** `ai`: suggested, `person`: written here, `bank`: a saved question. */

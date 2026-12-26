@@ -15,10 +15,10 @@ import { Panel } from '@/components/panel';
 import { PercentStepper } from '@/components/percentStepper';
 import { Button } from '@/components/ui/button';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
+import { interviewerRoleLabels } from '@/lib/interviewerRole';
 import { notify } from '@/lib/notify';
 
 import { useSaveInterviewers } from '../../api/hooks/useChangeRounds';
-import { ROLE_LABELS } from '../../display';
 import {
   interviewersSchema,
   MAX_INTERVIEWERS,
@@ -28,7 +28,7 @@ import {
 } from '../../schema';
 import { INTERVIEWER_ROLES, type InterviewSetup } from '../../types';
 
-const ROLE_OPTIONS = INTERVIEWER_ROLES.map((value) => ({ value, label: ROLE_LABELS[value] }));
+const ROLE_OPTIONS = INTERVIEWER_ROLES.map((value) => ({ value, label: interviewerRoleLabels[value] }));
 
 type InterviewersPanelProps = { campaignId: string; stepId: string; setup: InterviewSetup; canEdit: boolean };
 
@@ -48,7 +48,7 @@ export function InterviewersPanel({ canEdit, setup, ...props }: InterviewersPane
       <ol className="list-decimal space-y-1 pl-5">
         {setup.interviewers.map(({ role, section }) => (
           <li key={role} className="wrap-anywhere">
-            <strong>{ROLE_LABELS[role]}</strong>: {section}
+            <strong>{interviewerRoleLabels[role]}</strong>: {section}
           </li>
         ))}
       </ol>

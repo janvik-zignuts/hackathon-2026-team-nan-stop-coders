@@ -4,18 +4,14 @@ import { AsyncContent } from '@/components/asyncContent';
 import { BarList } from '@/components/barList';
 import { Panel } from '@/components/panel';
 import { DetailsSkeleton } from '@/components/skeletons';
+import { CANDIDATE_SOURCES, sourceLabels, type Stage, stageDisplay, STAGES } from '@/lib/candidateStage';
 
 import { useCampaignProgress } from '../../api/hooks/useCampaignProgress';
-import { count, joinWords, SOURCE_LABELS } from '../../display';
-import { CANDIDATE_SOURCES, type CampaignProgress } from '../../types';
+import { count, joinWords } from '../../display';
+import type { CampaignProgress } from '../../types';
 
-const STAGES: { key: keyof CampaignProgress['stages']; label: string }[] = [
-  { key: 'applied', label: 'Applied' },
-  { key: 'test', label: 'Online test' },
-  { key: 'interview', label: 'AI interview' },
-  { key: 'selected', label: 'Selected' },
-  { key: 'rejected', label: 'Rejected' },
-];
+/** Not every position has these. */
+const ROUND_STAGES: readonly Stage[] = ['test', 'interview', 'work_task', 'group_discussion'];
 
 /** Where people are now. Everyone is in exactly one stage. */
 export function ProgressPanel({ campaignId }: { campaignId: string }) {
@@ -40,11 +36,10 @@ function Progress({ progress }: { progress: CampaignProgress }) {
   const { applied, tested, interviewed, on_hold, stages, sources } = progress;
   if (!applied) return <p>Nobody has applied yet. Share the link, or add people yourself.</p>;
 
-  // A step that no position has shows only when someone is in it anyway.
-  const shown = STAGES.filter(
-    ({ key }) =>
-      (key !== 'test' || tested !== null || stages.test > 0) &&
-      (key !== 'interview' || interviewed !== null || stages.interview > 0),
+  // A round that no position has shows only when someone is in it anyway. The API says it for the first two.
+  const hasRound: Partial<Record<Stage, boolean>> = { test: tested !== null, interview: interviewed !== null };
+  const shown = STAGES.map((key) => ({ key, label: stageDisplay[key].label, people: stages[key] ?? 0 })).filter(
+    ({ key, people }) => people > 0 || !ROUND_STAGES.includes(key) || hasRound[key],
   );
   const finished = [
     tested !== null && `${count(tested, 'person', 'people')} finished the online test`,
@@ -52,7 +47,7 @@ function Progress({ progress }: { progress: CampaignProgress }) {
     on_hold > 0 && `${count(on_hold, 'person is', 'people are')} on hold`,
   ].filter((text) => text !== false);
   const origins = CANDIDATE_SOURCES.filter((source) => sources[source] > 0).map(
-    (source) => `${SOURCE_LABELS[source]} (${sources[source]})`,
+    (source) => `${sourceLabels[source]} (${sources[source]})`,
   );
 
   return (
@@ -61,12 +56,12 @@ function Progress({ progress }: { progress: CampaignProgress }) {
         <strong className="tabular-nums">{count(applied, 'person', 'people')}</strong> applied so far.
       </p>
       <BarList
-        items={shown.map(({ key, label }) => ({
+        items={shown.map(({ key, label, people }) => ({
           key,
           label,
-          percent: Math.round((stages[key] / applied) * 100),
-          value: stages[key],
-          barLabel: `${label}: ${stages[key]} of ${applied}`,
+          percent: Math.round((people / applied) * 100),
+          value: people,
+          barLabel: `${label}: ${people} of ${applied}`,
         }))}
       />
       <div className="text-muted-foreground">

@@ -12,10 +12,11 @@ import { TextField } from '@/components/form/textField';
 import { ModalCancel, ModalFooter } from '@/components/modal';
 import { FieldGroup } from '@/components/ui/field';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
+import { INTERVIEWER_ROLES, interviewerRoleLabels } from '@/lib/interviewerRole';
 
 import { useAddInterviewQuestion } from '../api/hooks/useAddInterviewQuestion';
 import { useUpdateInterviewQuestion } from '../api/hooks/useUpdateInterviewQuestion';
-import { DIFFICULTY_LABELS, ROLE_LABELS } from '../labels';
+import { DIFFICULTY_LABELS } from '../labels';
 import { MAX_ANSWER_SECONDS, MAX_BODY, MAX_FOLLOW_UP, MIN_ANSWER_SECONDS } from '../limits';
 import {
   getChanges,
@@ -25,10 +26,10 @@ import {
   toInterviewQuestionInput,
   type InterviewQuestionInput,
 } from '../schema';
-import { DIFFICULTIES, INTERVIEWER_ROLES, type InterviewQuestion, type JobSkill } from '../types';
+import { DIFFICULTIES, type InterviewQuestion, type JobSkill } from '../types';
 import { PointsField } from './pointsField';
 
-const ROLE_OPTIONS = INTERVIEWER_ROLES.map((value) => ({ value, label: ROLE_LABELS[value] }));
+const ROLE_OPTIONS = INTERVIEWER_ROLES.map((value) => ({ value, label: interviewerRoleLabels[value] }));
 const DIFFICULTY_OPTIONS = DIFFICULTIES.map((value) => ({ value, label: DIFFICULTY_LABELS[value] }));
 
 type InterviewQuestionFormProps = {

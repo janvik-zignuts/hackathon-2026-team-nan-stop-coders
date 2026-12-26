@@ -5,9 +5,10 @@ import { AsyncContent } from '@/components/asyncContent';
 import { LinearProgress } from '@/components/linearProgress';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { getStageDisplay } from '@/lib/candidateStage';
 import { cn } from '@/lib/utils';
 
-import { isFinal, matchText, RULE_DISPLAY, scoreText, STAGE_LABELS } from '../display';
+import { isFinal, matchText, RULE_DISPLAY, scoreText } from '../display';
 import type { BoardColumn, CampaignPerson } from '../types';
 import { NoMatches } from './peopleTable';
 
@@ -77,7 +78,7 @@ export function PeopleBoard({
 }
 
 function StageColumn({ column: { stage, total, items } }: { column: BoardColumn }) {
-  const label = STAGE_LABELS[stage];
+  const { label } = getStageDisplay(stage);
   return (
     <section aria-label={label} className="flex min-w-0 flex-col gap-3 rounded-xl bg-muted p-4">
       <div className="flex items-center justify-between gap-3">

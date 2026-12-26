@@ -10,19 +10,14 @@ from pydantic import (
 )
 
 from src.gd_evaluations.constants import (
-    DEFAULT_ROUND_WEIGHT,
     FULL_SHARE,
-    MAX_ROUND_WEIGHT,
     Competency,
 )
 from src.group_discussions.constants import (
-    DEFAULT_MINUTES,
     DEFAULT_PARTICIPANTS,
     MAX_BRIEF_LENGTH,
-    MAX_MINUTES,
     MAX_PARTICIPANTS,
     MAX_TOPIC_LENGTH,
-    MIN_MINUTES,
     MIN_PARTICIPANTS,
     VOICES,
     Accent,
@@ -31,16 +26,10 @@ from src.group_discussions.constants import (
 )
 from src.schemas import IdStr
 from voice_agent.contract import (
-    CandidateStance,
     Conclusion,
     DiscussionFormat,
-    Knowledge,
     ParticipantTone,
-    Personality,
-    Stance,
-    Tendency,
     TopicCategory,
-    Verbosity,
 )
 
 
@@ -77,20 +66,15 @@ class ModeratorSetup(BaseModel):
 
 
 class ParticipantSetup(BaseModel):
-    """One AI participant. Everything that is left out gets a balanced standard."""
+    """One AI participant. The voice decides the accent and the gender.
+
+    Verviq gives each person a side and a way of talking, so that every group has both
+    sides of the topic.
+    """
 
     name: PersonName = ""
     voice: VoiceCode = ""
     tone: ParticipantTone | None = None
-    stance: Stance | None = Field(
-        default=None, description="Never shown to the candidate"
-    )
-    personality: Personality | None = None
-    verbosity: Verbosity | None = Field(
-        default=None, description="15-25, 25-45 or 45-70 words in one turn"
-    )
-    interrupt_tendency: Tendency | None = None
-    knowledge: Knowledge | None = None
     instructions: Annotated[
         str, StringConstraints(strip_whitespace=True, max_length=500), Clean
     ] = Field(default="", description="Extra guidance. The safety rules always win")
@@ -99,7 +83,7 @@ class ParticipantSetup(BaseModel):
 
 
 class DiscussionSetup(BaseModel):
-    """A group discussion with AI participants, held before the interview."""
+    """A discussion of one candidate with AI people. The round says how long it takes."""
 
     topic_source: TopicSource = TopicSource.CHOOSE_AT_PLAN
     topic_id: IdStr | None = Field(
@@ -113,30 +97,16 @@ class DiscussionSetup(BaseModel):
     brief: Brief = Field(default="", description="Background the moderator reads out")
     category: TopicCategory = TopicCategory.BUSINESS
     format: DiscussionFormat = DiscussionFormat.FREE_FLOW
-    minutes: Annotated[int, Field(ge=MIN_MINUTES, le=MAX_MINUTES)] = Field(
-        default=DEFAULT_MINUTES, description="Part of the minutes of the interview"
-    )
     conclusion: Conclusion = Conclusion.CANDIDATE_SUMMARISES
     moderator: ModeratorSetup | None = Field(
         default_factory=ModeratorSetup, description="Null: no moderator"
     )
-    candidate_stance: CandidateStance = CandidateStance.FREE
-    target_share_min: Annotated[int, Field(ge=5, le=80)] = 25
-    target_share_max: Annotated[int, Field(ge=5, le=80)] = 35
     invite_after_seconds: Annotated[int, Field(ge=15, le=180)] = 45
     may_interrupt_candidate: bool = Field(
         default=True,
         description="Politely, after a long speech. Always off with extra time",
     )
     interrupt_candidate_after_seconds: Annotated[int, Field(ge=30, le=300)] = 60
-    allow_one_sided: bool = Field(
-        default=False, description="Allow a group without one side of the topic"
-    )
-    round_weight: Annotated[int, Field(ge=0, le=MAX_ROUND_WEIGHT)] = Field(
-        default=DEFAULT_ROUND_WEIGHT,
-        description="Share of the discussion in the score of the interview round, in "
-        "percent. 0: the discussion is scored and shown, but does not count",
-    )
     competency_weights: dict[Competency, Annotated[int, Field(ge=0, le=100)]] | None = (
         Field(
             default=None,
@@ -160,8 +130,6 @@ class DiscussionSetup(BaseModel):
             raise ValueError("Write the topic, or choose another source.")
         if self.topic_source is TopicSource.BANK and self.topic_id is None:
             raise ValueError("Choose a topic from the bank.")
-        if self.target_share_min > self.target_share_max:
-            raise ValueError("The target share must go from low to high.")
         weights = self.competency_weights
         if weights is not None:
             if set(weights) != set(Competency):
@@ -171,19 +139,15 @@ class DiscussionSetup(BaseModel):
         people = self.participants
         if len(people) == 1:
             raise ValueError("A discussion needs at least 2 AI participants.")
-        everyone = [*people, *([self.moderator] if self.moderator else [])]
+        everyone: list[ParticipantSetup | ModeratorSetup] = [*people]
+        if self.moderator is not None:
+            everyone.append(self.moderator)
         for values, name in (
             ([one.name.casefold() for one in everyone if one.name], "name"),
             ([one.voice for one in everyone if one.voice], "voice"),
         ):
             if len(values) != len(set(values)):
                 raise ValueError(f"Two people have the same {name}.")
-        stances = {one.stance for one in people}
-        has_both = {Stance.FOR, Stance.AGAINST} <= stances
-        missing = len({Stance.FOR, Stance.AGAINST} - stances)
-        can_be_filled = sum(one.stance is None for one in people) >= missing
-        if people and not (self.allow_one_sided or has_both or can_be_filled):
-            raise ValueError("Choose at least one person for and one against.")
         return self
 
 
@@ -198,10 +162,9 @@ class DiscussionIntro(BaseModel):
 
     topic: str
     brief: str
-    minutes: int = Field(description="Part of the minutes of the interview")
+    minutes: int = Field(description="The whole round, with extra time if they have it")
     format: DiscussionFormat
     conclusion: Conclusion
-    candidate_stance: CandidateStance
     people: list[DiscussionPerson]
 
 

@@ -27,7 +27,6 @@ from src.voice_interviews.constants import (
     MAX_OWN_QUESTIONS,
     MAX_ROOM_NAME_LENGTH,
     BrowserEvent,
-    DiscussionChoice,
     EvaluationStatus,
     InterviewPlace,
     InvitationState,
@@ -60,14 +59,8 @@ class InvitationQuestion(BaseModel):
 
 
 class InvitationDiscussion(BaseModel):
-    """The group discussion of one candidate."""
+    """Another topic for one candidate. Only for a group discussion round."""
 
-    choice: DiscussionChoice = Field(
-        default=DiscussionChoice.USE_ROUND,
-        description="`use_round`: as the interview round says. "
-        "`off`: none. `custom`: `setup`",
-    )
-    setup: DiscussionSetup | None = Field(default=None, description="Only for `custom`")
     topic_id: IdStr | None = Field(
         default=None,
         description="A topic of the bank for this person. It wins over the setup",
@@ -79,8 +72,6 @@ class InvitationDiscussion(BaseModel):
 
     @model_validator(mode="after")
     def _belongs_together(self) -> Self:
-        if (self.choice is DiscussionChoice.CUSTOM) != (self.setup is not None):
-            raise ValueError("Send `setup` for a custom discussion, and only then.")
         if self.topic_id is not None and self.topic:
             raise ValueError("Send either topic_id or topic.")
         return self
@@ -110,7 +101,7 @@ class InvitationCreate(BaseModel):
     )
     group_discussion: InvitationDiscussion = Field(
         default_factory=InvitationDiscussion,
-        description="Held first in the same call, inside its minutes",
+        description="The topic for this person. Left out: as the round says",
     )
     proctoring: ProctoringSetup | None = Field(
         default=None,

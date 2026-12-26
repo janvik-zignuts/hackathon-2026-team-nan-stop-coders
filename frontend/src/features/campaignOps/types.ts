@@ -2,11 +2,12 @@
 
 import type { CandidateSource, CandidateType, Stage } from '@/lib/candidateStage';
 import type { EmploymentType } from '@/lib/employmentType';
+import type { InterviewerRole } from '@/lib/interviewerRole';
+import type { StepKind } from '@/lib/roundKind';
 
 export const CAMPAIGN_STATUSES = ['draft', 'published', 'paused', 'closed'] as const;
 export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
 
-export type StepKind = 'test' | 'interview';
 export type SkillNeed = 'required' | 'preferred';
 export type ApprovalPart = 'skills' | 'rules' | 'steps';
 export type Monitoring = 'screen' | 'screen_camera';
@@ -176,12 +177,10 @@ export type TestQuestion = {
   position: number;
 };
 
-export type AskedBy = 'hr' | 'domain' | 'manager';
-
 export type InterviewQuestion = {
   id: string;
   skill_id: string;
-  asked_by: AskedBy;
+  asked_by: InterviewerRole;
   body: string;
   follow_up: string;
   expected_points: string[];
@@ -207,7 +206,7 @@ export type TestQuestionInput = {
 
 export type InterviewQuestionInput = {
   skill_id: string;
-  asked_by: AskedBy;
+  asked_by: InterviewerRole;
   body: string;
   follow_up?: string;
 };
@@ -248,11 +247,8 @@ export type Progress = {
   jobs: { job_id: string; title: string; applied: number }[];
 };
 
-/** Every kind of round a result can be about. The setup offers only `StepKind`. */
-export type RoundKind = StepKind | 'work_task' | 'group_discussion';
-
 export type RoundResult = {
-  kind: RoundKind;
+  kind: StepKind;
   started: number;
   finished: number;
   /** 0 to 100. null when hidden, or when there is none. */
@@ -267,7 +263,7 @@ export type CampaignResults = {
   has_candidates: boolean;
   /** `invited`: reached a round. `completed`: finished every round they had to do. */
   funnel: Record<'applied' | 'invited' | 'started' | 'completed' | 'selected', number>;
-  stages: Record<Stage, number>;
+  stages: Partial<Record<Stage, number>>;
   /** Completed out of invited, in percent. null when nobody was invited. */
   completion_rate: number | null;
   steps: RoundResult[];
@@ -561,7 +557,7 @@ export type TestAnswer = {
 
 export type InterviewTurn = {
   id: string;
-  asked_by: AskedBy;
+  asked_by: InterviewerRole;
   kind: 'question' | 'follow_up' | 'own_answer';
   body: string;
   expected_points: string[];
@@ -631,10 +627,15 @@ export type WindowInput = TimeWindow & { notify: boolean; message?: string };
 export type MessageTemplate =
   | 'application_received'
   | 'added_by_company'
+  | 'added_direct'
   | 'new_link'
   | 'test_open'
   | 'interview_invite'
+  | 'work_task_open'
+  | 'discussion_next'
   | 'new_time'
+  | 'voice_interview_virtual'
+  | 'voice_interview_in_person'
   | 'second_try'
   | 'help_reply'
   | 'campaign_open_again'

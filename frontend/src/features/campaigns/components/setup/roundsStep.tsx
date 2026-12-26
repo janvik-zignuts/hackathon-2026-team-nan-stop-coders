@@ -16,11 +16,12 @@ import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FieldError, FieldLegend, FieldSet } from '@/components/ui/field';
+import { stepLabels, type StepKind } from '@/lib/roundKind';
 
 import { campaignsService } from '../../api/campaignsService';
 import { useApprovePart } from '../../api/hooks/useApprovePart';
 import { useSaveSteps } from '../../api/hooks/useSaveSteps';
-import { joinWords, RUNNABLE_KINDS, STEP_ABOUT, STEP_LABELS, toOpeningWords } from '../../display';
+import { joinWords, RUNNABLE_KINDS, STEP_ABOUT, toOpeningWords } from '../../display';
 import {
   addDiscussionSkills,
   FULL_SHARE,
@@ -36,7 +37,7 @@ import {
   type RoundsInput,
   type RoundsOutput,
 } from '../../schema';
-import { STEP_KINDS, type PositionRounds, type Round, type Skill, type StepKind } from '../../types';
+import { STEP_KINDS, type PositionRounds, type Round, type Skill } from '../../types';
 import { AiDiscussionFields } from './aiDiscussionFields';
 import { AiGate, AskAi } from './askAi';
 import { WithRounds, type PositionStepParts } from './positionParts';
@@ -241,7 +242,7 @@ function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
       // The API runs a discussion with AI people as the first part of an interview. Its own kind is for several
       // candidates with each other, which nobody can take yet.
       kind: isDiscussion ? 'interview' : kind,
-      name: STEP_LABELS[kind],
+      name: stepLabels[kind],
       reason: '',
       skill_ids: [],
       topics: [],
@@ -298,7 +299,7 @@ function RoundRows({ skills, saved, isReadOnly }: RoundRowsProps) {
                       <h3 className="wrap-anywhere">
                         {index + 1}. {round.name || 'New round'}
                       </h3>
-                      <Badge variant="secondary">{STEP_LABELS[discussion ? 'group_discussion' : field.kind]}</Badge>
+                      <Badge variant="secondary">{stepLabels[discussion ? 'group_discussion' : field.kind]}</Badge>
                     </div>
                     <p className="tabular-nums">
                       {discussion ? getDiscussionRoundMinutes(discussion) : round.minutes} min · {round.weight}% of the

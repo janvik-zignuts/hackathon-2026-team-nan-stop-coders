@@ -175,8 +175,8 @@ async def _check_took_part(
         raise AlreadyTookPartError(application_id)
 
 
-async def _read_setup(session: AsyncSession, job: Job) -> HiringSetup:
-    found = await job_service.find_setup(session, job)
+async def count_waiting(session: AsyncSession, job: Job) -> int:
+    """People added to the job who join when its setup is finalised."""
     waiting = await session.scalar(
         select(func.count())
         .select_from(Application)
@@ -186,6 +186,11 @@ async def _read_setup(session: AsyncSession, job: Job) -> HiringSetup:
             _waits(),
         )
     )
+    return waiting or 0
+
+
+async def _read_setup(session: AsyncSession, job: Job) -> HiringSetup:
+    found = await job_service.find_setup(session, job)
     link, campaign = found or (None, None)
     return HiringSetup(
         job_id=job.id,
@@ -195,7 +200,7 @@ async def _read_setup(session: AsyncSession, job: Job) -> HiringSetup:
         and campaign.status in job_service.READY_STATUSES
         and job.status != JobStatus.CLOSED,
         is_locked=link is not None and link.scoring_locked_at is not None,
-        waiting_count=waiting or 0,
+        waiting_count=await count_waiting(session, job),
     )
 
 

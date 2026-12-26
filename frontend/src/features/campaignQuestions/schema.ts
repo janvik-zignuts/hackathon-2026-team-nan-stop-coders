@@ -1,5 +1,7 @@
 import * as z from 'zod';
 
+import { INTERVIEWER_ROLES } from '@/lib/interviewerRole';
+
 import {
   DEFAULT_FOLLOW_UP,
   MAX_ANSWER_SECONDS,
@@ -19,7 +21,6 @@ import {
 import {
   CODE_LANGUAGES,
   DIFFICULTIES,
-  INTERVIEWER_ROLES,
   QUESTION_TYPES,
   type CodeContent,
   type InterviewQuestion,

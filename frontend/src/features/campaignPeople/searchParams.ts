@@ -1,6 +1,8 @@
 import { createParser, parseAsBoolean, parseAsString, parseAsStringLiteral, type inferParserType } from 'nuqs/server';
 
-import { PERSON_TYPES, RULE_RESULTS, SOURCES, STAGES } from './types';
+import { CANDIDATE_SOURCES, STAGES } from '@/lib/candidateStage';
+
+import { PERSON_TYPES, RULE_RESULTS } from './types';
 
 export const peopleSearchParams = {
   view: parseAsStringLiteral(['list', 'board'] as const).withDefault('list'),
@@ -8,9 +10,9 @@ export const peopleSearchParams = {
   job_id: parseAsString.withDefault(''),
   stage: parseAsStringLiteral(STAGES),
   rule_result: parseAsStringLiteral(RULE_RESULTS),
-  source: parseAsStringLiteral(SOURCES),
+  source: parseAsStringLiteral(CANDIDATE_SOURCES),
   candidate_type: parseAsStringLiteral(PERSON_TYPES),
-  candidate_source: parseAsStringLiteral(SOURCES),
+  candidate_source: parseAsStringLiteral(CANDIDATE_SOURCES),
   on_hold: parseAsBoolean,
   needs_action: parseAsBoolean,
   include_withdrawn: parseAsBoolean.withDefault(false),

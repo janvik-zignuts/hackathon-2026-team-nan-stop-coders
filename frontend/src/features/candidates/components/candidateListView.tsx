@@ -9,8 +9,10 @@ import type { SelectOption } from '@/components/selectBox';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { sourceLabels } from '@/lib/candidateStage';
+import { labelOf } from '@/lib/labelOf';
 
-import { candidateStageDisplay, SOURCE_LABELS } from '../display';
+import { candidateStageDisplay } from '../display';
 import type { CandidateFilters } from '../searchParams';
 import type { CandidateListItem } from '../types';
 import { CandidateFilterBar } from './candidateFilterBar';
@@ -50,7 +52,7 @@ function getColumns(): DataTableColumn<CandidateListItem>[] {
     {
       id: 'source',
       header: 'Source',
-      cell: ({ source }) => SOURCE_LABELS[source],
+      cell: ({ source }) => labelOf(sourceLabels, source),
       skeleton: <Skeleton className="h-4 w-20" />,
     },
     {

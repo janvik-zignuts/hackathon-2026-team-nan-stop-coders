@@ -356,9 +356,12 @@ async def suggest_round_question(
     summary="Save the content of a round",
     description=(
         "Requires `campaigns.update`. Only for `work_task` and "
-        "`group_discussion`; a test and an interview have questions, with their own APIs. `content.kind` must be the kind "
-        "of the round. The marks may differ from 100 until the round is approved. A change "
-        "removes the approval of this round."
+        "`group_discussion`; a test and an interview have questions, with their own APIs. "
+        "`content.kind` must be the kind of the round. The marks of a work task may differ "
+        "from 100 until the round is approved. A group discussion is one candidate with 2 "
+        "to 5 AI people: the topic, the people, their voices and the moderator. It takes "
+        "the minutes of the round, 5 to 20. `GET /discussion-voices` has the voices and a "
+        "setup to start with. A change removes the approval of this round."
     ),
     responses=error_responses(
         {
@@ -393,8 +396,7 @@ async def save_round_content(
         "Requires `campaigns.update`. Choose 1 to 5 interviewers, the part each one leads, "
         "and the share of questions about the resume. Do it before AI writes the questions: "
         "it writes them for these interviewers. A change removes the approval of this round. "
-        "`group_discussion` holds a discussion with AI participants first, inside the "
-        "minutes of the round. Leave it out to keep it, or send null to remove it. "
+        "A group discussion is a round of its own, not a part of an interview. "
         "When a question belongs to an interviewer who was removed, `problems` says so."
     ),
     responses=error_responses(

@@ -8,13 +8,14 @@ import { Note } from '@/components/note';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { notify } from '@/lib/notify';
+import type { StepKind } from '@/lib/roundKind';
 
 import { campaignsService } from '../../api/campaignsService';
 import { useApproveRound, useReopenRound } from '../../api/hooks/useChangeRounds';
 import { useFollowAllAi } from '../../api/hooks/useRounds';
 import { count, getErrorText, getStepLabel } from '../../display';
 import { openingSearchParams } from '../../searchParams';
-import type { PositionRounds, Round, StepKind } from '../../types';
+import type { PositionRounds, Round } from '../../types';
 import { AiGate, AskAi, isWorking } from './askAi';
 import { DiscussionPanel } from './discussionPanel';
 import { InterviewersPanel } from './interviewersPanel';

@@ -5,8 +5,10 @@ import { EmptyState } from '@/components/emptyState';
 import { Note } from '@/components/note';
 import { TextLink } from '@/components/textLink';
 import { Badge } from '@/components/ui/badge';
+import { labelOf } from '@/lib/labelOf';
+import { stepLabels } from '@/lib/roundKind';
 
-import { confidenceLabels, getComparedStage, stepNames } from '../display';
+import { confidenceLabels, getComparedStage } from '../display';
 import type { ComparedCandidate, Comparison } from '../types';
 
 const countOf = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -86,7 +88,7 @@ function toRows({ steps, skills }: Comparison): Row[] {
     },
     ...steps.map(({ step_id, kind, name, weight, pass_mark }) => ({
       id: step_id,
-      title: name || stepNames[kind],
+      title: name || labelOf(stepLabels, kind),
       note: `Counts for ${weight}%`,
       cell: ({ application }: ComparedCandidate) => {
         const step = application.score?.steps.find((item) => item.step_id === step_id);

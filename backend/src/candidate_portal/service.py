@@ -29,12 +29,18 @@ from src.audit.models import AuditEvent
 from src.auth.service import AuthContext
 from src.auth.utils import hash_token
 from src.campaigns import service as campaign_service
-from src.campaigns.constants import Availability, CampaignStatus, StepKind
+from src.campaigns.constants import (
+    CALL_KINDS,
+    Availability,
+    CampaignStatus,
+    StepKind,
+)
 from src.campaigns.models import Campaign, CampaignRule, CampaignStep
 from src.campaigns.schemas import Notice
 from src.campaigns.utils import accepts_applications, build_data_notice, today_in
 from src.candidate_portal.constants import (
     APPROVED_SETTINGS,
+    CALL_CODES,
     CAN_START_CODES,
     CANDIDATE_ACTOR,
     DEFAULT_REPLIES,
@@ -46,6 +52,7 @@ from src.candidate_portal.constants import (
     REMOVED,
     REMOVED_EMAIL,
     RUNNING_CODES,
+    STOPPED_CODES,
     ApplyStatus,
     AuditAction,
     DeletionStatus,
@@ -109,7 +116,9 @@ from src.gd_evaluations.models import (
     DiscussionEvaluation,
     DiscussionMetric,
 )
-from src.interviews.constants import TurnKind, WindowState
+from src.interviews.constants import (
+    TurnKind,
+)
 from src.interviews.models import CandidateQuestion, InterviewTurn, InterviewWindow
 from src.interviews.utils import window_state
 from src.jobs import service as campaign_job_service
@@ -250,7 +259,7 @@ def _build_notice(
     return build_data_notice(
         organisation_name=organisation.name,
         retention_days=settings.retention_days if settings else None,
-        has_interview=any(step.kind == StepKind.INTERVIEW for step in steps),
+        has_interview=any(step.kind in CALL_KINDS for step in steps),
     )
 
 
@@ -263,7 +272,7 @@ def _read_public_job(
             PublicStep(kind=StepKind(step.kind), name=step.name, minutes=step.minutes)
             for step in steps
         ],
-        has_interview=any(step.kind == StepKind.INTERVIEW for step in steps),
+        has_interview=any(step.kind in CALL_KINDS for step in steps),
         data_notice=_build_notice(found.organisation, found.settings, steps),
     )
 
@@ -534,7 +543,7 @@ def _find_running(
             continue
         # The worker submits it within a minute, so there is nothing left to do
         if (
-            step.kind != StepKind.INTERVIEW
+            step.kind not in CALL_KINDS
             and now > attempt.deadline_at + LATE_ANSWER_ALLOWANCE
         ):
             continue
@@ -608,19 +617,17 @@ def _find_next_step(
     running = _find_running(facts, now)
     if running is not None:
         step, attempt = running
-        if step.kind == StepKind.INTERVIEW and (
+        if step.kind in CALL_KINDS and (
             attempt.state == AttemptState.NEEDS_TEAM
             or now - attempt.last_seen_at > RECONNECT_LIMIT
         ):
-            return _build_next_step(NextStepCode.INTERVIEW_STOPPED, step=step)
+            return _build_next_step(STOPPED_CODES[StepKind(step.kind)], step=step)
         return _build_next_step(
             RUNNING_CODES[StepKind(step.kind)],
             step=step,
             attempt=attempt,
             interview_mode=(
-                _find_running_mode(facts, attempt)
-                if step.kind == StepKind.INTERVIEW
-                else None
+                _find_running_mode(facts, attempt) if step.kind in CALL_KINDS else None
             ),
         )
 
@@ -650,20 +657,16 @@ def _find_next_step(
         return _build_next_step(NextStepCode.CAMPAIGN_PAUSED)
     if campaign.status == CampaignStatus.CLOSED:
         return _build_next_step(NextStepCode.CAMPAIGN_CLOSED)
-    if open_step.kind == StepKind.GROUP_DISCUSSION:
-        return _build_next_step(NextStepCode.DISCUSSION_NEXT, step=open_step)
-    if open_step.kind != StepKind.INTERVIEW:
+    if open_step.kind not in CALL_KINDS:
         return _build_next_step(OPEN_CODES[StepKind(open_step.kind)], step=open_step)
     if facts.window is None or facts.window.step_id not in (None, open_step.id):
         # The team has not chosen a time yet
         return _build_next_step(NextStepCode.NOTHING_TO_DO)
-    code = {
-        WindowState.UPCOMING: NextStepCode.INTERVIEW_NOT_OPEN,
-        WindowState.OPEN: NextStepCode.INTERVIEW_OPEN,
-        WindowState.PASSED: NextStepCode.INTERVIEW_TIME_PASSED,
-    }[window_state(facts.window, now)]
+    if open_step.kind == StepKind.GROUP_DISCUSSION and application.text_only:
+        # It has no written form, so the team has to leave it out
+        return _build_next_step(NextStepCode.NOTHING_TO_DO)
     return _build_next_step(
-        code,
+        CALL_CODES[StepKind(open_step.kind)][window_state(facts.window, now)],
         step=open_step,
         window=facts.window,
         interview_mode=(
@@ -814,7 +817,7 @@ async def ask_for_new_time(
     step = _find_open_step(application, facts)
     if (
         step is None
-        or step.kind != StepKind.INTERVIEW
+        or step.kind not in CALL_KINDS
         or facts.window is None
         or facts.window.step_id not in (None, step.id)
         or _is_finished(facts, step)

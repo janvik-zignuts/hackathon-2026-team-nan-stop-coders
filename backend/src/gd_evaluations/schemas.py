@@ -118,10 +118,6 @@ class RubricRead(BaseModel):
     version: int
     competencies: list[RubricCompetency] = Field(description="In the order to show")
     not_scored: list[str] = Field(description="What never changes a score")
-    round_weight: int = Field(
-        description="Standard percent of the interview round that the discussion gets"
-    )
-    max_round_weight: int
 
 
 class MomentRead(BaseModel):
@@ -207,9 +203,9 @@ class SpeakingShare(BaseModel):
 
 
 class RoundPart(BaseModel):
-    """How the discussion counts in the score of the interview round."""
+    """How the discussion counts in the score of its round."""
 
-    weight: int = Field(description="Percent. 0: it is only shown")
+    weight: int = Field(description="Percent. 100 when it is a round of its own")
     mark: int | None = Field(description="The overall score on the scale of 0 to 100")
     is_counted: bool = Field(
         description="False also when there is no score to count, or no round"

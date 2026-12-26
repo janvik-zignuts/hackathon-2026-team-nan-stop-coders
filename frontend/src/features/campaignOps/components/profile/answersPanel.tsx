@@ -14,11 +14,14 @@ import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/formatDate';
+import { interviewerRoleLabels } from '@/lib/interviewerRole';
+import { labelOf } from '@/lib/labelOf';
 import { notify } from '@/lib/notify';
+import { stepLabels } from '@/lib/roundKind';
 
 import { useAnswers } from '../../api/hooks/useAnswers';
 import { useChangeMark } from '../../api/hooks/useChangeMark';
-import { askedByLabels, questionTypeLabels, stepLabels } from '../../display';
+import { questionTypeLabels } from '../../display';
 import { applyApiErrors } from '../../formErrors';
 import { markSchema, type MarkInput } from '../../schema';
 import type { ApplicationAnswers, ApplicationDetail, InterviewTurn, Mark, TestAnswer } from '../../types';
@@ -79,7 +82,7 @@ function Attempt({ entry, ...rest }: AnswersProps & { entry: ApplicationAnswers[
   return (
     <section className="flex flex-col gap-3">
       <h3>
-        {stepLabels[attempt.step_kind]}, try {attempt.number}
+        {labelOf(stepLabels, attempt.step_kind)}, try {attempt.number}
         <span className="block text-sm font-normal text-muted-foreground">
           {formatDateTime(attempt.started_at)}
           {!attempt.submitted_at && ', not finished'}
@@ -172,7 +175,7 @@ function Turn({ turn, ...rest }: AnswersProps & { turn: InterviewTurn }) {
   return (
     <li className="flex min-w-0 flex-col gap-2 rounded-lg border p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="secondary">{askedByLabels[turn.asked_by]}</Badge>
+        <Badge variant="secondary">{labelOf(interviewerRoleLabels, turn.asked_by)}</Badge>
         {isFollowUp && <Badge variant="secondary">Follow-up</Badge>}
         {turn.kind === 'own_answer' && <Badge variant="secondary">About their test answer</Badge>}
       </div>

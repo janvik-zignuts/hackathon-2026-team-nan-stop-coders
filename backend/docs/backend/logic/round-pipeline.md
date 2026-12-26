@@ -4,16 +4,16 @@ Goes from a job to a setup that is ready to publish. Code: `src/campaigns` (skil
 
 ## Kinds of round
 
-AI never invents a kind. It chooses from this list, and fills in the name, topics and content. Candidates can take every kind except `group_discussion`.
+AI never invents a kind. It chooses from this list, and fills in the name, topics and content. Candidates can take every kind.
 
 | Kind | Proof of a skill | Content | Code of the candidate's side |
 |---|---|---|---|
 | `test` | `know` | `test_question` rows | `src/attempts` |
 | `interview` | `explain` | `interview_question` rows | `src/interviews`, `src/voice_interviews` |
 | `work_task` | `make` | `campaign_step.content` | `src/work_tasks`, `src/code_runs` for code, and `src/projects` for a project |
-| `group_discussion` | None of its own: also checks `explain` | `campaign_step.content` | Not built yet, see below |
+| `group_discussion` | None of its own: also checks `explain` | `campaign_step.content` | [Live call with AI people](group-discussions.md) |
 
-The content of a work task or a group discussion always has `criteria`: skill, what to look for and marks. The marks total 100.
+The content of a work task always has `criteria`: skill, what to look for and marks. The marks total 100.
 
 Handling people and work with hands have no round of their own. Candidates can only talk about them, so they use `explain`. When HR asks for such a round (`match_round_request`), AI gives the closest kind and says in `reason` what it does not cover.
 
@@ -35,24 +35,9 @@ Handling people and work with hands have no round of their own. Candidates can o
 - `rounds/utils.py` holds the rules: `find_plan_problems` (1 to 10 rounds, shares of 100, a skill for each round, every must-have skill in a round) and `find_content_problems`. Every must-have skill of a round needs a question or a line in the scoring guide.
 - `find_run_problems` decides what can be published: every kind in `RUNNABLE_KINDS`, in any order, and as often as needed. `application.stage` is the kind of the current round, and `application.current_step_id` says which one. Never find a round by its kind alone.
 
-## Group discussion: set up here, run elsewhere
+## Group discussion
 
-The setup is complete: HR adds the round, gets or writes the content, and approves it. Running it is a separate part that is not built yet. Until then `RUNNABLE_KINDS` leaves the kind out, which blocks publishing, starting it, and AI planning one by itself. HR can still add one, or ask for it in their own words.
-
-What the running part reads:
-
-| Where | What |
-|---|---|
-| `campaign_step.content` | `topic`, `background`, `min_people`, `max_people`, `criteria[]` (`skill_id`, `text`, `marks`) |
-| `campaign_step.minutes` | Length of the discussion |
-| `application.current_step_id` | Who is in this round. `stage` is `group_discussion` |
-
-What it has to do:
-
-1. Make groups, choose a time and tell the candidates. The candidate's page and the email now only say that a time will follow (`discussion_next`).
-2. Create one `attempt` for each person, and end it with `attempts.service.finish_attempt`. That adds one empty `mark` for each line of `criteria`, and `mark.criterion` is the number of the line, from 0.
-3. Fill in the suggested marks. `attempts.tasks._load_result` only reads work tasks, so AI marks of what was said need their own source there. Until then a person gives the marks. Scores, comparing and exports already work with `mark.criterion`.
-4. Remove the kind from the exception in `RUNNABLE_KINDS`. This opens publishing and the AI plan.
+One candidate with 2 to 5 AI people, 5 to 20 minutes. It has no scoring guide on skills: it is scored on [competencies](group-discussion-scores.md). `CALL_KINDS` in `src/campaigns/constants.py` holds the kinds that are a live call at an offered time: AI interviews and group discussions. Rounds saved before December 26, 2026 for a group of candidates are read as a topic with a brief.
 
 ## Interviewers and must-ask questions
 

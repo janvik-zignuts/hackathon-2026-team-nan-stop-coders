@@ -8,20 +8,21 @@ import { Panel } from '@/components/panel';
 import { SelectField, type SelectOption } from '@/components/selectField';
 import { TextInput } from '@/components/textInput';
 import { Button } from '@/components/ui/button';
+import { CANDIDATE_SOURCES, sourceLabels, stageDisplay, STAGES } from '@/lib/candidateStage';
 import { cn } from '@/lib/utils';
 
-import { PERSON_TYPE_LABELS, RULE_DISPLAY, SOURCE_LABELS, STAGE_LABELS } from '../display';
+import { PERSON_TYPE_LABELS, RULE_DISPLAY } from '../display';
 import type { PeopleFilters } from '../searchParams';
-import { PERSON_TYPES, RULE_RESULTS, SOURCES, STAGES, type CampaignJobOption } from '../types';
+import { PERSON_TYPES, RULE_RESULTS, type CampaignJobOption } from '../types';
 
 const ANY = 'any';
 
 const STAGE_OPTIONS = [
   { value: ANY, label: 'Everyone' },
-  ...STAGES.map((value) => ({ value, label: STAGE_LABELS[value] })),
+  ...STAGES.map((value) => ({ value, label: stageDisplay[value].label })),
 ] as const;
 const RULE_OPTIONS = RULE_RESULTS.map((value) => ({ value, label: RULE_DISPLAY[value].label }));
-const SOURCE_OPTIONS = SOURCES.map((value) => ({ value, label: SOURCE_LABELS[value] }));
+const SOURCE_OPTIONS = CANDIDATE_SOURCES.map((value) => ({ value, label: sourceLabels[value] }));
 const TYPE_OPTIONS = PERSON_TYPES.map((value) => ({ value, label: PERSON_TYPE_LABELS[value] }));
 const SORT_OPTIONS = [
   { value: 'newest', label: 'Newest first' },

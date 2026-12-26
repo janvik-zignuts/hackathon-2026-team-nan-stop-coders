@@ -177,13 +177,19 @@ TEMPLATES: dict[MessageTemplate, tuple[str, str]] = {
     MessageTemplate.DISCUSSION_NEXT: (
         "Your group discussion for {campaign}",
         _HELLO
-        + "Your next step for {campaign} is a group discussion. You will discuss "
-        "a topic with other candidates. We will send you the time.{link}" + _GOODBYE,
+        + "Your next step for {campaign} is a group discussion. You discuss a topic "
+        "with AI participants, not with people. You can join at any moment in this "
+        "time:{times}\n"
+        "How long: About {minutes} minutes{link}\n\n"
+        "- You start it from your personal page.\n"
+        "- Use a computer with a camera and a microphone.\n"
+        "- Your camera and voice are recorded.\n"
+        "- If the time does not suit you, ask for another one on your page." + _GOODBYE,
     ),
     MessageTemplate.NEW_TIME: (
-        "A new interview time for {campaign}",
+        "A new time for {campaign}",
         _HELLO
-        + "You have a new time for your {campaign} interview. You can join at any "
+        + "You have a new time for your next step for {campaign}. You can join at any "
         "moment in this time:{times}{link}" + _GOODBYE,
     ),
     MessageTemplate.VOICE_INTERVIEW_VIRTUAL: (
@@ -269,7 +275,11 @@ LINK_TEMPLATES = frozenset(
 )
 # They ask the candidate to join on their personal page
 JOIN_ONLINE_TEMPLATES = frozenset(
-    {MessageTemplate.INTERVIEW_INVITE, MessageTemplate.NEW_TIME}
+    {
+        MessageTemplate.INTERVIEW_INVITE,
+        MessageTemplate.DISCUSSION_NEXT,
+        MessageTemplate.NEW_TIME,
+    }
 )
 INVITATION_TEMPLATES = frozenset(
     {

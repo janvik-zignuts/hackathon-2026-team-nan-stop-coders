@@ -13,6 +13,7 @@ import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
 import { formatDay } from '@/lib/formatDate';
 import { notify } from '@/lib/notify';
+import type { StepKind } from '@/lib/roundKind';
 
 import { useDecide } from '../api/hooks/useDecide';
 import { useDecisions } from '../api/hooks/useDecisions';
@@ -67,12 +68,19 @@ export function DecisionPanel({ application }: { application: ApplicationDetail 
   );
 }
 
+const OPEN_EMAILS: Record<StepKind, MessageTemplate> = {
+  test: 'test_open',
+  interview: 'interview_invite',
+  work_task: 'work_task_open',
+  group_discussion: 'discussion_next',
+};
+
 /** The email each decision sends. Holding sends none. */
 function templateFor(outcome: DecisionOutcome, application: ApplicationDetail): MessageTemplate | null {
   if (outcome === 'select') return 'selected';
   if (outcome === 'reject') return 'not_selected';
-  if (outcome !== 'move_forward') return null;
-  return application.allowed.next_step?.kind === 'interview' ? 'interview_invite' : 'test_open';
+  const next = application.allowed.next_step;
+  return outcome === 'move_forward' && next ? OPEN_EMAILS[next.kind] : null;
 }
 
 type FormProps = { application: ApplicationDetail; outcome: DecisionOutcome; onDone: () => void };

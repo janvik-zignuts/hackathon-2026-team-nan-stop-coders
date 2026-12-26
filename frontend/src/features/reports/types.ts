@@ -1,4 +1,6 @@
 import type { CandidateType, Stage } from '@/lib/candidateStage';
+import type { InterviewerRole } from '@/lib/interviewerRole';
+import type { StepKind } from '@/lib/roundKind';
 
 /** The parts of a transcript. */
 export const REPORT_ROUNDS = ['interview', 'practical', 'discussion'] as const;
@@ -11,11 +13,6 @@ export const roundNames: Record<TranscriptRound, string> = {
 };
 
 // The shapes of `GET /applications/{id}/report` and its actions are the API's own (snake_case).
-
-export type StepKind = 'test' | 'interview' | 'work_task' | 'group_discussion';
-
-/** The API names a stage after the kind of its round, so there are more than the board shows. */
-export type ReportStage = Stage | StepKind;
 
 export type ReportState =
   'not_started' | 'in_progress' | 'needs_team' | 'preparing' | 'ready' | 'failed' | 'no_answers' | 'removed';
@@ -107,7 +104,7 @@ export type Report = {
   name: string;
   job: { job_id: string; title: string };
   type: CandidateType;
-  stage: ReportStage;
+  stage: Stage;
   on_hold: boolean;
   /** Sent back with a decision. */
   version: number;
@@ -170,8 +167,6 @@ export type Decision = {
 export type DecisionEmail =
   'test_open' | 'interview_invite' | 'work_task_open' | 'discussion_next' | 'selected' | 'not_selected';
 
-export type AskedBy = 'hr' | 'domain' | 'manager' | 'technical' | 'culture';
-
 type Mark = { score: number | null; reason: string };
 
 /** `GET /applications/{id}/answers`, with only what the report shows. */
@@ -190,7 +185,7 @@ export type Answers = {
     }[];
     turns: {
       id: string;
-      asked_by: AskedBy;
+      asked_by: InterviewerRole;
       kind: 'question' | 'follow_up' | 'own_answer';
       /** The question a follow-up belongs to. */
       parent_id: string | null;
@@ -200,7 +195,7 @@ export type Answers = {
       answer: string;
       mark: Mark | null;
     }[];
-    not_asked: { question_id: string; skill_id: string; asked_by: AskedBy; body: string }[];
+    not_asked: { question_id: string; skill_id: string; asked_by: InterviewerRole; body: string }[];
     criteria: { criterion: number; skill_id: string; text: string; mark: Mark | null }[];
     work: {
       text: string;
@@ -267,7 +262,7 @@ export type ComparedCandidate = {
   application: {
     id: string;
     name: string;
-    stage: ReportStage;
+    stage: Stage;
     on_hold: boolean;
     marks_hidden: boolean;
     withdrawn: boolean;

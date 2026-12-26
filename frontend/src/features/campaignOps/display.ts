@@ -7,7 +7,6 @@ import { ApiError } from '@/lib/api/errors';
 import { formatDay } from '@/lib/formatDate';
 
 import type {
-  AskedBy,
   CampaignListItem,
   CampaignStatus,
   DecisionOutcome,
@@ -15,8 +14,6 @@ import type {
   MessageStatus,
   MessageTemplate,
   QuestionType,
-  RoundKind,
-  StepKind,
   TimeWindow,
   WarningReview,
   WarningType,
@@ -34,22 +31,12 @@ export const campaignStatusDisplay: Record<
   closed: { label: 'Closed', variant: 'secondary', tone: 'muted', illustration: 'field-marketing' },
 };
 
-export const stepLabels: Record<StepKind, string> = { test: 'Test', interview: 'AI interview' };
-
-export const roundLabels: Record<RoundKind, string> = {
-  ...stepLabels,
-  work_task: 'Work task',
-  group_discussion: 'Group discussion',
-};
-
 export const questionTypeLabels: Record<QuestionType, string> = {
   choice: 'Multiple choice',
   written: 'Written',
   case: 'Case study',
   code: 'Code',
 };
-
-export const askedByLabels: Record<AskedBy, string> = { hr: 'HR', domain: 'Domain expert', manager: 'Manager' };
 
 export const decisionLabels: Record<DecisionOutcome, string> = {
   move_forward: 'Moved forward',
@@ -118,10 +105,15 @@ export const messageStatusDisplay: Record<MessageStatus, { label: string; varian
 export const messageLabels: Record<MessageTemplate, string> = {
   application_received: 'Application received',
   added_by_company: 'Added by your team',
+  added_direct: 'Added without a campaign',
   new_link: 'New personal link',
   test_open: 'Test is open',
   interview_invite: 'Interview invitation',
+  work_task_open: 'Work task is open',
+  discussion_next: 'Group discussion is next',
   new_time: 'New interview time',
+  voice_interview_virtual: 'AI interview invitation, online',
+  voice_interview_in_person: 'AI interview invitation, at your office',
   second_try: 'Second try',
   help_reply: 'Answer to a request',
   campaign_open_again: 'Campaign is open again',

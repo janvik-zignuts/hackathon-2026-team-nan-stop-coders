@@ -7,17 +7,20 @@ import { Note } from '@/components/note';
 import { Panel } from '@/components/panel';
 import { ProgressBar } from '@/components/progressBar';
 import { StatPanel } from '@/components/statPanel';
+import { STAGES, stageDisplay } from '@/lib/candidateStage';
+import { labelOf } from '@/lib/labelOf';
 import { REVEAL_GROUP } from '@/lib/motion/useRevealOnScroll';
+import { stepLabels } from '@/lib/roundKind';
 
-import { countPeople, STAGE_LABELS, STEP_LABELS } from '../display';
-import { STAGES, type CampaignResults } from '../types';
+import { countPeople } from '../display';
+import type { CampaignResults } from '../types';
 
 const FUNNEL = [
   { key: 'applied', label: 'Applied' },
   { key: 'invited', label: 'Invited' },
   { key: 'started', label: 'Started' },
   { key: 'completed', label: 'Finished' },
-  { key: 'selected', label: 'Shortlisted' },
+  { key: 'selected', label: 'Selected' },
 ] as const;
 
 type Count = { key: string; label: string; count: number };
@@ -69,7 +72,7 @@ export function CampaignResultsView({ results }: { results: CampaignResults }) {
         )}
         <StatPanel
           icon={<UserCheckIcon />}
-          title="Shortlisted"
+          title="Selected"
           value={funnel.selected}
           description={`Out of ${countPeople(funnel.applied)} who applied.`}
         />
@@ -86,11 +89,13 @@ export function CampaignResultsView({ results }: { results: CampaignResults }) {
         </Chart>
         <Chart title="Where people are now" description="Everyone is in one of these.">
           <BarList
-            items={toBars(STAGES.map((stage) => ({ key: stage, label: STAGE_LABELS[stage], count: stages[stage] })))}
+            items={toBars(
+              STAGES.map((stage) => ({ key: stage, label: stageDisplay[stage].label, count: stages[stage] ?? 0 })),
+            )}
           />
         </Chart>
         {steps.map(({ kind, started, finished, average_score: average, below_pass_mark }) => (
-          <Chart key={kind} title={STEP_LABELS[kind]}>
+          <Chart key={kind} title={labelOf(stepLabels, kind)}>
             <KeyValueList
               items={[
                 { label: 'Started', value: countPeople(started) },

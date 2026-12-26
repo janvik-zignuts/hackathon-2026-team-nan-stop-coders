@@ -19,7 +19,11 @@ from src.attempts.models import Attempt, AttemptWarning, Mark, SecondTry
 from src.audit import service as audit_service
 from src.auth.service import AuthContext
 from src.campaigns import service as campaign_service
-from src.campaigns.constants import CampaignStatus, StepKind
+from src.campaigns.constants import (
+    CALL_KINDS,
+    CampaignStatus,
+    StepKind,
+)
 from src.campaigns.models import Campaign, CampaignStep
 from src.candidates import service as candidate_service
 from src.candidates.constants import FINAL_STAGES, Stage
@@ -317,7 +321,7 @@ async def _decide(
         )
         stage = Stage(opened.kind)
         template = OPEN_TEMPLATES[StepKind(opened.kind)]
-        if opened.kind == StepKind.INTERVIEW:
+        if opened.kind in CALL_KINDS:
             values = await _set_window(session, context, application, opened, window)
     elif outcome == DecisionOutcome.HOLD:
         if application.on_hold:
@@ -525,7 +529,7 @@ async def _check_same_next_step(
     is_mixed = len({job_id for job_id, _ in next_steps}) != len(next_steps)
     if len(kinds) != 1 or None in kinds or is_mixed:
         raise ReviewConflictError(ReviewMessage.DIFFERENT_STEPS)
-    if StepKind.INTERVIEW in kinds and window is None:
+    if CALL_KINDS & kinds and window is None:
         raise InvalidFieldError("body.window", ReviewMessage.WINDOW_REQUIRED)
     # Read without a lock, so each person must be read again before the decision
     for application in applications:
@@ -801,7 +805,7 @@ async def leave_step_out(
         await attempt_service.finish_attempt(
             session, unfinished, step, SubmittedBy.TEAM
         )
-    if step.kind == StepKind.INTERVIEW:
+    if step.kind in CALL_KINDS:
         window = await interview_service.get_window(session, application.id)
         if (
             window is not None
@@ -890,7 +894,7 @@ async def offer_second_try(
         raise ReviewConflictError(ReviewMessage.SECOND_TRY_OPEN)
 
     values = None
-    if step.kind == StepKind.INTERVIEW:
+    if step.kind in CALL_KINDS:
         values = await _set_window(session, context, application, step, data.window)
     ended_attempt_id = None
     if latest.state == AttemptState.NEEDS_TEAM:

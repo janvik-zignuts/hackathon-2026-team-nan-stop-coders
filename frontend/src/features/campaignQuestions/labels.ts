@@ -1,4 +1,4 @@
-import { QUESTION_TYPES, type CodeLanguage, type Difficulty, type InterviewerRole, type QuestionType } from './types';
+import { QUESTION_TYPES, type CodeLanguage, type Difficulty, type QuestionType } from './types';
 
 export const TYPE_DISPLAY: Record<QuestionType, { label: string; description: string }> = {
   choice: { label: 'Multiple choice', description: 'People pick one answer. Marked automatically.' },
@@ -14,14 +14,6 @@ export const LANGUAGE_LABELS: Record<CodeLanguage, string> = {
   javascript: 'JavaScript',
   java: 'Java',
   cpp: 'C++',
-};
-
-export const ROLE_LABELS: Record<InterviewerRole, string> = {
-  hr: 'HR interviewer',
-  domain: 'Field expert',
-  manager: 'Management',
-  technical: 'Technical expert',
-  culture: 'Team and culture',
 };
 
 export const DIFFICULTY_LABELS: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };

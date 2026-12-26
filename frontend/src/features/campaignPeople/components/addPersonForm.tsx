@@ -10,15 +10,15 @@ import { SubmitButton } from '@/components/form/submitButton';
 import { TextField } from '@/components/form/textField';
 import { ModalCancel, ModalFooter } from '@/components/modal';
 import { FieldGroup } from '@/components/ui/field';
+import { sourceLabels } from '@/lib/candidateStage';
 import { applyServerErrors } from '@/lib/forms/applyServerErrors';
 
 import { useAddPeople } from '../api/hooks/useAddPeople';
-import { SOURCE_LABELS } from '../display';
 import { addPersonFields, addPersonSchema, HAND_SOURCES, type AddPersonInput } from '../schema';
 import type { CampaignJobOption } from '../types';
 import { getOpenJobs, NoOpenPosition } from './noOpenPosition';
 
-const SOURCE_OPTIONS = HAND_SOURCES.map((value) => ({ value, label: SOURCE_LABELS[value] }));
+const SOURCE_OPTIONS = HAND_SOURCES.map((value) => ({ value, label: sourceLabels[value] }));
 
 type AddPersonFormProps = {
   campaignId: string;

@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/formatDate';
 import { useLocalPagination } from '@/lib/hooks/useLocalPagination';
+import { labelOf } from '@/lib/labelOf';
 import { notify } from '@/lib/notify';
 import { Can } from '@/lib/rbac/can';
 
@@ -67,7 +68,7 @@ function MessageRow({ message, showPerson }: { message: Message; showPerson: boo
   return (
     <li className="flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <strong className="wrap-break-word">{message.subject || messageLabels[message.template]}</strong>
+        <strong className="wrap-break-word">{message.subject || labelOf(messageLabels, message.template)}</strong>
         <Badge variant={status.variant}>{status.label}</Badge>
       </div>
       {showPerson && (
@@ -79,7 +80,11 @@ function MessageRow({ message, showPerson }: { message: Message; showPerson: boo
         </TextLink>
       )}
       <p className="text-sm wrap-break-word text-muted-foreground">
-        {[messageLabels[message.template], message.to_email, formatDateTime(message.sent_at ?? message.created_at)]
+        {[
+          labelOf(messageLabels, message.template),
+          message.to_email,
+          formatDateTime(message.sent_at ?? message.created_at),
+        ]
           .filter(Boolean)
           .join(', ')}
       </p>

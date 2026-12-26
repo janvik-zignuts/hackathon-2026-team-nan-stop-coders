@@ -14,12 +14,14 @@ import { Panel } from '@/components/panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/formatDate';
+import { labelOf } from '@/lib/labelOf';
 import { notify } from '@/lib/notify';
 import { plural } from '@/lib/plural';
+import { stepLabels } from '@/lib/roundKind';
 
 import { useReviewWarning } from '../../api/hooks/useReviewWarning';
 import { useWarnings } from '../../api/hooks/useWarnings';
-import { stepLabels, warningLabels, warningReviewDisplay } from '../../display';
+import { warningLabels, warningReviewDisplay } from '../../display';
 import { applyApiErrors } from '../../formErrors';
 import { warningReviewSchema, type WarningReviewInput } from '../../schema';
 import type { Warning, WarningReview } from '../../types';
@@ -66,7 +68,7 @@ function WarningRow({ warning, canReview }: { warning: Warning; canReview: boole
   const [isOpen, setIsOpen] = useState(false);
   const { review } = warning;
   const details = [
-    `${stepLabels[warning.step_kind]}, try ${warning.attempt_number}`,
+    `${labelOf(stepLabels, warning.step_kind)}, try ${warning.attempt_number}`,
     warning.place,
     formatDateTime(warning.happened_at),
     warning.seconds !== null && plural(warning.seconds, 'second'),

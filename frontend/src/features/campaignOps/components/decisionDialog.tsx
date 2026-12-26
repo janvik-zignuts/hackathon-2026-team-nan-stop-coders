@@ -5,9 +5,10 @@ import { useState } from 'react';
 import { AsyncContent } from '@/components/asyncContent';
 import { Modal } from '@/components/modal';
 import { Button } from '@/components/ui/button';
+import { labelOf } from '@/lib/labelOf';
+import { stepLabels } from '@/lib/roundKind';
 
 import { useApplication } from '../api/hooks/useApplication';
-import { stepLabels } from '../display';
 import type { ApplicationDetail, DecisionOutcome } from '../types';
 import { DECISION_ACTIONS, DecisionForm, outcomesFor } from './decisionPanel';
 
@@ -55,7 +56,7 @@ function Choice({ application, first, onClose }: ChoiceProps) {
         <>
           <h3>
             {DECISION_ACTIONS[outcome]}
-            {outcome === 'move_forward' && next && ` to: ${stepLabels[next.kind]}`}
+            {outcome === 'move_forward' && next && ` to: ${labelOf(stepLabels, next.kind)}`}
           </h3>
           <DecisionForm key={outcome} application={application} outcome={outcome} onDone={onClose} />
         </>
