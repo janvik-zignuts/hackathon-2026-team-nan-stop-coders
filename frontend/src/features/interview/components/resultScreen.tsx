@@ -9,6 +9,7 @@ import { hasLeftTooOften } from '@/lib/hooks/useLeaveLimit';
 
 import { useInterviewSession } from '../api/hooks/useInterviewSession';
 import { formatMoment, getCallWord, type CallWord } from '../format';
+import { hasRunOutOfTime } from '../room/useTimeUp';
 import type { InterviewInfo, SessionState } from '../types';
 import { useFocusOnMount } from '../useFocusOnMount';
 import { CelebrationArt } from './interviewArt';
@@ -40,7 +41,7 @@ export function ResultScreen({ info }: { info: InterviewInfo }) {
     return <Stopped call={call} company={info.company} session={session} />;
   }
   if (info.state === 'finished' && session.status === null) return <NeverStarted info={info} />;
-  return <Saving call={call} firstName={info.first_name} onCheck={refetch} />;
+  return <Saving info={info} isTimeUp={isTimeUp(session)} onCheck={refetch} />;
 }
 
 function CheckFailed({ call, onRetry }: { call: CallWord; onRetry: () => void }) {
@@ -59,12 +60,19 @@ function CheckFailed({ call, onRetry }: { call: CallWord; onRetry: () => void })
   );
 }
 
+/** The page ends a discussion that goes on after its time. The server then stores it as the candidate's wish. */
+const isTimeUp = ({ session_id: id, end_reason: reason }: SessionState) =>
+  reason === 'time_up' || (id !== null && hasRunOutOfTime(id));
+
+const getTimeUpTitle = (call: CallWord) => `Your ${call} time is finished`;
+
 /** How the candidate left. `null` when the call ended in another way. */
 type LeaveCause = 'too_often' | 'by_choice' | 'connection';
 
-function getLeaveCause({ session_id: id, end_reason: reason }: SessionState): LeaveCause | null {
+function getLeaveCause(session: SessionState): LeaveCause | null {
+  const { session_id: id, end_reason: reason } = session;
   // These endings are not about leaving, also when they left too often before.
-  if (reason === 'completed' || reason === 'time_up') return null;
+  if (reason === 'completed' || isTimeUp(session)) return null;
   // Checked first: the page ends it as if the candidate had asked for it.
   if (id && hasLeftTooOften(id)) return 'too_often';
   if (reason === 'candidate_ended') return 'by_choice';
@@ -91,6 +99,7 @@ function getStopText(session: SessionState, call: CallWord): { title: string; te
   if (session.status === 'no_show') {
     return { title: `Your ${call} did not start`, text: `We did not see you in the ${call} room in time.` };
   }
+  if (isTimeUp(session)) return { title: getTimeUpTitle(call), text: 'What you said is kept.' };
   const cause = getLeaveCause(session);
   if (cause) {
     const { title, text } = getLeaveText(call)[cause];
@@ -124,7 +133,7 @@ function HrSteps({ call, company, session }: EndedProps) {
   return (
     <NextSteps>
       The HR team at {company} {session.status !== 'no_show' && `will review your ${call}. They `}
-      will contact you about the next step, at the email on your application.
+      will get back to you about the next step, at the email on your application.
       {canBeMistake && ' If you left by mistake, tell them what happened.'}
     </NextSteps>
   );
@@ -143,9 +152,10 @@ function NeverStarted({ info }: { info: InterviewInfo }) {
   );
 }
 
-type SavingProps = { call: CallWord; firstName: string; onCheck: () => Promise<unknown> };
+type SavingProps = { info: InterviewInfo; isTimeUp: boolean; onCheck: () => Promise<unknown> };
 
-function Saving({ call, firstName, onCheck }: SavingProps) {
+function Saving({ info, isTimeUp, onCheck }: SavingProps) {
+  const call = getCallWord(info);
   const [isSlow, setIsSlow] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
   useEffect(() => {
@@ -160,16 +170,24 @@ function Saving({ call, firstName, onCheck }: SavingProps) {
     setIsChecking(false);
   };
 
+  const getTitle = () => {
+    if (isTimeUp) return getTimeUpTitle(call);
+    return call === 'interview' ? 'Sending your answers…' : 'Saving your discussion…';
+  };
+  const thanks = isTimeUp
+    ? `Thank you, ${info.first_name}. The HR team at ${info.company} will get back to you. We are saving what you said, so keep this page open for a moment.`
+    : `Thank you, ${info.first_name}. Keep this page open for a moment.`;
+
   return (
     <MessageScreen
       role="status"
       isWaiting
       icon={<LoaderCircleIcon className="animate-spin motion-reduce:animate-none" />}
-      title={call === 'interview' ? 'Sending your answers…' : 'Saving your discussion…'}
+      title={getTitle()}
       text={
         isSlow
           ? 'This takes longer than usual. What you said is kept on our server. You can check again, or close this page and come back later with the same link.'
-          : `Thank you, ${firstName}. Keep this page open for a moment.`
+          : thanks
       }
     >
       {isSlow && (
@@ -188,15 +206,10 @@ function Saving({ call, firstName, onCheck }: SavingProps) {
   );
 }
 
-function getSavedTitle(endReason: string | null, firstName: string, call: CallWord): string {
-  switch (endReason) {
-    case 'completed':
-      return `Well done, ${firstName}. That is everything`;
-    case 'time_up':
-      return `Well done, ${firstName}. The time is up`;
-    default:
-      return `Thank you, ${firstName}. Your ${call} has ended`;
-  }
+function getSavedTitle(session: SessionState, firstName: string, call: CallWord): string {
+  if (isTimeUp(session)) return getTimeUpTitle(call);
+  if (session.end_reason === 'completed') return `Well done, ${firstName}. That is everything`;
+  return `Thank you, ${firstName}. Your ${call} has ended`;
 }
 
 /** Why the call ended early, when the candidate left. */
@@ -212,11 +225,12 @@ function Saved({ info, session }: { info: InterviewInfo; session: SessionState }
   const call = getCallWord(info);
   const saved = call === 'interview' ? 'Your answers are' : 'What you said is';
   const text = `${saved} saved and sent to ${info.company}. You can close this page.`;
-  const nextSteps = getLeaveCause(session) ? (
-    <HrSteps call={call} company={info.company} session={session} />
-  ) : (
-    <NextSteps>{info.next_steps}</NextSteps>
-  );
+  const nextSteps =
+    getLeaveCause(session) || isTimeUp(session) ? (
+      <HrSteps call={call} company={info.company} session={session} />
+    ) : (
+      <NextSteps>{info.next_steps}</NextSteps>
+    );
 
   if (endReason === 'abusive') {
     return (
@@ -231,7 +245,7 @@ function Saved({ info, session }: { info: InterviewInfo; session: SessionState }
       <CelebrationArt />
       <div className="space-y-2">
         <h1 ref={titleRef} tabIndex={-1} className="wrap-anywhere outline-none">
-          {getSavedTitle(endReason, info.first_name, call)}
+          {getSavedTitle(session, info.first_name, call)}
         </h1>
         <p className="text-lg">{text}</p>
       </div>

@@ -31,6 +31,7 @@ import { useLeaveWarning } from '../room/useLeaveWarning';
 import { usePublishedDevice } from '../room/usePublishedDevice';
 import { useRoomConnection } from '../room/useRoomConnection';
 import { useScreenShare } from '../room/useScreenShare';
+import { useTimeUp } from '../room/useTimeUp';
 import { useVoiceLevel } from '../room/useVoiceLevel';
 import type {
   InterviewInfo,
@@ -47,6 +48,7 @@ import { useChat } from '../useChat';
 import { useInterviewEvents } from '../useInterviewEvents';
 import { usePageAttention } from '../usePageAttention';
 import { DiscussionNext } from './discussionNext';
+import { DiscussionTimeUp } from './discussionTimeUp';
 import { DiscussionView } from './discussionView';
 import { RoomScan } from './roomScan';
 import { RoomView } from './roomView';
@@ -176,8 +178,16 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
 
   const errorMessage = interviewer.error ?? events.errorMessage;
   const hasProblem = connection.problem !== null || Boolean(errorMessage);
+  // In older calls an interview follows, and the interviewers move on to it by themselves.
+  const isTimeUp = useTimeUp({
+    id: details.session_id,
+    time: time && time.discussionLeftS !== null ? { leftS: time.discussionLeftS, syncedAt: time.syncedAt } : null,
+    isOn: isTableOn && !table.discussion.hasInterviewNext,
+    isHeld: isOver || hasProblem,
+    onOverdue: ending.leave,
+  });
   // To share a screen, people have to leave this page. In a pause there is nothing to hide.
-  const mustStay = !isSharing && !screen.isChoosing && !isPaused && !isOver && !hasProblem;
+  const mustStay = !isSharing && !screen.isChoosing && !isPaused && !isOver && !isTimeUp && !hasProblem;
   const lock = useScreenLock({ isOn: mustStay, isAsking });
   useFullScreenNotes({ mustStay, isSharing, note });
   const {
@@ -193,7 +203,7 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
   });
   // The interview must not go on when it could not be ended.
   const isStuck = isOverLimit && ending.hasFailed && !isOver;
-  const hasWarning = warning.isOpen && !isOver;
+  const hasWarning = warning.isOpen && !isOver && !isTimeUp;
   useWakeLock(connection.hasConnected && !hasEnded);
   useLeaveWarning(isConnected && !isOver);
 
@@ -285,7 +295,7 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
     return notices.filter((notice) => notice !== null && notice !== false);
   };
 
-  const isLocked = lock !== null || isStuck || hasWarning;
+  const isLocked = lock !== null || isStuck || hasWarning || isTimeUp;
   const view: RoomViewProps = {
     info,
     isLocked,
@@ -359,6 +369,13 @@ function Call({ info, details, media, history, onRejoin, isRejoining, rejoinErro
         hasStarted={!isDiscussion}
         isMicrophoneOn={microphone.isOn}
         onClose={() => setHasSeenNext(true)}
+      />
+      <DiscussionTimeUp
+        info={info}
+        isOpen={isTimeUp && !isStuck}
+        isMicrophoneOn={microphone.isOn}
+        hasFailed={ending.hasFailed}
+        onRetry={ending.leave}
       />
     </ScreenCover>
   );

@@ -260,7 +260,7 @@ export type RoomDiscussion = {
 
 export type RoomViewProps = {
   info: InterviewInfo;
-  /** The room is covered, or the warning for leaving is open. No other dialog may be open then. */
+  /** The room is covered, or the warning for leaving or the end of the time is open. No other dialog may be open then. */
   isLocked: boolean;
   phase: RoomPhase;
   /** Who leads now. Null until an interviewer is in the room. */
