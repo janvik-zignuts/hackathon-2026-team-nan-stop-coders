@@ -69,6 +69,13 @@ class PreviewKind(StrEnum):
     NONE = "none"
 
 
+class ResumeItemStatus(StrEnum):
+    ADDED = "added"
+    ATTACHED = "attached"
+    ALREADY_IN_CAMPAIGN = "already_in_campaign"
+    REFUSED = "refused"
+
+
 class ListSort(StrEnum):
     NEWEST = "newest"
     NAME = "name"
@@ -100,7 +107,7 @@ MAX_IMPORT_ROWS = 1000
 SEARCH_MAX_LENGTH = 200
 
 READ_RESUME_FEATURE = "resume_read"
-READ_RESUME_PROMPT_VERSION = "1"
+READ_RESUME_PROMPT_VERSION = "2"
 MAX_AI_CHARACTERS = 30_000
 MAX_READ_SKILLS = 30
 READ_RESUME_INSTRUCTIONS = """\
@@ -114,6 +121,11 @@ study or internships, unless internships are all there is. Null if not clear.
 not clear.
 - skills: up to 30 technical or professional skills that the resume shows, short \
 names such as "Python" or "Sales forecasting", most relevant first.
+- degree: the highest completed or current degree, in short, such as "B.Tech". \
+Empty if not written.
+- graduation_year: the year that degree ended or will end. Null if not written.
+- marks_percent: the marks of that degree, only if written as a percentage. Never \
+convert a CGPA or a grade. Null if not written.
 Copy what is written. Never guess or add anything the resume does not say."""
 
 
@@ -141,6 +153,7 @@ class DirectMessage:
     PREVIEW_READY = "Resume preview ready."
     ADDED = "Candidate added successfully."
     BULK_DONE = "Candidates processed successfully."
+    RESUMES_DONE = "Resumes processed successfully."
     ROWS_CHECKED = "List checked successfully."
     IMPORTED = "Candidates added successfully."
     LISTED = "Candidates fetched successfully."
@@ -156,6 +169,8 @@ class DirectMessage:
     JOB_NOT_FOUND = "This job does not exist in your organisation."
     JOB_CLOSED = "This job is closed, so nobody new can be added."
     ALREADY_IN_PROGRESS = "Already in progress for {job}."
+    ALREADY_IN_CAMPAIGN = "This person is already in this campaign."
+    PERSON_REPEATED = "Another resume in this request is for the same person."
     EMAIL_TAKEN = "Another candidate already has this email."
     NOT_DIRECT = "This candidate came through a campaign. Change them there."
     JOB_LOCKED = (

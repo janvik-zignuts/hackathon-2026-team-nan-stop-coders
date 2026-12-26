@@ -2,6 +2,9 @@
 
 Only adding one person can send an email, when HR asks for it. Everyone else gets the
 first one when HR moves them forward.
+
+Resumes can also be read here for a campaign. Those people are ordinary candidates of
+that campaign, added like the ones of its list.
 """
 
 import logging
@@ -29,6 +32,7 @@ from src.campaigns.models import Campaign, CampaignJob
 from src.candidates import constants as candidate_constants
 from src.candidates import service as candidate_service
 from src.candidates.models import Application, Candidate, Resume
+from src.candidates.schemas import ApplicantDetails
 from src.direct_candidates.constants import (
     APPLICATION_SUBJECT,
     EMAIL_PATTERN,
@@ -44,6 +48,7 @@ from src.direct_candidates.constants import (
     NoticePeriod,
     PreviewKind,
     ReadingStatus,
+    ResumeItemStatus,
 )
 from src.direct_candidates.exceptions import (
     AlreadyInProgressError,
@@ -54,6 +59,7 @@ from src.direct_candidates.exceptions import (
     JobLockedError,
     JobNotOpenError,
     NotDirectError,
+    PersonRepeatedError,
     ReadingNotFoundError,
     ReadingNotReadyError,
     ReadingUsedError,
@@ -65,6 +71,10 @@ from src.direct_candidates.schemas import (
     BulkCreate,
     BulkItemResult,
     BulkResult,
+    CampaignResumeItem,
+    CampaignResumeResult,
+    CampaignResumesCreate,
+    CampaignResumesResult,
     CandidateAdded,
     CandidateCreate,
     CandidateFields,
@@ -396,6 +406,10 @@ def _reading_read(reading: ResumeReading, filename: str) -> ReadingRead:
             linkedin_url=values.get("linkedin_url", ""),
             portfolio_url=values.get("portfolio_url", ""),
             skills=values.get("skills", []),
+            # Not in resumes that were read before these existed
+            degree=values.get("degree", ""),
+            graduation_year=values.get("graduation_year"),
+            marks_percent=values.get("marks_percent"),
         )
     return ReadingRead(
         reading_id=reading.id,
@@ -788,6 +802,211 @@ async def add_bulk(
     await session.commit()
     return BulkResult(
         items=results, added=len(added), skipped=len(data.items) - len(added)
+    )
+
+
+# Adding people to a campaign from their resumes
+
+
+async def _use_reading(
+    session: AsyncSession,
+    context: AuthContext,
+    application: Application,
+    reading: ResumeReading,
+) -> str | None:
+    """Make the file of a reading the resume of someone in a campaign.
+
+    Does not commit. Returns the storage key of the file it replaces.
+    """
+    actor_id = context.user.id
+    # Two uploads for one person wait for each other
+    await session.execute(
+        select(Application.id).where(Application.id == application.id).with_for_update()
+    )
+    # A person has one reading, so the earlier one goes, with the details it holds
+    earlier = await session.scalars(
+        select(ResumeReading).where(
+            ResumeReading.application_id == application.id,
+            ResumeReading.deleted_at.is_(None),
+        )
+    )
+    for old_reading in earlier.all():
+        old_reading.text_content = ""
+        old_reading.fields = {}
+        old_reading.mark_deleted(actor_id)
+    await session.flush()
+    reading.application_id = application.id
+    reading.mark_updated(actor_id)
+
+    # Deleted ones too, because an application can only ever have one row
+    resume = await session.scalar(
+        select(Resume)
+        .where(Resume.application_id == application.id)
+        .execution_options(populate_existing=True)
+    )
+    old_file = None
+    if resume is None:
+        resume = Resume(id=generate_id(), application_id=application.id)
+        resume.mark_created(actor_id)
+        session.add(resume)
+    else:
+        old_file = await session.scalar(
+            select(FileAsset).where(
+                FileAsset.id == resume.file_id, FileAsset.deleted_at.is_(None)
+            )
+        )
+        resume.deleted_at = resume.deleted_by = None
+        resume.mark_updated(actor_id)
+    resume.file_id = reading.file_id
+    resume.text_content = reading.text_content
+    candidate_service._reset_match(resume)
+    if old_file is not None:
+        old_file.mark_deleted(actor_id)
+    audit_service.record_event(
+        session,
+        action=candidate_constants.AuditAction.RESUME_ADDED,
+        entity_type=APPLICATION_SUBJECT,
+        entity_id=application.id,
+        organisation_id=application.organisation_id,
+        actor_id=actor_id,
+        actor_label=context.user.name,
+        after={"file_id": reading.file_id, "replaced": old_file is not None},
+    )
+    await session.flush()
+    await candidate_service._add_match_job(session, application, actor_id)
+    return old_file.storage_key if old_file is not None else None
+
+
+async def _add_campaign_resume(
+    session: AsyncSession,
+    context: AuthContext,
+    campaign: Campaign,
+    job_id: str,
+    index: int,
+    item: CampaignResumeItem,
+    done: set[str],
+) -> tuple[CampaignResumeResult, str | None]:
+    """The result, and the storage key of a replaced file. Call it in a savepoint."""
+    reading = await _take_reading(session, campaign.organisation_id, item.reading_id)
+    application, is_new = await candidate_service.add_application(
+        session,
+        campaign=campaign,
+        job_id=job_id,
+        email=item.email,
+        details=ApplicantDetails.model_validate(
+            item.model_dump(include=set(ApplicantDetails.model_fields))
+        ),
+        source=CandidateSource.HR_MANUAL,
+        # The person accepts it on their own page, before the first round
+        data_notice_accepted=False,
+        actor_id=context.user.id,
+    )
+    if not is_new:
+        if application.campaign_id != campaign.id:
+            title = await session.scalar(
+                select(Job.title).where(Job.id == application.job_id)
+            )
+            raise AlreadyInProgressError(title or "", application.id)
+        if application.id in done:
+            raise PersonRepeatedError
+        if not item.attach_to_existing:
+            has_resume = await session.scalar(
+                select(
+                    exists().where(
+                        Resume.application_id == application.id,
+                        Resume.deleted_at.is_(None),
+                    )
+                )
+            )
+            return CampaignResumeResult(
+                index=index,
+                status=ResumeItemStatus.ALREADY_IN_CAMPAIGN,
+                application_id=application.id,
+                has_resume=bool(has_resume),
+                problem=DirectMessage.ALREADY_IN_CAMPAIGN,
+            ), None
+
+    old_key = await _use_reading(session, context, application, reading)
+    if is_new:
+        # Sent after the commit, so the resume is there before the person has the link
+        template = MessageTemplate.ADDED_BY_COMPANY
+        await message_service.queue_message(
+            session,
+            application=application,
+            template=template,
+            dedupe_key=f"{template}:{application.id}",
+            actor_id=context.user.id,
+        )
+    return CampaignResumeResult(
+        index=index,
+        status=ResumeItemStatus.ADDED if is_new else ResumeItemStatus.ATTACHED,
+        application_id=application.id,
+        has_resume=True,
+        problem="",
+    ), old_key
+
+
+async def add_campaign_resumes(
+    session: AsyncSession,
+    context: AuthContext,
+    campaign_id: str,
+    data: CampaignResumesCreate,
+) -> CampaignResumesResult:
+    """Add the person of each resume to the campaign. The others are reported."""
+    campaign = await candidate_service.lock_open_campaign(session, context, campaign_id)
+    # Read now, because a refused item unloads what it changed
+    campaign_id, organisation_id = campaign.id, campaign.organisation_id
+    linked = await job_service.choose_job(session, campaign_id, data.job_id)
+    job_id = linked.job.id
+
+    results: list[CampaignResumeResult] = []
+    old_keys: list[str] = []
+    done: set[str] = set()
+    # Always in the same order, so two requests never wait for each other
+    for index, item in sorted(enumerate(data.items), key=lambda pair: pair[1].email):
+        try:
+            async with session.begin_nested():
+                result, old_key = await _add_campaign_resume(
+                    session, context, campaign, job_id, index, item, done
+                )
+        except AppError as exc:
+            result = CampaignResumeResult(
+                index=index,
+                status=ResumeItemStatus.REFUSED,
+                application_id=exc.data.get("application_id"),
+                has_resume=False,
+                problem=exc.message,
+            )
+        else:
+            if old_key is not None:
+                old_keys.append(old_key)
+            if result.application_id and not result.problem:
+                done.add(result.application_id)
+        results.append(result)
+    results.sort(key=lambda result: result.index)
+
+    added = sum(result.status == ResumeItemStatus.ADDED for result in results)
+    attached = sum(result.status == ResumeItemStatus.ATTACHED for result in results)
+    if added:
+        audit_service.record_event(
+            session,
+            action=candidate_constants.AuditAction.CANDIDATES_ADDED,
+            entity_type=Campaign.__tablename__,
+            entity_id=campaign_id,
+            organisation_id=organisation_id,
+            actor_id=context.user.id,
+            actor_label=context.user.name,
+            after={"count": added, "job_id": job_id},
+        )
+    await session.commit()
+    # Only now, because the records no longer use these files
+    for old_key in old_keys:
+        await _remove_stored(old_key)
+    return CampaignResumesResult(
+        items=results,
+        added=added,
+        attached=attached,
+        not_added=len(results) - added - attached,
     )
 
 

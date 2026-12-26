@@ -13,6 +13,7 @@ from src.ai import client as ai_client
 from src.ai import service as ai_service
 from src.ai.config import ai_settings
 from src.background_jobs.models import BackgroundJob
+from src.candidates.constants import MAX_MARKS, MAX_YEAR, MIN_YEAR
 from src.candidates.utils import extract_text
 from src.database import async_session_factory
 from src.direct_candidates.constants import (
@@ -133,6 +134,12 @@ def _merge(answer: ResumeReadResult, text: str) -> dict[str, Any]:
         round(years, 1) if years is not None and 0 <= years <= 60 else None
     )
     fields["skills"] = clean_skills(answer.skills)
+    year, marks = fields["graduation_year"], fields["marks_percent"]
+    if year is not None and not MIN_YEAR <= year <= MAX_YEAR:
+        fields["graduation_year"] = None
+    fields["marks_percent"] = (
+        round(marks, 2) if marks is not None and 0 <= marks <= MAX_MARKS else None
+    )
     if text:
         for name, value in read_contacts(text).items():
             if value:

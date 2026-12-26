@@ -15,7 +15,7 @@ from src.candidates.constants import (
     MatchStatus,
     Stage,
 )
-from src.candidates.schemas import Detail, RawValue, clean_line
+from src.candidates.schemas import ApplicantDetails, Detail, RawValue, clean_line
 from src.candidates.utils import normalise_email
 from src.direct_candidates.constants import (
     EMAIL_PATTERN,
@@ -32,6 +32,7 @@ from src.direct_candidates.constants import (
     NoticePeriod,
     PreviewKind,
     ReadingStatus,
+    ResumeItemStatus,
 )
 from src.schemas import IdStr
 
@@ -105,6 +106,11 @@ class ReadFields(BaseModel):
     linkedin_url: str
     portfolio_url: str
     skills: list[str] = Field(description="Show them as `From resume`")
+    degree: str = Field(description="For the rules of a campaign")
+    graduation_year: int | None
+    marks_percent: float | None = Field(
+        description="Only when written as a percentage, never from a CGPA"
+    )
 
 
 class ReadingQueued(BaseModel):
@@ -159,6 +165,9 @@ class ResumeReadResult(BaseModel):
     current_role: str
     current_company: str
     skills: list[str]
+    degree: str
+    graduation_year: int | None
+    marks_percent: float | None
 
 
 # Adding people
@@ -241,6 +250,58 @@ class BulkResult(BaseModel):
     items: list[BulkItemResult]
     added: int
     skipped: int
+
+
+# Adding people to a campaign from their resumes
+
+
+class CampaignResumeItem(ApplicantDetails):
+    """One resume, with the details that HR checked."""
+
+    reading_id: IdStr = Field(description="From `POST /resume-readings`")
+    email: Email
+    attach_to_existing: bool = Field(
+        default=False,
+        description="Someone already in this campaign gets this file as their resume, "
+        "in place of an earlier one. Their details do not change",
+    )
+
+
+class CampaignResumesCreate(BaseModel):
+    job_id: IdStr | None = Field(
+        default=None,
+        description="The job that new people are added for. Required when the campaign "
+        "has more than one active job",
+    )
+    items: Annotated[
+        list[CampaignResumeItem], Field(min_length=1, max_length=MAX_BULK_ITEMS)
+    ]
+
+
+class CampaignResumeResult(BaseModel):
+    index: int = Field(description="Position in `items`, from 0")
+    status: ResumeItemStatus = Field(
+        description="`added`: new in the campaign, and the email is queued. "
+        "`attached`: the resume of someone already there was saved. "
+        "`already_in_campaign`: nothing was saved, send the item again with "
+        "`attach_to_existing`. `refused`: nothing was saved, show `problem`"
+    )
+    application_id: str | None = Field(
+        description="The person's application. When `refused`, the one in progress "
+        "elsewhere, if that is the reason"
+    )
+    has_resume: bool = Field(
+        description="The person has a resume in this campaign now. With "
+        "`already_in_campaign`, attaching replaces it"
+    )
+    problem: str = Field(description="Ready to show. Empty when added or attached")
+
+
+class CampaignResumesResult(BaseModel):
+    items: list[CampaignResumeResult] = Field(description="In the order sent")
+    added: int
+    attached: int
+    not_added: int = Field(description="Neither added nor attached")
 
 
 # Importing a list

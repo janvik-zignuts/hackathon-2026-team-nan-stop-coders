@@ -518,17 +518,13 @@ async def check_upload(
     )
 
 
-async def confirm_upload(
-    session: AsyncSession,
-    context: AuthContext,
-    campaign_id: str,
-    data: UploadRequest,
-) -> UploadResult:
-    """Add the good rows. People, messages and history are saved together."""
-    # Here and not above, because messages builds on this module
-    from src.messages import service as message_service
+async def lock_open_campaign(
+    session: AsyncSession, context: AuthContext, campaign_id: str
+) -> Campaign:
+    """Lock a campaign that HR can add people to now.
 
-    # The lock makes a second click wait. It then finds everyone added already
+    The lock makes a second click wait. It then finds everyone added already.
+    """
     campaign = await campaign_service.get_campaign(
         session, context, campaign_id, for_update=True
     )
@@ -540,7 +536,20 @@ async def confirm_upload(
     today = campaign_utils.today_in(timezone)
     if campaign_utils.accepts_applications(campaign, today) == "closed":
         raise CandidatesNotOpenError(CandidateMessage.CLOSING_DATE_PASSED)
+    return campaign
 
+
+async def confirm_upload(
+    session: AsyncSession,
+    context: AuthContext,
+    campaign_id: str,
+    data: UploadRequest,
+) -> UploadResult:
+    """Add the good rows. People, messages and history are saved together."""
+    # Here and not above, because messages builds on this module
+    from src.messages import service as message_service
+
+    campaign = await lock_open_campaign(session, context, campaign_id)
     actor_id = context.user.id
     linked = await campaign_job_service.choose_job(session, campaign.id, data.job_id)
     checked_rows = await _check_upload(session, campaign, data.rows)

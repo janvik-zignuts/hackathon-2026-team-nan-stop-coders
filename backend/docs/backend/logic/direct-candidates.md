@@ -16,6 +16,8 @@ Code: `src/direct_candidates`, `src/jobs` (job endpoints and job skills).
 3. Several resumes for one job: each is read as in step 1, `GET /resume-readings?ids=…` refreshes them together, and `GET /resume-readings/{id}/preview` shows the file: a PDF as a link that opens in the browser for 5 minutes, a DOCX as its text. Download links elsewhere still always download. `POST /candidates/bulk` saves them, and reports a reason for each one not added.
 4. A list (`/candidates/imports/check` then `/confirm`) names the job of each row by title. Of two jobs with one title, the newest active one is used. Only name, email and job are required.
 
+**Resumes for a campaign** use step 1 too, and then `POST /campaigns/{campaign_id}/candidates/from-resumes`. Those people are `CAMPAIGN`, not `NORMAL`: nothing else on this page applies to them, see [campaign-flow.md](campaign-flow.md). The degree, graduation year and marks of a reading are only for the rules of a campaign.
+
 By default nothing is sent. `POST /candidates` with `send_email` sends one email (`added_direct`). Several people at once and lists never send one. The email about a round goes out when HR moves the person forward.
 
 ## Rules

@@ -21,6 +21,8 @@ from src.direct_candidates.constants import (
 from src.direct_candidates.schemas import (
     BulkCreate,
     BulkResult,
+    CampaignResumesCreate,
+    CampaignResumesResult,
     CandidateAdded,
     CandidateCreate,
     CandidateListItem,
@@ -232,6 +234,41 @@ async def add_direct_candidates(
     try:
         result = await service.add_bulk(session, context, data)
         return success(DirectMessage.BULK_DONE, result)
+    except Exception as exc:
+        raise_api_error(exc)
+
+
+@router.post(
+    "/campaigns/{campaign_id}/candidates/from-resumes",
+    operation_id="add_campaign_candidates_from_resumes",
+    summary="Add people to a campaign from their resumes",
+    description=(
+        "Requires `candidates.create`. First read each file with `POST "
+        "/resume-readings`, and let HR check the details. Each new person becomes a "
+        "`CAMPAIGN` candidate with that resume, and gets an email with their personal "
+        "link. Someone already in this campaign is reported, or gets the file as their "
+        "resume with `attach_to_existing`; that sends no email. The answer is 200 even "
+        "if nobody was added: check the `status` of each item."
+    ),
+    responses=error_responses(
+        {
+            401: NOT_LOGGED_IN,
+            403: NO_PERMISSION,
+            404: "The campaign was not found in your organisation",
+            409: "The campaign is not published, or its closing date has passed",
+            422: f"{INVALID}. Also when the job is not chosen or not in the campaign",
+        }
+    ),
+)
+async def add_campaign_candidates_from_resumes(
+    campaign_id: IdStr,
+    data: CampaignResumesCreate,
+    context: CanCreate,
+    session: DbSession,
+) -> ApiResponse[CampaignResumesResult]:
+    try:
+        result = await service.add_campaign_resumes(session, context, campaign_id, data)
+        return success(DirectMessage.RESUMES_DONE, result)
     except Exception as exc:
         raise_api_error(exc)
 

@@ -147,3 +147,13 @@ Since December 26, 2026 a job is made and set up only in Openings. This replaces
 - The details are on the `job` row, so all campaigns show a change at once. They lock at the first application or invite, except the title, openings and status.
 - AI's suggestion of who can apply is saved with the setup. The first pick fills it in for a draft where nobody chose anything. It still needs approval.
 - Locks are taken in the order job, campaign, setup.
+
+## Adding people from their resumes
+
+`POST /campaigns/{campaign_id}/candidates/from-resumes` adds people whose resumes were read with `POST /resume-readings` (code: `direct_candidates.service.add_campaign_resumes`).
+
+- The campaign must be open for the upload of a list, and new people are added in the same way: `CAMPAIGN`, the rules, the first round, the lock of the setup, and the `added_by_company` email.
+- The person, the resume, its match and the email are saved together, so the resume is there before the person has the link. One refused person does not stop the others.
+- Someone already in the campaign is only reported. With `attach_to_existing` the file becomes their resume: an earlier file and reading are removed, the match starts again, and no email is sent. Their details and position do not change.
+- Someone in progress elsewhere is refused.
+- A deletion request also clears the reading and `application_profile`. When HR confirmed the consent stays.
