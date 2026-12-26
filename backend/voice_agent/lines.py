@@ -434,8 +434,33 @@ _END_REQUEST = re.compile(
     re.IGNORECASE,
 )
 _END_REQUEST_MAX_WORDS = 15
+# "I can't continue, I'm from another field". Someone who only says the first half may be
+# upset, and someone who only says the second half may be answering, so it needs both
+_CANNOT_GO_ON = re.compile(
+    r"\bi( am|'m)? (can'?t|cannot|can not|don'?t want to|do not want to|won'?t|"
+    r"not able to|wouldn'?t like to|would not like to) "
+    r"(do this|continue|proceed|go on|go (any )?further|"
+    r"(do|take|give) (this|the) interview)\b",
+    re.IGNORECASE,
+)
+_NOT_A_FIT = re.compile(
+    r"\b(other|another|different|wrong|unrelated|not (my|from this|from the|the right))"
+    r"\b(\W+\w+){0,2}?\W+(domain|field|industry|sector|background|stack|technology|"
+    r"role|job|profile|position|profession)\b|"
+    r"\bnot (a |the )?(right |good )?(fit|match) for me\b|"
+    r"\b(job|role|position|interview) is(n'?t| not) for me\b",
+    re.IGNORECASE,
+)
+_MISFIT_MAX_WORDS = 25
 _GO_ON = re.compile(
     r"^\W*(no|nope|nah|nahi)\b|\b(continue|go on|carry on|keep going)\b",
+    re.IGNORECASE,
+)
+
+# "I'm not going to continue" is the opposite of going on
+_NOT_GOING_ON = re.compile(
+    r"\b(not|don'?t|can'?t|cannot|won'?t|never)\s+(\w+\s+){0,3}"
+    r"(continue|go on|carry on|keep going)\b",
     re.IGNORECASE,
 )
 
@@ -464,12 +489,26 @@ def declines(text: str) -> bool:
 def asks_to_end(text: str) -> bool:
     """ "Let's end here". The agent still asks before it ends the interview."""
     is_short = len(text.split()) <= _END_REQUEST_MAX_WORDS
-    return is_short and bool(_END_REQUEST.search(text))
+    return leaves_for_misfit(text) or (is_short and bool(_END_REQUEST.search(text)))
+
+
+def leaves_for_misfit(text: str) -> bool:
+    """They cannot go on because the job is not for them. That is not distress."""
+    return (
+        len(text.split()) <= _MISFIT_MAX_WORDS
+        and bool(_CANNOT_GO_ON.search(text))
+        and bool(_NOT_A_FIT.search(text))
+    )
 
 
 def wants_to_go_on(text: str) -> bool:
     """ "No, let's continue", after we asked whether to end the interview."""
-    return len(text.split()) <= 8 and bool(_GO_ON.search(text))
+    is_short = len(text.split()) <= 8
+    return is_short and bool(_GO_ON.search(text)) and not _NOT_GOING_ON.search(text)
+
+
+def begins_with_no(text: str) -> bool:
+    return bool(re.match(r"\W*(no|nope|nah|nahi)\b", text, re.IGNORECASE))
 
 
 def says_yes(text: str) -> bool:

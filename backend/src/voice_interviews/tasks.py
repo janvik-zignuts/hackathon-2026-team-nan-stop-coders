@@ -27,6 +27,8 @@ from src.interviews.models import (
     InterviewTurn,
     InterviewWindow,
 )
+from src.messages import service as message_service
+from src.messages.constants import MessageTemplate
 from src.models import generate_id
 from src.questions.models import InterviewQuestion, TestQuestion
 from src.reviews.models import StepLeftOut
@@ -54,6 +56,35 @@ from src.voice_interviews.schemas import SuggestedEvaluation
 from voice_agent import contract as live_contract
 
 logger = logging.getLogger(__name__)
+
+# The email after the candidate ended the interview early
+
+
+async def email_interview_ended(job: BackgroundJob) -> None:
+    async with async_session_factory() as session:
+        application = await session.scalar(
+            select(Application)
+            .join(VoiceSession, VoiceSession.application_id == Application.id)
+            .where(
+                VoiceSession.id == job.subject_id,
+                VoiceSession.organisation_id == job.organisation_id,
+                VoiceSession.deleted_at.is_(None),
+                Application.deleted_at.is_(None),
+                Application.withdrawn_at.is_(None),
+            )
+        )
+        if application is None:
+            return
+        await message_service.queue_message(
+            session,
+            application=application,
+            template=MessageTemplate.INTERVIEW_ENDED,
+            # A job can run twice, but the email goes out once
+            dedupe_key=f"{MessageTemplate.INTERVIEW_ENDED}:{job.subject_id}",
+            actor_id=None,
+        )
+        await session.commit()
+
 
 # Assessment
 

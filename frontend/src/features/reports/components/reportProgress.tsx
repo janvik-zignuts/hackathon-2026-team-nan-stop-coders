@@ -1,6 +1,5 @@
 import { CheckIcon, CircleAlertIcon, FileTextIcon, FileXIcon, MessageCircleOffIcon } from 'lucide-react';
 import Link from 'next/link';
-import type { ComponentProps } from 'react';
 
 import { EmptyState } from '@/components/emptyState';
 import { LinearProgress } from '@/components/linearProgress';
@@ -12,28 +11,15 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-import { getProfileHref } from '../display';
-import type { Report, ReportState } from '../types';
+import { getProfileHref, reportStateDisplay } from '../display';
+import type { Report } from '../types';
 import { MakeAgainButton } from './makeAgainButton';
-
-const BADGES: Record<
-  Exclude<ReportState, 'ready'>,
-  { label: string; variant: ComponentProps<typeof Badge>['variant'] }
-> = {
-  not_started: { label: 'Not started', variant: 'secondary' },
-  in_progress: { label: 'In progress', variant: 'secondary' },
-  needs_team: { label: 'Waits for your team', variant: 'warning' },
-  preparing: { label: 'Being written', variant: 'secondary' },
-  failed: { label: 'No report yet', variant: 'destructive' },
-  no_answers: { label: 'No answers', variant: 'secondary' },
-  removed: { label: 'Data removed', variant: 'secondary' },
-};
 
 /** Every page of a report that is not there to read. */
 export function ReportProgress({ report }: { report: Report }) {
   const { state, name } = report;
   if (state === 'ready') return null;
-  const { label, variant } = BADGES[state];
+  const { label, variant } = reportStateDisplay[state];
   return (
     <>
       <PageHeader

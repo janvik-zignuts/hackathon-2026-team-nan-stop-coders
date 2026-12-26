@@ -1,6 +1,8 @@
 from datetime import timedelta
 from enum import StrEnum
 
+from src.questions.constants import ROLE_RULE
+
 # Open access without a test: the interview can start at once, for this long
 OPEN_INTERVIEW_WINDOW = timedelta(days=3)
 
@@ -38,8 +40,8 @@ class WindowState(StrEnum):
 # Questions about the resume. Handled by src/interviews/tasks.py
 PREPARE_QUESTIONS_JOB = "prepare_resume_questions"
 RESUME_QUESTIONS_FEATURE = "resume_questions"
-RESUME_QUESTIONS_PROMPT_VERSION = "1"
-RESUME_QUESTIONS_INSTRUCTIONS = """\
+RESUME_QUESTIONS_PROMPT_VERSION = "2"
+RESUME_QUESTIONS_INSTRUCTIONS = f"""\
 You write interview questions about one candidate's resume. The user message is JSON with \
 the job, the skills, the interviewers, the questions that everyone gets, and the resume. \
 Write simple English.
@@ -49,6 +51,7 @@ it is written there, and about one real project, task or result in the resume.
 - They are spoken aloud, so keep each to one or two sentences. Ask how the person did it, \
 why, or what came out of it. Never ask something that `must_ask_questions` already ask.
 - `asked_by` is a `role` from `interviewers`, the one whose `section` and `focus` fit.
+{ROLE_RULE}
 - `follow_up` is one short question for more detail. `expected_points` are 2 to 5 points \
 that a good answer covers, about the skill and not about the resume line itself.
 - `resume_quote` is the one line of the resume the question is about, copied word for word.

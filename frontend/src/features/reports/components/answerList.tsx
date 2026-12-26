@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 
 import { useAnswers } from '../api/hooks/useAnswers';
 import { groupLabels, toAnswerItems, type AnswerGroup, type AnswerItem } from '../answerItems';
+import { CodeTestResults } from './codeTestResults';
 
 export type AnswerFilter = AnswerGroup | 'all';
 
@@ -82,14 +83,17 @@ function Answers({ items, marksHidden, skillNames, filter, onFilterChange, targe
               )}
             </div>
             <h3 className="max-w-3xl text-lg wrap-break-word whitespace-pre-wrap">{item.question}</h3>
-            {item.answers.map(({ question, text, isCode }, index) => (
+            {item.answers.map(({ question, text, isCode, title, result }, index) => (
               <div key={index} className="flex max-w-3xl flex-col gap-3">
                 {question && <p className="wrap-break-word text-muted-foreground">Follow-up: {question}</p>}
-                {isCode ? (
+                {title && <p className="font-bold wrap-anywhere">{title}</p>}
+                {isCode && !text ? (
+                  <p className="text-muted-foreground">No code was handed in for this problem.</p>
+                ) : isCode ? (
                   // Long lines scroll, so the keyboard has to reach it.
                   <pre
                     tabIndex={0}
-                    aria-label="Code"
+                    aria-label={title ? `Code, ${title}` : 'Code'}
                     className="max-h-96 overflow-auto rounded-lg bg-muted p-4 font-mono text-sm"
                   >
                     {text}
@@ -99,6 +103,7 @@ function Answers({ items, marksHidden, skillNames, filter, onFilterChange, targe
                     {text}
                   </blockquote>
                 )}
+                {result && <CodeTestResults result={result} hasCode={!!text} />}
               </div>
             ))}
             {!item.answers.length && <p className="text-muted-foreground">{item.emptyText}</p>}

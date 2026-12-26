@@ -66,7 +66,6 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   // Pages below a candidate have the ID in the middle, so the edit page adds its permission itself.
   { path: '/candidates', accountType: 'organisation', module: 'candidates', permissions: ['candidates.read'] },
   { path: '/candidates/new', accountType: 'organisation', permissions: ['candidates.create'] },
-  { path: '/discussions', accountType: 'organisation', module: 'group_discussions' },
   // The API's own rule for a report. Interviewers have only `candidates.review`, and no reports module.
   { path: '/reports', accountType: 'organisation', anyPermission: ['candidates.read', 'candidates.review'] },
   { path: '/compare', accountType: 'organisation', permissions: ['candidates.read'] },
@@ -74,6 +73,9 @@ export const ROUTE_RULES: readonly RouteRule[] = [
   // Shown as "Payments". The API answers only the owner, and its emails link to this address.
   { path: '/billing', accountType: 'organisation', ownerOnly: true, worksWithoutCredits: true },
 ];
+
+/** The list of every report. Interviewers open only the reports of their own campaigns, so it is not for them. */
+export const REPORT_LIST_RULE = { module: 'reports', permissions: ['candidates.read'] } as const satisfies AccessRule;
 
 /** Shown in this order, after removing the ones the user cannot open. */
 const NAV_ITEMS = [
@@ -90,8 +92,8 @@ const NAV_ITEMS = [
   { href: '/dashboard', label: 'Dashboard' },
   { href: '/openings', label: 'Openings' },
   { href: '/campaigns', label: 'Campaigns' },
-  { href: '/candidates', label: 'Candidates', alsoCovers: ['/reports', '/compare'] },
-  { href: '/discussions', label: 'Discussions' },
+  { href: '/candidates', label: 'Candidates' },
+  { href: '/reports', label: 'Reports', alsoCovers: ['/compare'], rule: REPORT_LIST_RULE },
   { href: '/team', label: 'Team & roles' },
   { href: '/billing', label: 'Payments' },
 ] as const satisfies readonly NavItem[];
@@ -105,6 +107,8 @@ type NavItem = {
   group?: NavGroup;
   /** Pages without a menu entry of their own that belong under this one. */
   alsoCovers?: readonly string[];
+  /** On top of the route's own rule, when the page needs more than the pages below it. */
+  rule?: AccessRule;
 };
 
 export type NavHref = (typeof NAV_ITEMS)[number]['href'];
@@ -130,7 +134,10 @@ export function canAccessPath(session: Session | null, pathname: string): boolea
 }
 
 export const getNavItems = (session: Session | null): (NavItem & { href: NavHref })[] =>
-  NAV_ITEMS.filter((item) => !isHiddenPage(item.href) && canAccessPath(session, item.href));
+  NAV_ITEMS.filter(
+    ({ href, rule }: NavItem) =>
+      !isHiddenPage(href) && canAccessPath(session, href) && (!rule || canAccess(session, rule)),
+  );
 
 /** The first page this user can open, or null when their role has no page at all. */
 export const getHomePath = (session: Session): string | null => getNavItems(session)[0]?.href ?? null;

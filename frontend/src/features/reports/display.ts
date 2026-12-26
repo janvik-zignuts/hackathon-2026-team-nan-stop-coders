@@ -4,9 +4,40 @@ import type { Badge } from '@/components/ui/badge';
 import { getStageDisplay } from '@/lib/candidateStage';
 import type { StepKind } from '@/lib/roundKind';
 
-import type { CheckReview, ComparedCandidate, ComparedRecommendation, DecisionEmail, Outcome, Report } from './types';
+import type {
+  CheckReview,
+  ComparedCandidate,
+  ComparedRecommendation,
+  DecisionEmail,
+  Outcome,
+  ProblemResult,
+  Report,
+  ReportState,
+} from './types';
 
 type BadgeVariant = ComponentProps<typeof Badge>['variant'];
+
+type BadgeLook = { label: string; variant: BadgeVariant };
+
+/** Why there is no report to read. */
+export const reportStateDisplay: Record<Exclude<ReportState, 'ready'>, BadgeLook> = {
+  not_started: { label: 'Not started', variant: 'secondary' },
+  in_progress: { label: 'In progress', variant: 'secondary' },
+  needs_team: { label: 'Waits for your team', variant: 'warning' },
+  preparing: { label: 'Being written', variant: 'secondary' },
+  failed: { label: 'No report yet', variant: 'destructive' },
+  no_answers: { label: 'No answers', variant: 'secondary' },
+  removed: { label: 'Data removed', variant: 'secondary' },
+};
+
+/** In the list of reports: the decision, or what the report still needs. */
+export function getReportBadge({ state, stage, on_hold, reviewed_at }: Report): BadgeLook {
+  if (state === 'removed') return reportStateDisplay.removed;
+  if (stage === 'selected' || stage === 'rejected') return getStageDisplay(stage);
+  if (state !== 'ready') return reportStateDisplay[state];
+  if (on_hold) return { label: 'On hold', variant: 'warning' };
+  return reviewed_at ? { label: 'Reviewed', variant: 'secondary' } : { label: 'Ready to review', variant: 'default' };
+}
 
 export const outcomeLabels: Record<Outcome, string> = {
   move_forward: 'Move forward',
@@ -77,3 +108,11 @@ export function getComparedStage({ stage, on_hold, withdrawn }: ComparedCandidat
   if (on_hold && stage !== 'selected' && stage !== 'rejected') return { label: 'On hold', variant: 'warning' as const };
   return getStageDisplay(stage);
 }
+
+export const testStatusLabels: Record<ProblemResult['tests'][number]['status'], string> = {
+  passed: 'Passed',
+  wrong_output: 'Wrong output',
+  too_slow: 'Too slow, or it used too much memory',
+  crashed: 'Stopped with an error',
+  finished: 'Finished',
+};

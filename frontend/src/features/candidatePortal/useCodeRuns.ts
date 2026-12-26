@@ -1,26 +1,52 @@
+import { useState } from 'react';
+
 import { useRunCode } from './api/hooks/useRunCode';
-import type { CodeLanguage } from './types';
+import type { CodeAnswer, RunInput, RunResult } from './types';
 
-type CodeRunsOptions = { attemptId: string; language: CodeLanguage; code: string };
+type Finished = { input: RunInput; data?: RunResult; error?: Error };
 
-/** Runs of the code on the screen. A result of older code or another language is not shown any more. */
-export function useCodeRuns({ attemptId, language, code }: CodeRunsOptions) {
-  const examples = useRunCode(attemptId);
-  const own = useRunCode(attemptId);
-  const input = { language, code };
+const isOwnInput = ({ custom_input }: RunInput) => custom_input !== undefined;
+const keyOf = (problem: number, isOwn: boolean) => `${problem}-${isOwn ? 'own' : 'examples'}`;
 
-  const resultOf = ({ variables, data, error, isPending }: typeof examples) => {
-    const isFresh = variables?.code === code && variables.language === language;
-    return { isPending, data: isFresh ? data : undefined, error: isFresh ? error : null };
+/**
+ * The runs of a whole work task, so that switching the problem loses no result. The server runs one at a time for the
+ * attempt, whichever problem it is.
+ */
+export function useCodeRuns(attemptId: string) {
+  const run = useRunCode(attemptId);
+  const [finished, setFinished] = useState<Partial<Record<string, Finished>>>({});
+  const running = run.isPending ? run.variables : null;
+
+  const start = (input: RunInput) => {
+    const keep = (result: Omit<Finished, 'input'>) =>
+      setFinished((current) => ({ ...current, [keyOf(input.problem, isOwnInput(input))]: { input, ...result } }));
+    run.mutate(input, { onSuccess: (data) => keep({ data }), onError: (error) => keep({ error }) });
   };
 
-  return {
-    examples: resultOf(examples),
-    own: { ...resultOf(own), input: own.variables?.custom_input },
-    // The server runs one at a time.
-    canRun: !examples.isPending && !own.isPending && !!code.trim(),
-    runExamples: () => examples.mutate(input),
-    runOwn: (customInput: string) => own.mutate({ ...input, custom_input: customInput }),
+  /** The runs of the code on the screen. A result of older code or another language is not shown any more. */
+  return ({ problem, language, code }: CodeAnswer) => {
+    const input = { problem, language, code };
+    const read = (isOwn: boolean) => {
+      const isPending = running?.problem === problem && isOwnInput(running) === isOwn;
+      const last = finished[keyOf(problem, isOwn)];
+      const isFresh = !isPending && last?.input.code === code && last.input.language === language;
+      return {
+        isPending,
+        data: isFresh ? last.data : undefined,
+        error: isFresh ? last.error : undefined,
+        input: last?.input.custom_input,
+      };
+    };
+    return {
+      examples: read(false),
+      own: read(true),
+      /** The number of another problem that is running now. */
+      waitsFor: running && running.problem !== problem ? running.problem : null,
+      canRun: !running && !!code.trim(),
+      runExamples: () => start(input),
+      runOwn: (customInput: string) => start({ ...input, custom_input: customInput }),
+    };
   };
 }
-export type CodeRuns = ReturnType<typeof useCodeRuns>;
+export type ReadRuns = ReturnType<typeof useCodeRuns>;
+export type CodeRuns = ReturnType<ReadRuns>;

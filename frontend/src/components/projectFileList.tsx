@@ -2,15 +2,13 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { FileCode2Icon, PlusIcon, Trash2Icon } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 
 import { TextField } from '@/components/form/textField';
 import { Button } from '@/components/ui/button';
-import { MAX_PROJECT_FILES, type ProjectFile } from '@/lib/projectFiles';
+import { MAX_PROJECT_FILES, newFileSchema, type NewFileInput, type ProjectFile } from '@/lib/projectFiles';
 import { cn } from '@/lib/utils';
-
-import { newFileSchema, type NewFileInput } from '../../schema';
 
 type ProjectFileListProps = {
   files: readonly ProjectFile[];
@@ -18,28 +16,35 @@ type ProjectFileListProps = {
   /** Decides which file names are taken by the kit. */
   kit: string;
   isLocked: boolean;
+  maxFiles?: number;
+  /** The level that fits the headings around it. */
+  headingAs?: 'h2' | 'h5';
   onOpen: (path: string) => void;
   onAdd: (path: string) => void;
   onRemove: (path: string) => void;
   className?: string;
 };
 
+/** The files of a project: open, add and delete. */
 export function ProjectFileList({
   files,
   currentPath,
   kit,
   isLocked,
+  maxFiles = MAX_PROJECT_FILES,
+  headingAs: Heading = 'h2',
   onOpen,
   onAdd,
   onRemove,
   className,
 }: ProjectFileListProps) {
+  const id = useId();
   const [isAdding, setIsAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
 
   return (
-    <section aria-labelledby="project-files" className={cn('flex min-w-0 flex-col gap-3', className)}>
-      <h2 id="project-files">Files</h2>
+    <section aria-labelledby={id} className={cn('flex min-w-0 flex-col gap-3', className)}>
+      <Heading id={id}>Files</Heading>
       <ul className="flex flex-col gap-1">
         {files.map(({ path }) => (
           <li key={path}>
@@ -74,7 +79,7 @@ export function ProjectFileList({
         <Button
           type="button"
           variant="outline"
-          disabled={isLocked || files.length >= MAX_PROJECT_FILES}
+          disabled={isLocked || files.length >= maxFiles}
           onClick={() => setIsAdding(true)}
         >
           <PlusIcon aria-hidden />
@@ -122,13 +127,20 @@ function NewFileForm({ files, kit, isLocked, onAdd, onCancel }: NewFileFormProps
     defaultValues: { path: '' },
   });
 
+  const add = () => void form.handleSubmit(({ path }) => onAdd(path))();
+
   return (
     <FormProvider {...form}>
-      <form
-        method="post"
-        noValidate
+      {/* Not a form element: the list can be inside another form, and forms cannot be nested. */}
+      <div
+        role="group"
+        aria-label="New file"
         className="flex flex-col gap-3"
-        onSubmit={form.handleSubmit(({ path }) => onAdd(path))}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) return;
+          event.preventDefault();
+          add();
+        }}
       >
         <TextField<NewFileInput>
           name="path"
@@ -140,14 +152,14 @@ function NewFileForm({ files, kit, isLocked, onAdd, onCancel }: NewFileFormProps
           autoFocus
         />
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={isLocked}>
+          <Button type="button" disabled={isLocked} onClick={add}>
             Add
           </Button>
           <Button type="button" variant="outline" onMouseDown={(event) => event.preventDefault()} onClick={onCancel}>
             Cancel
           </Button>
         </div>
-      </form>
+      </div>
     </FormProvider>
   );
 }

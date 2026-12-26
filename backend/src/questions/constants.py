@@ -22,6 +22,20 @@ class InterviewerRole(StrEnum):
     CULTURE = "culture"
 
 
+# For every prompt that writes interview questions
+ROLE_RULE = """\
+- The question fits the role in `asked_by`:
+  - `technical`: how things work, and technical choices.
+  - `domain`: practical knowledge of the field, and how the work is done.
+  - `manager`: ownership, decisions, priorities, deadlines, results and working with others.
+  - `hr`: motivation, communication and what the person wants from the job.
+  - `culture`: teamwork, feedback and change.
+  Only `technical` and `domain` ask how a tool, programming language, code or other
+  technology works. The others never do, even when the skill is technical: they ask about
+  that skill from their own side. For example, about Python a `manager` asks how the person
+  planned or decided something in a Python project, not how Python works."""
+
+
 class CodeLanguage(StrEnum):
     PYTHON = "python"
     JAVASCRIPT = "javascript"

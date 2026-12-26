@@ -114,6 +114,7 @@ export const messageLabels: Record<MessageTemplate, string> = {
   new_time: 'New interview time',
   voice_interview_virtual: 'AI interview invitation, online',
   voice_interview_in_person: 'AI interview invitation, at your office',
+  interview_ended: 'Interview ended early',
   second_try: 'Second try',
   help_reply: 'Answer to a request',
   campaign_open_again: 'Campaign is open again',

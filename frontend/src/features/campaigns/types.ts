@@ -1,5 +1,7 @@
 import type { CandidateSource, Stage } from '@/lib/candidateStage';
+import type { CodeLanguage } from '@/lib/codeLanguages';
 import type { InterviewerRole } from '@/lib/interviewerRole';
+import type { ProjectFile } from '@/lib/projectFiles';
 import type { StepKind } from '@/lib/roundKind';
 import type { WorkField } from '@/lib/workFields';
 
@@ -262,12 +264,11 @@ export type CodeProblem = {
   title: string;
   description: string;
   /** Code to start from, for each allowed language. */
-  starter: Record<string, string>;
+  starter: Partial<Record<CodeLanguage, string>>;
   sample_tests: { input: string; output: string }[];
   hidden_tests: { input: string; output: string }[];
 };
 
-type ProjectFile = { path: string; content: string };
 export type ProjectContent = {
   kit: string;
   starter_files: ProjectFile[];
@@ -276,6 +277,13 @@ export type ProjectContent = {
   /** How many hidden tests a right solution passed. Null: not checked, or the check failed. */
   test_count: number | null;
   check_problems: string[];
+};
+
+/** What a project can be built with. Everything is installed, because a project has no internet. */
+export type ProjectKits = {
+  items: { kit: string; name: string; includes: string; rules: string }[];
+  /** False while projects cannot run. They are not offered then. */
+  can_run: boolean;
 };
 
 /** One line of the scoring guide. */

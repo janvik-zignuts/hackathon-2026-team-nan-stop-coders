@@ -1,7 +1,7 @@
 import { interviewerRoleLabels, type InterviewerRole } from '@/lib/interviewerRole';
 import { stepLabels } from '@/lib/roundKind';
 
-import type { AnswerRef, Answers } from './types';
+import type { AnswerRef, Answers, ProblemResult } from './types';
 
 /** Who asked, or the kind of round without an interviewer. */
 export type AnswerGroup = InterviewerRole | 'test' | 'work_task';
@@ -19,7 +19,16 @@ export type AnswerItem = {
   skillId: string;
   question: string;
   /** What they said, wrote or chose. A follow-up comes after the answer to its question. */
-  answers: { question?: string; text: string; isCode?: boolean }[];
+  answers: {
+    question?: string;
+    /** Empty for a coding problem without code. */
+    text: string;
+    isCode?: boolean;
+    /** Names the code. */
+    title?: string;
+    /** The hidden tests of this code. */
+    result?: ProblemResult;
+  }[];
   /** Said when there are no words to show. */
   emptyText: string;
   /** null while it is hidden, or needs a mark. */
@@ -35,9 +44,27 @@ export function getAnswerId({ attempt_id, question_id, turn_id, criterion }: Ans
   return attempt_id !== null && part !== null ? `answer-${attempt_id}-${part}` : undefined;
 }
 
+type Try = Answers['attempts'][number];
+
+/** The code and the hidden tests of each coding problem. A problem without code can still have a result. */
+function toCodeAnswers(codeAnswers: NonNullable<Try['work']>['code_answers'], results: Try['code_results']) {
+  const problems = [...new Set([...codeAnswers, ...results].map(({ problem }) => problem))].sort((a, b) => a - b);
+  return problems.map((problem) => {
+    const result = results.find((item) => item.problem === problem);
+    const name = problems.length > 1 || problem > 1 ? `Problem ${problem}` : '';
+    return {
+      text: codeAnswers.find((item) => item.problem === problem)?.code ?? '',
+      isCode: true,
+      title: [name, result?.title].filter(Boolean).join(': ') || undefined,
+      result,
+    };
+  });
+}
+
 /** Every answer of every try in one list, in the order they were given. */
 export function toAnswerItems({ attempts }: Answers): AnswerItem[] {
-  return attempts.flatMap(({ attempt, test_answers: testAnswers, turns, not_asked: notAsked, criteria, work }) => {
+  return attempts.flatMap((item) => {
+    const { attempt, test_answers: testAnswers, turns, not_asked: notAsked, criteria, work, code_results } = item;
     const common = attempt.counted ? {} : { tryNumber: attempt.number };
     const idOf = (part: string | number) => `answer-${attempt.id}-${part}`;
     const markOf = (mark: { score: number | null; reason: string } | null) => ({
@@ -93,7 +120,8 @@ export function toAnswerItems({ attempts }: Answers): AnswerItem[] {
     const handedIn = work
       ? [
           ...[work.text, work.link].filter(Boolean).map((text) => ({ text })),
-          ...(work.code ? [{ text: work.code, isCode: true }] : []),
+          ...toCodeAnswers(work.code_answers, code_results),
+          ...work.project_files.map(({ path, content }) => ({ text: content, isCode: true, title: path })),
           ...(work.files.length ? [{ text: `Files: ${work.files.map(({ filename }) => filename).join(', ')}` }] : []),
         ]
       : [];

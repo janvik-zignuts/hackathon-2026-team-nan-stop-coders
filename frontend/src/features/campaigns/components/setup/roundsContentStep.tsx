@@ -1,6 +1,7 @@
 'use client';
 
 import { useQueryStates } from 'nuqs';
+import { useState } from 'react';
 
 import { EmptyState } from '@/components/emptyState';
 import { FilterPills } from '@/components/filterPills';
@@ -32,6 +33,19 @@ const CONTENT_WORDS: Record<StepKind, { first: string; again: string }> = {
   work_task: { first: 'Let AI write the task', again: 'Want another task?' },
   group_discussion: { first: 'Let AI write the discussion', again: 'Want another discussion?' },
 };
+
+/** What AI can be told about a work task: a number of coding problems, but not the other ways to hand it in. */
+const PROBLEM_COUNTS = [
+  { value: 'automatic', label: 'Automatic' },
+  { value: '1', label: '1' },
+  { value: '2', label: '2' },
+  { value: '3', label: '3' },
+] as const;
+type ProblemCount = (typeof PROBLEM_COUNTS)[number]['value'];
+
+/** Code was chosen in Rounds and has no problem yet. Without a number, AI could change it to another way. */
+const needsProblem = ({ content }: Round) =>
+  content?.kind === 'work_task' && content.submit_as.includes('code') && !content.code_tasks.length;
 
 const hasContent = ({ content, test_questions, interview_questions }: Round) =>
   !!content || test_questions.length + interview_questions.length > 0;
@@ -124,6 +138,8 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
   const isForm = kind === 'work_task' || kind === 'group_discussion';
   const isWritten = hasContent(round);
   const discussion = round.interview_setup?.group_discussion;
+  const [chosenCount, setChosenCount] = useState<ProblemCount | null>(null);
+  const problemCount = chosenCount ?? (needsProblem(round) ? '1' : 'automatic');
 
   const goOn = () => {
     const next = plan.rounds.find((item) => item.id !== stepId && !item.approved_at);
@@ -172,7 +188,31 @@ function RoundContent({ plan, round, ...parts }: RoundContentProps) {
           campaignId={campaign.id}
           title={CONTENT_WORDS[kind][isWritten ? 'again' : 'first']}
           label={isWritten ? 'Write again with AI' : 'Write with AI'}
-          ask={(replaceEdits) => campaignsService.suggestContent(stepId, replaceEdits)}
+          ask={(replaceEdits) =>
+            campaignsService.suggestContent(
+              stepId,
+              replaceEdits,
+              problemCount === 'automatic' ? undefined : Number(problemCount),
+            )
+          }
+          options={
+            kind === 'work_task' && (
+              <div className="flex flex-col gap-2">
+                <p className="font-bold">Number of coding problems</p>
+                <FilterPills
+                  label="Number of coding problems"
+                  value={problemCount}
+                  onValueChange={setChosenCount}
+                  options={PROBLEM_COUNTS}
+                />
+                <p>
+                  {problemCount === 'automatic'
+                    ? 'AI decides whether people write code, and how they hand it in. You can change it below.'
+                    : 'People write and run the code in the browser. Plan about 20 minutes for each problem.'}
+                </p>
+              </div>
+            )
+          }
           isAgain={isWritten}
           loses="The content of this round that you or your team changed is replaced. This cannot be undone."
           job={round.writing_job}

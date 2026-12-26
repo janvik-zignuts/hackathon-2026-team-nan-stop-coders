@@ -7,12 +7,12 @@ import { EDITOR_CONTROL } from '@/components/editorButton';
 import { Panel } from '@/components/panel';
 import { SelectBox } from '@/components/selectBox';
 import { Badge } from '@/components/ui/badge';
+import { CODE_LANGUAGES, languageNames, type CodeLanguage } from '@/lib/codeLanguages';
 import { plural } from '@/lib/plural';
 import { cn } from '@/lib/utils';
 
-import { languageNames } from '../../display';
 import { MAX_CODE } from '../../schema';
-import { CODE_LANGUAGES, type AnswerValue, type CodeLanguage, type TestQuestion } from '../../types';
+import type { AnswerValue, TestQuestion } from '../../types';
 import { StartOverButton } from './startOverButton';
 import { hiddenOnPhones, WorkspaceTabs } from './workspaceTabs';
 

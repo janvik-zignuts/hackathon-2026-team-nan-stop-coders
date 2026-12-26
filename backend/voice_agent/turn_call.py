@@ -83,6 +83,8 @@ class TurnInput:
     # The persona of the interviewer who is speaking
     instructions: str
     recent_turns: Sequence[Turn]
+    # Only these interviewers are in this part of the interview
+    follow_up_agent_ids: Sequence[str] = ()
 
     def messages(self) -> list[ChatCompletionMessageParam]:
         # What never changes comes first, because OpenAI caches the start of a prompt
@@ -107,6 +109,8 @@ class TurnInput:
                 for agent in self.agents
             ],
             "asking_agent_id": self.asking_agent_id,
+            "follow_up_agent_ids": list(self.follow_up_agent_ids)
+            or [self.asking_agent_id],
             "question": self.question,
             "skill": self.skill,
             "follow_ups_used": self.follow_ups_used,

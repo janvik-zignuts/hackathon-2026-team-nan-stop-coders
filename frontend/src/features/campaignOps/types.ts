@@ -636,6 +636,7 @@ export type MessageTemplate =
   | 'new_time'
   | 'voice_interview_virtual'
   | 'voice_interview_in_person'
+  | 'interview_ended'
   | 'second_try'
   | 'help_reply'
   | 'campaign_open_again'

@@ -81,6 +81,19 @@ export type ReportRound = {
   not_asked: number;
 };
 
+/** One row of `GET /candidates`, with only what the list of reports uses. */
+export type ReportPerson = {
+  application_id: string;
+  name: string;
+  email: string;
+  job: { id: string; name: string };
+  /** False for someone without rounds. They never get a report. */
+  has_interview: boolean;
+  stage: Stage;
+  /** Selected, rejected or withdrawn. */
+  is_closed: boolean;
+};
+
 export type CheckReview = 'concern' | 'no_problem' | 'not_sure';
 
 /** Something noticed during a round. It is not proof and changes no mark. */
@@ -169,6 +182,28 @@ export type DecisionEmail =
 
 type Mark = { score: number | null; reason: string };
 
+/** The hidden tests of one coding problem of a work task. */
+export type ProblemResult = {
+  /** From 1. */
+  problem: number;
+  /** Can be empty. */
+  title: string;
+  passed: number;
+  total: number;
+  compile_error: string;
+  /** Can be empty. */
+  note: string;
+  /** Empty when the code could not be compiled. */
+  tests: {
+    number: number;
+    input: string;
+    expected: string;
+    output: string;
+    error: string;
+    status: 'passed' | 'wrong_output' | 'too_slow' | 'crashed' | 'finished';
+  }[];
+};
+
 /** `GET /applications/{id}/answers`, with only what the report shows. */
 export type Answers = {
   marks_hidden: boolean;
@@ -200,10 +235,13 @@ export type Answers = {
     work: {
       text: string;
       link: string;
-      language: string;
-      code: string;
+      /** By problem. Problems without code are left out. */
+      code_answers: { problem: number; code: string }[];
       files: { id: string; filename: string }[];
+      project_files: { path: string; content: string }[];
     } | null;
+    /** Empty before the tests ran, without hidden tests, or while marks are hidden. It never means 0 passed. */
+    code_results: ProblemResult[];
   }[];
 };
 

@@ -1,17 +1,11 @@
 // The limits are the backend's own: candidate_portal/schemas.py and router.py.
 import * as z from 'zod';
 
+import { CODE_LANGUAGES } from '@/lib/codeLanguages';
 import { emailField } from '@/lib/forms/emailField';
-import {
-  MAX_FILE_LENGTH,
-  MAX_PATH_LENGTH,
-  MAX_PROJECT_FILES,
-  MAX_PROJECT_LENGTH,
-  pathProblem,
-  type ProjectFile,
-} from '@/lib/projectFiles';
+import { MAX_FILE_LENGTH, MAX_PATH_LENGTH, MAX_PROJECT_FILES, MAX_PROJECT_LENGTH } from '@/lib/projectFiles';
 
-import { CODE_LANGUAGES, HELP_TYPES, type FormField } from './types';
+import { HELP_TYPES, type FormField } from './types';
 
 export const MAX_RESUME_BYTES = 5 * 1024 * 1024;
 export const RESUME_NAME = /\.(pdf|docx)$/i;
@@ -100,8 +94,14 @@ export const workSchema = z.object({
       (value) => value === '' || isWebAddress(value),
       'Please enter a full web address that starts with https://.',
     ),
-  language: z.enum(CODE_LANGUAGES),
-  code: z.string().max(MAX_CODE, 'Use 50,000 characters or fewer.'),
+  /** One for each coding problem, in the same order. */
+  code_answers: z.array(
+    z.object({
+      problem: z.number(),
+      language: z.enum(CODE_LANGUAGES),
+      code: z.string().max(MAX_CODE, 'Use 50,000 characters or fewer.'),
+    }),
+  ),
   project_files: z
     .array(z.object({ path: z.string().max(MAX_PATH_LENGTH), content: z.string().max(MAX_FILE_LENGTH) }))
     .max(MAX_PROJECT_FILES, `Use ${MAX_PROJECT_FILES} files or fewer.`)
@@ -111,16 +111,3 @@ export const workSchema = z.object({
     ),
 });
 export type WorkInput = z.infer<typeof workSchema>;
-
-/** The name of a new file, which has to fit the files that are there. */
-export const newFileSchema = (files: readonly ProjectFile[], kit: string) =>
-  z.object({
-    path: z
-      .string()
-      .trim()
-      .superRefine((path, context) => {
-        const message = pathProblem(path, files, kit);
-        if (message) context.addIssue({ code: 'custom', message });
-      }),
-  });
-export type NewFileInput = z.infer<ReturnType<typeof newFileSchema>>;

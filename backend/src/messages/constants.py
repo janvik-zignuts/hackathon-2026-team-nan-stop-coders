@@ -22,6 +22,8 @@ class MessageTemplate(StrEnum):
     NEW_TIME = "new_time"
     VOICE_INTERVIEW_VIRTUAL = "voice_interview_virtual"
     VOICE_INTERVIEW_IN_PERSON = "voice_interview_in_person"
+    # A voice interview ended early, by the candidate or because they left the page
+    INTERVIEW_ENDED = "interview_ended"
     SECOND_TRY = "second_try"
     HELP_REPLY = "help_reply"
     CAMPAIGN_OPEN_AGAIN = "campaign_open_again"
@@ -211,6 +213,16 @@ TEMPLATES: dict[MessageTemplate, tuple[str, str]] = {
         "You do not need to bring a phone, a laptop or any other device. When you "
         "arrive, someone from the team shows you the room." + _GOODBYE,
     ),
+    # Also when the page ended it, because the person left the page too often. So it never
+    # says that they asked for it
+    MessageTemplate.INTERVIEW_ENDED: (
+        "Your interview for {campaign} has ended",
+        _HELLO
+        + "Thank you for your time. Your interview for {campaign} ended early. What you "
+        "said until then is saved.\n\n"
+        "A person at {organisation} looks at it and decides what happens next. If you "
+        "did not want the interview to end, please tell them." + _GOODBYE,
+    ),
     MessageTemplate.SECOND_TRY: (
         "You can take a step for {campaign} again",
         _HELLO
@@ -262,6 +274,7 @@ HEADINGS: dict[MessageTemplate, str] = {
     MessageTemplate.NEW_TIME: "you have a new time",
     MessageTemplate.VOICE_INTERVIEW_VIRTUAL: "your online interview",
     MessageTemplate.VOICE_INTERVIEW_IN_PERSON: "your interview at our office",
+    MessageTemplate.INTERVIEW_ENDED: "your interview has ended",
     MessageTemplate.SECOND_TRY: "you can try again",
     MessageTemplate.HELP_REPLY: "here is our answer",
     MessageTemplate.CAMPAIGN_OPEN_AGAIN: "you can continue now",

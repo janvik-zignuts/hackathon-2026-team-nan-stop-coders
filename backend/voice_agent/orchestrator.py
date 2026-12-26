@@ -273,7 +273,9 @@ class Orchestrator:
 
     @property
     def current_round_id(self) -> str:
-        return self._current_round.round_id
+        # While closing and after the end, no round is open. Then it is the last one
+        rounds = self.plan.interview_rounds
+        return rounds[min(self._round_index, len(rounds) - 1)].round_id
 
     @property
     def current_question(self) -> Question | None:
@@ -292,6 +294,16 @@ class Orchestrator:
             and not self._is_over_time(topic)
             and not self._must_save_time()
             and not self._total_time_is_up()
+        )
+
+    @property
+    def follow_up_agent_ids(self) -> list[str]:
+        """Who may ask a follow-up now: only the interviewers of this round."""
+        if self._topic is None:
+            return []
+        round_ = self._current_round
+        return list(
+            dict.fromkeys([self._floor, round_.lead_agent_id, *round_.panel_agent_ids])
         )
 
     @property
@@ -576,6 +588,10 @@ class Orchestrator:
             self._on_closing_reply(text, decision)
         elif is_answer and lines.asks_to_end(text):
             self._on_end_wish(is_confirmed=offer is _Offer.END)
+        elif decision.category is Category.END_REQUEST:
+            # After "no" the model may have misunderstood, so we ask again
+            is_confirmed = offer is _Offer.END and not lines.begins_with_no(text)
+            self._on_end_wish(is_confirmed=is_confirmed)
         elif is_answer and offer is _Offer.END and lines.wants_to_go_on(text):
             self._speak(SpeakKind.REPEAT)
         elif is_answer and offer is _Offer.END and lines.says_yes(text):
@@ -767,6 +783,9 @@ class Orchestrator:
         )
         if problem is None and not self._is_known_skill(decision.skill):
             problem = "unrelated_skill"
+        if problem is None and not self._may_ask(decision.speaker_agent_id):
+            # Such as a technical question that the manager would have to ask
+            problem = "other_interviewer"
         if problem is None and origin is QuestionOrigin.DYNAMIC:
             if self._dynamic_used >= self.plan.settings.max_dynamic_questions:
                 origin = QuestionOrigin.FOLLOW_UP
@@ -799,13 +818,10 @@ class Orchestrator:
     def _follow_up_speaker(self, decision: Decision) -> str:
         """Another interviewer may ask, when the topic belongs to them."""
         speaker = decision.speaker_agent_id
-        round_ = self._current_round
-        if speaker is None or speaker not in {
-            round_.lead_agent_id,
-            *round_.panel_agent_ids,
-        }:
-            return self._floor
-        return speaker
+        return speaker if speaker and self._may_ask(speaker) else self._floor
+
+    def _may_ask(self, agent_id: str | None) -> bool:
+        return agent_id is None or agent_id in self.follow_up_agent_ids
 
     def _is_known_skill(self, skill: str | None) -> bool:
         known = [skill.name for skill in self.plan.job.skills]
@@ -978,8 +994,13 @@ class Orchestrator:
             Category.CLARIFICATION,
             Category.CANDIDATE_QUESTION,
             Category.OFF_TOPIC,
+            Category.END_REQUEST,
         )
-        is_done = lines.has_no_question(text) or lines.asks_to_end(text)
+        is_done = (
+            decision.category is Category.END_REQUEST
+            or lines.has_no_question(text)
+            or lines.asks_to_end(text)
+        )
         if is_done and not is_policy:
             self._say_goodbye()
             return
@@ -1158,7 +1179,11 @@ class Orchestrator:
         source = (
             "in the resume" if skill.casefold() in claimed else "needed for the job"
         )
-        topic = f"{skill} ({source}). The job: {self.plan.job.title}"
+        role = self._agents[self._owner_of(skill)].role_type.value
+        topic = (
+            f"{skill} ({source}). The job: {self.plan.job.title}. "
+            f"Role of the interviewer: {role}"
+        )
         if not self._is_section:
             return topic
         # From the plan and not from the call, so the question can be written in advance

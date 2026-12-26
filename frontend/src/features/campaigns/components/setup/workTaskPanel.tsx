@@ -3,36 +3,33 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { FileTextIcon } from 'lucide-react';
 import { useState } from 'react';
-import { FormProvider, useController, useFormContext, useFormState, useWatch } from 'react-hook-form';
+import { FormProvider, useController, useFormContext, useWatch } from 'react-hook-form';
 
 import { FileDrop } from '@/components/fileDrop';
 import { FormError } from '@/components/form/formError';
 import { FormFields } from '@/components/form/formFields';
 import { TextAreaField } from '@/components/form/textAreaField';
-import { TextField } from '@/components/form/textField';
-import { Note } from '@/components/note';
-import { OptionCard } from '@/components/optionCard';
-import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
-import { FieldError, FieldLegend, FieldSet } from '@/components/ui/field';
 
-import { useAskAi } from '../../api/campaignCache';
-import { campaignsService } from '../../api/campaignsService';
 import { useApproveRound, useSaveContent } from '../../api/hooks/useChangeRounds';
 import { useUploadTaskFile } from '../../api/hooks/useUploadTaskFile';
-import { count, FILE_TYPE_LABELS, getErrorText, KIT_LABELS, SUBMIT_DISPLAY } from '../../display';
+import { getErrorText } from '../../display';
 import {
   FULL_SHARE,
+  hasHiddenTests,
   MAX_BRIEF,
   MAX_TASK_FILES,
+  newCodeProblem,
   toWorkTaskContent,
   toWorkTaskInput,
   workTaskSchema,
   type WorkTaskInput,
 } from '../../schema';
-import { FILE_TYPES, SUBMIT_WAYS, type AiJob, type CodeProblem, type ProjectContent, type Round } from '../../types';
-import { isWorking } from './askAi';
+import type { AiJob, Round, Skill, SubmitWay, WorkTaskContent } from '../../types';
+import { CodeProblems } from './codeProblems';
+import { HandInFields } from './handInFields';
 import type { PositionStepParts } from './positionParts';
+import { ProjectEditor } from './projectEditor';
 import { showSaveProblem } from './saveProblem';
 import { ScoringGuide } from './scoringGuide';
 import { OutdatedNotice, ProblemNotice, StepFooter } from './setupParts';
@@ -73,7 +70,7 @@ export function WorkTaskPanel({ campaign, setup, isReadOnly, round, onContinue }
       }
       try {
         if (isDirty || !saved) {
-          const { rounds } = await saveTask.mutateAsync(toWorkTaskContent(values, saved));
+          const { rounds } = await saveTask.mutateAsync(toWorkTaskContent(values));
           const content = rounds.find(({ id }) => id === stepId)?.content;
           form.reset(toWorkTaskInput(content?.kind === 'work_task' ? content : null, skills));
         }
@@ -96,9 +93,10 @@ export function WorkTaskPanel({ campaign, setup, isReadOnly, round, onContinue }
             void save(false);
           }}
         >
-          <fieldset disabled={isReadOnly} className="min-w-0">
-            <FormFields>
-              <div className="flex flex-col gap-6">
+          <FormFields>
+            <div className="flex flex-col gap-6">
+              <fieldset disabled={isReadOnly} className="flex min-w-0 flex-col gap-6">
+                <TaskHandIn saved={saved} isReadOnly={isReadOnly} />
                 <TextAreaField<WorkTaskInput>
                   name="brief"
                   label="What people have to do"
@@ -108,26 +106,22 @@ export function WorkTaskPanel({ campaign, setup, isReadOnly, round, onContinue }
                   required
                 />
                 <TaskFiles isReadOnly={isReadOnly} />
-                <HandInFields problems={saved?.code_tasks ?? []} hasProject={!!saved?.project} />
-                <CodeProblems problems={saved?.code_tasks ?? []} />
-                {saved?.project && (
-                  <ProjectSummary
-                    campaignId={campaign.id}
-                    stepId={stepId}
-                    project={saved.project}
-                    job={round.checking_job}
-                    canCheck={!isReadOnly && !isDirty}
-                  />
-                )}
-                <ScoringGuide
-                  skills={skills}
-                  hasTests={!!saved?.code_tasks.length || !!saved?.project}
-                  isReadOnly={isReadOnly}
-                />
-                <FormError />
-              </div>
-            </FormFields>
-          </fieldset>
+              </fieldset>
+              {/* Not locked as a whole: people who cannot change the code can still open every file. */}
+              <CodeParts
+                campaignId={campaign.id}
+                stepId={stepId}
+                saved={saved}
+                job={round.checking_job}
+                isDirty={isDirty}
+                isReadOnly={isReadOnly}
+              />
+              <fieldset disabled={isReadOnly} className="min-w-0">
+                <TaskScoring skills={skills} isReadOnly={isReadOnly} />
+              </fieldset>
+              <FormError />
+            </div>
+          </FormFields>
         </form>
       </FormProvider>
       <StepFooter
@@ -208,127 +202,67 @@ function TaskFiles({ isReadOnly }: { isReadOnly: boolean }) {
   );
 }
 
-function HandInFields({ problems, hasProject }: { problems: readonly CodeProblem[]; hasProject: boolean }) {
-  const { register } = useFormContext<WorkTaskInput>();
-  const { errors } = useFormState<WorkTaskInput>({ name: 'submit_as' });
-  const chosen = useWatch<WorkTaskInput, 'submit_as'>({ name: 'submit_as' });
-  // A project needs files and tests, which only AI can write here.
-  const ways = SUBMIT_WAYS.filter((way) => way !== 'project' || hasProject);
-  const losesCode = problems.length > 0 && !chosen.includes('code');
-  const losesProject = hasProject && !chosen.includes('project');
+function TaskHandIn({ saved, isReadOnly }: { saved: WorkTaskContent | null; isReadOnly: boolean }) {
+  const { getValues, setValue } = useFormContext<WorkTaskInput>();
+  const ways = useController<WorkTaskInput, 'submit_as'>({ name: 'submit_as' });
+  const types = useController<WorkTaskInput, 'file_types'>({ name: 'file_types' });
+
+  const changeWays = (next: SubmitWay[]) => {
+    const isCodeNew = next.includes('code') && !ways.field.value.includes('code');
+    ways.field.onChange(next);
+    // Shows the editor at once. The problem can be removed again.
+    if (isCodeNew && !getValues('code_tasks').length) {
+      setValue('code_tasks', [newCodeProblem()], { shouldDirty: true });
+    }
+  };
 
   return (
+    <HandInFields
+      ways={ways.field.value}
+      onWaysChange={changeWays}
+      fileTypes={types.field.value}
+      onFileTypesChange={types.field.onChange}
+      saved={saved}
+      error={ways.fieldState.error}
+      isReadOnly={isReadOnly}
+    />
+  );
+}
+
+type CodePartsProps = {
+  campaignId: string;
+  stepId: string;
+  saved: WorkTaskContent | null;
+  /** The last check of the hidden tests of a project. */
+  job: AiJob | null;
+  isDirty: boolean;
+  isReadOnly: boolean;
+};
+
+/** What only a task with code or a project has. */
+function CodeParts({ saved, isReadOnly, ...parts }: CodePartsProps) {
+  const chosen = useWatch<WorkTaskInput, 'submit_as'>({ name: 'submit_as' });
+  return (
     <>
-      <FieldSet>
-        <FieldLegend>How people hand it in</FieldLegend>
-        <p className="text-muted-foreground">Choose one or more. Any one of them is enough.</p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {ways.map((way) => (
-            <OptionCard key={way} value={way} description={SUBMIT_DISPLAY[way].about} {...register('submit_as')}>
-              {SUBMIT_DISPLAY[way].label}
-            </OptionCard>
-          ))}
-        </div>
-        <FieldError errors={[errors.submit_as?.root ?? (errors.submit_as as { message?: string } | undefined)]} />
-      </FieldSet>
-      {losesCode && <Note>When you save, the coding problems and their tests are removed.</Note>}
-      {losesProject && <Note>When you save, the project files and their tests are removed.</Note>}
-      {chosen.includes('file') && (
-        <FieldSet>
-          <FieldLegend>Files that people can hand in</FieldLegend>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {FILE_TYPES.map((type) => (
-              <OptionCard key={type} value={type} {...register('file_types')}>
-                {FILE_TYPE_LABELS[type]}
-              </OptionCard>
-            ))}
-          </div>
-        </FieldSet>
+      {chosen.includes('code') && <CodeProblems isReadOnly={isReadOnly} />}
+      {chosen.includes('project') && (
+        <ProjectEditor saved={saved?.project ?? null} isReadOnly={isReadOnly} {...parts} />
       )}
     </>
   );
 }
 
-/** The words can change here. The starting code and the tests belong together, so only AI writes them. */
-function CodeProblems({ problems }: { problems: readonly CodeProblem[] }) {
-  const chosen = useWatch<WorkTaskInput, 'submit_as'>({ name: 'submit_as' });
-  if (!problems.length || !chosen.includes('code')) return null;
+/** Hidden tests can give marks as soon as they are written. */
+function TaskScoring({ skills, isReadOnly }: { skills: readonly Skill[]; isReadOnly: boolean }) {
+  const [submit_as, code_tasks, project] = useWatch<WorkTaskInput, ['submit_as', 'code_tasks', 'project']>({
+    name: ['submit_as', 'code_tasks', 'project'],
+  });
   return (
-    <section aria-label="Coding problems" className="flex flex-col gap-3">
-      <h4 className="font-bold">Coding problems</h4>
-      {problems.map(({ starter, sample_tests, hidden_tests }, index) => (
-        <div key={index} className="flex flex-col gap-4 rounded-lg border p-4">
-          <TextField<WorkTaskInput>
-            name={`code_tasks.${index}.title`}
-            label={`Problem ${index + 1}`}
-            autoComplete="off"
-            maxLength={200}
-          />
-          <TextAreaField<WorkTaskInput>
-            name={`code_tasks.${index}.description`}
-            label="What to write"
-            rows={4}
-            maxLength={5000}
-          />
-          <p className="text-muted-foreground">
-            {count(Object.keys(starter).length, 'language')} · {count(sample_tests.length, 'example')} that people see ·{' '}
-            {count(hidden_tests.length, 'hidden test')}
-          </p>
-        </div>
-      ))}
-      <p className="text-muted-foreground">To get other code or tests, let AI write the task again.</p>
-    </section>
-  );
-}
-
-type ProjectSummaryProps = {
-  campaignId: string;
-  stepId: string;
-  project: ProjectContent;
-  /** The last check of the hidden tests. */
-  job: AiJob | null;
-  canCheck: boolean;
-};
-
-function ProjectSummary({ campaignId, stepId, project, job, canCheck }: ProjectSummaryProps) {
-  const check = useAskAi(campaignId, () => campaignsService.checkProject(stepId));
-  const chosen = useWatch<WorkTaskInput, 'submit_as'>({ name: 'submit_as' });
-  const { kit, starter_files, hidden_tests, test_count, check_problems } = project;
-  const isChecking = check.isPending || isWorking(job);
-  if (!chosen.includes('project')) return null;
-  return (
-    <Panel as="div">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 basis-64 space-y-1">
-          <h4 className="font-bold">Project: {KIT_LABELS[kit] ?? kit}</h4>
-          <p className="text-muted-foreground">
-            {count(starter_files.length, 'starting file')} · {count(hidden_tests.length, 'file')} with hidden tests. To
-            get other files, let AI write the task again.
-          </p>
-          <p role="status">
-            {isChecking
-              ? 'Checking the hidden tests…'
-              : test_count === null
-                ? 'The hidden tests are not checked yet.'
-                : `${count(test_count, 'hidden test')} checked. All pass with a right solution.`}
-          </p>
-        </div>
-        {canCheck && (
-          <Button type="button" variant="outline" disabled={isChecking} onClick={() => check.mutate(false)}>
-            Check the tests
-          </Button>
-        )}
-      </div>
-      {!isChecking && check_problems.length > 0 && (
-        <ul className="list-disc space-y-1 rounded-lg bg-warning py-3 pr-4 pl-9 text-warning-foreground">
-          {check_problems.map((text) => (
-            <li key={text} className="wrap-anywhere">
-              {text}
-            </li>
-          ))}
-        </ul>
-      )}
-      {check.error && <ProblemNotice>{getErrorText(check.error)}</ProblemNotice>}
-    </Panel>
+    <ScoringGuide
+      skills={skills}
+      hasTests={hasHiddenTests({ submit_as, code_tasks, project })}
+      problemCount={submit_as.includes('code') ? code_tasks.length : 0}
+      isReadOnly={isReadOnly}
+    />
   );
 }

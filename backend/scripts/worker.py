@@ -70,7 +70,7 @@ from src.rounds.constants import (
 )
 from src.templates import models as template_models  # noqa: F401
 from src.voice_interviews import tasks as voice_tasks
-from src.voice_interviews.constants import EVALUATE_JOB
+from src.voice_interviews.constants import END_EMAIL_JOB, EVALUATE_JOB
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +110,7 @@ HANDLERS: dict[str, Callable[[BackgroundJob], Awaitable[None]]] = {
     SEND_MESSAGE_JOB: message_tasks.send_message,
     READ_RESUME_JOB: direct_candidate_tasks.read_resume,
     EVALUATE_JOB: voice_tasks.evaluate_interview,
+    END_EMAIL_JOB: voice_tasks.email_interview_ended,
     discussion_score_constants.EVALUATE_JOB: discussion_score_tasks.evaluate_discussion,
     recording_constants.STOP_JOB: recording_tasks.stop_recording,
     recording_constants.PROCESS_JOB: recording_tasks.process_recording,

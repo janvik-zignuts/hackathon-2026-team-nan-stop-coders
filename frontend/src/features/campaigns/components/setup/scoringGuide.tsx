@@ -6,23 +6,28 @@ import { useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 import { SelectField } from '@/components/form/selectField';
 import { TextField } from '@/components/form/textField';
 import { OptionCard } from '@/components/optionCard';
+import { SelectBox } from '@/components/selectBox';
 import { Button } from '@/components/ui/button';
 
 import { FULL_SHARE, MAX_CRITERIA, type CriteriaInput } from '../../schema';
 import type { Skill } from '../../types';
 import { ShareTotal } from './shareTotal';
 
+const ALL_PROBLEMS = 'all';
+
 type ScoringGuideProps = {
   /** The skills of the round. */
   skills: readonly Skill[];
   /** Hidden tests can give the marks of a line. */
   hasTests?: boolean;
+  /** With several coding problems, a line can use the tests of only one of them. */
+  problemCount?: number;
   isReadOnly: boolean;
 };
 
 /** The lines that a round without questions is scored on. Inside the form of its content. */
-export function ScoringGuide({ skills, hasTests = false, isReadOnly }: ScoringGuideProps) {
-  const { control, register } = useFormContext<CriteriaInput>();
+export function ScoringGuide({ skills, hasTests = false, problemCount = 0, isReadOnly }: ScoringGuideProps) {
+  const { control, register, setValue } = useFormContext<CriteriaInput>();
   const { fields, append, remove } = useFieldArray({ control, name: 'criteria' });
   const lines = useWatch<CriteriaInput, 'criteria'>({ name: 'criteria' });
   const options = skills.map(({ id, name }) => ({ value: id, label: name }));
@@ -64,14 +69,29 @@ export function ScoringGuide({ skills, hasTests = false, isReadOnly }: ScoringGu
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
               {hasTests ? (
-                <OptionCard
-                  description={
-                    lines[index]?.by_tests && lines[index].problem ? `Only problem ${lines[index].problem}` : undefined
-                  }
-                  {...register(`criteria.${index}.by_tests`)}
-                >
-                  Hidden tests give this mark
-                </OptionCard>
+                <div className="flex flex-wrap items-center gap-3">
+                  <OptionCard {...register(`criteria.${index}.by_tests`)}>Hidden tests give this mark</OptionCard>
+                  {problemCount > 1 && lines[index]?.by_tests && (
+                    <SelectBox
+                      aria-label={`Hidden tests for line ${index + 1}`}
+                      className="w-44"
+                      options={[
+                        { value: ALL_PROBLEMS, label: 'All problems' },
+                        ...Array.from({ length: problemCount }, (_, problem) => ({
+                          value: String(problem + 1),
+                          label: `Problem ${problem + 1}`,
+                        })),
+                      ]}
+                      value={String(lines[index].problem ?? ALL_PROBLEMS)}
+                      disabled={isReadOnly}
+                      onValueChange={(next) =>
+                        setValue(`criteria.${index}.problem`, next === ALL_PROBLEMS ? null : Number(next), {
+                          shouldDirty: true,
+                        })
+                      }
+                    />
+                  )}
+                </div>
               ) : (
                 <span />
               )}

@@ -14,6 +14,12 @@ export const ANSWERS_KEY = 'reportAnswers';
 export const reportQueries = {
   all: () => ['reports'] as const,
 
+  people: () =>
+    queryOptions({
+      queryKey: [...reportQueries.all(), 'people'],
+      queryFn: ({ signal }) => reportsService.people({ signal }),
+    }),
+
   detail: (id: string) =>
     queryOptions({
       queryKey: [...reportQueries.all(), 'detail', id],
